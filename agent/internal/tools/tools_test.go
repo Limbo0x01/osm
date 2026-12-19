@@ -178,3 +178,14 @@ func TestTextCalls(t *testing.T) {
 		t.Fatalf("got %+v", cs)
 	}
 }
+
+func TestSchemaNamesTheRealWorkingDir(t *testing.T) {
+	tl := &Tools{Box: Box{Dir: "/tmp/work"}}
+	s := string(tl.Schema())
+	if !strings.Contains(s, "(working dir /tmp/work)") || strings.Contains(s, "/chal") {
+		t.Fatalf("schema: %s", s)
+	}
+	if !strings.Contains(string(Schemas), "(working dir /chal)") {
+		t.Fatal("the trained schema text itself must stay verbatim")
+	}
+}

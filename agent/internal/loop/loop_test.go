@@ -300,3 +300,12 @@ func TestEventsAreTyped(t *testing.T) {
 		t.Fatalf("kinds %s", k)
 	}
 }
+
+func TestModelIsToldTheRealWorkingDir(t *testing.T) {
+	r := newRig(t, answer("nothing to do"))
+	r.eng.Run(context.Background())
+	b, _ := json.Marshal(r.fake.reqs[0]["tools"])
+	if !strings.Contains(string(b), "(working dir "+r.dir+")") {
+		t.Fatalf("tools sent: %s", b)
+	}
+}

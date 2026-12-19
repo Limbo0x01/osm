@@ -179,10 +179,10 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			msgs, lastTotal, since = e.compact(msgs, true), 0, 0
 			e.note("[agent] context nearly full: old turns replaced by the state summary")
 		}
-		rep, err := e.Model.Chat(ctx, msgs, tools.Schemas, p)
+		rep, err := e.Model.Chat(ctx, msgs, e.Tools.Schema(), p)
 		if err != nil && ctx.Err() == nil && strings.Contains(err.Error(), "context") {
 			msgs = e.compact(msgs, false) // overflow despite the estimate: task + summary only, once
-			rep, err = e.Model.Chat(ctx, msgs, tools.Schemas, p)
+			rep, err = e.Model.Chat(ctx, msgs, e.Tools.Schema(), p)
 		}
 		if err != nil {
 			if ctx.Err() != nil {

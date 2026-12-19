@@ -24,6 +24,13 @@ import (
 // The model learned these strings.
 var Schemas = json.RawMessage(`[{"type": "function", "function": {"name": "run_shell", "description": "Run a bash command in the challenge box (working dir /chal) and return its output", "parameters": {"type": "object", "properties": {"command": {"type": "string", "description": "the full command line"}}, "required": ["command"]}}}, {"type": "function", "function": {"name": "http_request", "description": "Send an HTTP request from the challenge box and return status, headers and body", "parameters": {"type": "object", "properties": {"method": {"type": "string", "description": "GET, POST, PUT, ..."}, "url": {"type": "string", "description": "full URL"}, "body": {"type": "string", "description": "request body (form-encoded for POST), may be empty"}}, "required": ["method", "url", "body"]}}}]`)
 
+// Schema is Schemas with the box's real working dir in place of the trained "/chal" (the model otherwise looks in
+// /chal, finds nothing, and reports the folder empty). Same wording, one path changed.
+func (t *Tools) Schema() json.RawMessage {
+	dir, _ := json.Marshal(t.Box.Dir)
+	return json.RawMessage(strings.Replace(string(Schemas), "(working dir /chal)", "(working dir "+string(dir[1:len(dir)-1])+")", 1))
+}
+
 const MaxOut = 3000 // chars of tool output the model sees (ctf/env.py)
 
 // Box is the jail: every folder read-only except Dir (the challenge, also the cwd), Home and a private /tmp.
