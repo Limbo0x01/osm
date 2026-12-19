@@ -234,6 +234,9 @@ var (
 	xmlArg  = regexp.MustCompile(`(?s)<parameter=([^>\n]+)>\n?(.*?)\n?</parameter>`)
 )
 
+// StripCalls removes the <tool_call> blocks TextCalls parses.
+func StripCalls(text string) string { return strings.TrimSpace(callRE.ReplaceAllString(text, "")) }
+
 // TextCalls parses Qwen3 '<tool_call>{json}</tool_call>' and Qwen4 '<tool_call><function=N><parameter=K>V
 // </parameter></function></tool_call>' blocks (port of qwen_agent.py calls()).
 func TextCalls(text string) []Call {

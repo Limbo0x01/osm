@@ -208,6 +208,17 @@ func TestTextToolCallFallback(t *testing.T) {
 	if status, _ := r.eng.Run(context.Background()); status != "solved" {
 		t.Fatalf("status %q\n%s", status, r.log.String())
 	}
+	// stored as a real call: hosted APIs reject a tool reply whose id no assistant tool_calls entry asked for
+	msgs := r.fake.reqs[1]["messages"].([]any)
+	asst, tool := msgs[len(msgs)-2].(map[string]any), msgs[len(msgs)-1].(map[string]any)
+	calls, _ := asst["tool_calls"].([]any)
+	if len(calls) != 1 || calls[0].(map[string]any)["id"] != tool["tool_call_id"] || strings.Contains(fmt.Sprint(asst["content"]), "<tool_call>") {
+		t.Fatalf("assistant %v\ntool %v", asst, tool)
+	}
+	fn := calls[0].(map[string]any)["function"].(map[string]any)
+	if fn["name"] != "run_shell" || fn["arguments"] != `{"command":"base64 -d cipher.txt"}` {
+		t.Fatalf("call %v", fn)
+	}
 }
 
 func TestFullContextIsCompacted(t *testing.T) {

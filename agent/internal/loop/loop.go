@@ -211,6 +211,14 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 		}
 		if len(calls) == 0 { // the server left a <tool_call> unparsed: parse it ourselves
 			calls = tools.TextCalls(m.Content)
+			for i, c := range calls { // and keep it as a real call, as if the server had parsed it
+				tc := model.ToolCall{ID: fmt.Sprintf("call_%d_%d", st.Steps+1, i), Type: "function"}
+				tc.Function.Name, tc.Function.Arguments = c.Name, c.Args
+				m.ToolCalls = append(m.ToolCalls, tc)
+			}
+			if len(calls) > 0 {
+				m.Content = tools.StripCalls(m.Content)
+			}
 		}
 		msgs = append(msgs, model.Msg{Role: "assistant", Content: m.Content, Reasoning: m.Reasoning, ToolCalls: m.ToolCalls})
 		lastTotal, since = rep.PromptTokens+rep.GenTokens, len(msgs)
