@@ -79,8 +79,7 @@ type chat struct {
 	think   bool
 	steps   int
 
-	window map[string]int  // context window per "provider/model": limit.context, else the server's /props
-	tools  map[string]bool // per base URL: the server runs shell commands for anyone (llama-server --tools)
+	window map[string]int // context window per "provider/model": limit.context, else the server's /props
 
 	reply    string          // the reply being streamed (job goroutine only)
 	printed  int             // its rendered lines already on screen
@@ -389,9 +388,10 @@ func (c *chat) modelName() string {
 	return prov + "/" + id
 }
 
-// workDir: the folder the jail may write. Never / or your home: there a scratch folder is used.
+// workDir: the folder the jail may write. Never /, your home or above it, nor around the run folder: there a
+// scratch folder is used.
 func (c *chat) workDir(runDir string) string {
-	if c.o.Cwd == "/" || c.o.Cwd == c.o.Home || strings.HasPrefix(runDir+"/", c.o.Cwd+"/") {
+	if exposesHome(c.o.Cwd, c.o.Home) || strings.HasPrefix(runDir+"/", c.o.Cwd+"/") {
 		return filepath.Join(runDir, "work")
 	}
 	return c.o.Cwd
@@ -599,16 +599,12 @@ func (c *chat) endConversation() {
 
 // begin makes the conversation's run folder, blackboard, audit log, jail and supervisor (first job only).
 func (c *chat) begin(task string) error {
-	base := filepath.Join(c.o.Home, ".osm", "runs", time.Now().Format("20060102-150405"))
-	runDir := base
-	for i := 2; ; i++ {
-		if _, err := os.Stat(runDir); err != nil {
-			break
-		}
-		runDir = fmt.Sprintf("%s-%d", base, i)
+	runDir, err := newRunDir(c.o.Home)
+	if err != nil {
+		return err
 	}
 	dir := c.workDir(runDir)
-	for _, d := range []string{runDir, dir, c.o.JailHome} {
+	for _, d := range []string{dir, c.o.JailHome} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
@@ -649,18 +645,6 @@ func (c *chat) windowOf(prov, id string, p config.Provider) int {
 	}
 	c.window[k] = config.ServerWindow(context.Background(), p, nil)
 	return c.window[k]
-}
-
-func (c *chat) hostTools(p config.Provider) bool {
-	u := p.Options.BaseURL
-	if v, ok := c.tools[u]; ok {
-		return v
-	}
-	if c.tools == nil {
-		c.tools = map[string]bool{}
-	}
-	c.tools[u] = config.HostTools(context.Background(), p, nil)
-	return c.tools[u]
 }
 
 // wait shows a spinner until done closes; Esc or Ctrl-C calls cancel. Meanwhile typing edits the next message,
@@ -888,7 +872,7 @@ func (c *chat) job(msg string) {
 	for _, u := range urlRE.FindAllString(msg, -1) {
 		net = net || sc.CheckURL(u) == nil
 	}
-	if net && c.hostTools(p) {
+	if net && config.HostTools(context.Background(), p, nil) { // asked every time: the server may have restarted
 		c.say(term.Red, "not run: the model server "+p.Options.BaseURL+" was started with llama-server's --tools, so anything on this machine can run commands through it, and a network job could escape the sandbox that way. Restart it without --tools to work on URLs; messages without a URL still run.")
 		return
 	}

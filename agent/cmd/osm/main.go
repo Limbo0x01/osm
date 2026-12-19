@@ -15,8 +15,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/signal"
@@ -127,6 +129,34 @@ func hidden(home string) []string {
 	return []string{filepath.Join(home, ".osm"), filepath.Join(home, ".osm_agent_flags.json")}
 }
 
+// exposesHome: dir is /, your home, or a folder above it. As the jail's writable folder it would cover the hidden
+// ~/.osm (API keys, past solves) again, readable and writable.
+func exposesHome(dir, home string) bool {
+	return dir == "/" || strings.HasPrefix(home+"/", dir+"/")
+}
+
+// newRunDir makes a fresh run folder ~/.osm/runs/<time>[-N]. Mkdir is the check, so runs started in the same
+// second (an eval running challenges in parallel) never share one.
+func newRunDir(home string) (string, error) {
+	base := filepath.Join(home, ".osm", "runs", time.Now().Format("20060102-150405"))
+	if err := os.MkdirAll(filepath.Dir(base), 0o700); err != nil {
+		return "", err
+	}
+	for i := 1; ; i++ {
+		d := base
+		if i > 1 {
+			d = fmt.Sprintf("%s-%d", base, i)
+		}
+		err := os.Mkdir(d, 0o700)
+		if err == nil {
+			return d, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return "", err
+		}
+	}
+}
+
 func env(k, def string) string {
 	if v := os.Getenv(k); v != "" {
 		return v
@@ -186,7 +216,11 @@ func run() int {
 	} else {
 		runDir = *out
 		if runDir == "" {
-			runDir = filepath.Join(home, ".osm", "runs", time.Now().Format("20060102-150405"))
+			d, err := newRunDir(home)
+			if err != nil {
+				return fail("%v", err)
+			}
+			runDir = d
 		}
 		if *dir == "" {
 			*dir = filepath.Join(runDir, "work") // a web task has no folder: a scratch one
@@ -203,7 +237,7 @@ func run() int {
 	}
 	absDir, _ := filepath.Abs(*dir)
 	absRun, _ := filepath.Abs(runDir)
-	if absDir == "/" || absDir == home || strings.HasPrefix(absRun+"/", absDir+"/") {
+	if exposesHome(absDir, home) || strings.HasPrefix(absRun+"/", absDir+"/") {
 		return fail("-dir %s would make the run folder %s (state, audit) or your home writable from the jail", absDir, absRun)
 	}
 	for _, d := range []string{absDir, absRun, *jailHome} {

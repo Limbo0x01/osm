@@ -677,3 +677,61 @@ func TestPickedModelKeepsItsWindow(t *testing.T) {
 		t.Fatalf("window not kept: %d (%s)", n, b)
 	}
 }
+
+func TestJailFolderNeverContainsHome(t *testing.T) {
+	home := "/home/u"
+	for dir, want := range map[string]bool{"/": true, "/home": true, "/home/u": true, "/home/u/proj": false, "/home/us": false, "/tmp/chal": false} {
+		if got := exposesHome(dir, home); got != want {
+			t.Errorf("exposesHome(%q) = %v, want %v", dir, got, want)
+		}
+	}
+	c := &chat{o: chatOpts{Cwd: "/home", Home: home}}
+	if got := c.workDir("/home/u/.osm/runs/x"); got != "/home/u/.osm/runs/x/work" {
+		t.Fatalf("osm started in /home works in %s, which would expose ~/.osm in the jail", got)
+	}
+}
+
+func TestToolsCheckIsAskedOnEveryNetworkJob(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("first-done", ""))
+	r.start()
+	r.typeKeys("look at http://127.0.0.1:9/ please\r")
+	r.waitFor(t, "first-done")
+	r.fake.mu.Lock()
+	r.fake.hostTools = true // llama-server restarted with --tools mid-session
+	r.fake.mu.Unlock()
+	r.typeKeys("and http://127.0.0.1:9/x too\r")
+	r.waitFor(t, "--tools")
+	r.exit(t)
+	if n := r.fake.count(); n != 1 {
+		t.Fatalf("%d model requests: the second network job ran against a host-shell server", n)
+	}
+}
+
+func TestRunFoldersAreUnique(t *testing.T) {
+	home := t.TempDir()
+	dirs := make(chan string, 20)
+	var wg sync.WaitGroup
+	for range 20 { // twenty runs started in the same second
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			d, err := newRunDir(home)
+			if err != nil {
+				t.Error(err)
+			}
+			dirs <- d
+		}()
+	}
+	wg.Wait()
+	close(dirs)
+	seen := map[string]bool{}
+	for d := range dirs {
+		if st, err := os.Stat(d); err != nil || !st.IsDir() || seen[d] {
+			t.Fatalf("run folder %s shared or missing", d)
+		}
+		seen[d] = true
+	}
+}
