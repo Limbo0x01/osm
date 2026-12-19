@@ -1,0 +1,173 @@
+package term
+
+import (
+	"bytes"
+	"strings"
+	"unicode/utf8"
+)
+
+type Code int
+
+const (
+	Rune Code = iota
+	Enter
+	Backspace
+	Delete
+	Left
+	Right
+	Up
+	Down
+	Home
+	End
+	Tab
+	Esc
+	CtrlA
+	CtrlC
+	CtrlD
+	CtrlE
+	CtrlU
+	CtrlW
+	Paste
+)
+
+// Key is one key press; Rune for Code Rune, Text for a bracketed paste (newlines normalized to "\n").
+type Key struct {
+	Code Code
+	Rune rune
+	Text string
+}
+
+var pasteEnd = []byte("\x1b[201~")
+
+var ss3 = map[byte]Code{'A': Up, 'B': Down, 'C': Right, 'D': Left, 'H': Home, 'F': End}
+
+var ctrl = map[byte]Code{'\r': Enter, '\n': Enter, 0x7f: Backspace, 0x08: Backspace, '\t': Tab,
+	0x01: CtrlA, 0x03: CtrlC, 0x04: CtrlD, 0x05: CtrlE, 0x15: CtrlU, 0x17: CtrlW}
+
+// Decoder turns terminal input into keys. Escape sequences, UTF-8 runes and pastes may arrive split over several
+// reads, so it carries the unfinished part over to the next Feed.
+type Decoder struct {
+	pend    []byte
+	pasting bool
+	paste   strings.Builder
+}
+
+// Feed decodes one read's bytes. A read that is exactly ESC is the Esc key (a sequence never arrives as ESC alone).
+func (d *Decoder) Feed(chunk []byte) []Key {
+	if len(d.pend) == 0 && !d.pasting && len(chunk) == 1 && chunk[0] == 0x1b {
+		return []Key{{Code: Esc}}
+	}
+	buf := append(d.pend, chunk...)
+	d.pend = nil
+	var keys []Key
+	for i := 0; i < len(buf); {
+		if d.pasting {
+			j := bytes.Index(buf[i:], pasteEnd)
+			if j < 0 { // keep a tail that may be the start of the end marker
+				k := len(buf)
+				for n := len(pasteEnd) - 1; n > 0; n-- {
+					if len(buf)-i >= n && bytes.HasPrefix(pasteEnd, buf[len(buf)-n:]) {
+						k = len(buf) - n
+						break
+					}
+				}
+				d.paste.Write(buf[i:k])
+				d.pend = append([]byte(nil), buf[k:]...)
+				return keys
+			}
+			d.paste.Write(buf[i : i+j])
+			text := strings.ReplaceAll(strings.ReplaceAll(d.paste.String(), "\r\n", "\n"), "\r", "\n")
+			keys = append(keys, Key{Code: Paste, Text: text})
+			d.paste.Reset()
+			d.pasting = false
+			i += j + len(pasteEnd)
+			continue
+		}
+		b := buf[i]
+		if b == 0x1b {
+			n, k, ok := escape(buf[i:])
+			if !ok { // unfinished sequence: wait for the rest
+				d.pend = append([]byte(nil), buf[i:]...)
+				return keys
+			}
+			if k == Paste {
+				d.pasting = true
+			} else if k >= 0 {
+				keys = append(keys, Key{Code: k})
+			}
+			i += n
+			continue
+		}
+		if c, ok := ctrl[b]; ok {
+			keys = append(keys, Key{Code: c})
+			i++
+			continue
+		}
+		if b < 0x20 {
+			i++ // other control bytes mean nothing here
+			continue
+		}
+		if !utf8.FullRune(buf[i:]) {
+			d.pend = append([]byte(nil), buf[i:]...)
+			return keys
+		}
+		r, n := utf8.DecodeRune(buf[i:])
+		keys = append(keys, Key{Code: Rune, Rune: r})
+		i += n
+	}
+	return keys
+}
+
+// escape decodes the sequence at the start of b: its length, the key (-1 = ignored), ok=false if unfinished.
+func escape(b []byte) (n int, k Code, ok bool) {
+	if len(b) < 2 {
+		return 0, 0, false
+	}
+	switch b[1] {
+	case 'O': // SS3: ESC O x
+		if len(b) < 3 {
+			return 0, 0, false
+		}
+		if k, known := ss3[b[2]]; known {
+			return 3, k, true
+		}
+		return 3, -1, true
+	case '[': // CSI: ESC [ params final
+		for j := 2; j < len(b); j++ {
+			if c := b[j]; c >= 0x40 && c <= 0x7e {
+				return j + 1, csi(string(b[2:j]), c), true
+			}
+		}
+		return 0, 0, false
+	}
+	return 1, Esc, true // ESC then a plain key (Alt+key): Esc, and the key follows
+}
+
+func csi(params string, final byte) Code {
+	switch final {
+	case 'A':
+		return Up
+	case 'B':
+		return Down
+	case 'C':
+		return Right
+	case 'D':
+		return Left
+	case 'H':
+		return Home
+	case 'F':
+		return End
+	case '~':
+		switch params {
+		case "1", "7":
+			return Home
+		case "4", "8":
+			return End
+		case "3":
+			return Delete
+		case "200":
+			return Paste
+		}
+	}
+	return -1
+}
