@@ -75,6 +75,12 @@ func webTask(url, desc, flagFmt string) string {
 		"The flag looks like %s. %s", url, desc, flagFmt, tail)
 }
 
+// hidden: paths masked inside the jail. Run records and the flag memory hold earlier solves (a known flag must not
+// pass the evidence gate), and ~/.osm holds the chat config with API keys.
+func hidden(home string) []string {
+	return []string{filepath.Join(home, ".osm"), filepath.Join(home, ".osm_agent_flags.json")}
+}
+
 func env(k, def string) string {
 	if v := os.Getenv(k); v != "" {
 		return v
@@ -185,8 +191,7 @@ func run() int {
 	defer al.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	hide := []string{filepath.Join(home, ".osm"), filepath.Join(home, ".osm_agent_flags.json")} // stored solves
-	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: *jailHome, Hide: hide, Net: *url != "", Timeout: *timeout},
+	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: *jailHome, Hide: hidden(home), Net: *url != "", Timeout: *timeout},
 		Scope: sc}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens}
 	status := st.Status

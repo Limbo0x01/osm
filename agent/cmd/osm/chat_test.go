@@ -1,0 +1,219 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"osm/internal/tools"
+)
+
+// fakeLLM serves /v1/models and scripted /v1/chat/completions replies, counting completion requests.
+type fakeLLM struct {
+	mu      sync.Mutex
+	replies []string
+	chats   int
+}
+
+func (f *fakeLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.URL.Path == "/v1/models" {
+		w.Write([]byte(`{"data":[{"id":"m1"},{"id":"m2"}]}`))
+		return
+	}
+	f.chats++
+	msg := `{"role":"assistant","content":"I give up."}`
+	if len(f.replies) > 0 {
+		msg, f.replies = f.replies[0], f.replies[1:]
+	}
+	fmt.Fprintf(w, `{"choices":[{"message":%s}],"usage":{"prompt_tokens":100,"completion_tokens":20}}`, msg)
+}
+
+func (f *fakeLLM) count() int { f.mu.Lock(); defer f.mu.Unlock(); return f.chats }
+
+func reply(content string, cmd string) string {
+	m := map[string]any{"role": "assistant", "content": content}
+	if cmd != "" {
+		args, _ := json.Marshal(map[string]string{"command": cmd})
+		m["tool_calls"] = []any{map[string]any{"id": "c1", "type": "function",
+			"function": map[string]any{"name": "run_shell", "arguments": string(args)}}}
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+type chatRig struct {
+	fake    *fakeLLM
+	opts    chatOpts
+	keys    *io.PipeWriter
+	out     *syncBuf
+	code    chan int
+	cfgPath string
+}
+
+func newChat(t *testing.T, cfg string, replies ...string) *chatRig {
+	t.Helper()
+	r := &chatRig{fake: &fakeLLM{replies: replies}, out: &syncBuf{}, code: make(chan int, 1)}
+	srv := httptest.NewServer(r.fake)
+	t.Cleanup(srv.Close)
+	home, cwd := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(cwd, "cipher.txt"), []byte("T1NNe2luX3RoZV9ib3h9\n"), 0o644)
+	r.cfgPath = filepath.Join(home, ".osm", "config.json")
+	if cfg == "" {
+		cfg = `{"provider":{"local":{"options":{"baseURL":"` + srv.URL + `/v1"}}}}`
+	}
+	os.MkdirAll(filepath.Dir(r.cfgPath), 0o700)
+	os.WriteFile(r.cfgPath, []byte(cfg), 0o600)
+	r.opts = chatOpts{Home: home, Cwd: cwd, CfgPath: r.cfgPath, Kill: filepath.Join(home, ".osm", "KILL"),
+		JailHome: t.TempDir(), Timeout: 10 * time.Second, Width: func() int { return 100 }}
+	return r
+}
+
+func (r *chatRig) start() {
+	in, w := io.Pipe()
+	r.keys = w
+	go func() { r.code <- runChat(in, r.out, r.opts) }()
+}
+
+func (r *chatRig) typeKeys(chunks ...string) {
+	for _, c := range chunks {
+		r.keys.Write([]byte(c))
+	}
+}
+
+func (r *chatRig) waitFor(t *testing.T, s string) {
+	t.Helper()
+	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if strings.Contains(r.out.String(), s) {
+			return
+		}
+	}
+	t.Fatalf("never saw %q in:\n%s", s, r.out.String())
+}
+
+func (r *chatRig) exit(t *testing.T) int {
+	t.Helper()
+	r.typeKeys("/exit\r")
+	select {
+	case c := <-r.code:
+		r.keys.Close()
+		return c
+	case <-time.After(10 * time.Second):
+		t.Fatalf("chat did not exit:\n%s", r.out.String())
+	}
+	return -1
+}
+
+func TestNoModelRequestBeforeFirstJob(t *testing.T) {
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/help\r", "/think off\r")
+	r.waitFor(t, "thinking off")
+	if c := r.exit(t); c != 0 {
+		t.Fatalf("exit code %d", c)
+	}
+	if n := r.fake.count(); n != 0 {
+		t.Fatalf("%d model requests before any job", n)
+	}
+	if _, err := os.Stat(filepath.Join(r.opts.Home, ".osm", "runs")); err == nil {
+		t.Fatal("a run folder was made before any job")
+	}
+}
+
+func TestJobSolvesAndShowsVerdict(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "base64 -d cipher.txt"), reply("The flag is OSM{in_the_box}", ""))
+	r.start()
+	r.typeKeys("decode cipher.txt\r")
+	r.waitFor(t, "✓ OSM{in_the_box} verified (proof e1)")
+	r.exit(t)
+	if !strings.Contains(r.out.String(), "▸ run_shell  base64 -d cipher.txt") {
+		t.Fatalf("tool call not shown:\n%s", r.out.String())
+	}
+	if m, _ := filepath.Glob(filepath.Join(r.opts.Home, ".osm", "runs", "*", "audit.jsonl")); len(m) != 1 {
+		t.Fatalf("audit logs: %v", m)
+	}
+}
+
+func TestModelsPickerSavesChoice(t *testing.T) {
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/models\r")
+	r.waitFor(t, "m2")
+	r.typeKeys("m2", "\r")
+	r.waitFor(t, "model: local/m2")
+	r.exit(t)
+	b, _ := os.ReadFile(r.cfgPath)
+	if !strings.Contains(string(b), `"model": "local/m2"`) {
+		t.Fatalf("config: %s", b)
+	}
+	if st, _ := os.Stat(r.cfgPath); st.Mode().Perm() != 0o600 {
+		t.Fatalf("config mode %v", st.Mode().Perm())
+	}
+}
+
+func TestConnectKeepsTheKeyHidden(t *testing.T) {
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/connect\r", "lab\r", "http://127.0.0.1:1/v1\r", "sekret\r")
+	r.waitFor(t, "Select model")
+	r.typeKeys("\x1b")
+	r.exit(t)
+	b, _ := os.ReadFile(r.cfgPath)
+	if !strings.Contains(string(b), `"apiKey": "sekret"`) || !strings.Contains(string(b), `"lab"`) {
+		t.Fatalf("config: %s", b)
+	}
+	if strings.Contains(r.out.String(), "sekret") {
+		t.Fatal("the API key was echoed")
+	}
+}
+
+func TestBadConfigRefusesAndKeepsFile(t *testing.T) {
+	r := newChat(t, "{bad")
+	r.start()
+	select {
+	case c := <-r.code:
+		if c != 2 {
+			t.Fatalf("exit code %d", c)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("chat started on a broken config")
+	}
+	if b, _ := os.ReadFile(r.cfgPath); string(b) != "{bad" {
+		t.Fatalf("config changed: %q", b)
+	}
+}
+
+func TestOutputIsCleaned(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("done \x1b]52;c;aGk=\x07 here", ""))
+	r.start()
+	r.typeKeys("hi\r")
+	r.waitFor(t, "done ?]52;c;aGk=? here")
+	r.exit(t)
+	if strings.Contains(r.out.String(), "\x1b]") {
+		t.Fatal("an escape sequence from the model reached the terminal")
+	}
+}
