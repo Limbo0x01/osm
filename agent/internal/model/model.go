@@ -43,6 +43,7 @@ type Reply struct {
 	Msg                     Msg
 	PromptTokens, GenTokens int
 	TPS                     float64 // generation speed, tokens/s: llama-server's own timing, else tokens / reply time
+	Cut                     bool    // stopped at the token limit (finish_reason "length"): the reply is incomplete
 }
 
 type Client struct {
@@ -129,9 +130,12 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 			return Reply{}, fmt.Errorf("model server: HTTP %d: %.300s", resp.StatusCode, raw)
 		}
 		var out struct {
-			Choices []struct{ Message Msg } `json:"choices"`
-			Usage   usage                   `json:"usage"`
-			Timings timings                 `json:"timings"`
+			Choices []struct {
+				Message Msg
+				Finish  string `json:"finish_reason"`
+			} `json:"choices"`
+			Usage   usage   `json:"usage"`
+			Timings timings `json:"timings"`
 		}
 		if err := json.Unmarshal(raw, &out); err != nil {
 			return Reply{}, fmt.Errorf("model server: bad JSON: %w", err)
@@ -139,7 +143,8 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 		if len(out.Choices) == 0 {
 			return Reply{}, fmt.Errorf("model server: no choices: %.300s", raw)
 		}
-		rep = Reply{Msg: out.Choices[0].Message, PromptTokens: out.Usage.Prompt, GenTokens: out.Usage.Completion, TPS: out.Timings.Gen}
+		rep = Reply{Msg: out.Choices[0].Message, PromptTokens: out.Usage.Prompt, GenTokens: out.Usage.Completion, TPS: out.Timings.Gen,
+			Cut: out.Choices[0].Finish == "length"}
 	}
 	if rep.TPS == 0 && rep.GenTokens > 0 { // includes network and prompt time, so a lower bound
 		rep.TPS = float64(rep.GenTokens) / time.Since(start).Seconds()
@@ -174,6 +179,7 @@ func (c *Client) readStream(r io.Reader) (Reply, error) {
 						Function struct{ Name, Arguments string }
 					} `json:"tool_calls"`
 				} `json:"delta"`
+				Finish string `json:"finish_reason"`
 			} `json:"choices"`
 			Usage   *usage          `json:"usage"`
 			Timings *timings        `json:"timings"`
@@ -193,6 +199,7 @@ func (c *Client) readStream(r io.Reader) (Reply, error) {
 			rep.TPS = ch.Timings.Gen
 		}
 		for _, choice := range ch.Choices {
+			rep.Cut = rep.Cut || choice.Finish == "length"
 			d := choice.Delta
 			if d.Reasoning != "" {
 				reasoning.WriteString(d.Reasoning)

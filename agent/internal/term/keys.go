@@ -29,6 +29,7 @@ const (
 	CtrlW
 	Paste
 	Newline // Alt+Enter: a line break inside the input
+	Resize  // the window changed size: nothing to apply, only a redraw
 )
 
 // Key is one key press; Rune for Code Rune, Text for a bracketed paste (newlines normalized to "\n").

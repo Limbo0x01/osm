@@ -106,9 +106,19 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 	go func() { <-sig; cleanup(); os.Exit(2) }()
 	os.Stdout.WriteString("\x1b[?2004h") // bracketed paste: a pasted multi-line text arrives as one input
 	cwd, _ := os.Getwd()
+	winch, resize := make(chan os.Signal, 1), make(chan struct{}, 1)
+	signal.Notify(winch, syscall.SIGWINCH)
+	go func() {
+		for range winch {
+			select {
+			case resize <- struct{}{}:
+			default:
+			}
+		}
+	}()
 	return runChat(os.Stdin, os.Stdout, chatOpts{Home: home, Cwd: cwd, CfgPath: filepath.Join(home, ".osm", "config.json"),
 		Kill: kill, JailHome: jailHome, Timeout: timeout, Width: func() int { return term.Width(1) },
-		Color: os.Getenv("NO_COLOR") == ""})
+		Color: os.Getenv("NO_COLOR") == "", Resize: resize})
 }
 
 // hidden: paths masked inside the jail. Run records and the flag memory hold earlier solves (a known flag must not

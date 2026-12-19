@@ -511,6 +511,16 @@ func TestResumeBringsBackAConversation(t *testing.T) {
 	if !strings.Contains(r.fake.sent(t, 1), "banana") {
 		t.Fatalf("resumed conversation not sent: %s", r.fake.sent(t, 1))
 	}
+	r3 := r.again() // the continued conversation replaces the one it came from in the list
+	r3.start()
+	r3.typeKeys("/resume\r")
+	r3.waitFor(t, "Resume a conversation")
+	time.Sleep(200 * time.Millisecond)
+	r3.typeKeys("\x1b")
+	r3.exit(t)
+	if n := strings.Count(r3.out.String(), "remember the word banana"); n != 1 {
+		t.Fatalf("listed %d times:\n%s", n, r3.out.String())
+	}
 }
 
 func TestTypingDuringAJobIsKept(t *testing.T) {
@@ -548,5 +558,40 @@ func TestStoppedRequestIsMarked(t *testing.T) {
 	r.exit(t)
 	if !strings.Contains(r.fake.sent(t, 1), "stopped by the user") {
 		t.Fatalf("the stopped request is not marked, so the model may resume it: %s", r.fake.sent(t, 1))
+	}
+}
+
+func TestResizeRedraws(t *testing.T) {
+	r := newChat(t, "")
+	resize := make(chan struct{}, 1)
+	r.opts.Resize = resize
+	r.start()
+	r.waitFor(t, "ctx 0 tokens")
+	n := strings.Count(r.out.String(), "ctx 0 tokens")
+	resize <- struct{}{}
+	for end := time.Now().Add(5 * time.Second); strings.Count(r.out.String(), "ctx 0 tokens") == n; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no redraw after a resize")
+		}
+	}
+	r.exit(t)
+	r.keys.Close()
+	resize <- struct{}{} // after the input closed: must not panic
+	time.Sleep(50 * time.Millisecond)
+}
+
+func TestChatAllowsLongReplies(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("hello", ""))
+	r.start()
+	r.typeKeys("write a long script\r")
+	r.waitFor(t, "hello")
+	r.exit(t)
+	r.fake.mu.Lock()
+	defer r.fake.mu.Unlock()
+	if got := r.fake.bodies[0]["max_tokens"]; got != float64(8192) {
+		t.Fatalf("chat reply limit %v, want 8192", got)
 	}
 }

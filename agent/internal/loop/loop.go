@@ -4,6 +4,7 @@
 package loop
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -24,6 +25,7 @@ type Config struct {
 	Attempts int  // fresh attempts when one ends without an accepted flag
 	Ctx      int  // the model server's context window, in tokens
 	Think    bool
+	Reply    int         // tokens allowed per reply; 0 = 2048, what the 1.7B was trained with
 	Log      func(Event) // progress for people; nil = quiet
 }
 
@@ -87,8 +89,10 @@ func (e *Engine) note(format string, a ...any) {
 	e.emit(Event{Kind: "note", Text: fmt.Sprintf(format, a...)})
 }
 
+func (e *Engine) reply() int { return cmp.Or(e.Cfg.Reply, replyRoom) }
+
 func (e *Engine) params() model.Params {
-	p := model.Params{Temperature: 0.7, TopP: 0.8, TopK: 20, MaxTokens: replyRoom, Think: e.Cfg.Think}
+	p := model.Params{Temperature: 0.7, TopP: 0.8, TopK: 20, MaxTokens: e.reply(), Think: e.Cfg.Think}
 	if e.Cfg.Think {
 		p.Temperature, p.TopP = 0.6, 0.95
 	}
@@ -175,7 +179,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 		if r := e.Sup.Stop(); r != "" {
 			return msgs, "", r, nil
 		}
-		if lastTotal+chars(msgs[since:])/2 > e.Cfg.Ctx-replyRoom { // ~2 chars/token: conservative for junk output
+		if lastTotal+chars(msgs[since:])/2 > e.Cfg.Ctx-e.reply() { // ~2 chars/token: conservative for junk output
 			msgs, lastTotal, since = e.compact(msgs, true), 0, 0
 			e.note("[agent] context nearly full: old turns replaced by the state summary")
 		}
@@ -204,6 +208,9 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 		lastTotal, since = rep.PromptTokens+rep.GenTokens, len(msgs)
 		st.Steps++
 		e.emit(Event{Kind: "step", Step: st.Steps, Prompt: rep.PromptTokens, Gen: rep.GenTokens, TPS: rep.TPS})
+		if rep.Cut {
+			e.note("[agent] reply cut at the %d-token reply limit", e.reply())
+		}
 		if len(calls) == 0 {
 			var bad []evidence.Verdict
 			for _, v := range evidence.VerifyFlags(m.Content, "", st.Obs(), e.Cfg.Named) {

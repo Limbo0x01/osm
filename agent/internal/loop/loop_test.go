@@ -27,6 +27,7 @@ type fakeModel struct {
 	mu      sync.Mutex
 	replies []string // assistant message JSON
 	usage   int      // prompt_tokens to report
+	finish  string   // finish_reason to report
 	reqs    []map[string]any
 }
 
@@ -40,7 +41,7 @@ func (f *fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(f.replies) > 0 {
 		msg, f.replies = f.replies[0], f.replies[1:]
 	}
-	w.Write([]byte(fmt.Sprintf(`{"choices":[{"message":%s}],"usage":{"prompt_tokens":%d,"completion_tokens":20}}`, msg, f.usage)))
+	w.Write([]byte(fmt.Sprintf(`{"choices":[{"message":%s,"finish_reason":%q}],"usage":{"prompt_tokens":%d,"completion_tokens":20}}`, msg, f.finish, f.usage)))
 }
 
 func shellCall(cmd string) string {
@@ -317,5 +318,23 @@ func TestCompactKeepsTheSystemMessage(t *testing.T) {
 		if out := r.eng.compact(msgs, keep); out[0].Role != "system" || out[1].Role != "user" {
 			t.Fatalf("keepLast=%v: %+v", keep, out)
 		}
+	}
+}
+
+func TestReplyTokensAndCutNote(t *testing.T) {
+	r := newRig(t, answer("nothing to do"))
+	r.eng.Run(context.Background())
+	if got := r.fake.reqs[0]["max_tokens"]; got != float64(2048) {
+		t.Fatalf("default reply room %v, want the trained 2048", got)
+	}
+	r2 := newRig(t, `{"role":"assistant","content":"cut off mid"}`)
+	r2.fake.finish = "length"
+	r2.eng.Cfg.Reply = 8192
+	r2.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "q"}})
+	if got := r2.fake.reqs[0]["max_tokens"]; got != float64(8192) {
+		t.Fatalf("reply room %v, want 8192", got)
+	}
+	if !strings.Contains(r2.log.String(), "cut at the 8192-token reply limit") {
+		t.Fatalf("no note for a cut reply:\n%s", r2.log.String())
 	}
 }

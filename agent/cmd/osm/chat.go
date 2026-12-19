@@ -35,6 +35,7 @@ type chatOpts struct {
 	Timeout                            time.Duration
 	Width                              func() int
 	Color                              bool
+	Resize                             <-chan struct{} // the window changed size (SIGWINCH)
 }
 
 var commands = []term.Item{
@@ -63,11 +64,14 @@ type chat struct {
 	cfg  *config.Config
 	scr  *term.Screen
 	keys chan term.Key
+	kmu  sync.Mutex // guards shut (the reader closed keys at end of input) for the resize sends
+	shut bool
 	line term.Line
 	cmds term.List
 
 	msgs  []model.Msg  // the conversation
 	run   string       // its run folder ("" until the first job)
+	from  string       // the saved conversation it was resumed from, if any
 	eng   *loop.Engine // nil until the conversation's first job
 	net   bool         // the jail shares the network: the conversation named an in-scope URL
 	think bool
@@ -97,9 +101,29 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	}
 	c := &chat{o: o, cfg: cfg, scr: term.NewScreen(out, o.Color), keys: make(chan term.Key, 64),
 		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, think: true, steps: 10}
+	c.scr.Width = o.Width
 	done := make(chan struct{})
 	defer close(done)
 	go c.read(in, done)
+	if o.Resize != nil {
+		go func() {
+			for {
+				select {
+				case <-o.Resize:
+					c.kmu.Lock()
+					if !c.shut {
+						select { // never block: a full queue redraws anyway
+						case c.keys <- term.Key{Code: term.Resize}:
+						default:
+						}
+					}
+					c.kmu.Unlock()
+				case <-done:
+					return
+				}
+			}
+		}()
+	}
 	defer c.endConversation()
 	c.line.History = loadHistory(c.histPath())
 	c.scr.Print(c.scr.Style(term.Bold, "OSM") + c.scr.Style(term.Dim, " · "+c.modelName()+" · "+c.dirName()+" · /help for commands"))
@@ -132,7 +156,12 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 
 // read turns terminal input into keys until EOF or the session ends.
 func (c *chat) read(in io.Reader, done <-chan struct{}) {
-	defer close(c.keys)
+	defer func() {
+		c.kmu.Lock()
+		c.shut = true
+		close(c.keys)
+		c.kmu.Unlock()
+	}()
 	var d term.Decoder
 	buf := make([]byte, 4096)
 	for {
@@ -161,6 +190,10 @@ func (c *chat) prompt() (text string, ok bool) {
 	}
 	c.drawPrompt()
 	for k := range c.keys {
+		if k.Code == term.Resize {
+			c.drawPrompt()
+			continue
+		}
 		switch {
 		case k.Code == term.CtrlD && c.line.Text() == "":
 			return "", false
@@ -490,7 +523,7 @@ func (c *chat) endConversation() {
 	if c.eng != nil {
 		c.eng.Audit.Close()
 	}
-	c.eng, c.msgs, c.net, c.verdicts, c.run = nil, nil, false, nil, ""
+	c.eng, c.msgs, c.net, c.verdicts, c.run, c.from = nil, nil, false, nil, "", ""
 	c.mu.Lock()
 	c.used, c.tps = 0, 0
 	c.mu.Unlock()
@@ -521,6 +554,9 @@ func (c *chat) begin(task string) error {
 		return err
 	}
 	c.run = runDir
+	if c.from != "" { // this run continues that conversation: /resume lists only this one
+		os.WriteFile(filepath.Join(runDir, "resumed-from"), []byte(c.from), 0o600)
+	}
 	c.eng = &loop.Engine{
 		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Timeout: c.o.Timeout}, Scope: sc},
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
@@ -655,8 +691,18 @@ func (c *chat) shell(line string) {
 func (c *chat) resume() {
 	runs, _ := filepath.Glob(filepath.Join(c.o.Home, ".osm", "runs", "*", "conversation.json"))
 	slices.Reverse(runs) // newest first: run folders are named by time
+	continued := map[string]bool{}
+	marks, _ := filepath.Glob(filepath.Join(c.o.Home, ".osm", "runs", "*", "resumed-from"))
+	for _, m := range marks {
+		if b, err := os.ReadFile(m); err == nil {
+			continued[string(b)] = true
+		}
+	}
 	var items []term.Item
-	for _, f := range runs[:min(len(runs), 30)] {
+	for _, f := range runs {
+		if continued[f] || len(items) == 30 {
+			continue
+		}
 		b, err := os.ReadFile(f)
 		var msgs []model.Msg
 		if err != nil || json.Unmarshal(b, &msgs) != nil {
@@ -688,7 +734,7 @@ func (c *chat) resume() {
 			var msgs []model.Msg
 			json.Unmarshal(b, &msgs)
 			c.endConversation()
-			c.msgs = msgs
+			c.msgs, c.from = msgs, pick.Value
 			c.mu.Lock()
 			c.used = chars(msgs) / 4
 			c.mu.Unlock()
@@ -780,7 +826,8 @@ func (c *chat) job(msg string) {
 		ctxSize = win // compact against the real window, not the 16k default
 	}
 	e.Cfg.Ctx, e.Cfg.MaxSteps, e.Cfg.Think = ctxSize, c.steps, c.think
-	net := c.net // sticky for the conversation: follow-up messages talk about the same target
+	e.Cfg.Reply = min(8192, ctxSize/4) // answers and written scripts run longer than a CTF step; every common API accepts 8192
+	net := c.net                       // sticky for the conversation: follow-up messages talk about the same target
 	for _, u := range urlRE.FindAllString(msg, -1) {
 		net = net || e.Tools.Scope.CheckURL(u) == nil
 	}

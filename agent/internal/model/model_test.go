@@ -223,3 +223,21 @@ func TestHostedAPIGetsNoReasoningBack(t *testing.T) {
 		t.Fatal("a local server should keep the reasoning (its template may use it)")
 	}
 }
+
+func TestFinishReasonLengthMeansCut(t *testing.T) {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"half an ans"},"finish_reason":"length"}]}`))
+	}))
+	defer plain.Close()
+	if rep, err := (&Client{URL: plain.URL}).Chat(context.Background(), []Msg{{Role: "user", Content: "x"}}, nil, Params{}); err != nil || !rep.Cut {
+		t.Fatalf("plain: %+v %v", rep, err)
+	}
+	sse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer sse.Close()
+	if rep, err := (&Client{URL: sse.URL, Stream: func(bool, string) {}}).Chat(context.Background(), []Msg{{Role: "user", Content: "x"}}, nil, Params{}); err != nil || !rep.Cut {
+		t.Fatalf("stream: %+v %v", rep, err)
+	}
+}

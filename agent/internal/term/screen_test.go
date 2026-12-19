@@ -96,3 +96,22 @@ func termios(t *testing.T, fd int) syscall.Termios {
 	}
 	return tio
 }
+
+func TestNarrowedTerminalRedrawsFromTheWrappedStart(t *testing.T) {
+	var b strings.Builder
+	w := 80
+	s := NewScreen(&b, false)
+	s.Width = func() int { return w }
+	s.Bottom([]string{"> " + strings.Repeat("x", 60), "hint"}, 62)
+	w = 40 // the 62-column input line now wraps: the cursor sits one row below its start
+	b.Reset()
+	s.Bottom([]string{"> " + strings.Repeat("x", 30), "hint"}, 32)
+	if !strings.HasPrefix(b.String(), "\x1b[1A\r\x1b[J") {
+		t.Fatalf("redraw after narrowing: %q", b.String())
+	}
+	b.Reset()
+	s.Bottom([]string{"> x", "hint"}, 3) // same width: no move
+	if !strings.HasPrefix(b.String(), "\r\x1b[J") {
+		t.Fatalf("%q", b.String())
+	}
+}

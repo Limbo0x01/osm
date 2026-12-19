@@ -29,6 +29,10 @@ type Screen struct {
 	color bool
 	block []string
 	col   int
+	// Width, when set, is the terminal's width now. A terminal that got narrower rewraps the block's first line,
+	// leaving the cursor rows below its start; the next redraw moves up to that start first.
+	Width func() int
+	drawW int // the width at the last redraw
 }
 
 func NewScreen(w io.Writer, color bool) *Screen { return &Screen{w: w, color: color} }
@@ -38,7 +42,7 @@ func (s *Screen) Print(lines ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var b strings.Builder
-	b.WriteString("\r\x1b[J")
+	s.home(&b)
 	for _, l := range lines {
 		b.WriteString(l + "\n")
 	}
@@ -50,11 +54,24 @@ func (s *Screen) Print(lines ...string) {
 func (s *Screen) Bottom(lines []string, col int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.block, s.col = lines, col
 	var b strings.Builder
-	b.WriteString("\r\x1b[J")
+	s.home(&b)
+	s.block, s.col = lines, col
 	s.draw(&b)
 	io.WriteString(s.w, b.String())
+}
+
+// home moves to the block's start and clears it (and everything under it).
+// shortcut: assumes the terminal rewraps on resize, as VTE, kitty, iTerm and Windows Terminal do.
+func (s *Screen) home(b *strings.Builder) {
+	if s.Width != nil {
+		w := s.Width()
+		if w > 0 && w < s.drawW && s.col >= w {
+			fmt.Fprintf(b, "\x1b[%dA", s.col/w)
+		}
+		s.drawW = w
+	}
+	b.WriteString("\r\x1b[J")
 }
 
 func (s *Screen) draw(b *strings.Builder) {
