@@ -4,6 +4,7 @@
 package config
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -177,10 +178,11 @@ func Discover(ctx context.Context, c *Config, hc *http.Client) []Entry {
 				seen[id] = true
 				es = append(es, Entry{Provider: name, ID: id, Name: m.Name, Context: m.Limit.Context, Offline: !ok})
 			}
-			for _, id := range served {
-				if !seen[id] {
-					seen[id] = true
-					es = append(es, Entry{Provider: name, ID: id})
+			for _, e := range served {
+				if !seen[e.ID] {
+					seen[e.ID] = true
+					e.Provider = name
+					es = append(es, e)
 				}
 			}
 			if !ok && len(es) == 0 {
@@ -249,7 +251,8 @@ func serverGet(ctx context.Context, p Provider, hc *http.Client, path string, v 
 }
 
 // serves: the model ids from GET {baseURL}/models; ok=false if the server is unreachable, slow or refuses.
-func serves(ctx context.Context, hc *http.Client, p Provider) (ids []string, ok bool) {
+// serves: the models a provider lists (GET {baseURL}/models), with a name and context window where it gives them.
+func serves(ctx context.Context, hc *http.Client, p Provider) (models []Entry, ok bool) {
 	key, err := p.Key()
 	if err != nil {
 		return nil, false
@@ -269,15 +272,20 @@ func serves(ctx context.Context, hc *http.Client, p Provider) (ids []string, ok 
 	}
 	defer resp.Body.Close()
 	var r struct {
-		Data []struct{ ID string } `json:"data"`
+		Data []struct {
+			ID, Name      string // Name: OpenRouter's
+			DisplayName   string `json:"display_name"`     // Anthropic's
+			MaxInput      int    `json:"max_input_tokens"` // Anthropic's window
+			ContextLength int    `json:"context_length"`   // OpenRouter's window
+		} `json:"data"`
 	}
 	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&r) != nil {
 		return nil, false
 	}
 	for _, m := range r.Data {
 		if m.ID != "" {
-			ids = append(ids, m.ID)
+			models = append(models, Entry{ID: m.ID, Name: cmp.Or(m.DisplayName, m.Name), Context: cmp.Or(m.MaxInput, m.ContextLength)})
 		}
 	}
-	return ids, true
+	return models, true
 }

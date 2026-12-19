@@ -153,3 +153,32 @@ func TestHostTools(t *testing.T) {
 		t.Fatal("a server without /tools flagged")
 	}
 }
+
+func TestPresetsAreUsable(t *testing.T) {
+	seen := map[string]bool{}
+	for _, p := range Presets {
+		if p.Name == "" || strings.ContainsAny(p.Name, "/ ") || seen[p.Name] {
+			t.Fatalf("bad or duplicate name %q", p.Name)
+		}
+		seen[p.Name] = true
+		local := strings.HasPrefix(p.BaseURL, "http://127.0.0.1:")
+		if !local && !strings.HasPrefix(p.BaseURL, "https://") || local != (p.KeyEnv == "") {
+			t.Fatalf("%s: hosted needs https and a key variable, local neither: %+v", p.Name, p)
+		}
+	}
+	if !seen["anthropic"] || !seen["openai"] || !seen["openrouter"] || !seen["ollama"] {
+		t.Fatal("a main provider is missing")
+	}
+}
+
+func TestDiscoverReadsNamesAndWindows(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":[{"id":"claude-x","display_name":"Claude X","max_input_tokens":200000},{"id":"or/y","name":"Y","context_length":32768}]}`))
+	}))
+	defer srv.Close()
+	got := Discover(context.Background(), &Config{Provider: map[string]Provider{"p": {Options: Options{BaseURL: srv.URL}}}}, nil)
+	want := []Entry{{Provider: "p", ID: "claude-x", Name: "Claude X", Context: 200000}, {Provider: "p", ID: "or/y", Name: "Y", Context: 32768}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+}

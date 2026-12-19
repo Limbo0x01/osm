@@ -40,7 +40,7 @@ type chatOpts struct {
 
 var commands = []term.Item{
 	{Label: "/models", Detail: "pick the model"},
-	{Label: "/connect", Detail: "add a provider (name, base URL, API key)"},
+	{Label: "/connect", Detail: "[provider]  add a provider: pick a known one (only its key is asked) or any server"},
 	{Label: "/new", Detail: "start a fresh conversation"},
 	{Label: "/resume", Detail: "continue an earlier conversation"},
 	{Label: "/compact", Detail: "keep what was said, drop tool output and thinking (no tokens)"},
@@ -69,13 +69,15 @@ type chat struct {
 	line term.Line
 	cmds term.List
 
-	msgs  []model.Msg  // the conversation
-	run   string       // its run folder ("" until the first job)
-	from  string       // the saved conversation it was resumed from, if any
-	eng   *loop.Engine // nil until the conversation's first job
-	net   bool         // the jail shares the network: the conversation named an in-scope URL
-	think bool
-	steps int
+	msgs []model.Msg // the conversation
+	run  string      // its run folder ("" until the first job)
+	from string      // the saved conversation it was resumed from, if any
+
+	stopKey string       // what stopped the last job: Esc, Ctrl-C or the input ending
+	eng     *loop.Engine // nil until the conversation's first job
+	net     bool         // the jail shares the network: the conversation named an in-scope URL
+	think   bool
+	steps   int
 
 	window map[string]int  // context window per "provider/model": limit.context, else the server's /props
 	tools  map[string]bool // per base URL: the server runs shell commands for anyone (llama-server --tools)
@@ -315,7 +317,7 @@ func (c *chat) command(text string) bool {
 	case "/models":
 		c.models()
 	case "/connect":
-		c.connect()
+		c.connect(arg)
 	case "/new":
 		c.endConversation()
 		c.say(term.Dim, "new conversation")
@@ -416,35 +418,50 @@ func tilde(p, home string) string {
 func (c *chat) models() {
 	c.scr.Bottom([]string{c.scr.Style(term.Dim, "asking the servers which models they serve…")}, 0)
 	var items []term.Item
+	found := map[string]config.Entry{}
 	for _, e := range config.Discover(context.Background(), c.cfg, nil) {
 		g := e.Provider + "  " + c.cfg.Provider[e.Provider].Options.BaseURL
 		if e.Offline {
 			g += "  (offline)"
 		}
 		it := term.Item{Group: g, Label: e.ID, Detail: e.Name, Value: e.Provider + "/" + e.ID}
+		found[it.Value] = e
 		if e.Context > 0 {
-			it.Detail = strings.TrimSpace(fmt.Sprintf("%s  %dk", e.Name, e.Context/1024))
+			it.Detail = strings.TrimSpace(fmt.Sprintf("%s  %dk", e.Name, e.Context/1000))
 		}
 		if e.ID == "" {
 			it.Label, it.Off = "(no models listed)", true
 		}
 		items = append(items, it)
 	}
-	l := &term.List{Title: "Select model", Items: items}
+	pick := c.pick(&term.List{Title: "Select model", Items: items})
+	if pick == nil {
+		return
+	}
+	if e := found[pick.Value]; e.Context > 0 && c.cfg.Provider[e.Provider].Models[e.ID].Limit.Context == 0 {
+		p := c.cfg.Provider[e.Provider] // keep the window the API reported: hosted APIs have no /props to ask later
+		if p.Models == nil {
+			p.Models = map[string]config.Model{}
+		}
+		p.Models[e.ID] = config.Model{Name: e.Name, Limit: config.Limit{Context: e.Context}}
+		c.cfg.Provider[e.Provider] = p
+	}
+	c.cfg.Model = pick.Value
+	c.save()
+	c.say(term.Green, "model: "+pick.Value)
+}
+
+// pick shows a list until one item is picked (nil: Esc, or the input ended).
+func (c *chat) pick(l *term.List) *term.Item {
 	c.drawList(l)
 	for k := range c.keys {
 		done, pick := l.Handle(k)
-		if !done {
-			c.drawList(l)
-			continue
+		if done {
+			return pick
 		}
-		if pick != nil {
-			c.cfg.Model = pick.Value
-			c.save()
-			c.say(term.Green, "model: "+pick.Value)
-		}
-		return
+		c.drawList(l)
 	}
+	return nil
 }
 
 func (c *chat) drawList(l *term.List) {
@@ -475,7 +492,43 @@ func (c *chat) ask(question string, mask bool) (answer string, ok bool) {
 	return "", false
 }
 
-func (c *chat) connect() {
+// connect adds a provider. A known one (config.Presets) needs only its key; "other" asks for name, URL and key.
+func (c *chat) connect(name string) {
+	if name == "" {
+		var items []term.Item
+		for _, p := range config.Presets {
+			items = append(items, term.Item{Group: map[bool]string{true: "on this machine", false: "hosted"}[p.KeyEnv == ""],
+				Label: p.Name, Detail: p.Note + "  " + p.BaseURL, Value: p.Name})
+		}
+		items = append(items, term.Item{Group: "other", Label: "other", Detail: "any OpenAI-compatible server: name, base URL, key"})
+		pick := c.pick(&term.List{Title: "Connect a provider", Items: items})
+		if pick == nil {
+			return
+		}
+		if name = pick.Value; name == "" {
+			c.connectOther()
+			return
+		}
+	}
+	i := slices.IndexFunc(config.Presets, func(p config.Preset) bool { return p.Name == name })
+	if i < 0 {
+		c.say(term.Red, "unknown provider "+name+" (/connect lists them; \"other\" takes any server)")
+		return
+	}
+	pre, key := config.Presets[i], ""
+	if pre.KeyEnv != "" {
+		k, ok := c.ask(fmt.Sprintf("API key for %s (Enter: use $%s): ", pre.Name, pre.KeyEnv), true)
+		if !ok {
+			return
+		}
+		if key = cmp.Or(k, "{env:"+pre.KeyEnv+"}"); k == "" && os.Getenv(pre.KeyEnv) == "" {
+			c.say(term.Red, "$"+pre.KeyEnv+" is not set here: export it before starting osm, or /connect "+pre.Name+" again and paste the key")
+		}
+	}
+	c.addProvider(pre.Name, pre.BaseURL, key)
+}
+
+func (c *chat) connectOther() {
 	name, ok := c.ask("provider name: ", false)
 	if !ok || name == "" {
 		return
@@ -496,10 +549,17 @@ func (c *chat) connect() {
 	if !ok {
 		return
 	}
+	c.addProvider(name, url, key)
+}
+
+// addProvider saves a provider (its configured models stay) and opens the model picker.
+func (c *chat) addProvider(name, url, key string) {
 	if c.cfg.Provider == nil {
 		c.cfg.Provider = map[string]config.Provider{}
 	}
-	c.cfg.Provider[name] = config.Provider{Name: name, Options: config.Options{BaseURL: url, APIKey: key}}
+	p := c.cfg.Provider[name]
+	p.Name, p.Options = cmp.Or(p.Name, name), config.Options{BaseURL: url, APIKey: key}
+	c.cfg.Provider[name] = p
 	c.save()
 	c.say(term.Dim, "saved provider "+name)
 	c.models()
@@ -632,9 +692,10 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 		case k, ok := <-keys:
 			switch {
 			case !ok:
-				keys = nil
+				keys, c.stopKey = nil, "input ended"
 				cancel()
 			case k.Code == term.CtrlC || k.Code == term.Esc:
+				c.stopKey = map[bool]string{true: "Ctrl-C", false: "Esc"}[k.Code == term.CtrlC]
 				cancel()
 			case k.Code == term.Enter:
 				c.queued = strings.TrimSpace(c.line.Text()) != ""
@@ -729,27 +790,19 @@ func (c *chat) resume() {
 		c.say(term.Dim, "no saved conversations yet")
 		return
 	}
-	l := &term.List{Title: "Resume a conversation", Items: items}
-	c.drawList(l)
-	for k := range c.keys {
-		done, pick := l.Handle(k)
-		if !done {
-			c.drawList(l)
-			continue
-		}
-		if pick != nil {
-			b, _ := os.ReadFile(pick.Value)
-			var msgs []model.Msg
-			json.Unmarshal(b, &msgs)
-			c.endConversation()
-			c.msgs, c.from = msgs, pick.Value
-			c.mu.Lock()
-			c.used = chars(msgs) / 4
-			c.mu.Unlock()
-			c.say(term.Green, "resumed: "+pick.Label)
-		}
+	pick := c.pick(&term.List{Title: "Resume a conversation", Items: items})
+	if pick == nil {
 		return
 	}
+	b, _ := os.ReadFile(pick.Value)
+	var msgs []model.Msg
+	json.Unmarshal(b, &msgs)
+	c.endConversation()
+	c.msgs, c.from = msgs, pick.Value
+	c.mu.Lock()
+	c.used = chars(msgs) / 4
+	c.mu.Unlock()
+	c.say(term.Green, "resumed: "+pick.Label)
 }
 
 // compact keeps what was said, the user's messages and the model's answers, and drops tool traffic and thinking:
@@ -898,7 +951,7 @@ func (c *chat) job(msg string) {
 	case r.err != nil:
 		c.say(term.Red, "model server: "+r.err.Error())
 	case r.stop == "killed" && ctx.Err() != nil:
-		c.say(term.Dim, "stopped")
+		c.say(term.Dim, "stopped ("+c.stopKey+")")
 	case r.stop == "killed":
 		c.say(term.Red, "stopped by the kill switch "+c.o.Kill)
 	case r.stop != "":

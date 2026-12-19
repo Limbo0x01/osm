@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"osm/internal/config"
 	"osm/internal/tools"
 )
 
@@ -31,7 +32,7 @@ func (f *fakeLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r.URL.Path == "/v1/models" {
-		w.Write([]byte(`{"data":[{"id":"m1"},{"id":"m2"}]}`))
+		w.Write([]byte(`{"data":[{"id":"m1"},{"id":"m2","display_name":"Model Two","max_input_tokens":200000}]}`))
 		return
 	}
 	if r.URL.Path == "/props" {
@@ -105,6 +106,7 @@ type chatRig struct {
 	out     *syncBuf
 	code    chan int
 	cfgPath string
+	fakeURL string
 }
 
 func newChat(t *testing.T, cfg string, replies ...string) *chatRig {
@@ -112,6 +114,7 @@ func newChat(t *testing.T, cfg string, replies ...string) *chatRig {
 	r := &chatRig{fake: &fakeLLM{replies: replies}, out: &syncBuf{}, code: make(chan int, 1)}
 	srv := httptest.NewServer(r.fake)
 	t.Cleanup(srv.Close)
+	r.fakeURL = srv.URL
 	home, cwd := t.TempDir(), t.TempDir()
 	os.WriteFile(filepath.Join(cwd, "cipher.txt"), []byte("T1NNe2luX3RoZV9ib3h9\n"), 0o644)
 	r.cfgPath = filepath.Join(home, ".osm", "config.json")
@@ -213,12 +216,16 @@ func TestModelsPickerSavesChoice(t *testing.T) {
 func TestConnectKeepsTheKeyHidden(t *testing.T) {
 	r := newChat(t, "")
 	r.start()
-	r.typeKeys("/connect\r", "lab\r", "http://127.0.0.1:1/v1\r", "sekret\r")
+	r.typeKeys("/connect\r")
+	r.waitFor(t, "Connect a provider")
+	r.typeKeys("other", "\r", "lab\r", "http://127.0.0.1:1/v1\r", "sekret\r")
 	r.waitFor(t, "Select model")
+	r.typeKeys("\x1b", "/connect openai\r", "sekret2\r") // a known provider asks only the key, hidden too
+	r.waitFor(t, "saved provider openai")
 	r.typeKeys("\x1b")
 	r.exit(t)
 	b, _ := os.ReadFile(r.cfgPath)
-	if !strings.Contains(string(b), `"apiKey": "sekret"`) || !strings.Contains(string(b), `"lab"`) {
+	if !strings.Contains(string(b), `"apiKey": "sekret"`) || !strings.Contains(string(b), `"lab"`) || !strings.Contains(string(b), `"apiKey": "sekret2"`) {
 		t.Fatalf("config: %s", b)
 	}
 	if strings.Contains(r.out.String(), "sekret") {
@@ -426,7 +433,7 @@ func TestEscStopsAJob(t *testing.T) {
 	r.typeKeys("wait a bit\r")
 	r.waitFor(t, "Esc stops")
 	r.typeKeys("\x1b")
-	r.waitFor(t, "stopped")
+	r.waitFor(t, "stopped (Esc)")
 	r.exit(t)
 }
 
@@ -599,9 +606,13 @@ func TestChatAllowsLongReplies(t *testing.T) {
 func TestConnectValidatesNameAndURL(t *testing.T) {
 	r := newChat(t, "")
 	r.start()
-	r.typeKeys("/connect\r", "a/b\r")
+	r.typeKeys("/connect\r")
+	r.waitFor(t, "Connect a provider")
+	r.typeKeys("other", "\r", "a/b\r")
 	r.waitFor(t, "a provider name can't contain")
-	r.typeKeys("/connect\r", "lab\r", "127.0.0.1:8090/v1\r")
+	r.typeKeys("/connect\r")
+	time.Sleep(100 * time.Millisecond)
+	r.typeKeys("other", "\r", "lab\r", "127.0.0.1:8090/v1\r")
 	r.waitFor(t, "the base URL must start with http:// or https://")
 	r.exit(t)
 	if b, _ := os.ReadFile(r.cfgPath); strings.Contains(string(b), "lab") || strings.Contains(string(b), "a/b") {
@@ -618,5 +629,51 @@ func TestRefusedURLMessageMakesNoRunFolder(t *testing.T) {
 	r.exit(t)
 	if m, _ := filepath.Glob(filepath.Join(r.opts.Home, ".osm", "runs", "*")); len(m) != 0 {
 		t.Fatalf("run folders made for a refused message: %v", m)
+	}
+}
+
+func TestConnectPresetAsksOnlyTheKey(t *testing.T) {
+	r := newChat(t, "")
+	old := config.Presets
+	t.Cleanup(func() { config.Presets = old })
+	config.Presets = []config.Preset{{Name: "acme", BaseURL: r.fakeURL + "/v1", KeyEnv: "ACME_API_KEY", Note: "test"}, {Name: "ollama", BaseURL: "http://127.0.0.1:9/v1"}}
+	r.start()
+	r.typeKeys("/connect\r")
+	r.waitFor(t, "Connect a provider")
+	r.typeKeys("acm", "\r")
+	r.waitFor(t, "API key for acme (Enter: use $ACME_API_KEY)")
+	r.typeKeys("\r")
+	r.waitFor(t, "Select model") // straight to its models
+	r.typeKeys("\x1b")
+	r.typeKeys("/connect nope\r")
+	r.waitFor(t, "unknown provider nope")
+	r.typeKeys("/connect ollama\r") // by name, no list; a local server, no key
+	r.waitFor(t, "saved provider ollama")
+	r.typeKeys("\x1b")
+	r.exit(t)
+	b, _ := os.ReadFile(r.cfgPath)
+	var cfg config.Config
+	json.Unmarshal(b, &cfg)
+	if a := cfg.Provider["acme"].Options; a.BaseURL != r.fakeURL+"/v1" || a.APIKey != "{env:ACME_API_KEY}" {
+		t.Fatalf("acme saved as %+v", a)
+	}
+	if o := cfg.Provider["ollama"].Options; o.BaseURL != "http://127.0.0.1:9/v1" || o.APIKey != "" {
+		t.Fatalf("ollama saved as %+v", o)
+	}
+}
+
+func TestPickedModelKeepsItsWindow(t *testing.T) {
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/models\r")
+	r.waitFor(t, "Model Two")
+	r.typeKeys("m2", "\r")
+	r.waitFor(t, "model: local/m2")
+	r.exit(t)
+	b, _ := os.ReadFile(r.cfgPath)
+	var cfg config.Config
+	json.Unmarshal(b, &cfg)
+	if n := cfg.Provider["local"].Models["m2"].Limit.Context; n != 200000 {
+		t.Fatalf("window not kept: %d (%s)", n, b)
 	}
 }
