@@ -35,7 +35,7 @@ func (f *fakeLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/props" {
-		w.Write([]byte(`{"default_generation_settings":{"n_ctx":1000}}`))
+		w.Write([]byte(`{"default_generation_settings":{"n_ctx":100000}}`))
 		return
 	}
 	if r.URL.Path == "/tools" && f.hostTools {
@@ -291,7 +291,7 @@ func TestHintShowsContextLeftAndSpeed(t *testing.T) {
 	r := newChat(t, "", reply("hello", ""))
 	r.start()
 	r.typeKeys("hi\r")
-	r.waitFor(t, "ctx 120/1.0k · 880 left · 42 t/s") // the fake: 100 prompt + 20 generated, n_ctx 1000, 42 t/s
+	r.waitFor(t, "ctx 120/100.0k · 99.9k left · 42 t/s") // the fake: 100 prompt + 20 generated, n_ctx 100000, 42 t/s
 	r.exit(t)
 }
 
@@ -382,4 +382,143 @@ func TestChatStreamsTheAnswerOnce(t *testing.T) {
 	if !strings.Contains(out, "▸ run_shell") || !strings.Contains(out, "T1NNe2luX3RoZV9ib3h9") {
 		t.Fatalf("streamed tool call not run:\n%s", out)
 	}
+}
+
+func TestVerdictShownOncePerFlag(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "base64 -d cipher.txt"), reply("The flag is OSM{in_the_box}", ""),
+		reply("Its sha256: echo -n OSM{in_the_box} | sha256sum", ""))
+	r.start()
+	r.typeKeys("decode cipher.txt\r")
+	r.waitFor(t, "verified (proof e1)")
+	r.typeKeys("hash it\r")
+	r.waitFor(t, "Its sha256")
+	r.exit(t)
+	if n := strings.Count(r.out.String(), "verified"); n != 1 {
+		t.Fatalf("verdict shown %d times:\n%s", n, r.out.String())
+	}
+}
+
+// again is a new session on the same home, config and model server.
+func (r *chatRig) again() *chatRig {
+	return &chatRig{fake: r.fake, opts: r.opts, out: &syncBuf{}, code: make(chan int, 1), cfgPath: r.cfgPath}
+}
+
+func (f *fakeLLM) sent(t *testing.T, i int) string {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.bodies) <= i {
+		t.Fatalf("only %d requests", len(f.bodies))
+	}
+	b, _ := json.Marshal(f.bodies[i]["messages"])
+	return string(b)
+}
+
+func TestEscStopsAJob(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "sleep 8"))
+	r.start()
+	r.typeKeys("wait a bit\r")
+	r.waitFor(t, "Esc stops")
+	r.typeKeys("\x1b")
+	r.waitFor(t, "stopped")
+	r.exit(t)
+}
+
+func TestShellModeRunsWithoutTheModel(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("!echo hi-from-$((40+2))\r")
+	r.waitFor(t, "hi-from-42")
+	if n := r.fake.count(); n != 0 {
+		t.Fatalf("! reached the model %d times", n)
+	}
+	r.typeKeys("what did it print\r")
+	r.waitFor(t, "I give up.")
+	r.exit(t)
+	if !strings.Contains(r.fake.sent(t, 0), "hi-from-42") {
+		t.Fatalf("the shell output is not in the conversation: %s", r.fake.sent(t, 0))
+	}
+}
+
+func TestHistoryPersistsAcrossSessions(t *testing.T) {
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/think off\r")
+	r.waitFor(t, "thinking off")
+	r.exit(t)
+	if st, err := os.Stat(filepath.Join(r.opts.Home, ".osm", "history")); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("history file: %v %v", st, err)
+	}
+	r2 := r.again()
+	r2.start()
+	r2.typeKeys("\x1b[A", "\x1b[A")
+	r2.waitFor(t, "> /think off")
+	r2.typeKeys("\x15")
+	r2.exit(t)
+}
+
+func TestCompactShrinksTheConversation(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "base64 -d cipher.txt"), reply("The flag is OSM{in_the_box}", ""), reply("all-done-now", ""))
+	r.start()
+	r.typeKeys("decode cipher.txt\r")
+	r.waitFor(t, "verified")
+	r.typeKeys("/compact\r")
+	r.waitFor(t, "compacted")
+	r.typeKeys("next\r")
+	r.waitFor(t, "all-done-now")
+	r.exit(t)
+	var m []any
+	json.Unmarshal([]byte(r.fake.sent(t, 2)), &m)
+	if len(m) != 4 { // identity, task + summary, the last answer, the new message
+		t.Fatalf("after /compact sent %d messages: %s", len(m), r.fake.sent(t, 2))
+	}
+}
+
+func TestResumeBringsBackAConversation(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("noted", ""), reply("second answer", ""))
+	r.start()
+	r.typeKeys("remember the word banana\r")
+	r.waitFor(t, "noted")
+	r.exit(t)
+	r2 := r.again()
+	r2.start()
+	r2.typeKeys("/resume\r")
+	r2.waitFor(t, "remember the word banana")
+	r2.typeKeys("\r")
+	r2.waitFor(t, "resumed")
+	r2.typeKeys("which word?\r")
+	r2.waitFor(t, "second answer")
+	r2.exit(t)
+	if !strings.Contains(r.fake.sent(t, 1), "banana") {
+		t.Fatalf("resumed conversation not sent: %s", r.fake.sent(t, 1))
+	}
+}
+
+func TestTypingDuringAJobIsKept(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "sleep 2"))
+	r.start()
+	r.typeKeys("wait\r")
+	r.waitFor(t, "Esc stops")
+	r.typeKeys("/think off\r") // queued while the job runs
+	r.waitFor(t, "queued")
+	r.waitFor(t, "thinking off")
+	r.exit(t)
 }

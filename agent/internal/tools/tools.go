@@ -56,13 +56,13 @@ func JailWorks() bool {
 	return exec.Command("bwrap", "--ro-bind", "/", "/", "--unshare-net", "true").Run() == nil
 }
 
-// capped keeps the first 1 MiB of output and counts the rest, so a runaway command can't fill memory.
-type capped struct {
+// Capped keeps the first 1 MiB of output and counts the rest, so a runaway command can't fill memory.
+type Capped struct {
 	b    []byte
 	lost int
 }
 
-func (c *capped) Write(p []byte) (int, error) {
+func (c *Capped) Write(p []byte) (int, error) {
 	room := 1<<20 - len(c.b)
 	if room >= len(p) {
 		c.b = append(c.b, p...)
@@ -71,6 +71,9 @@ func (c *capped) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// String is what was kept, as valid UTF-8.
+func (c *Capped) String() string { return strings.ToValidUTF8(string(c.b), "\uFFFD") }
 
 // Run executes argv in the jail and returns its combined output the way ctf/env.py formats it.
 func (b Box) Run(ctx context.Context, argv ...string) string {
@@ -93,7 +96,7 @@ func (b Box) Run(ctx context.Context, argv ...string) string {
 	// a model command must not take the machine down (sft12 grew one past 16 GB): 4 GB heap, 2 GB files
 	jail = append(jail, "prlimit", "--data=4294967296", "--fsize=2147483648", "--")
 	cmd := exec.CommandContext(ctx, "bwrap", append(jail, argv...)...)
-	var out capped
+	var out Capped
 	cmd.Stdout, cmd.Stderr = &out, &out
 	// own process group: on timeout kill the whole pipeline, not just the shell (rev on binary input loops forever)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

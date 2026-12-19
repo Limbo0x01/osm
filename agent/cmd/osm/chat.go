@@ -8,11 +8,14 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"osm/internal/audit"
@@ -38,6 +41,8 @@ var commands = []term.Item{
 	{Label: "/models", Detail: "pick the model"},
 	{Label: "/connect", Detail: "add a provider (name, base URL, API key)"},
 	{Label: "/new", Detail: "start a fresh conversation"},
+	{Label: "/resume", Detail: "continue an earlier conversation"},
+	{Label: "/compact", Detail: "replace old turns with a summary (no tokens)"},
 	{Label: "/ctf", Detail: "[URL] [description]  solve the challenge in this folder, or at URL"},
 	{Label: "/think", Detail: "[on|off]  model thinking (local servers)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
@@ -62,6 +67,7 @@ type chat struct {
 	cmds term.List
 
 	msgs  []model.Msg  // the conversation
+	run   string       // its run folder ("" until the first job)
 	eng   *loop.Engine // nil until the conversation's first job
 	net   bool         // the jail shares the network: the conversation named an in-scope URL
 	think bool
@@ -70,9 +76,11 @@ type chat struct {
 	window map[string]int  // context window per "provider/model": limit.context, else the server's /props
 	tools  map[string]bool // per base URL: the server runs shell commands for anyone (llama-server --tools)
 
-	reply    string // the reply being streamed (job goroutine only)
-	printed  int    // its rendered lines already on screen
-	streamed bool   // the last reply was shown while generated, so its answer isn't printed again
+	reply    string          // the reply being streamed (job goroutine only)
+	printed  int             // its rendered lines already on screen
+	streamed bool            // the last reply was shown while generated, so its answer isn't printed again
+	verdicts map[string]bool // flag -> verdict shown this conversation (a flag repeated later isn't re-announced)
+	queued   bool            // Enter was pressed during a job: the input line is sent when the job ends
 
 	mu         sync.Mutex // step, used, tps and phase are written by the job's goroutine
 	phase      string     // "thinking" or "writing" while a reply streams, else ""
@@ -93,12 +101,18 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	defer close(done)
 	go c.read(in, done)
 	defer c.endConversation()
+	c.line.History = loadHistory(c.histPath())
 	c.scr.Print(c.scr.Style(term.Bold, "OSM") + c.scr.Style(term.Dim, " · "+c.modelName()+" · "+c.dirName()+" · /help for commands"))
 	for {
 		text, ok := c.prompt()
 		if !ok {
 			c.scr.Bottom(nil, 0)
 			return 0
+		}
+		c.addHistory(text)
+		if strings.HasPrefix(text, "!") {
+			c.shell(strings.TrimSpace(text[1:]))
+			continue
 		}
 		if name, _, _ := strings.Cut(text, " "); isCommand(name) || strings.HasPrefix(name, "/") && !strings.Contains(name[1:], "/") {
 			if !c.command(text) {
@@ -138,8 +152,13 @@ func (c *chat) read(in io.Reader, done <-chan struct{}) {
 
 // prompt edits one input line. ok=false: the user quit (Ctrl-D, Ctrl-C twice, end of input).
 func (c *chat) prompt() (text string, ok bool) {
-	c.line.Set("")
 	armed := false // Ctrl-C once on an empty line arms; twice quits
+	if c.queued {
+		c.queued = false
+		if c.line.Handle(term.Key{Code: term.Enter}) {
+			return c.submit()
+		}
+	}
 	c.drawPrompt()
 	for k := range c.keys {
 		switch {
@@ -161,9 +180,11 @@ func (c *chat) prompt() (text string, ok bool) {
 		if sel := c.suggestion(); sel != nil {
 			switch k.Code {
 			case term.Up, term.Down:
-				c.cmds.Handle(k)
-				c.drawPrompt()
-				continue
+				if !isCommand(c.line.Text()) { // a whole command (recalled from history) leaves the arrows to history
+					c.cmds.Handle(k)
+					c.drawPrompt()
+					continue
+				}
 			case term.Tab:
 				c.line.Set(sel.Label + " ")
 				c.drawPrompt()
@@ -175,13 +196,19 @@ func (c *chat) prompt() (text string, ok bool) {
 			}
 		}
 		if c.line.Handle(k) {
-			text = c.line.Text()
-			c.scr.Print(c.scr.Style(term.Bold, "> "+text))
-			return text, true
+			return c.submit()
 		}
 		c.drawPrompt()
 	}
 	return "", false
+}
+
+// submit echoes the input line into the scrollback and empties it.
+func (c *chat) submit() (string, bool) {
+	text := c.line.Text()
+	c.line.Set("")
+	c.scr.Print(c.scr.Style(term.Bold, "> "+text))
+	return text, true
 }
 
 func isCommand(s string) bool {
@@ -258,6 +285,7 @@ func (c *chat) command(text string) bool {
 		for _, it := range commands {
 			c.say(term.Plain, fmt.Sprintf("  %-9s %s", it.Label, it.Detail))
 		}
+		c.say(term.Dim, "  !cmd      run cmd in your shell; its output joins the conversation\n  Alt+Enter or \\ then Enter: new line · Esc or Ctrl-C stops a job · Up/Down: history")
 	case "/models":
 		c.models()
 	case "/connect":
@@ -267,6 +295,19 @@ func (c *chat) command(text string) bool {
 		c.say(term.Dim, "new conversation")
 	case "/ctf":
 		c.ctf(arg)
+	case "/resume":
+		c.resume()
+	case "/compact":
+		if c.eng == nil || len(c.msgs) < 4 {
+			c.say(term.Dim, "nothing to compact")
+			break
+		}
+		n := len(c.msgs)
+		c.msgs = c.eng.Compact(c.msgs)
+		c.mu.Lock()
+		c.used = chars(c.msgs) / 4 // an estimate until the next reply reports the real count
+		c.mu.Unlock()
+		c.say(term.Dim, fmt.Sprintf("compacted: %d messages -> %d (the task, a summary of what ran, the last answer)", n, len(c.msgs)))
 	case "/think":
 		switch arg {
 		case "on", "off":
@@ -456,7 +497,7 @@ func (c *chat) endConversation() {
 	if c.eng != nil {
 		c.eng.Audit.Close()
 	}
-	c.eng, c.msgs, c.net = nil, nil, false
+	c.eng, c.msgs, c.net, c.verdicts, c.run = nil, nil, false, nil, ""
 	c.mu.Lock()
 	c.used, c.tps = 0, 0
 	c.mu.Unlock()
@@ -486,6 +527,7 @@ func (c *chat) begin(task string) error {
 	if err != nil {
 		return err
 	}
+	c.run = runDir
 	c.eng = &loop.Engine{
 		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Timeout: c.o.Timeout}, Scope: sc},
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
@@ -522,6 +564,182 @@ func (c *chat) hostTools(p config.Provider) bool {
 	}
 	c.tools[u] = config.HostTools(context.Background(), p, nil)
 	return c.tools[u]
+}
+
+// wait shows a spinner until done closes; Esc or Ctrl-C calls cancel. Meanwhile typing edits the next message,
+// and Enter queues it to be sent when the job ends.
+func (c *chat) wait(cancel func(), done <-chan struct{}) {
+	c.scr.Cursor(false)
+	defer c.scr.Cursor(true)
+	start, frame := time.Now(), 0
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	keys := c.keys
+	draw := func() {
+		c.mu.Lock()
+		s := fmt.Sprintf("%c %s · %ds", []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")[frame%10], cmp.Or(c.phase, "working"), int(time.Since(start).Seconds()))
+		if c.step > 0 {
+			s += fmt.Sprintf(" · step %d", c.step)
+		}
+		c.mu.Unlock()
+		lines := []string{c.scr.Style(term.Dim, cutTo(s+" · Esc stops", c.o.Width()))}
+		if c.line.Text() != "" {
+			v, _ := c.line.View(c.o.Width() - 10)
+			lines = append(lines, v+c.scr.Style(term.Dim, map[bool]string{true: "  (queued)", false: ""}[c.queued]))
+		}
+		c.scr.Bottom(lines, 0)
+	}
+	draw()
+	for {
+		select {
+		case k, ok := <-keys:
+			switch {
+			case !ok:
+				keys = nil
+				cancel()
+			case k.Code == term.CtrlC || k.Code == term.Esc:
+				cancel()
+			case k.Code == term.Enter:
+				c.queued = strings.TrimSpace(c.line.Text()) != ""
+			case !c.queued:
+				c.line.Handle(k)
+			}
+			draw()
+		case <-tick.C:
+			frame++
+			draw()
+		case <-done:
+			return
+		}
+	}
+}
+
+// shell runs what the user typed after "!" in their own shell, in the current folder (theirs, so not jailed),
+// shows the output and adds it to the conversation for the next message.
+func (c *chat) shell(line string) {
+	if line == "" {
+		c.say(term.Dim, "!cmd runs cmd in your shell")
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", "-c", line)
+	cmd.Dir = c.o.Cwd
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // the whole pipeline
+	cmd.WaitDelay = time.Second
+	out := &tools.Capped{}
+	cmd.Stdout, cmd.Stderr = out, out
+	done := make(chan struct{})
+	var err error
+	go func() { defer close(done); err = cmd.Run() }()
+	c.mu.Lock()
+	c.phase, c.step = "running "+cutTo(line, 30), 0
+	c.mu.Unlock()
+	c.wait(cancel, done)
+	c.mu.Lock()
+	c.phase = ""
+	c.mu.Unlock()
+	text := out.String()
+	if err != nil {
+		text = strings.TrimRight(text, "\n") + "\n(" + err.Error() + ")"
+	}
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	for i, l := range lines {
+		if i == 20 {
+			c.say(term.Dim, fmt.Sprintf("… (%d more lines)", len(lines)-20))
+			break
+		}
+		c.say(term.Plain, cutTo(l, c.o.Width()))
+	}
+	if c.msgs == nil {
+		c.msgs = []model.Msg{{Role: "system", Content: identity}}
+	}
+	c.msgs = append(c.msgs, model.Msg{Role: "user", Content: "I ran `" + line + "` in my shell:\n" + string([]rune(text)[:min(len([]rune(text)), tools.MaxOut)])})
+}
+
+// resume replaces the conversation with one saved by an earlier job (its run folder's conversation.json).
+func (c *chat) resume() {
+	runs, _ := filepath.Glob(filepath.Join(c.o.Home, ".osm", "runs", "*", "conversation.json"))
+	slices.Reverse(runs) // newest first: run folders are named by time
+	var items []term.Item
+	for _, f := range runs[:min(len(runs), 30)] {
+		b, err := os.ReadFile(f)
+		var msgs []model.Msg
+		if err != nil || json.Unmarshal(b, &msgs) != nil {
+			continue
+		}
+		first := ""
+		for _, m := range msgs {
+			if m.Role == "user" {
+				first = strings.ReplaceAll(m.Content, "\n", " ")
+				break
+			}
+		}
+		items = append(items, term.Item{Label: cutTo(first, 70), Detail: filepath.Base(filepath.Dir(f)), Value: f})
+	}
+	if len(items) == 0 {
+		c.say(term.Dim, "no saved conversations yet")
+		return
+	}
+	l := &term.List{Title: "Resume a conversation", Items: items}
+	c.drawList(l)
+	for k := range c.keys {
+		done, pick := l.Handle(k)
+		if !done {
+			c.drawList(l)
+			continue
+		}
+		if pick != nil {
+			b, _ := os.ReadFile(pick.Value)
+			var msgs []model.Msg
+			json.Unmarshal(b, &msgs)
+			c.endConversation()
+			c.msgs = msgs
+			c.mu.Lock()
+			c.used = chars(msgs) / 4
+			c.mu.Unlock()
+			c.say(term.Green, "resumed: "+pick.Label)
+		}
+		return
+	}
+}
+
+func chars(msgs []model.Msg) int {
+	n := 0
+	for _, m := range msgs {
+		n += len(m.Content) + len(m.Reasoning)
+	}
+	return n
+}
+
+func (c *chat) histPath() string { return filepath.Join(c.o.Home, ".osm", "history") }
+
+// loadHistory reads the input history (one JSON string per line, so multi-line inputs survive), last 500 kept.
+func loadHistory(path string) []string {
+	b, _ := os.ReadFile(path)
+	var h []string
+	for _, l := range strings.Split(string(b), "\n") {
+		var s string
+		if json.Unmarshal([]byte(l), &s) == nil && s != "" {
+			h = append(h, s)
+		}
+	}
+	return h[max(0, len(h)-500):]
+}
+
+// addHistory appends one submitted input to the history file (private: it can hold targets and pasted data).
+func (c *chat) addHistory(text string) {
+	if strings.TrimSpace(text) == "" || os.MkdirAll(filepath.Dir(c.histPath()), 0o700) != nil {
+		return
+	}
+	f, err := os.OpenFile(c.histPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	b, _ := json.Marshal(text)
+	f.Write(append(b, '\n'))
 }
 
 type turnResult struct {
@@ -574,39 +792,22 @@ func (c *chat) job(msg string) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := make(chan turnResult, 1)
-	go func() {
-		out, answer, stop, err := e.Turn(ctx, append(c.msgs, model.Msg{Role: "user", Content: msg}))
-		done <- turnResult{out, answer, stop, err}
-	}()
-	c.scr.Cursor(false)
-	defer c.scr.Cursor(true)
-	start, frame := time.Now(), 0
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
-	keys := c.keys
+	done := make(chan struct{})
 	var r turnResult
-	for waiting := true; waiting; {
-		select {
-		case k, ok := <-keys:
-			if !ok {
-				keys = nil
-				cancel()
-			} else if k.Code == term.CtrlC {
-				cancel() // other typing during a job is ignored
+	go func() {
+		defer close(done)
+		defer func() { // a bug must not leave the terminal raw: report it, keep the session
+			if p := recover(); p != nil {
+				r = turnResult{err: fmt.Errorf("internal error (a bug in osm): %v", p)}
 			}
-		case <-tick.C:
-			frame++
-			c.mu.Lock()
-			s := fmt.Sprintf("%c %s · step %d · %ds · Ctrl-C stops", []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")[frame%10], cmp.Or(c.phase, "working"), c.step, int(time.Since(start).Seconds()))
-			c.mu.Unlock()
-			c.scr.Bottom([]string{c.scr.Style(term.Dim, cutTo(s, c.o.Width()))}, 0)
-		case r = <-done:
-			waiting = false
-		}
-	}
+		}()
+		r.out, r.answer, r.stop, r.err = e.Turn(ctx, append(c.msgs, model.Msg{Role: "user", Content: msg}))
+	}()
+	c.wait(cancel, done)
 	c.endReply() // a stopped reply's last partial line
-	c.msgs = r.out
+	if r.out != nil {
+		c.msgs = r.out
+	}
 	switch {
 	case r.err != nil:
 		c.say(term.Red, "model server: "+r.err.Error())
@@ -621,6 +822,9 @@ func (c *chat) job(msg string) {
 		e.Gate(r.answer, msg)
 	}
 	e.Audit.Write("end", map[string]any{"stop": r.stop})
+	if b, err := json.Marshal(c.msgs); err == nil {
+		os.WriteFile(filepath.Join(c.run, "conversation.json"), b, 0o600) // for /resume
+	}
 	if err := e.State.Save(); err != nil {
 		c.say(term.Red, err.Error())
 	}
@@ -650,6 +854,13 @@ func (c *chat) render(ev loop.Event) {
 			s.Print(s.Markdown(ev.Text, w)...)
 		}
 	case "verdict":
+		if ok, seen := c.verdicts[ev.Verdict.Claim]; seen && ok == ev.Verdict.OK {
+			return
+		}
+		if c.verdicts == nil {
+			c.verdicts = map[string]bool{}
+		}
+		c.verdicts[ev.Verdict.Claim] = ev.Verdict.OK
 		if v := ev.Verdict; v.OK {
 			s.Print(s.Style(term.Green, fmt.Sprintf("✓ %s verified (proof %s)", v.Claim, v.ExecID)))
 		} else {

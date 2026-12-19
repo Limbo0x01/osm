@@ -28,6 +28,7 @@ const (
 	CtrlU
 	CtrlW
 	Paste
+	Newline // Alt+Enter: a line break inside the input
 )
 
 // Key is one key press; Rune for Code Rune, Text for a bracketed paste (newlines normalized to "\n").
@@ -139,6 +140,9 @@ func escape(b []byte) (n int, k Code, ok bool) {
 			}
 		}
 		return 0, 0, false
+	}
+	if b[1] == '\r' {
+		return 2, Newline, true
 	}
 	return 1, Esc, true // ESC then a plain key (Alt+key): Esc, and the key follows
 }

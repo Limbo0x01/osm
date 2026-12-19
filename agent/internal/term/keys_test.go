@@ -52,3 +52,10 @@ func TestPasteAcrossChunks(t *testing.T) {
 		t.Fatalf("got %+v", ks)
 	}
 }
+
+func TestAltEnterIsNewline(t *testing.T) {
+	var d Decoder
+	if k := d.Feed([]byte("\x1b\r")); len(k) != 1 || k[0].Code != Newline {
+		t.Fatalf("%+v", k)
+	}
+}

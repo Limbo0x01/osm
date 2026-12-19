@@ -63,3 +63,17 @@ func TestLineViewScrolls(t *testing.T) {
 		t.Fatalf("view %d runes, cursor %d", n, cur)
 	}
 }
+
+func TestNewlineKeys(t *testing.T) {
+	var l Line
+	for _, k := range []Key{{Code: Rune, Rune: 'a'}, {Code: Newline}, {Code: Rune, Rune: 'b'}, {Code: Rune, Rune: '\\'}} {
+		l.Handle(k)
+	}
+	if l.Handle(Key{Code: Enter}) {
+		t.Fatal("Enter after a trailing backslash must not submit")
+	}
+	l.Handle(Key{Code: Rune, Rune: 'c'})
+	if !l.Handle(Key{Code: Enter}) || l.Text() != "a\nb\nc" {
+		t.Fatalf("%q", l.Text())
+	}
+}

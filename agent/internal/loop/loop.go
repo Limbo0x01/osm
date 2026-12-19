@@ -279,6 +279,9 @@ func (e *Engine) runCall(ctx context.Context, c tools.Call) string {
 
 // compact replaces old history with the task + state summary; keepLast keeps the latest assistant turn and
 // its tool results (what the model is working on right now).
+// Compact replaces the conversation's old turns with the state summary, keeping the last answer (no model call).
+func (e *Engine) Compact(msgs []model.Msg) []model.Msg { return e.compact(msgs, true) }
+
 func (e *Engine) compact(msgs []model.Msg, keepLast bool) []model.Msg {
 	out := []model.Msg{{Role: "user", Content: e.State.Task + "\n\n" + e.State.Summary(summaryChars)}}
 	if len(msgs) > 0 && msgs[0].Role == "system" { // the chat's identity line stays

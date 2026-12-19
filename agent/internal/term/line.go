@@ -29,6 +29,8 @@ func (l *Line) Handle(k Key) (submit bool) {
 		l.insert([]rune{k.Rune})
 	case Paste:
 		l.insert([]rune(k.Text))
+	case Newline:
+		l.insert([]rune{'\n'})
 	case Backspace:
 		if l.pos > 0 {
 			l.buf = append(l.buf[:l.pos-1], l.buf[l.pos:]...)
@@ -77,6 +79,10 @@ func (l *Line) Handle(k Key) (submit bool) {
 			l.pos = len(l.buf)
 		}
 	case Enter:
+		if !l.Mask && l.pos > 0 && l.buf[l.pos-1] == '\\' { // "\" then Enter: a line break, as in a shell
+			l.buf[l.pos-1] = '\n'
+			return false
+		}
 		t := l.Text()
 		if !l.Mask && strings.TrimSpace(t) != "" && (len(l.History) == 0 || l.History[len(l.History)-1] != t) {
 			l.History = append(l.History, t)
