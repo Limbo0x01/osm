@@ -31,6 +31,12 @@ func (s *Supervisor) NewAttempt() {
 	s.done, s.lastKey, s.repeats, s.outs, s.Blocked = nil, "", 0, nil, 0
 }
 
+// NewJob starts a fresh job (one chat message): the per-attempt state and the caps both reset.
+func (s *Supervisor) NewJob() {
+	s.NewAttempt()
+	s.calls, s.tokens = 0, 0
+}
+
 func (s *Supervisor) Spend(tokens int) { s.tokens += tokens }
 
 // Repeating: the same call 3 times in a row; end the attempt (the 1.7B ignores the "identical call" nudge and

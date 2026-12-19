@@ -1,5 +1,6 @@
 // Package loop is the agent cycle (port of scripts/qwen_agent.py's CTF loop): model -> tool calls (supervised,
-// scope-checked, jailed) -> blackboard + audit -> evidence gate on the final answer, with fresh attempts.
+// scope-checked, jailed) -> blackboard + audit -> evidence gate on the final answer. Run does one-shot tasks with
+// fresh attempts; Turn is one step loop over a conversation, which the chat calls per message.
 package loop
 
 import (
@@ -13,6 +14,7 @@ import (
 	"osm/internal/evidence"
 	"osm/internal/model"
 	"osm/internal/supervisor"
+	"osm/internal/term"
 	"osm/internal/tools"
 )
 
@@ -22,7 +24,42 @@ type Config struct {
 	Attempts int  // fresh attempts when one ends without an accepted flag
 	Ctx      int  // the model server's context window, in tokens
 	Think    bool
-	Log      io.Writer // progress for people; nil = quiet
+	Log      func(Event) // progress for people; nil = quiet
+}
+
+// Event is one piece of progress. Kind: step (a model reply: Step, Prompt, Gen tokens), tool (Tool, Args as the model
+// sent them, Out as the model saw it), answer (Text), verdict (Verdict), note (Text, prefixed "[agent] ", ...).
+// Args, Out and Text are untrusted: clean them (term.Clean) before printing.
+type Event struct {
+	Kind              string
+	Step, Prompt, Gen int
+	Tool, Args, Out   string
+	Text              string
+	Verdict           evidence.Verdict
+}
+
+// Text renders events as the one-shot CLI's progress lines on w, cleaned.
+func Text(w io.Writer) func(Event) {
+	return func(ev Event) {
+		var s string
+		switch ev.Kind {
+		case "step":
+			s = fmt.Sprintf("[step %d] %d+%d tokens", ev.Step, ev.Prompt, ev.Gen)
+		case "tool":
+			s = fmt.Sprintf("[%s] %s\n  -> %.300s", ev.Tool, ev.Args, ev.Out)
+		case "answer":
+			s = "[answer] " + ev.Text
+		case "verdict":
+			if v := ev.Verdict; v.OK {
+				s = fmt.Sprintf("[gate] accepted %s (proof %s)", v.Claim, v.ExecID)
+			} else {
+				s = fmt.Sprintf("[gate] rejected %s: %s", v.Claim, v.Reason)
+			}
+		default:
+			s = ev.Text
+		}
+		fmt.Fprintln(w, term.Clean(s))
+	}
 }
 
 type Engine struct {
@@ -39,19 +76,22 @@ const (
 	summaryChars = 4000 // state summary size when it replaces old history
 )
 
-// say logs progress for the operator. Tool output and model text are untrusted: control characters (terminal
-// escapes like OSC 52 clipboard writes) are shown as '?'.
-func (e *Engine) say(format string, a ...any) {
-	if e.Cfg.Log == nil {
-		return
+func (e *Engine) emit(ev Event) {
+	if e.Cfg.Log != nil {
+		e.Cfg.Log(ev)
 	}
-	s := strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && (r < 0x20 || r == 0x7f || r >= 0x80 && r < 0xa0) {
-			return '?'
-		}
-		return r
-	}, fmt.Sprintf(format, a...))
-	fmt.Fprintln(e.Cfg.Log, s)
+}
+
+func (e *Engine) note(format string, a ...any) {
+	e.emit(Event{Kind: "note", Text: fmt.Sprintf(format, a...)})
+}
+
+func (e *Engine) params() model.Params {
+	p := model.Params{Temperature: 0.7, TopP: 0.8, TopK: 20, MaxTokens: replyRoom, Think: e.Cfg.Think}
+	if e.Cfg.Think {
+		p.Temperature, p.TopP = 0.6, 0.95
+	}
+	return p
 }
 
 // Run works the task until a flag passes the gate, the attempts run out, a cap or the kill switch stops it, or
@@ -59,13 +99,9 @@ func (e *Engine) say(format string, a ...any) {
 func (e *Engine) Run(ctx context.Context) (string, error) {
 	st := e.State
 	e.Audit.Write("start", map[string]any{"task": st.Task, "scope": st.Scope, "assets": st.Assets, "attempt": st.Attempt})
-	p := model.Params{Temperature: 0.7, TopP: 0.8, TopK: 20, MaxTokens: replyRoom, Think: e.Cfg.Think}
-	if e.Cfg.Think {
-		p.Temperature, p.TopP = 0.6, 0.95
-	}
 	resumed := len(st.Execs) > 0
 	for {
-		answer, stop, err := e.attempt(ctx, p, resumed)
+		answer, stop, err := e.attempt(ctx, resumed)
 		resumed = false
 		if err != nil {
 			e.finish("error", err.Error())
@@ -74,12 +110,7 @@ func (e *Engine) Run(ctx context.Context) (string, error) {
 		if stop == "killed" {
 			return e.finish("killed", "kill switch or interrupt")
 		}
-		solved := false
-		for _, v := range evidence.VerifyFlags(answer, st.Task, st.Obs(), e.Cfg.Named) {
-			e.record(v) // every verdict, accepted or not, before deciding
-			solved = solved || v.OK
-		}
-		if solved {
+		if e.Gate(answer, st.Task) {
 			return e.finish("solved", "")
 		}
 		if stop != "" || st.Attempt >= e.Cfg.Attempts {
@@ -87,50 +118,65 @@ func (e *Engine) Run(ctx context.Context) (string, error) {
 		}
 		st.Attempt++
 		e.Sup.NewAttempt()
-		e.say("[agent] no accepted flag: fresh attempt %d/%d", st.Attempt, e.Cfg.Attempts)
+		e.note("[agent] no accepted flag: fresh attempt %d/%d", st.Attempt, e.Cfg.Attempts)
 	}
 }
 
 func (e *Engine) finish(status, reason string) (string, error) {
 	e.State.Status = status
 	e.Audit.Write("end", map[string]any{"status": status, "reason": reason})
-	e.say("[agent] %s %s", status, reason)
+	e.note("[agent] %s %s", status, reason)
 	return status, e.State.Save()
+}
+
+// Gate checks every flag in answer against the logged tool outputs (exclude: text the user gave, whose example
+// flags are not finds), records every verdict, accepted or not, and reports whether one passed.
+func (e *Engine) Gate(answer, exclude string) bool {
+	ok := false
+	for _, v := range evidence.VerifyFlags(answer, exclude, e.State.Obs(), e.Cfg.Named) {
+		e.record(v)
+		ok = ok || v.OK
+	}
+	return ok
 }
 
 func (e *Engine) record(v evidence.Verdict) {
 	e.State.Findings = append(e.State.Findings, v)
 	e.Audit.Write("verdict", map[string]any{"claim": v.Claim, "given": v.Given, "ok": v.OK, "exec_id": v.ExecID, "reason": v.Reason})
-	if v.OK {
-		e.say("[gate] accepted %s (proof %s)", v.Claim, v.ExecID)
-	} else {
-		e.say("[gate] rejected %s: %s", v.Claim, v.Reason)
-	}
+	e.emit(Event{Kind: "verdict", Verdict: v})
 }
 
 // attempt runs one episode. answer: the final reply ("" if none). stop: "killed", a cap reason, or "".
-func (e *Engine) attempt(ctx context.Context, p model.Params, resumed bool) (answer, stop string, err error) {
-	st := e.State
-	task := st.Task
+func (e *Engine) attempt(ctx context.Context, resumed bool) (answer, stop string, err error) {
+	task := e.State.Task
 	if resumed { // the chat is gone; the blackboard is the memory
-		task += "\n\n" + st.Summary(summaryChars)
+		task += "\n\n" + e.State.Summary(summaryChars)
 	}
-	msgs := []model.Msg{{Role: "user", Content: task}}
+	_, answer, stop, err = e.Turn(ctx, []model.Msg{{Role: "user", Content: task}})
+	return answer, stop, err
+}
+
+// Turn runs model steps on msgs until the model answers without tool calls, the step limit, a cap, the kill switch
+// or ctx stops it. out is msgs with this turn appended (every tool call answered, so the conversation can go on);
+// answer is the final reply ("" if none); stop is "killed", a cap reason, or "".
+func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, answer, stop string, err error) {
+	st := e.State
+	p := e.params()
 	checks, lastTotal, since := 0, 0, 0
 	for step := 0; ; step++ {
 		if step >= e.Cfg.MaxSteps+checks+e.Sup.Blocked || step >= e.Cfg.MaxSteps+6 {
-			e.say("[agent] step limit (%d) reached without a final answer", e.Cfg.MaxSteps)
-			return "", "", nil
+			e.note("[agent] step limit (%d) reached without a final answer", e.Cfg.MaxSteps)
+			return msgs, "", "", nil
 		}
 		if e.Audit.Killed() || ctx.Err() != nil {
-			return "", "killed", nil
+			return msgs, "", "killed", nil
 		}
 		if r := e.Sup.Stop(); r != "" {
-			return "", r, nil
+			return msgs, "", r, nil
 		}
 		if lastTotal+chars(msgs[since:])/2 > e.Cfg.Ctx-replyRoom { // ~2 chars/token: conservative for junk output
 			msgs, lastTotal, since = e.compact(msgs, true), 0, 0
-			e.say("[agent] context nearly full: old turns replaced by the state summary")
+			e.note("[agent] context nearly full: old turns replaced by the state summary")
 		}
 		rep, err := e.Model.Chat(ctx, msgs, tools.Schemas, p)
 		if err != nil && ctx.Err() == nil && strings.Contains(err.Error(), "context") {
@@ -139,9 +185,9 @@ func (e *Engine) attempt(ctx context.Context, p model.Params, resumed bool) (ans
 		}
 		if err != nil {
 			if ctx.Err() != nil {
-				return "", "killed", nil
+				return msgs, "", "killed", nil
 			}
-			return "", "", err
+			return msgs, "", "", err
 		}
 		e.Sup.Spend(rep.GenTokens)
 		m := rep.Msg
@@ -156,7 +202,7 @@ func (e *Engine) attempt(ctx context.Context, p model.Params, resumed bool) (ans
 		msgs = append(msgs, model.Msg{Role: "assistant", Content: m.Content, Reasoning: m.Reasoning, ToolCalls: m.ToolCalls})
 		lastTotal, since = rep.PromptTokens+rep.GenTokens, len(msgs)
 		st.Steps++
-		e.say("[step %d] %d+%d tokens", st.Steps, rep.PromptTokens, rep.GenTokens)
+		e.emit(Event{Kind: "step", Step: st.Steps, Prompt: rep.PromptTokens, Gen: rep.GenTokens})
 		if len(calls) == 0 {
 			var bad []evidence.Verdict
 			for _, v := range evidence.VerifyFlags(m.Content, "", st.Obs(), e.Cfg.Named) {
@@ -173,29 +219,34 @@ func (e *Engine) attempt(ctx context.Context, p model.Params, resumed bool) (ans
 				}
 				msg := fmt.Sprintf("Check: %s %s. Don't guess a flag: keep investigating with the tools, or say "+
 					"you haven't found it yet.", strings.Join(claims, ", "), bad[0].Reason)
-				e.say("[verifier] %s", msg)
+				e.note("[verifier] %s", msg)
 				msgs = append(msgs, model.Msg{Role: "user", Content: msg})
 				continue
 			}
-			e.say("[answer] %s", m.Content)
-			return m.Content, "", st.Save()
+			e.emit(Event{Kind: "answer", Text: m.Content})
+			return msgs, m.Content, "", st.Save()
+		}
+		callID := func(i int) string {
+			if i < len(m.ToolCalls) && m.ToolCalls[i].ID != "" {
+				return m.ToolCalls[i].ID
+			}
+			return fmt.Sprintf("call_%d_%d", st.Steps, i)
 		}
 		for i, c := range calls {
 			if e.Audit.Killed() || ctx.Err() != nil {
-				return "", "killed", nil
+				for ; i < len(calls); i++ { // hosted APIs reject a conversation with an unanswered tool call
+					msgs = append(msgs, model.Msg{Role: "tool", Content: "(not run: stopped)", ToolCallID: callID(i)})
+				}
+				return msgs, "", "killed", st.Save()
 			}
-			id := fmt.Sprintf("call_%d_%d", st.Steps, i)
-			if i < len(m.ToolCalls) && m.ToolCalls[i].ID != "" {
-				id = m.ToolCalls[i].ID
-			}
-			msgs = append(msgs, model.Msg{Role: "tool", Content: e.runCall(ctx, c), ToolCallID: id})
+			msgs = append(msgs, model.Msg{Role: "tool", Content: e.runCall(ctx, c), ToolCallID: callID(i)})
 		}
 		if err := st.Save(); err != nil {
-			return "", "", err
+			return msgs, "", "", err
 		}
 		if e.Sup.Repeating() {
-			e.say("[agent] the model repeated the same call 3 times: ending this attempt")
-			return "", "", nil
+			e.note("[agent] the model repeated the same call 3 times: ending this attempt")
+			return msgs, "", "", nil
 		}
 	}
 }
@@ -221,7 +272,7 @@ func (e *Engine) runCall(ctx context.Context, c tools.Call) string {
 		out = r.Out
 	}
 	out, _ = e.Sup.After(c.Name, c.Args, out)
-	e.say("[%s] %s\n  -> %.300s", c.Name, c.Args, out)
+	e.emit(Event{Kind: "tool", Tool: c.Name, Args: c.Args, Out: out})
 	return out
 }
 

@@ -195,7 +195,7 @@ func run() int {
 		mc := &model.Client{URL: *endpoint, Key: os.Getenv("OSM_API_KEY"), Model: *modelName,
 			HTTP: &http.Client{Timeout: 10 * time.Minute}} // a hung server can't block forever
 		eng := &loop.Engine{Model: mc, Tools: tl, State: st, Audit: al, Sup: sup,
-			Cfg: loop.Config{Named: named, MaxSteps: *maxSteps, Attempts: *attempts, Ctx: *ctxSize, Think: !*noThink, Log: os.Stderr}}
+			Cfg: loop.Config{Named: named, MaxSteps: *maxSteps, Attempts: *attempts, Ctx: *ctxSize, Think: !*noThink, Log: loop.Text(os.Stderr)}}
 		fmt.Fprintf(os.Stderr, "osm: %s\nosm: model %s %s\nosm: run folder %s\n", st.Task, *endpoint, *modelName, absRun)
 		if status, err = eng.Run(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "osm: %v\n", err)

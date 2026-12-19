@@ -85,7 +85,7 @@ func newRig(t *testing.T, replies ...string) *rig {
 		Model: &model.Client{URL: srv.URL},
 		Tools: &tools.Tools{Box: tools.Box{Dir: r.dir, Home: t.TempDir(), Timeout: 10 * time.Second}, Scope: sc},
 		State: r.state, Audit: al, Sup: &supervisor.Supervisor{Dir: r.dir, MaxCalls: 60, MaxTokens: 1 << 30},
-		Cfg: Config{Named: true, MaxSteps: 10, Attempts: 1, Ctx: 16384, Think: true, Log: &r.log},
+		Cfg: Config{Named: true, MaxSteps: 10, Attempts: 1, Ctx: 16384, Think: true, Log: Text(&r.log)},
 	}
 	return r
 }
@@ -226,5 +226,77 @@ func TestRetriesFreshAttempts(t *testing.T) {
 	}
 	if n := len(r.fake.reqs[1]["messages"].([]any)); n != 1 {
 		t.Fatalf("attempt 2 must start fresh, got %d messages", n)
+	}
+}
+
+func TestTurnContinuesTheConversation(t *testing.T) {
+	r := newRig(t, shellCall("ls"), answer("first answer"), answer("second answer"))
+	ctx := context.Background()
+	out, a1, _, err := r.eng.Turn(ctx, []model.Msg{{Role: "user", Content: "q1"}})
+	if err != nil || a1 != "first answer" {
+		t.Fatalf("turn 1: %q %v", a1, err)
+	}
+	_, a2, _, err := r.eng.Turn(ctx, append(out, model.Msg{Role: "user", Content: "q2"}))
+	if err != nil || a2 != "second answer" {
+		t.Fatalf("turn 2: %q %v", a2, err)
+	}
+	var got []string
+	for _, m := range r.fake.reqs[2]["messages"].([]any) {
+		mm := m.(map[string]any)
+		got = append(got, fmt.Sprintf("%s:%v", mm["role"], mm["content"]))
+	}
+	if strings.Join(got, "|") != "user:q1|assistant:|tool:cipher.txt|assistant:first answer|user:q2" {
+		t.Fatalf("turn 2 request: %v", got)
+	}
+}
+
+func TestStopBetweenCallsAnswersEveryCall(t *testing.T) {
+	two, _ := json.Marshal(map[string]any{"role": "assistant", "content": "", "tool_calls": []any{
+		map[string]any{"id": "a", "type": "function", "function": map[string]any{"name": "run_shell", "arguments": `{"command":"touch KILL"}`}},
+		map[string]any{"id": "b", "type": "function", "function": map[string]any{"name": "run_shell", "arguments": `{"command":"ls"}`}}}})
+	r := newRig(t, string(two))
+	al, err := audit.Open(filepath.Join(r.run, "audit2.jsonl"), filepath.Join(r.dir, "KILL")) // the jail can write the dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer al.Close()
+	r.eng.Audit = al
+	out, _, stop, _ := r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "go"}})
+	n := len(out)
+	if stop != "killed" || n < 2 || out[n-2].Role != "tool" || out[n-2].ToolCallID != "a" ||
+		out[n-1].ToolCallID != "b" || out[n-1].Content != "(not run: stopped)" {
+		t.Fatalf("stop %q, tail %+v", stop, out[max(0, n-2):])
+	}
+}
+
+func TestEventsAreTyped(t *testing.T) {
+	r := newRig(t, shellCall("base64 -d cipher.txt"), answer("The flag is OSM{in_the_box}"))
+	var evs []Event
+	r.eng.Cfg.Log = func(ev Event) { evs = append(evs, ev) }
+	r.eng.Run(context.Background())
+	var kinds []string
+	for _, ev := range evs {
+		kinds = append(kinds, ev.Kind)
+		switch ev.Kind {
+		case "tool":
+			if ev.Tool != "run_shell" || ev.Args != `{"command":"base64 -d cipher.txt"}` || ev.Out != "OSM{in_the_box}" {
+				t.Errorf("tool event %+v", ev)
+			}
+		case "answer":
+			if ev.Text != "The flag is OSM{in_the_box}" {
+				t.Errorf("answer event %+v", ev)
+			}
+		case "verdict":
+			if !ev.Verdict.OK || ev.Verdict.ExecID != "e1" {
+				t.Errorf("verdict event %+v", ev)
+			}
+		case "step":
+			if ev.Step < 1 || ev.Gen != 20 {
+				t.Errorf("step event %+v", ev)
+			}
+		}
+	}
+	if k := strings.Join(kinds, ","); !strings.HasPrefix(k, "step,tool,step,answer,verdict") {
+		t.Fatalf("kinds %s", k)
 	}
 }

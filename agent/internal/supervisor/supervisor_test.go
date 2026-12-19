@@ -132,6 +132,20 @@ func TestNewAttemptKeepsCaps(t *testing.T) {
 	}
 }
 
+func TestNewJobResetsCaps(t *testing.T) {
+	s := newSup(t)
+	s.MaxCalls, s.MaxTokens = 1, 10
+	s.Before("run_shell", sh("a"))
+	s.Spend(11)
+	if s.Stop() == "" {
+		t.Fatal("caps not reached")
+	}
+	s.NewJob()
+	if s.Stop() != "" || s.lastKey != "" {
+		t.Fatalf("NewJob kept caps or repeat state: %q", s.Stop())
+	}
+}
+
 func TestLooping(t *testing.T) {
 	if !Looping(strings.Repeat(`"`, 2000)) {
 		t.Fatal("degenerate repetition not detected")
