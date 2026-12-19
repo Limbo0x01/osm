@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -336,5 +337,27 @@ func TestReplyTokensAndCutNote(t *testing.T) {
 	}
 	if !strings.Contains(r2.log.String(), "cut at the 8192-token reply limit") {
 		t.Fatalf("no note for a cut reply:\n%s", r2.log.String())
+	}
+}
+
+func TestEachRequestStartsLikeTheLastOne(t *testing.T) {
+	// llama-server reuses its KV cache only for the part of a request that matches the previous one: every step
+	// must resend the earlier messages unchanged, the same tools and the same settings, then append.
+	r := newRig(t, shellCall("ls"), shellCall("cat cipher.txt"), answer("no flag yet"))
+	r.eng.Run(context.Background())
+	if len(r.fake.reqs) != 3 {
+		t.Fatalf("%d requests", len(r.fake.reqs))
+	}
+	for i := 1; i < len(r.fake.reqs); i++ {
+		prev, cur := r.fake.reqs[i-1], r.fake.reqs[i]
+		pm, cm := prev["messages"].([]any), cur["messages"].([]any)
+		if len(cm) <= len(pm) || !reflect.DeepEqual(cm[:len(pm)], pm) {
+			t.Fatalf("request %d rewrites earlier messages:\nwas %v\nnow %v", i, pm, cm[:min(len(pm), len(cm))])
+		}
+		for k := range prev {
+			if k != "messages" && !reflect.DeepEqual(prev[k], cur[k]) {
+				t.Fatalf("request %d changes %q: %v -> %v", i, k, prev[k], cur[k])
+			}
+		}
 	}
 }
