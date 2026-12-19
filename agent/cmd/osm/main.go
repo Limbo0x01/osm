@@ -32,6 +32,7 @@ import (
 	"osm/internal/audit"
 	"osm/internal/blackboard"
 	"osm/internal/config"
+	"osm/internal/evidence"
 	"osm/internal/loop"
 	"osm/internal/model"
 	"osm/internal/scope"
@@ -144,6 +145,21 @@ func shown(home string, hide []string) []string {
 		}
 	}
 	return out
+}
+
+// pickFlag: the first accepted flag, one in the task's format (PREFIX{...}) first. An answer that quotes the
+// ciphertext RVP{..} next to the decoded OSM{..} has both in tool output, so both pass the gate.
+func pickFlag(found []evidence.Verdict, format string) (flag, proof string, rejected []string) {
+	prefix, _, _ := strings.Cut(format, "{")
+	for _, v := range found {
+		switch {
+		case !v.OK:
+			rejected = append(rejected, v.Claim)
+		case flag == "" || prefix != "" && strings.HasPrefix(v.Claim, prefix+"{") && !strings.HasPrefix(flag, prefix+"{"):
+			flag, proof = v.Claim, v.ExecID
+		}
+	}
+	return flag, proof, rejected
 }
 
 // jailEnv: python finds pip --user packages through PYTHONUSERBASE, since HOME in the jail is the jail's.
@@ -319,13 +335,9 @@ func run() int {
 
 	res := map[string]any{"status": status, "attempts": st.Attempt, "steps": st.Steps,
 		"state": filepath.Join(absRun, "state.json"), "audit": filepath.Join(absRun, "audit.jsonl")}
-	var rejected []string
-	for _, v := range st.Findings {
-		if v.OK && res["flag"] == nil {
-			res["flag"], res["proof"] = v.Claim, v.ExecID
-		} else if !v.OK {
-			rejected = append(rejected, v.Claim)
-		}
+	flagged, proof, rejected := pickFlag(st.Findings, *flagFmt)
+	if flagged != "" {
+		res["flag"], res["proof"] = flagged, proof
 	}
 	res["rejected"] = rejected
 	b, _ := json.Marshal(res)

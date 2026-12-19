@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"osm/internal/evidence"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -40,5 +41,17 @@ func TestWebTask(t *testing.T) {
 	}
 	if got := webTask("http://127.0.0.1:8000", "x", ""); !strings.HasPrefix(got, "CTF challenge (web): A web app is running at http://127.0.0.1:8000 (reachable from your shell). Find the flag. ") {
 		t.Fatalf("short description must be dropped: %q", got)
+	}
+}
+
+func TestReportedFlagPrefersTheTaskFormat(t *testing.T) {
+	// the answer quoted the ciphertext next to the decoded flag: both were in tool output, both passed the gate
+	found := []evidence.Verdict{{Claim: "RVP{i91h}", OK: true, ExecID: "e1"}, {Claim: "OSM{bad}", Reason: "not seen"},
+		{Claim: "OSM{f91e}", OK: true, ExecID: "e2"}}
+	if f, proof, rej := pickFlag(found, "OSM{...}"); f != "OSM{f91e}" || proof != "e2" || len(rej) != 1 {
+		t.Fatalf("got %q %q %v", f, proof, rej)
+	}
+	if f, _, _ := pickFlag(found, ""); f != "RVP{i91h}" { // no format given: the first accepted
+		t.Fatalf("got %q", f)
 	}
 }
