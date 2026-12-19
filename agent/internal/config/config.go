@@ -1,0 +1,236 @@
+// Package config is the chat's settings file (~/.osm/config.json): model providers in opencode's shape, so a
+// provider block from opencode.json pastes in, the picked model and the target scope. It also asks each provider's
+// server which models it serves (GET {baseURL}/models), which costs no tokens.
+package config
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Limit struct {
+	Context int `json:"context,omitempty"`
+}
+
+type Model struct {
+	Name  string `json:"name,omitempty"`
+	Limit Limit  `json:"limit,omitempty"`
+}
+
+type Options struct {
+	BaseURL string `json:"baseURL"`
+	APIKey  string `json:"apiKey,omitempty"` // literal, "{env:NAME}", or "" (local server)
+}
+
+type Provider struct {
+	Name    string           `json:"name,omitempty"`
+	Options Options          `json:"options"`
+	Models  map[string]Model `json:"models,omitempty"`
+}
+
+type Config struct {
+	Model    string              `json:"model,omitempty"` // "provider/model-id"
+	Scope    string              `json:"scope,omitempty"`
+	Provider map[string]Provider `json:"provider,omitempty"`
+}
+
+const (
+	defaultScope   = "127.0.0.0/8,::1,localhost"
+	defaultContext = 16384
+)
+
+// Default: one local llama-server on the port the one-shot CLI uses.
+func Default() *Config {
+	return &Config{Scope: defaultScope, Provider: map[string]Provider{
+		"local": {Name: "local llama-server", Options: Options{BaseURL: "http://127.0.0.1:8090/v1"}}}}
+}
+
+// Load reads path; a missing file gives Default() and writes nothing. A file that doesn't parse is an error, so the
+// caller never saves over the user's providers.
+func Load(path string) (*Config, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Default(), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	c := &Config{}
+	if err := json.Unmarshal(b, c); err != nil {
+		return nil, fmt.Errorf("%s: %v (plain JSON only: no comments or trailing commas)", path, err)
+	}
+	if len(c.Provider) == 0 {
+		c.Provider = Default().Provider
+	}
+	if c.Scope == "" {
+		c.Scope = defaultScope
+	}
+	return c, nil
+}
+
+// Save writes atomically (temp file + rename), owner-only: the file can hold API keys.
+func (c *Config) Save(path string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".config-*.json") // created 0600
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// Key resolves the API key: "{env:NAME}" reads $NAME (an error if unset, rather than a bare 401 later).
+func (p Provider) Key() (string, error) {
+	k := p.Options.APIKey
+	if name, ok := strings.CutPrefix(k, "{env:"); ok && strings.HasSuffix(name, "}") {
+		name = strings.TrimSuffix(name, "}")
+		if v := os.Getenv(name); v != "" {
+			return v, nil
+		}
+		return "", fmt.Errorf("$%s is not set", name)
+	}
+	return k, nil
+}
+
+// Current is the picked model: provider name, model id ("" = whatever the server loaded), the provider, and the
+// context window to compact for (the model's limit.context, else 16384).
+func (c *Config) Current() (prov, id string, p Provider, ctx int, err error) {
+	prov, id, _ = strings.Cut(c.Model, "/")
+	if prov == "" {
+		prov = "local"
+		if _, ok := c.Provider[prov]; !ok {
+			for _, name := range names(c) {
+				prov = name
+				break
+			}
+		}
+	}
+	p, ok := c.Provider[prov]
+	if !ok {
+		return "", "", Provider{}, 0, fmt.Errorf("model %q: no provider %q in the config", c.Model, prov)
+	}
+	ctx = p.Models[id].Limit.Context
+	if ctx == 0 {
+		ctx = defaultContext
+	}
+	return prov, id, p, ctx, nil
+}
+
+func names(c *Config) []string {
+	var ns []string
+	for n := range c.Provider {
+		ns = append(ns, n)
+	}
+	sort.Strings(ns)
+	return ns
+}
+
+// Entry is one pickable model. Offline: the provider's server didn't answer (an Entry with no ID stands for a
+// provider that is offline and lists no models).
+type Entry struct {
+	Provider, ID, Name string
+	Context            int
+	Offline            bool
+}
+
+// Discover asks every provider, in parallel and for at most 2 s each, which models it serves, and merges them with
+// the configured ones. Sorted by provider, then id.
+func Discover(ctx context.Context, c *Config, hc *http.Client) []Entry {
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	var mu sync.Mutex
+	var out []Entry
+	var wg sync.WaitGroup
+	for _, name := range names(c) {
+		wg.Add(1)
+		go func(name string, p Provider) {
+			defer wg.Done()
+			served, ok := serves(ctx, hc, p)
+			var es []Entry
+			seen := map[string]bool{}
+			for id, m := range p.Models {
+				seen[id] = true
+				es = append(es, Entry{Provider: name, ID: id, Name: m.Name, Context: m.Limit.Context, Offline: !ok})
+			}
+			for _, id := range served {
+				if !seen[id] {
+					seen[id] = true
+					es = append(es, Entry{Provider: name, ID: id})
+				}
+			}
+			if !ok && len(es) == 0 {
+				es = []Entry{{Provider: name, Offline: true}}
+			}
+			mu.Lock()
+			out = append(out, es...)
+			mu.Unlock()
+		}(name, c.Provider[name])
+	}
+	wg.Wait()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Provider != out[j].Provider {
+			return out[i].Provider < out[j].Provider
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+// serves: the model ids from GET {baseURL}/models; ok=false if the server is unreachable, slow or refuses.
+func serves(ctx context.Context, hc *http.Client, p Provider) (ids []string, ok bool) {
+	key, err := p.Key()
+	if err != nil {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimSuffix(p.Options.BaseURL, "/")+"/models", nil)
+	if err != nil {
+		return nil, false
+	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, false
+	}
+	defer resp.Body.Close()
+	var r struct {
+		Data []struct{ ID string } `json:"data"`
+	}
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&r) != nil {
+		return nil, false
+	}
+	for _, m := range r.Data {
+		if m.ID != "" {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids, true
+}

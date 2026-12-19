@@ -1,0 +1,117 @@
+package config
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestMissingFileIsDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".osm", "config.json")
+	c, err := Load(path)
+	if err != nil || c.Provider["local"].Options.BaseURL != "http://127.0.0.1:8090/v1" || c.Scope != "127.0.0.0/8,::1,localhost" {
+		t.Fatalf("got %+v %v", c, err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("Load must not create the file")
+	}
+}
+
+func TestSaveIsPrivateAndRoundTrips(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".osm", "config.json")
+	c := Default()
+	c.Model = "qwen4/qwen4-35b-a3b"
+	c.Provider["qwen4"] = Provider{Name: "Qwen4", Options: Options{BaseURL: "http://127.0.0.1:8091/v1", APIKey: "{env:X}"},
+		Models: map[string]Model{"qwen4-35b-a3b": {Name: "Qwen4-35B", Limit: Limit{Context: 32768}}}}
+	if err := c.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", st.Mode().Perm())
+	}
+	if st, _ := os.Stat(filepath.Dir(path)); st.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode %v", st.Mode().Perm())
+	}
+	back, err := Load(path)
+	if err != nil || !reflect.DeepEqual(back, c) {
+		t.Fatalf("round trip: %+v %v", back, err)
+	}
+}
+
+func TestBadJSONIsAnErrorNamingTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	os.WriteFile(path, []byte(`{"model": "x", // a comment pasted from opencode.jsonc
+}`), 0o600)
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestEnvKey(t *testing.T) {
+	p := Provider{Options: Options{APIKey: "{env:OSM_TEST_KEY}"}}
+	t.Setenv("OSM_TEST_KEY", "k1")
+	if k, err := p.Key(); k != "k1" || err != nil {
+		t.Fatalf("got %q %v", k, err)
+	}
+	os.Unsetenv("OSM_TEST_KEY")
+	if _, err := p.Key(); err == nil || err.Error() != "$OSM_TEST_KEY is not set" {
+		t.Fatalf("got %v", err)
+	}
+	if k, _ := (Provider{Options: Options{APIKey: "literal"}}).Key(); k != "literal" {
+		t.Fatalf("literal key: %q", k)
+	}
+}
+
+func TestCurrent(t *testing.T) {
+	c := Default()
+	c.Provider["qwen4"] = Provider{Options: Options{BaseURL: "u"}, Models: map[string]Model{"qwen4-35b-a3b": {Limit: Limit{Context: 32768}}}}
+	c.Model = "qwen4/qwen4-35b-a3b"
+	if prov, id, _, ctx, err := c.Current(); prov != "qwen4" || id != "qwen4-35b-a3b" || ctx != 32768 || err != nil {
+		t.Fatalf("got %s %s %d %v", prov, id, ctx, err)
+	}
+	c.Model = ""
+	if prov, id, p, ctx, err := c.Current(); prov != "local" || id != "" || ctx != 16384 || p.Options.BaseURL == "" || err != nil {
+		t.Fatalf("default: %s %q %d %v", prov, id, ctx, err)
+	}
+	c.Model = "nope/x"
+	if _, _, _, _, err := c.Current(); err == nil {
+		t.Fatal("unknown provider must be an error")
+	}
+}
+
+func TestDiscoverMergesAndMarksOffline(t *testing.T) {
+	a := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer k" {
+			http.Error(w, "no", 401)
+			return
+		}
+		w.Write([]byte(`{"object":"list","data":[{"id":"m1"},{"id":"m2"}]}`))
+	}))
+	defer a.Close()
+	hang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	defer hang.Close()
+	c := &Config{Provider: map[string]Provider{
+		"a": {Options: Options{BaseURL: a.URL + "/v1", APIKey: "k"}, Models: map[string]Model{"m1": {Name: "M one"}}},
+		"b": {Options: Options{BaseURL: hang.URL + "/v1"}},
+	}}
+	start := time.Now()
+	got := Discover(context.Background(), c, nil)
+	if time.Since(start) > 3*time.Second {
+		t.Fatalf("discovery took %v", time.Since(start))
+	}
+	want := []Entry{{Provider: "a", ID: "m1", Name: "M one"}, {Provider: "a", ID: "m2"}, {Provider: "b", Offline: true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+}
