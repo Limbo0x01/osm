@@ -1,6 +1,8 @@
-// osm runs the agent on one CTF challenge: a folder (-dir) or a web app (-url), against any OpenAI-compatible
-// model endpoint: a local llama-server (--jinja), or a hosted API with its key in $OSM_API_KEY.
+// osm is the OSM agent. With no task it opens the interactive chat (models and providers in ~/.osm/config.json,
+// /help for commands). With -dir or -url it runs one CTF challenge, a folder or a web app, against any
+// OpenAI-compatible model endpoint: a local llama-server (--jinja), or a hosted API with its key in $OSM_API_KEY.
 //
+//	osm
 //	osm -dir ~/chal/babyp -desc "Decode the note" -cat crypto -fmt 'EGCTF{...}'
 //	OSM_API_KEY=... osm -endpoint https://api.openai.com/v1 -model gpt-5 -dir ~/chal/babyp -desc "Decode the note"
 //	osm -url http://127.0.0.1:8000 -desc "login bypass"
@@ -20,6 +22,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -29,6 +32,7 @@ import (
 	"osm/internal/model"
 	"osm/internal/scope"
 	"osm/internal/supervisor"
+	"osm/internal/term"
 	"osm/internal/tools"
 )
 
@@ -73,6 +77,37 @@ func webTask(url, desc, flagFmt string) string {
 	}
 	return fmt.Sprintf("CTF challenge (web): A web app is running at %s (reachable from your shell). %sFind the flag. "+
 		"The flag looks like %s. %s", url, desc, flagFmt, tail)
+}
+
+// chatMain opens the chat on the terminal: raw keys, bracketed paste, and the terminal mode restored on every way
+// out (return, panic, SIGTERM/SIGHUP/SIGINT).
+func chatMain(home, kill, jailHome string, timeout time.Duration) int {
+	if !term.IsTerminal(0) || !term.IsTerminal(1) {
+		fmt.Fprintln(os.Stderr, "osm: the chat needs a terminal; give -dir or -url to run one challenge")
+		return 2
+	}
+	restore, err := term.MakeRaw(0)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "osm: %v\n", err)
+		return 2
+	}
+	var once sync.Once
+	cleanup := func() { once.Do(func() { os.Stdout.WriteString("\x1b[?2004l\x1b[?25h"); restore() }) }
+	defer cleanup()
+	defer func() {
+		if r := recover(); r != nil {
+			cleanup()
+			panic(r)
+		}
+	}()
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
+	go func() { <-sig; cleanup(); os.Exit(2) }()
+	os.Stdout.WriteString("\x1b[?2004h") // bracketed paste: a pasted multi-line text arrives as one input
+	cwd, _ := os.Getwd()
+	return runChat(os.Stdin, os.Stdout, chatOpts{Home: home, Cwd: cwd, CfgPath: filepath.Join(home, ".osm", "config.json"),
+		Kill: kill, JailHome: jailHome, Timeout: timeout, Width: func() int { return term.Width(1) },
+		Color: os.Getenv("NO_COLOR") == ""})
 }
 
 // hidden: paths masked inside the jail. Run records and the flag memory hold earlier solves (a known flag must not
@@ -120,6 +155,9 @@ func run() int {
 		return fail("the bubblewrap jail is not usable (sudo apt install bubblewrap; Ubuntu 24.04 also needs the " +
 			"AppArmor profile from ctf/install_tools.sh). Not running model commands unconfined.")
 	}
+	if *dir == "" && *url == "" && *task == "" && *resume == "" {
+		return chatMain(home, *kill, *jailHome, *timeout)
+	}
 	var st *blackboard.State
 	var runDir string
 	if *resume != "" {
@@ -138,9 +176,6 @@ func run() int {
 		runDir = *out
 		if runDir == "" {
 			runDir = filepath.Join(home, ".osm", "runs", time.Now().Format("20060102-150405"))
-		}
-		if *dir == "" && *url == "" && *task == "" {
-			return fail("give -dir (challenge folder) or -url (web challenge); -h for help")
 		}
 		if *dir == "" {
 			*dir = filepath.Join(runDir, "work") // a web task has no folder: a scratch one
