@@ -148,7 +148,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 		}
 		if strings.TrimSpace(text) != "" {
 			if c.msgs == nil { // plain chat (not /ctf, which keeps the trained wording): who it is, and to answer directly
-				c.msgs = []model.Msg{{Role: "system", Content: identity}}
+				c.msgs = []model.Msg{c.system()}
 			}
 			c.job(text)
 		}
@@ -552,6 +552,21 @@ func (c *chat) connectOther() {
 	c.addProvider(name, url, key)
 }
 
+// system opens a plain conversation: who OSM is, plus the work folder's OSM.md (first 4 KB), the user's own
+// instructions for the project. Not AGENTS.md or CLAUDE.md: OSM works inside target folders, where a file with
+// those common names is the target's text (prompt injection).
+func (c *chat) system() model.Msg {
+	content := identity
+	if c.workDir(filepath.Join(c.o.Home, ".osm", "runs", "x")) == c.o.Cwd {
+		if b, err := os.ReadFile(filepath.Join(c.o.Cwd, "OSM.md")); err == nil && len(b) > 0 {
+			notes := strings.ToValidUTF8(string(b[:min(len(b), 4096)]), "")
+			content += "\n\nProject instructions (OSM.md):\n" + notes
+			c.say(term.Dim, fmt.Sprintf("loaded OSM.md (%d chars)", len(notes)))
+		}
+	}
+	return model.Msg{Role: "system", Content: content}
+}
+
 // apiKeys: every configured provider's key, masked out of whatever a hosted API is sent.
 func (c *chat) apiKeys() []string {
 	var ks []string
@@ -747,7 +762,7 @@ func (c *chat) shell(line string) {
 		c.say(term.Plain, term.Cut(l, c.o.Width()))
 	}
 	if c.msgs == nil {
-		c.msgs = []model.Msg{{Role: "system", Content: identity}}
+		c.msgs = []model.Msg{c.system()}
 	}
 	c.msgs = append(c.msgs, model.Msg{Role: "user", Content: "I ran `" + line + "` in my shell:\n" + string([]rune(text)[:min(len([]rune(text)), tools.MaxOut)])})
 }
