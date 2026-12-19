@@ -48,6 +48,7 @@ var commands = []term.Item{
 	{Label: "/think", Detail: "[on|off]  model thinking (local servers)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
 	{Label: "/scope", Detail: "[targets]  hosts and networks the agent may touch"},
+	{Label: "/mode", Detail: "[yolo|auto|ask]  run every command, ask for those that may change something, or ask for all"},
 	{Label: "/help", Detail: "list the commands"},
 	{Label: "/exit", Detail: "quit"},
 }
@@ -73,9 +74,12 @@ type chat struct {
 	run  string      // its run folder ("" until the first job)
 	from string      // the saved conversation it was resumed from, if any
 
-	stopKey string       // what stopped the last job: Esc, Ctrl-C or the input ending
-	eng     *loop.Engine // nil until the conversation's first job
-	net     bool         // the jail shares the network: the conversation named an in-scope URL
+	stopKey string         // what stopped the last job: Esc, Ctrl-C or the input ending
+	mode    string         // /mode: yolo, auto or ask
+	asks    chan chan bool // a job's call waiting for the user's answer (job goroutine -> wait)
+	answer  chan bool      // the pending call's answer channel, nil when none
+	eng     *loop.Engine   // nil until the conversation's first job
+	net     bool           // the jail shares the network: the conversation named an in-scope URL
 	think   bool
 	steps   int
 
@@ -101,7 +105,8 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 		return 2
 	}
 	c := &chat{o: o, cfg: cfg, scr: term.NewScreen(out, o.Color), keys: make(chan term.Key, 64),
-		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, think: true, steps: 10}
+		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, think: true, steps: 10,
+		mode: "yolo", asks: make(chan chan bool)}
 	c.scr.Width = o.Width
 	done := make(chan struct{})
 	defer close(done)
@@ -351,6 +356,16 @@ func (c *chat) command(text string) bool {
 			c.steps = n
 		}
 		c.say(term.Dim, fmt.Sprintf("tool steps per message: %d", c.steps))
+	case "/mode":
+		switch arg {
+		case "yolo", "auto", "ask":
+			c.mode = arg
+		case "":
+		default:
+			c.say(term.Red, "usage: /mode [yolo|auto|ask]")
+			return true
+		}
+		c.say(term.Dim, "mode: "+c.mode)
 	case "/scope":
 		if arg != "" {
 			sc, err := scope.Parse(arg)
@@ -649,7 +664,7 @@ func (c *chat) begin(task string) error {
 		os.WriteFile(filepath.Join(runDir, "resumed-from"), []byte(c.from), 0o600)
 	}
 	c.eng = &loop.Engine{
-		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Show: shown(hidden(c.o.Home)), Spill: spill, Timeout: c.o.Timeout}, Scope: sc},
+		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Show: shown(hidden(c.o.Home)), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow},
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
 		Audit: al,
 		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000},
@@ -686,6 +701,9 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 	draw := func() {
 		c.mu.Lock()
 		s := fmt.Sprintf("%c %s · %ds", []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")[frame%10], cmp.Or(c.phase, "working"), int(time.Since(start).Seconds()))
+		if c.answer != nil {
+			s = "y / n / a?"
+		}
 		if c.step > 0 {
 			s += fmt.Sprintf(" · step %d", c.step)
 		}
@@ -700,14 +718,25 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 	draw()
 	for {
 		select {
+		case c.answer = <-c.asks:
+			draw()
 		case k, ok := <-keys:
 			switch {
 			case !ok:
 				keys, c.stopKey = nil, "input ended"
+				c.decide(false)
 				cancel()
 			case k.Code == term.CtrlC || k.Code == term.Esc:
 				c.stopKey = map[bool]string{true: "Ctrl-C", false: "Esc"}[k.Code == term.CtrlC]
+				c.decide(false)
 				cancel()
+			case c.answer != nil && k.Code == term.Rune && strings.ContainsRune("yna", k.Rune):
+				if k.Rune == 'a' {
+					c.mode = "yolo"
+					c.say(term.Dim, "mode: yolo (/mode changes it)")
+				}
+				c.decide(k.Rune != 'n')
+			case c.answer != nil: // other keys don't reach the input line while a call waits
 			case k.Code == term.Enter:
 				c.queued = strings.TrimSpace(c.line.Text()) != ""
 			case !c.queued:
@@ -720,6 +749,33 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 		case <-done:
 			return
 		}
+	}
+}
+
+// allow is the question before a jailed call runs (the jail's Ask), by /mode. It waits for the key loop's answer.
+func (c *chat) allow(ctx context.Context, tool, input string) bool {
+	if c.mode == "yolo" || c.mode == "auto" && readOnly(tool, input) {
+		return true
+	}
+	lines := []string{c.scr.Style(term.Cyan, "? "+tool)}
+	for _, l := range strings.Split(term.Clean(input), "\n") { // whole, never cut: it's what the user approves
+		lines = append(lines, "  "+l)
+	}
+	c.scr.Print(append(lines, c.scr.Style(term.Dim, "  run it? y: yes · n: no · a: yes, and stop asking"))...)
+	ans := make(chan bool, 1)
+	select {
+	case c.asks <- ans:
+		return <-ans
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// decide answers the call waiting in allow, if any.
+func (c *chat) decide(yes bool) {
+	if c.answer != nil {
+		c.answer <- yes
+		c.answer = nil
 	}
 }
 
@@ -1072,4 +1128,50 @@ func toolInput(tool, args string) string {
 		return strings.ToUpper(fmt.Sprint(a["method"])) + " " + fmt.Sprint(a["url"])
 	}
 	return args
+}
+
+// readOnlyCmds: commands that only read, each with the flags that would make it write or run something else.
+var readOnlyCmds = map[string][]string{
+	"ls": nil, "cat": nil, "head": nil, "tail": nil, "strings": nil, "grep": nil, "wc": nil, "stat": nil, "pwd": nil,
+	"echo": nil, "cd": nil, "base64": nil, "base32": nil, "sha256sum": nil, "sha1sum": nil, "md5sum": nil, "od": nil,
+	"hexdump": nil, "tr": nil, "cut": nil, "rev": nil, "readelf": nil, "objdump": nil, "nm": nil, "diff": nil, "cmp": nil,
+	"id": nil, "uname": nil, "du": nil, "jq": nil,
+	"file": {"-C", "--compile"},
+	"find": {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"},
+}
+
+// readOnly: /mode auto runs the call without asking. Fails closed: whatever these rules can't read asks.
+// shortcut: no shell parser; quotes aren't understood, so a ; or | inside quotes splits and the call asks.
+func readOnly(tool, input string) bool {
+	if tool == "http_request" { // "curl -s -i -m 20 -X METHOD URL", with no body
+		f := strings.Fields(input)
+		return len(f) == 8 && (f[6] == "GET" || f[6] == "HEAD")
+	}
+	if tool != "run_shell" || strings.ContainsAny(input, "`<>\n\r") || strings.Contains(input, "$(") {
+		return false
+	}
+	input = strings.NewReplacer("&&", ";", "||", ";", "|", ";").Replace(input)
+	if strings.Contains(input, "&") { // a background job
+		return false
+	}
+	ran := false
+	for _, seg := range strings.Split(input, ";") {
+		f := strings.Fields(seg)
+		if len(f) == 0 {
+			continue
+		}
+		banned, ok := readOnlyCmds[f[0]]
+		if !ok {
+			return false
+		}
+		for _, a := range f[1:] {
+			for _, b := range banned {
+				if a == b || strings.HasPrefix(a, b+"=") {
+					return false
+				}
+			}
+		}
+		ran = true
+	}
+	return ran
 }

@@ -159,6 +159,7 @@ type Tools struct {
 	Box   Box
 	Scope scope.Scope
 	HTTP  *http.Client
+	Ask   func(ctx context.Context, tool, input string) bool // before an in-scope call runs: false = don't (nil runs all)
 }
 
 // Result of one call. Ran: it executed against the target, so its output is evidence. Input: what the model sent.
@@ -192,7 +193,7 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 		if err := t.Scope.CheckCommand(c); err != nil {
 			return blocked(c, err)
 		}
-		return Result{Out: t.Box.Run(ctx, "bash", "-c", c), Input: c, Ran: true}
+		return t.run(ctx, name, c, "bash", "-c", c)
 	case "http_request":
 		m := strings.ToUpper(str("method"))
 		if m == "" {
@@ -206,9 +207,17 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 		if err := t.Scope.CheckURL(str("url")); err != nil {
 			return blocked(in, err)
 		}
-		return Result{Out: t.Box.Run(ctx, argv...), Input: in, Ran: true}
+		return t.run(ctx, name, in, argv...)
 	}
 	return Result{Out: fmt.Sprintf("unknown tool '%s'; available: run_shell, http_request", name), Input: args}
+}
+
+// run asks first (t.Ask, after the scope check passed), then runs argv in the jail.
+func (t *Tools) run(ctx context.Context, name, in string, argv ...string) Result {
+	if t.Ask != nil && !t.Ask(ctx, name, in) {
+		return Result{Input: in, Blocked: "the user declined", Out: "(not run: the user declined)"}
+	}
+	return Result{Out: t.Box.Run(ctx, argv...), Input: in, Ran: true}
 }
 
 // Call parsed from reply text, for when the server left a <tool_call> unparsed. Args is a JSON object string.

@@ -803,3 +803,59 @@ func TestOSMmdJoinsTheSystemMessage(t *testing.T) {
 		t.Fatal("the user isn't told OSM.md was loaded")
 	}
 }
+
+func TestReadOnlyCommands(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"ls -la":                           true,
+		"cat note.txt | base64 -d | head":  true,
+		"strings bin && file bin; wc -l a": true,
+		"find . -name '*.txt'":             true,
+		"find . -delete":                   false,
+		"echo hi > out.txt":                false,
+		"cat $(ls)":                        false,
+		"python3 solve.py":                 false,
+		"sleep 1 & ls":                     false,
+		"FOO=1 ls":                         false,
+		"grep 'x;rm -rf .' a":              false, // a quoted ; splits into a segment that isn't read-only: ask
+		"ls\nrm a":                         false,
+	} {
+		if got := readOnly("run_shell", cmd); got != want {
+			t.Errorf("readOnly(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+	if !readOnly("http_request", "curl -s -i -m 20 -X GET http://127.0.0.1/") || readOnly("http_request", "curl -s -i -m 20 -X POST http://127.0.0.1/") {
+		t.Error("GET is read-only, POST asks")
+	}
+}
+
+func TestModesAskBeforeRunning(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "echo x > made.txt"), reply("declined-ok", ""),
+		reply("", "cat cipher.txt"), reply("", "echo y > made2.txt"), reply("all-ok", ""))
+	r.start()
+	r.typeKeys("/mode ask\r")
+	r.waitFor(t, "mode: ask")
+	r.typeKeys("write a file\r")
+	r.waitFor(t, "run it?")
+	r.typeKeys("n")
+	r.waitFor(t, "declined-ok")
+	if _, err := os.Stat(filepath.Join(r.opts.Cwd, "made.txt")); err == nil || !strings.Contains(r.fake.sent(t, 1), "not run: the user declined") {
+		t.Fatalf("a declined command ran, or the model wasn't told: %s", r.fake.sent(t, 1))
+	}
+	r.typeKeys("/mode auto\r")
+	r.waitFor(t, "mode: auto")
+	r.typeKeys("read then write\r")
+	r.waitFor(t, "echo y > made2.txt") // the read ran without a question; the write asks
+	r.waitFor(t, "run it?")
+	r.typeKeys("y")
+	r.waitFor(t, "all-ok")
+	r.exit(t)
+	if strings.Count(r.out.String(), "run it?") != 2 {
+		t.Fatalf("asked %d times, want 2 (the read-only cat runs freely)", strings.Count(r.out.String(), "run it?"))
+	}
+	if _, err := os.Stat(filepath.Join(r.opts.Cwd, "made2.txt")); err != nil {
+		t.Fatal("an approved command didn't run")
+	}
+}
