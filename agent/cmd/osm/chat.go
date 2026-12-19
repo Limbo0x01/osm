@@ -62,9 +62,8 @@ type chat struct {
 	think bool
 	steps int
 
-	mu        sync.Mutex // step and ctx are written by the job's goroutine
-	step, ctx int        // current step; context in use, percent
-	ctxSize   int
+	mu         sync.Mutex // step and tokens are written by the job's goroutine
+	step, used int        // current step; tokens in the context (last reply's prompt + generated)
 }
 
 func runChat(in io.Reader, out io.Writer, o chatOpts) int {
@@ -199,10 +198,18 @@ func (c *chat) drawPrompt() {
 		}
 	}
 	c.mu.Lock()
-	hint := fmt.Sprintf("%s · %s · ctx %d%%", c.modelName(), c.dirName(), c.ctx)
+	hint := fmt.Sprintf("%s · %s · ctx %s tokens", c.modelName(), c.dirName(), kilo(c.used))
 	c.mu.Unlock()
 	lines = append(lines, c.scr.Style(term.Dim, cutTo(hint, w)))
 	c.scr.Bottom(lines, cur)
+}
+
+// kilo: 950 -> "950", 1640 -> "1.6k" (the hint shows real tokens, not a percent of a window osm may not know).
+func kilo(n int) string {
+	if n < 1000 {
+		return strconv.Itoa(n)
+	}
+	return strconv.FormatFloat(float64(n)/1000, 'f', 1, 64) + "k"
 }
 
 func cutTo(s string, w int) string {
@@ -426,7 +433,7 @@ func (c *chat) endConversation() {
 	}
 	c.eng, c.msgs, c.net = nil, nil, false
 	c.mu.Lock()
-	c.ctx = 0
+	c.used = 0
 	c.mu.Unlock()
 }
 
@@ -500,7 +507,7 @@ func (c *chat) job(msg string) {
 	e.Sup.NewJob()
 	e.Audit.Write("start", map[string]any{"task": msg, "model": prov + "/" + id})
 	c.mu.Lock()
-	c.step, c.ctxSize = 0, ctxSize
+	c.step = 0
 	c.mu.Unlock()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -562,10 +569,7 @@ func (c *chat) render(ev loop.Event) {
 	switch ev.Kind {
 	case "step":
 		c.mu.Lock()
-		c.step = ev.Step
-		if c.ctxSize > 0 {
-			c.ctx = (ev.Prompt + ev.Gen) * 100 / c.ctxSize
-		}
+		c.step, c.used = ev.Step, ev.Prompt+ev.Gen
 		c.mu.Unlock()
 	case "tool":
 		lines := []string{s.Style(term.Cyan, "▸ "+ev.Tool) + "  " + s.Style(term.Plain, cutTo(toolInput(ev.Tool, ev.Args), w-len(ev.Tool)-4))}

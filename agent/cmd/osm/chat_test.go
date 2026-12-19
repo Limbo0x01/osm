@@ -245,3 +245,14 @@ func TestThinkToggles(t *testing.T) {
 	r.waitFor(t, "usage: /think [on|off]")
 	r.exit(t)
 }
+
+func TestHintShowsTokensNotAGuessedPercent(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("hello", ""))
+	r.start()
+	r.typeKeys("hi\r")
+	r.waitFor(t, "ctx 120 tokens") // the fake reports 100 prompt + 20 generated
+	r.exit(t)
+}
