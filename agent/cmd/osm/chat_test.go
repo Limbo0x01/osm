@@ -595,3 +595,28 @@ func TestChatAllowsLongReplies(t *testing.T) {
 		t.Fatalf("chat reply limit %v, want 8192", got)
 	}
 }
+
+func TestConnectValidatesNameAndURL(t *testing.T) {
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/connect\r", "a/b\r")
+	r.waitFor(t, "a provider name can't contain")
+	r.typeKeys("/connect\r", "lab\r", "127.0.0.1:8090/v1\r")
+	r.waitFor(t, "the base URL must start with http:// or https://")
+	r.exit(t)
+	if b, _ := os.ReadFile(r.cfgPath); strings.Contains(string(b), "lab") || strings.Contains(string(b), "a/b") {
+		t.Fatalf("a bad provider was saved: %s", b)
+	}
+}
+
+func TestRefusedURLMessageMakesNoRunFolder(t *testing.T) {
+	r := newChat(t, "")
+	r.fake.hostTools = true
+	r.start()
+	r.typeKeys("scan http://127.0.0.1:9/\r")
+	r.waitFor(t, "--tools")
+	r.exit(t)
+	if m, _ := filepath.Glob(filepath.Join(r.opts.Home, ".osm", "runs", "*")); len(m) != 0 {
+		t.Fatalf("run folders made for a refused message: %v", m)
+	}
+}

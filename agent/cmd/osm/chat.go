@@ -480,8 +480,16 @@ func (c *chat) connect() {
 	if !ok || name == "" {
 		return
 	}
+	if strings.ContainsAny(name, "/ \t") { // the model is saved as provider/model
+		c.say(term.Red, "a provider name can't contain / or spaces")
+		return
+	}
 	url, ok := c.ask("base URL (e.g. https://api.openai.com/v1): ", false)
 	if !ok || url == "" {
+		return
+	}
+	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+		c.say(term.Red, "the base URL must start with http:// or https:// (e.g. http://127.0.0.1:8090/v1)")
 		return
 	}
 	key, ok := c.ask("API key (empty for none, or {env:NAME}): ", true)
@@ -800,7 +808,12 @@ type turnResult struct {
 	out          []model.Msg
 	answer, stop string
 	err          error
+	bug          any // a panic in the engine
 }
+
+// httpWait gives a server 10 minutes to start answering (a busy single slot queues requests), then no limit:
+// a long streamed reply is fine, and Esc stops a job.
+var httpWait = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 10 * time.Minute}}
 
 // job runs one message through the engine: tool steps until the model answers, then the evidence gate.
 func (c *chat) job(msg string) {
@@ -813,6 +826,19 @@ func (c *chat) job(msg string) {
 		c.say(term.Red, fmt.Sprintf("model %s: %v (/models or /connect)", prov, err))
 		return
 	}
+	sc, err := scope.Parse(c.cfg.Scope)
+	if err != nil {
+		c.say(term.Red, err.Error())
+		return
+	}
+	net := c.net // sticky for the conversation: follow-up messages talk about the same target
+	for _, u := range urlRE.FindAllString(msg, -1) {
+		net = net || sc.CheckURL(u) == nil
+	}
+	if net && c.hostTools(p) {
+		c.say(term.Red, "not run: the model server "+p.Options.BaseURL+" was started with llama-server's --tools, so anything on this machine can run commands through it, and a network job could escape the sandbox that way. Restart it without --tools to work on URLs; messages without a URL still run.")
+		return
+	}
 	if c.eng == nil {
 		if err := c.begin(msg); err != nil {
 			c.say(term.Red, err.Error())
@@ -820,21 +846,13 @@ func (c *chat) job(msg string) {
 		}
 	}
 	e := c.eng
-	e.Model = &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: &http.Client{Timeout: 10 * time.Minute}, Stream: c.stream}
+	e.Model = &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: httpWait, Stream: c.stream}
 	win := c.windowOf(prov, id, p)
 	if win > 0 {
 		ctxSize = win // compact against the real window, not the 16k default
 	}
 	e.Cfg.Ctx, e.Cfg.MaxSteps, e.Cfg.Think = ctxSize, c.steps, c.think
 	e.Cfg.Reply = min(8192, ctxSize/4) // answers and written scripts run longer than a CTF step; every common API accepts 8192
-	net := c.net                       // sticky for the conversation: follow-up messages talk about the same target
-	for _, u := range urlRE.FindAllString(msg, -1) {
-		net = net || e.Tools.Scope.CheckURL(u) == nil
-	}
-	if net && c.hostTools(p) {
-		c.say(term.Red, "not run: the model server "+p.Options.BaseURL+" was started with llama-server's --tools, so anything on this machine can run commands through it, and a network job could escape the sandbox that way. Restart it without --tools to work on URLs; messages without a URL still run.")
-		return
-	}
 	c.net = net
 	e.Tools.Box.Net = c.net
 	e.State.Task = msg
@@ -853,7 +871,7 @@ func (c *chat) job(msg string) {
 		defer close(done)
 		defer func() { // a bug must not leave the terminal raw: report it, keep the session
 			if p := recover(); p != nil {
-				r = turnResult{err: fmt.Errorf("internal error (a bug in osm): %v", p)}
+				r = turnResult{bug: p}
 			}
 		}()
 		r.out, r.answer, r.stop, r.err = e.Turn(ctx, append(c.msgs, model.Msg{Role: "user", Content: msg}))
@@ -864,7 +882,9 @@ func (c *chat) job(msg string) {
 		c.msgs = r.out
 		if r.answer == "" { // say why the request went unanswered, or the next message revives it
 			why := cmp.Or(r.stop, "no answer")
-			if r.err != nil {
+			if r.bug != nil {
+				why = "an osm error"
+			} else if r.err != nil {
 				why = "model server error"
 			} else if r.stop == "killed" && ctx.Err() != nil {
 				why = "stopped by the user"
@@ -873,6 +893,8 @@ func (c *chat) job(msg string) {
 		}
 	}
 	switch {
+	case r.bug != nil:
+		c.say(term.Red, fmt.Sprintf("internal error (a bug in osm, please report): %v", r.bug))
 	case r.err != nil:
 		c.say(term.Red, "model server: "+r.err.Error())
 	case r.stop == "killed" && ctx.Err() != nil:
