@@ -4,6 +4,7 @@
 package model
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -48,6 +49,18 @@ type Client struct {
 	Key   string // API key (Bearer); "" = local server
 	Model string // model name; local llama-server ignores it
 	HTTP  *http.Client
+	// Stream, when set, gets the reply while it is generated (think: reasoning text, else answer text) and the
+	// request asks for server-sent events; Chat still returns the whole reply.
+	Stream func(think bool, text string)
+}
+
+type usage struct {
+	Prompt     int `json:"prompt_tokens"`
+	Completion int `json:"completion_tokens"`
+}
+
+type timings struct {
+	Gen float64 `json:"predicted_per_second"` // llama-server's own measure
 }
 
 // Chat sends one non-streaming completion request. tools is a JSON array of tool schemas (may be nil).
@@ -69,6 +82,9 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 	}
 	if len(tools) > 0 {
 		req["tools"] = tools
+	}
+	if c.Stream != nil {
+		req["stream"], req["stream_options"] = true, map[string]bool{"include_usage": true}
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -92,32 +108,115 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 		return Reply{}, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return Reply{}, err
+	var rep Reply
+	if resp.StatusCode == 200 && c.Stream != nil && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		if rep, err = c.readStream(resp.Body); err != nil {
+			return Reply{}, err
+		}
+	} else { // also a server that ignored "stream"
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return Reply{}, err
+		}
+		if resp.StatusCode != 200 {
+			return Reply{}, fmt.Errorf("model server: HTTP %d: %.300s", resp.StatusCode, raw)
+		}
+		var out struct {
+			Choices []struct{ Message Msg } `json:"choices"`
+			Usage   usage                   `json:"usage"`
+			Timings timings                 `json:"timings"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return Reply{}, fmt.Errorf("model server: bad JSON: %w", err)
+		}
+		if len(out.Choices) == 0 {
+			return Reply{}, fmt.Errorf("model server: no choices: %.300s", raw)
+		}
+		rep = Reply{Msg: out.Choices[0].Message, PromptTokens: out.Usage.Prompt, GenTokens: out.Usage.Completion, TPS: out.Timings.Gen}
 	}
-	if resp.StatusCode != 200 {
-		return Reply{}, fmt.Errorf("model server: HTTP %d: %.300s", resp.StatusCode, raw)
-	}
-	var out struct {
-		Choices []struct{ Message Msg } `json:"choices"`
-		Usage   struct {
-			Prompt     int `json:"prompt_tokens"`
-			Completion int `json:"completion_tokens"`
-		} `json:"usage"`
-		Timings struct {
-			Gen float64 `json:"predicted_per_second"`
-		} `json:"timings"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return Reply{}, fmt.Errorf("model server: bad JSON: %w", err)
-	}
-	if len(out.Choices) == 0 {
-		return Reply{}, fmt.Errorf("model server: no choices: %.300s", raw)
-	}
-	rep := Reply{Msg: out.Choices[0].Message, PromptTokens: out.Usage.Prompt, GenTokens: out.Usage.Completion, TPS: out.Timings.Gen}
 	if rep.TPS == 0 && rep.GenTokens > 0 { // includes network and prompt time, so a lower bound
 		rep.TPS = float64(rep.GenTokens) / time.Since(start).Seconds()
 	}
+	return rep, nil
+}
+
+// readStream joins a streamed reply (server-sent events in OpenAI's chunk format), passing text on as it comes.
+func (c *Client) readStream(r io.Reader) (Reply, error) {
+	rep := Reply{Msg: Msg{Role: "assistant"}}
+	var content, reasoning strings.Builder
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), 16<<20)
+	got := false
+	for sc.Scan() {
+		data, ok := strings.CutPrefix(sc.Text(), "data:")
+		if data = strings.TrimSpace(data); !ok || data == "" {
+			continue
+		}
+		if data == "[DONE]" {
+			break
+		}
+		var ch struct {
+			Choices []struct {
+				Delta struct {
+					Content   string `json:"content"`
+					Reasoning string `json:"reasoning_content"`
+					ToolCalls []struct {
+						Index    int    `json:"index"`
+						ID       string `json:"id"`
+						Type     string `json:"type"`
+						Function struct{ Name, Arguments string }
+					} `json:"tool_calls"`
+				} `json:"delta"`
+			} `json:"choices"`
+			Usage   *usage          `json:"usage"`
+			Timings *timings        `json:"timings"`
+			Error   json.RawMessage `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(data), &ch); err != nil {
+			return rep, fmt.Errorf("model server: bad stream chunk: %.300s", data)
+		}
+		if len(ch.Error) > 0 && string(ch.Error) != "null" {
+			return rep, fmt.Errorf("model server: %.300s", ch.Error)
+		}
+		got = true
+		if ch.Usage != nil {
+			rep.PromptTokens, rep.GenTokens = ch.Usage.Prompt, ch.Usage.Completion
+		}
+		if ch.Timings != nil {
+			rep.TPS = ch.Timings.Gen
+		}
+		for _, choice := range ch.Choices {
+			d := choice.Delta
+			if d.Reasoning != "" {
+				reasoning.WriteString(d.Reasoning)
+				c.Stream(true, d.Reasoning)
+			}
+			if d.Content != "" {
+				content.WriteString(d.Content)
+				c.Stream(false, d.Content)
+			}
+			for _, tc := range d.ToolCalls {
+				if tc.Index < 0 || tc.Index > 64 {
+					return rep, fmt.Errorf("model server: tool call index %d", tc.Index)
+				}
+				for len(rep.Msg.ToolCalls) <= tc.Index {
+					rep.Msg.ToolCalls = append(rep.Msg.ToolCalls, ToolCall{Type: "function"})
+				}
+				call := &rep.Msg.ToolCalls[tc.Index]
+				if tc.ID != "" {
+					call.ID = tc.ID
+				}
+				call.Function.Name += tc.Function.Name
+				call.Function.Arguments += tc.Function.Arguments
+			}
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return rep, err
+	}
+	if !got {
+		return rep, fmt.Errorf("model server: empty stream")
+	}
+	rep.Msg.Content, rep.Msg.Reasoning = content.String(), reasoning.String()
 	return rep, nil
 }

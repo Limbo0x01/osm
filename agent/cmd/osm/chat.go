@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -69,7 +70,12 @@ type chat struct {
 	window map[string]int  // context window per "provider/model": limit.context, else the server's /props
 	tools  map[string]bool // per base URL: the server runs shell commands for anyone (llama-server --tools)
 
-	mu         sync.Mutex // step, used and tps are written by the job's goroutine
+	reply    string // the reply being streamed (job goroutine only)
+	printed  int    // its rendered lines already on screen
+	streamed bool   // the last reply was shown while generated, so its answer isn't printed again
+
+	mu         sync.Mutex // step, used, tps and phase are written by the job's goroutine
+	phase      string     // "thinking" or "writing" while a reply streams, else ""
 	step, used int        // current step; tokens in the context (last reply's prompt + generated)
 	tps        float64    // last reply's generation speed
 	win        int        // the current model's context window, 0 = unknown
@@ -542,7 +548,7 @@ func (c *chat) job(msg string) {
 		}
 	}
 	e := c.eng
-	e.Model = &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: &http.Client{Timeout: 10 * time.Minute}}
+	e.Model = &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: &http.Client{Timeout: 10 * time.Minute}, Stream: c.stream}
 	win := c.windowOf(prov, id, p)
 	if win > 0 {
 		ctxSize = win // compact against the real window, not the 16k default
@@ -564,6 +570,7 @@ func (c *chat) job(msg string) {
 	c.mu.Lock()
 	c.step, c.win = 0, win
 	c.mu.Unlock()
+	c.reply, c.printed, c.streamed = "", 0, false
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -591,13 +598,14 @@ func (c *chat) job(msg string) {
 		case <-tick.C:
 			frame++
 			c.mu.Lock()
-			s := fmt.Sprintf("%c working · step %d · %ds · Ctrl-C stops", []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")[frame%10], c.step, int(time.Since(start).Seconds()))
+			s := fmt.Sprintf("%c %s · step %d · %ds · Ctrl-C stops", []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")[frame%10], cmp.Or(c.phase, "working"), c.step, int(time.Since(start).Seconds()))
 			c.mu.Unlock()
 			c.scr.Bottom([]string{c.scr.Style(term.Dim, cutTo(s, c.o.Width()))}, 0)
 		case r = <-done:
 			waiting = false
 		}
 	}
+	c.endReply() // a stopped reply's last partial line
 	c.msgs = r.out
 	switch {
 	case r.err != nil:
@@ -623,6 +631,7 @@ func (c *chat) render(ev loop.Event) {
 	s, w := c.scr, c.o.Width()
 	switch ev.Kind {
 	case "step":
+		c.endReply()
 		c.mu.Lock()
 		c.step, c.used, c.tps = ev.Step, ev.Prompt+ev.Gen, ev.TPS
 		c.mu.Unlock()
@@ -637,7 +646,9 @@ func (c *chat) render(ev loop.Event) {
 		}
 		s.Print(lines...)
 	case "answer":
-		s.Print(s.Style(term.Plain, ev.Text))
+		if !c.streamed {
+			s.Print(s.Markdown(ev.Text, w)...)
+		}
 	case "verdict":
 		if v := ev.Verdict; v.OK {
 			s.Print(s.Style(term.Green, fmt.Sprintf("✓ %s verified (proof %s)", v.Claim, v.ExecID)))
@@ -647,6 +658,42 @@ func (c *chat) render(ev loop.Event) {
 	case "note":
 		s.Print(s.Style(term.Dim, ev.Text))
 	}
+}
+
+// stream shows a reply while it is generated (job goroutine): its complete lines as markdown, thinking as status.
+func (c *chat) stream(think bool, text string) {
+	c.mu.Lock()
+	c.phase = map[bool]string{true: "thinking", false: "writing"}[think]
+	c.mu.Unlock()
+	if think {
+		return
+	}
+	c.reply += text
+	if i := strings.LastIndexByte(c.reply, '\n'); i >= 0 {
+		c.showReply(c.reply[:i])
+	}
+}
+
+// showReply prints the rendered lines of text not on screen yet; a complete line's rendering never changes.
+func (c *chat) showReply(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	lines := c.scr.Markdown(strings.TrimLeft(text, "\n"), c.o.Width())
+	if len(lines) > c.printed {
+		c.scr.Print(lines[c.printed:]...)
+		c.printed = len(lines)
+	}
+}
+
+// endReply: the reply is complete (or stopped); print its last line.
+func (c *chat) endReply() {
+	c.showReply(c.reply)
+	c.streamed = c.printed > 0
+	c.reply, c.printed = "", 0
+	c.mu.Lock()
+	c.phase = ""
+	c.mu.Unlock()
 }
 
 // toolInput: what the call does, in a reader's words (the command, METHOD URL), not raw JSON.

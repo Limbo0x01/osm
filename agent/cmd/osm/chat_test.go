@@ -23,6 +23,7 @@ type fakeLLM struct {
 	replies   []string
 	chats     int
 	hostTools bool             // serves llama-server's --tools endpoint
+	sse       bool             // answers as server-sent events
 	bodies    []map[string]any // chat requests as sent
 }
 
@@ -52,6 +53,26 @@ func (f *fakeLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	msg := `{"role":"assistant","content":"I give up."}`
 	if len(f.replies) > 0 {
 		msg, f.replies = f.replies[0], f.replies[1:]
+	}
+	if f.sse { // the content in three pieces, then the tool calls, then usage
+		var m map[string]any
+		json.Unmarshal([]byte(msg), &m)
+		w.Header().Set("Content-Type", "text/event-stream")
+		text, _ := m["content"].(string)
+		k := len(text) / 3
+		for _, part := range []string{text[:k], text[k : 2*k], text[2*k:]} {
+			b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": part}}}})
+			fmt.Fprintf(w, "data: %s\n\n", b)
+		}
+		if calls, ok := m["tool_calls"].([]any); ok {
+			for i, c := range calls {
+				c.(map[string]any)["index"] = i
+			}
+			b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": calls}}}})
+			fmt.Fprintf(w, "data: %s\n\n", b)
+		}
+		fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20}}\n\ndata: [DONE]\n\n")
+		return
 	}
 	fmt.Fprintf(w, `{"choices":[{"message":%s}],"usage":{"prompt_tokens":100,"completion_tokens":20},"timings":{"predicted_per_second":42}}`, msg)
 }
@@ -326,5 +347,39 @@ func TestCtfKeepsTheTrainedWording(t *testing.T) {
 	r.exit(t)
 	if m := r.fake.firstMsg(t); m["role"] != "user" {
 		t.Fatalf("/ctf must send only the trained task, got first message %v", m)
+	}
+}
+
+func TestAnswerIsRenderedAsMarkdown(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("## Result\nThe **file** is `cipher.txt`", ""))
+	r.start()
+	r.typeKeys("what is here\r")
+	r.waitFor(t, "The file is cipher.txt")
+	r.exit(t)
+	if strings.Contains(r.out.String(), "## Result") {
+		t.Fatal("heading marks shown raw")
+	}
+}
+
+func TestChatStreamsTheAnswerOnce(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "cat cipher.txt"), reply("first line\nthe **second** line", ""))
+	r.fake.sse = true
+	r.start()
+	r.typeKeys("decode cipher.txt\r")
+	r.waitFor(t, "the second line")
+	r.waitFor(t, "ctx 120/")
+	r.exit(t)
+	out := r.out.String()
+	if n := strings.Count(out, "first line"); n != 1 {
+		t.Fatalf("answer printed %d times:\n%s", n, out)
+	}
+	if !strings.Contains(out, "▸ run_shell") || !strings.Contains(out, "T1NNe2luX3RoZV9ib3h9") {
+		t.Fatalf("streamed tool call not run:\n%s", out)
 	}
 }

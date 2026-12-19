@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -139,5 +140,63 @@ func TestSpeedFromTimingsOrClock(t *testing.T) {
 		if err != nil || !c.want(rep.TPS) {
 			t.Fatalf("tps %v err %v", rep.TPS, err)
 		}
+	}
+}
+
+func TestStreamJoinsTheReply(t *testing.T) {
+	var sent map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&sent)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, c := range []string{
+			`{"choices":[{"delta":{"role":"assistant","reasoning_content":"hm"}}]}`,
+			`{"choices":[{"delta":{"content":"Hel"}}]}`,
+			`{"choices":[{"delta":{"content":"lo"}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"run_shell","arguments":"{\"comm"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"and\":\"ls\"}"}}]}}]}`,
+			`{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":5},"timings":{"predicted_per_second":99}}`,
+		} {
+			fmt.Fprintf(w, "data: %s\n\n", c)
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	var got []string
+	c := &Client{URL: srv.URL, Stream: func(think bool, s string) { got = append(got, fmt.Sprint(think, ":", s)) }}
+	rep, err := c.Chat(context.Background(), []Msg{{Role: "user", Content: "x"}}, nil, Params{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent["stream"] != true {
+		t.Fatalf("request did not ask to stream: %v", sent)
+	}
+	if strings.Join(got, "|") != "true:hm|false:Hel|false:lo" {
+		t.Fatalf("deltas %q", got)
+	}
+	m := rep.Msg
+	if m.Role != "assistant" || m.Content != "Hello" || m.Reasoning != "hm" || len(m.ToolCalls) != 1 ||
+		m.ToolCalls[0].ID != "c1" || m.ToolCalls[0].Function.Name != "run_shell" || m.ToolCalls[0].Function.Arguments != `{"command":"ls"}` {
+		t.Fatalf("joined %+v", m)
+	}
+	if rep.PromptTokens != 7 || rep.GenTokens != 5 || rep.TPS != 99 {
+		t.Fatalf("usage %+v", rep)
+	}
+}
+
+func TestStreamErrorChunkAndPlainJSONFallback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"error\":{\"message\":\"context size exceeded\"}}\n\n")
+	}))
+	defer srv.Close()
+	c := &Client{URL: srv.URL, Stream: func(bool, string) {}}
+	if _, err := c.Chat(context.Background(), []Msg{{Role: "user", Content: "x"}}, nil, Params{}); err == nil || !strings.Contains(err.Error(), "context size exceeded") {
+		t.Fatalf("error chunk: %v", err)
+	}
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(toolReply)) }))
+	defer plain.Close()
+	c.URL = plain.URL // a server that ignores "stream" answers with one JSON body
+	if rep, err := c.Chat(context.Background(), []Msg{{Role: "user", Content: "x"}}, nil, Params{}); err != nil || len(rep.Msg.ToolCalls) == 0 {
+		t.Fatalf("plain JSON reply to a stream request: %+v %v", rep, err)
 	}
 }
