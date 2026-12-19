@@ -56,7 +56,8 @@ type Box struct {
 	Dir, Home string
 	Hide      []string
 	Show      []string
-	Spill     string // where an output longer than MaxOut is saved whole (inside Home, so later calls read it); "" = dropped
+	Env       []string // "K=V" set in the jail besides the basics
+	Spill     string   // where an output longer than MaxOut is saved whole (inside Home, so later calls read it); "" = dropped
 	Net       bool
 	Timeout   time.Duration
 }
@@ -109,6 +110,10 @@ func (b Box) Run(ctx context.Context, argv ...string) string {
 		if v := os.Getenv(k); v != "" {
 			jail = append(jail, "--setenv", k, v)
 		}
+	}
+	for _, kv := range b.Env {
+		k, v, _ := strings.Cut(kv, "=")
+		jail = append(jail, "--setenv", k, v)
 	}
 	jail = append(jail, "--chdir", b.Dir, "--unshare-pid", "--die-with-parent")
 	if !b.Net {

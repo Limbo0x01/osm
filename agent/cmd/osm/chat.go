@@ -664,7 +664,7 @@ func (c *chat) begin(task string) error {
 		os.WriteFile(filepath.Join(runDir, "resumed-from"), []byte(c.from), 0o600)
 	}
 	c.eng = &loop.Engine{
-		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Show: shown(hidden(c.o.Home)), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow},
+		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Show: shown(c.o.Home, hidden(c.o.Home)), Env: jailEnv(c.o.Home), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow},
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
 		Audit: al,
 		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000},

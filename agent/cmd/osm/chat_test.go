@@ -745,7 +745,7 @@ func TestJailHidesHomeButKeepsItsTools(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", "/home/u/.local/bin:/usr/bin:/media/x/bin:/home/us/bin")
-	if got := shown(hide); !slices.Equal(got, []string{"/home/u/.local/bin", "/media/x/bin"}) {
+	if got := shown("/home/u", hide); !slices.Equal(got, []string{"/home/u/.local/lib", "/home/u/.local/bin", "/media/x/bin"}) {
 		t.Fatalf("tool folders shown in the jail: %v", got)
 	}
 }

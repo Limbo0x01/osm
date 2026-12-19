@@ -131,10 +131,10 @@ func hidden(home string) []string {
 	return []string{home, "/media", "/mnt", "/run/media", fmt.Sprintf("/run/user/%d", os.Getuid())}
 }
 
-// shown: the $PATH folders inside hidden trees (~/.local/bin holds the trained helpers bf and xorbrute), readable
-// in the jail so installed tools keep working.
-func shown(hide []string) []string {
-	var out []string
+// shown: what stays readable inside the hidden trees: pip --user packages (pwntools) and the $PATH folders
+// (~/.local/bin holds the trained helpers bf and xorbrute), so installed tools keep working.
+func shown(home string, hide []string) []string {
+	out := []string{filepath.Join(home, ".local", "lib")}
 	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
 		for _, h := range hide {
 			if strings.HasPrefix(p, h+"/") && !slices.Contains(out, p) {
@@ -146,8 +146,13 @@ func shown(hide []string) []string {
 	return out
 }
 
+// jailEnv: python finds pip --user packages through PYTHONUSERBASE, since HOME in the jail is the jail's.
+func jailEnv(home string) []string {
+	return []string{"PYTHONUSERBASE=" + filepath.Join(home, ".local")}
+}
+
 // exposesHome: dir is /, your home, or a folder above it. As the jail's writable folder it would cover the hidden
-// ~/.osm (API keys, past solves) again, readable and writable.
+// home (keys, ~/.osm's API keys and past solves) again, readable and writable.
 func exposesHome(dir, home string) bool {
 	return dir == "/" || strings.HasPrefix(home+"/", dir+"/")
 }
@@ -296,7 +301,7 @@ func run() int {
 		return fail("%v", err)
 	}
 	defer os.RemoveAll(spill)
-	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: *jailHome, Hide: hide, Show: shown(hide), Spill: spill, Net: *url != "", Timeout: *timeout},
+	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: *jailHome, Hide: hide, Show: shown(home, hide), Env: jailEnv(home), Spill: spill, Net: *url != "", Timeout: *timeout},
 		Scope: sc}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens}
 	status := st.Status

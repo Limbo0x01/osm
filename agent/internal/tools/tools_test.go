@@ -203,15 +203,15 @@ func TestJailSeesNoSecrets(t *testing.T) {
 	t.Setenv("FAKE_API_KEY", "sk-should-not-leak")
 	t.Setenv("SSH_AUTH_SOCK", "/run/user/1/agent.sock")
 	tl := newTools(t, false)
-	tl.Box = Box{Dir: work, Home: jailHome, Hide: []string{home}, Show: []string{bin}, Timeout: 10 * time.Second}
-	r := call(tl, "run_shell", map[string]string{"command": "cat " + home + "/id_rsa; echo key=$FAKE_API_KEY sock=$SSH_AUTH_SOCK home=$HOME; " +
+	tl.Box = Box{Dir: work, Home: jailHome, Hide: []string{home}, Show: []string{bin}, Env: []string{"PYTHONUSERBASE=/u/.local"}, Timeout: 10 * time.Second}
+	r := call(tl, "run_shell", map[string]string{"command": "cat " + home + "/id_rsa; echo key=$FAKE_API_KEY sock=$SSH_AUTH_SOCK home=$HOME pub=$PYTHONUSERBASE; " +
 		bin + "/helper; echo w > out.txt && cat out.txt"})
 	for _, leak := range []string{"SECRET-KEY", "sk-should-not-leak", "agent.sock"} {
 		if strings.Contains(r.Out, leak) {
 			t.Fatalf("%s visible in the jail: %q", leak, r.Out)
 		}
 	}
-	for _, want := range []string{"helper-ran", "home=" + jailHome, "\nw"} {
+	for _, want := range []string{"helper-ran", "home=" + jailHome, "pub=/u/.local", "\nw"} {
 		if !strings.Contains(r.Out, want) {
 			t.Fatalf("missing %q (tool folder, jail home or work folder broke): %q", want, r.Out)
 		}
