@@ -532,3 +532,21 @@ func TestToolLineShowsTheCommandsFirstLine(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestStoppedRequestIsMarked(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "sleep 8"))
+	r.start()
+	r.typeKeys("count slowly\r")
+	r.waitFor(t, "Esc stops")
+	r.typeKeys("\x1b")
+	r.waitFor(t, "stopped")
+	r.typeKeys("something else\r")
+	r.waitFor(t, "I give up.")
+	r.exit(t)
+	if !strings.Contains(r.fake.sent(t, 1), "stopped by the user") {
+		t.Fatalf("the stopped request is not marked, so the model may resume it: %s", r.fake.sent(t, 1))
+	}
+}

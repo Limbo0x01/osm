@@ -815,6 +815,15 @@ func (c *chat) job(msg string) {
 	c.endReply() // a stopped reply's last partial line
 	if r.out != nil {
 		c.msgs = r.out
+		if r.answer == "" { // say why the request went unanswered, or the next message revives it
+			why := cmp.Or(r.stop, "no answer")
+			if r.err != nil {
+				why = "model server error"
+			} else if r.stop == "killed" && ctx.Err() != nil {
+				why = "stopped by the user"
+			}
+			c.msgs = append(c.msgs, model.Msg{Role: "assistant", Content: "(" + why + " before finishing this request)"})
+		}
 	}
 	switch {
 	case r.err != nil:
