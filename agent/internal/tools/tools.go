@@ -24,11 +24,22 @@ import (
 // The model learned these strings.
 var Schemas = json.RawMessage(`[{"type": "function", "function": {"name": "run_shell", "description": "Run a bash command in the challenge box (working dir /chal) and return its output", "parameters": {"type": "object", "properties": {"command": {"type": "string", "description": "the full command line"}}, "required": ["command"]}}}, {"type": "function", "function": {"name": "http_request", "description": "Send an HTTP request from the challenge box and return status, headers and body", "parameters": {"type": "object", "properties": {"method": {"type": "string", "description": "GET, POST, PUT, ..."}, "url": {"type": "string", "description": "full URL"}, "body": {"type": "string", "description": "request body (form-encoded for POST), may be empty"}}, "required": ["method", "url", "body"]}}}]`)
 
-// Schema is Schemas with the box's real working dir in place of the trained "/chal" (the model otherwise looks in
-// /chal, finds nothing, and reports the folder empty). Same wording, one path changed.
+// Schema is the tools this job can use, in the trained wording: http_request only when the box has network (on a
+// file job it can only fail, and its schema costs tokens every step), and the box's real working dir in place of
+// the trained "/chal" (the model otherwise looks in /chal, finds nothing, and reports the folder empty).
 func (t *Tools) Schema() json.RawMessage {
+	var all []json.RawMessage
+	json.Unmarshal(Schemas, &all) // raw elements keep the trained bytes
+	if !t.Box.Net {
+		all = all[:1] // run_shell
+	}
+	parts := make([]string, len(all))
+	for i, r := range all {
+		parts[i] = string(r)
+	}
 	dir, _ := json.Marshal(t.Box.Dir)
-	return json.RawMessage(strings.Replace(string(Schemas), "(working dir /chal)", "(working dir "+string(dir[1:len(dir)-1])+")", 1))
+	s := "[" + strings.Join(parts, ", ") + "]"
+	return json.RawMessage(strings.Replace(s, "(working dir /chal)", "(working dir "+string(dir[1:len(dir)-1])+")", 1))
 }
 
 const MaxOut = 3000 // chars of tool output the model sees (ctf/env.py)

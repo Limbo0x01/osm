@@ -235,3 +235,13 @@ func TestLongOutputIsSavedWhole(t *testing.T) {
 		t.Fatalf("the jail can't read the saved output: %q", r.Out)
 	}
 }
+
+func TestHTTPToolOnlyWithNetwork(t *testing.T) {
+	file := string((&Tools{Box: Box{Dir: "/chal"}}).Schema())
+	if strings.Contains(file, "http_request") || !strings.Contains(file, "run_shell") || !json.Valid([]byte(file)) {
+		t.Fatalf("a file job's tools: %s", file)
+	}
+	if web := (&Tools{Box: Box{Dir: "/chal", Net: true}}).Schema(); string(web) != string(Schemas) {
+		t.Fatalf("a web job must get the trained tools byte for byte: %s", web)
+	}
+}
