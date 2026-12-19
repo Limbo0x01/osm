@@ -879,3 +879,20 @@ func TestChatDelegatesAndIndentsTheHelper(t *testing.T) {
 		t.Fatalf("tools %s\nscreen: %s", tools, out)
 	}
 }
+
+func TestPlainChatAnswersAreNotFlagClaims(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "cat cipher.txt"), reply("Use body{color:red} there.", ""),
+		reply("", "cat cipher.txt"), reply("Maybe flag{guessed_it}.", ""))
+	r.start()
+	r.typeKeys("make the heading red\r")
+	r.waitFor(t, "body{color:red} there")
+	if len(r.fake.bodies) != 2 || strings.Contains(r.out.String(), "not verified") {
+		t.Fatalf("a CSS answer was questioned as a flag (%d requests): %s", len(r.fake.bodies), r.out.String())
+	}
+	r.typeKeys("now find the flag\r") // from here the conversation is about flags: answers are checked
+	r.waitFor(t, "flag{guessed_it} not verified")
+	r.exit(t)
+}

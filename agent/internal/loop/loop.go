@@ -22,14 +22,15 @@ import (
 )
 
 type Config struct {
-	Named    bool // the task names the flag format, so the model's wrapper is kept
-	MaxSteps int  // model turns with tool calls per attempt (push-backs and refused repeats don't count)
-	Attempts int  // fresh attempts when one ends without an accepted flag
-	Ctx      int  // the model server's context window, in tokens
-	Think    bool
-	Reply    int         // tokens allowed per reply; 0 = 2048, what the 1.7B was trained with
-	Log      func(Event) // progress for people; nil = quiet
-	Delegate bool        // offer the delegate tool: a helper with its own context runs a sub-task (the chat)
+	Named       bool // the task names the flag format, so the model's wrapper is kept
+	MaxSteps    int  // model turns with tool calls per attempt (push-backs and refused repeats don't count)
+	Attempts    int  // fresh attempts when one ends without an accepted flag
+	Ctx         int  // the model server's context window, in tokens
+	Think       bool
+	Reply       int         // tokens allowed per reply; 0 = 2048, what the 1.7B was trained with
+	Log         func(Event) // progress for people; nil = quiet
+	Delegate    bool        // offer the delegate tool: a helper with its own context runs a sub-task (the chat)
+	NoFlagCheck bool        // not a flag job (a chat message about something else): no push-back, only found flags reported
 }
 
 // Event is one piece of progress. Kind: step (a model reply: Step, Prompt, Gen tokens, TPS), tool (Tool, Args as the model
@@ -139,11 +140,14 @@ func (e *Engine) finish(status, reason string) (string, error) {
 }
 
 // Gate checks every flag in answer against the logged tool outputs (exclude: text the user gave, whose example
-// flags are not finds), records every verdict, accepted or not, and reports whether one passed.
+// flags are not finds), records every verdict, accepted or not (with NoFlagCheck only accepted ones), and reports
+// whether one passed.
 func (e *Engine) Gate(answer, exclude string) bool {
 	ok := false
 	for _, v := range evidence.VerifyFlags(answer, exclude, e.State.Obs(), e.Cfg.Named) {
-		e.record(v)
+		if v.OK || !e.Cfg.NoFlagCheck {
+			e.record(v)
+		}
 		ok = ok || v.OK
 	}
 	return ok
@@ -218,7 +222,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 		if len(calls) == 0 {
 			var bad []evidence.Verdict
 			for _, v := range evidence.VerifyFlags(m.Content, "", st.Obs(), e.Cfg.Named) {
-				if !v.OK {
+				if !v.OK && !e.Cfg.NoFlagCheck && !strings.Contains(st.Task, v.Claim) { // the task's own text is no guess
 					bad = append(bad, v)
 				}
 			}

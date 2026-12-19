@@ -395,3 +395,23 @@ func TestDelegateRunsAHelperWithItsOwnContext(t *testing.T) {
 		t.Fatalf("helper events %v, execs %v (the helper's call is on the job's blackboard, for the gate)", subs, r.state.Execs)
 	}
 }
+
+func TestNoPushBackOutsideFlagJobs(t *testing.T) {
+	r := newRig(t, shellCall("base64 -d cipher.txt"), answer("Use body{color:red} for that."))
+	r.eng.Cfg.NoFlagCheck = true // a chat message that isn't about flags
+	if _, ans, _, _ := r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "css?"}}); ans != "Use body{color:red} for that." || len(r.fake.reqs) != 2 {
+		t.Fatalf("answer %q after %d requests", ans, len(r.fake.reqs))
+	}
+	r.eng.Gate("Use body{color:red} for that, OSM{in_the_box} was in the file.", "css?")
+	if len(r.state.Findings) != 1 || !r.state.Findings[0].OK { // a find is still reported; CSS isn't a failed flag
+		t.Fatalf("findings %+v", r.state.Findings)
+	}
+}
+
+func TestNoPushBackOnTheTasksOwnText(t *testing.T) {
+	// the task says "The flag looks like OSM{...}": repeating it is no guess
+	r := newRig(t, shellCall("cat cipher.txt"), answer("Not found yet; it would look like OSM{...}."))
+	if _, ans, _, _ := r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: r.state.Task}}); !strings.HasPrefix(ans, "Not found yet") || len(r.fake.reqs) != 2 {
+		t.Fatalf("answer %q after %d requests", ans, len(r.fake.reqs))
+	}
+}

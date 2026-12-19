@@ -57,6 +57,10 @@ var commands = []term.Item{
 // to explore before answering a greeting or a question it can answer.
 const identity = "You are OSM, a security agent in the user's terminal. Answer directly and briefly; use tools only when the request needs them."
 
+// flagTalk: a message about flags or CTFs (/ctf's tasks are). Only such conversations get answers questioned as
+// flag claims, so a plain answer with "body{color:red}" isn't; a flag found in tool output is reported in any.
+var flagTalk = regexp.MustCompile(`(?i)\b(flags?|ctf)\b`)
+
 var urlRE = regexp.MustCompile(`https?://[^\s'"<>]+`)
 
 // chat is one interactive session. Nothing reaches the model and no run folder exists until the first job.
@@ -976,6 +980,10 @@ func (c *chat) job(msg string) {
 	c.net = net
 	e.Tools.Box.Net = c.net
 	e.State.Task = msg
+	flags := flagTalk.MatchString(msg) || slices.ContainsFunc(c.msgs, func(m model.Msg) bool {
+		return m.Role == "user" && flagTalk.MatchString(m.Content)
+	})
+	e.Cfg.NoFlagCheck = !flags
 	e.Sup.NewJob()
 	e.Audit.Write("start", map[string]any{"task": msg, "model": prov + "/" + id})
 	c.mu.Lock()
