@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -78,6 +79,10 @@ type Engine struct {
 	Sup   *supervisor.Supervisor
 	Cfg   Config
 }
+
+// overflowRE: a server saying the prompt didn't fit (llama-server "context size", OpenAI "context length" /
+// context_length_exceeded, Anthropic "prompt is too long"), not a timeout's "context deadline exceeded".
+var overflowRE = regexp.MustCompile(`(?i)context[ _](size|length|window|limit)|too long|too many tokens`)
 
 const (
 	replyRoom    = 2048 // tokens kept free for the reply (= max new tokens)
@@ -192,7 +197,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			e.note("[agent] context nearly full: old turns replaced by the state summary")
 		}
 		rep, err := e.Model.Chat(ctx, msgs, e.schema(), p)
-		if err != nil && ctx.Err() == nil && strings.Contains(err.Error(), "context") {
+		if err != nil && ctx.Err() == nil && overflowRE.MatchString(err.Error()) {
 			msgs = e.compact(msgs, false) // overflow despite the estimate: task + summary only, once
 			rep, err = e.Model.Chat(ctx, msgs, e.schema(), p)
 		}

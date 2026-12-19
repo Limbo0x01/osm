@@ -426,3 +426,30 @@ func TestNoPushBackOnTheTasksOwnText(t *testing.T) {
 		t.Fatalf("answer %q after %d requests", ans, len(r.fake.reqs))
 	}
 }
+
+func TestOnlyAnOverflowCompactsAndRetries(t *testing.T) {
+	for msg, retry := range map[string]bool{
+		"the request exceeds the available context size, try increasing it": true, // llama-server
+		"This model's maximum context length is 8192 tokens":                true, // OpenAI
+		"prompt is too long: 210000 tokens > 200000 maximum":                true, // Anthropic
+		"upstream: context deadline exceeded":                               false,
+		"context canceled by the proxy":                                     false,
+	} {
+		n := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if n++; n == 1 {
+				w.WriteHeader(400)
+				fmt.Fprintf(w, `{"error":{"message":%q}}`, msg)
+				return
+			}
+			w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"short answer"}}]}`))
+		}))
+		r := newRig(t)
+		r.eng.Model = &model.Client{URL: srv.URL}
+		_, ans, _, err := r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "q"}})
+		srv.Close()
+		if retry != (n == 2 && ans == "short answer") || !retry && err == nil {
+			t.Errorf("%q: %d requests, answer %q, err %v", msg, n, ans, err)
+		}
+	}
+}
