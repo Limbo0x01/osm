@@ -217,3 +217,31 @@ func TestOutputIsCleaned(t *testing.T) {
 		t.Fatal("an escape sequence from the model reached the terminal")
 	}
 }
+
+func TestPathMessageIsAJobNotACommand(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("looked at it", ""))
+	r.start()
+	r.typeKeys("/nope\r")
+	r.waitFor(t, "unknown command /nope")
+	r.typeKeys("/tmp/chal/x is the file, solve it\r")
+	r.waitFor(t, "looked at it")
+	r.exit(t)
+	if n := r.fake.count(); n != 1 {
+		t.Fatalf("the path message reached the model %d times", n)
+	}
+}
+
+func TestThinkToggles(t *testing.T) {
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/think\r")
+	r.waitFor(t, "thinking off")
+	r.typeKeys("/think\r")
+	r.waitFor(t, "thinking on")
+	r.typeKeys("/think maybe\r")
+	r.waitFor(t, "usage: /think [on|off]")
+	r.exit(t)
+}

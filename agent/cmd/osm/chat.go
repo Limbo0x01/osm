@@ -86,7 +86,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 			c.scr.Bottom(nil, 0)
 			return 0
 		}
-		if strings.HasPrefix(text, "/") {
+		if name, _, _ := strings.Cut(text, " "); isCommand(name) || strings.HasPrefix(name, "/") && !strings.Contains(name[1:], "/") {
 			if !c.command(text) {
 				c.scr.Bottom(nil, 0)
 				return 0
@@ -168,6 +168,9 @@ func (c *chat) prompt() (text string, ok bool) {
 }
 
 func isCommand(s string) bool {
+	if s == "/quit" {
+		return true
+	}
 	for _, it := range commands {
 		if it.Label == s {
 			return true
@@ -211,7 +214,8 @@ func cutTo(s string, w int) string {
 
 func (c *chat) say(st term.Style, s string) { c.scr.Print(c.scr.Style(st, s)) }
 
-// command runs one slash command; false = quit.
+// command runs one slash command; false = quit. A first word with a "/" inside (/tmp/chal/x ...) is a path, so
+// such a message is a job, not an unknown command.
 func (c *chat) command(text string) bool {
 	name, arg, _ := strings.Cut(text, " ")
 	arg = strings.TrimSpace(arg)
@@ -232,9 +236,14 @@ func (c *chat) command(text string) bool {
 	case "/ctf":
 		c.ctf(arg)
 	case "/think":
-		c.think = map[string]bool{"on": true, "off": false}[arg]
-		if arg == "" {
+		switch arg {
+		case "on", "off":
+			c.think = arg == "on"
+		case "":
 			c.think = !c.think
+		default:
+			c.say(term.Red, "usage: /think [on|off]")
+			return true
 		}
 		c.say(term.Dim, map[bool]string{true: "thinking on", false: "thinking off"}[c.think])
 	case "/steps":
