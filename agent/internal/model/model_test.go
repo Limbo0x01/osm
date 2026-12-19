@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -121,4 +122,22 @@ func TestLiveOneCompletion(t *testing.T) {
 		t.Fatalf("empty completion: %+v", rep)
 	}
 	t.Logf("reply: %q (%d prompt, %d gen tokens)", rep.Msg.Content, rep.PromptTokens, rep.GenTokens)
+}
+
+func TestSpeedFromTimingsOrClock(t *testing.T) {
+	withTimings := strings.Replace(toolReply, `"usage"`, `"timings":{"predicted_per_second":54.3},"usage"`, 1)
+	for _, c := range []struct {
+		body string
+		want func(float64) bool
+	}{
+		{withTimings, func(v float64) bool { return v == 54.3 }}, // llama-server measures it
+		{toolReply, func(v float64) bool { return v > 0 }},       // hosted APIs: generated tokens / reply time
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(c.body)) }))
+		rep, err := (&Client{URL: srv.URL}).Chat(context.Background(), []Msg{{Role: "user", Content: "x"}}, nil, Params{})
+		srv.Close()
+		if err != nil || !c.want(rep.TPS) {
+			t.Fatalf("tps %v err %v", rep.TPS, err)
+		}
+	}
 }

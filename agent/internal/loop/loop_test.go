@@ -291,7 +291,7 @@ func TestEventsAreTyped(t *testing.T) {
 				t.Errorf("verdict event %+v", ev)
 			}
 		case "step":
-			if ev.Step < 1 || ev.Gen != 20 {
+			if ev.Step < 1 || ev.Gen != 20 || ev.TPS <= 0 {
 				t.Errorf("step event %+v", ev)
 			}
 		}

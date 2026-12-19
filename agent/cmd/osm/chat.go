@@ -62,8 +62,12 @@ type chat struct {
 	think bool
 	steps int
 
-	mu         sync.Mutex // step and tokens are written by the job's goroutine
+	window map[string]int // context window per "provider/model": limit.context, else the server's /props
+
+	mu         sync.Mutex // step, used and tps are written by the job's goroutine
 	step, used int        // current step; tokens in the context (last reply's prompt + generated)
+	tps        float64    // last reply's generation speed
+	win        int        // the current model's context window, 0 = unknown
 }
 
 func runChat(in io.Reader, out io.Writer, o chatOpts) int {
@@ -198,7 +202,14 @@ func (c *chat) drawPrompt() {
 		}
 	}
 	c.mu.Lock()
-	hint := fmt.Sprintf("%s · %s · ctx %s tokens", c.modelName(), c.dirName(), kilo(c.used))
+	hint := c.modelName() + " · ctx " + kilo(c.used) + " tokens"
+	if c.win > 0 {
+		hint = fmt.Sprintf("%s · ctx %s/%s · %s left", c.modelName(), kilo(c.used), kilo(c.win), kilo(max(0, c.win-c.used)))
+	}
+	if c.tps > 0 {
+		hint += fmt.Sprintf(" · %.0f t/s", c.tps)
+	}
+	hint += " · " + c.dirName() // last: the longest part, cut first on a narrow terminal
 	c.mu.Unlock()
 	lines = append(lines, c.scr.Style(term.Dim, cutTo(hint, w)))
 	c.scr.Bottom(lines, cur)
@@ -433,7 +444,7 @@ func (c *chat) endConversation() {
 	}
 	c.eng, c.msgs, c.net = nil, nil, false
 	c.mu.Lock()
-	c.used = 0
+	c.used, c.tps = 0, 0
 	c.mu.Unlock()
 }
 
@@ -471,6 +482,22 @@ func (c *chat) begin(task string) error {
 	return nil
 }
 
+// windowOf: the model's context window: the config's limit.context, else what the server reports (asked once).
+func (c *chat) windowOf(prov, id string, p config.Provider) int {
+	if n := p.Models[id].Limit.Context; n > 0 {
+		return n
+	}
+	k := prov + "/" + id
+	if n, ok := c.window[k]; ok {
+		return n
+	}
+	if c.window == nil {
+		c.window = map[string]int{}
+	}
+	c.window[k] = config.ServerWindow(context.Background(), p, nil)
+	return c.window[k]
+}
+
 type turnResult struct {
 	out          []model.Msg
 	answer, stop string
@@ -496,6 +523,10 @@ func (c *chat) job(msg string) {
 	}
 	e := c.eng
 	e.Model = &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: &http.Client{Timeout: 10 * time.Minute}}
+	win := c.windowOf(prov, id, p)
+	if win > 0 {
+		ctxSize = win // compact against the real window, not the 16k default
+	}
 	e.Cfg.Ctx, e.Cfg.MaxSteps, e.Cfg.Think = ctxSize, c.steps, c.think
 	for _, u := range urlRE.FindAllString(msg, -1) {
 		if e.Tools.Scope.CheckURL(u) == nil {
@@ -507,7 +538,7 @@ func (c *chat) job(msg string) {
 	e.Sup.NewJob()
 	e.Audit.Write("start", map[string]any{"task": msg, "model": prov + "/" + id})
 	c.mu.Lock()
-	c.step = 0
+	c.step, c.win = 0, win
 	c.mu.Unlock()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -569,7 +600,7 @@ func (c *chat) render(ev loop.Event) {
 	switch ev.Kind {
 	case "step":
 		c.mu.Lock()
-		c.step, c.used = ev.Step, ev.Prompt+ev.Gen
+		c.step, c.used, c.tps = ev.Step, ev.Prompt+ev.Gen, ev.TPS
 		c.mu.Unlock()
 	case "tool":
 		lines := []string{s.Style(term.Cyan, "▸ "+ev.Tool) + "  " + s.Style(term.Plain, cutTo(toolInput(ev.Tool, ev.Args), w-len(ev.Tool)-4))}

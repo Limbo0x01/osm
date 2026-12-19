@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 type Msg struct {
@@ -39,6 +40,7 @@ type Params struct {
 type Reply struct {
 	Msg                     Msg
 	PromptTokens, GenTokens int
+	TPS                     float64 // generation speed, tokens/s: llama-server's own timing, else tokens / reply time
 }
 
 type Client struct {
@@ -84,6 +86,7 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 	if hc == nil {
 		hc = http.DefaultClient
 	}
+	start := time.Now()
 	resp, err := hc.Do(hr)
 	if err != nil {
 		return Reply{}, err
@@ -102,6 +105,9 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 			Prompt     int `json:"prompt_tokens"`
 			Completion int `json:"completion_tokens"`
 		} `json:"usage"`
+		Timings struct {
+			Gen float64 `json:"predicted_per_second"`
+		} `json:"timings"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return Reply{}, fmt.Errorf("model server: bad JSON: %w", err)
@@ -109,5 +115,9 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 	if len(out.Choices) == 0 {
 		return Reply{}, fmt.Errorf("model server: no choices: %.300s", raw)
 	}
-	return Reply{Msg: out.Choices[0].Message, PromptTokens: out.Usage.Prompt, GenTokens: out.Usage.Completion}, nil
+	rep := Reply{Msg: out.Choices[0].Message, PromptTokens: out.Usage.Prompt, GenTokens: out.Usage.Completion, TPS: out.Timings.Gen}
+	if rep.TPS == 0 && rep.GenTokens > 0 { // includes network and prompt time, so a lower bound
+		rep.TPS = float64(rep.GenTokens) / time.Since(start).Seconds()
+	}
+	return rep, nil
 }

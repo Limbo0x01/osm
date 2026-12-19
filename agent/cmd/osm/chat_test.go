@@ -31,12 +31,16 @@ func (f *fakeLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"data":[{"id":"m1"},{"id":"m2"}]}`))
 		return
 	}
+	if r.URL.Path == "/props" {
+		w.Write([]byte(`{"default_generation_settings":{"n_ctx":1000}}`))
+		return
+	}
 	f.chats++
 	msg := `{"role":"assistant","content":"I give up."}`
 	if len(f.replies) > 0 {
 		msg, f.replies = f.replies[0], f.replies[1:]
 	}
-	fmt.Fprintf(w, `{"choices":[{"message":%s}],"usage":{"prompt_tokens":100,"completion_tokens":20}}`, msg)
+	fmt.Fprintf(w, `{"choices":[{"message":%s}],"usage":{"prompt_tokens":100,"completion_tokens":20},"timings":{"predicted_per_second":42}}`, msg)
 }
 
 func (f *fakeLLM) count() int { f.mu.Lock(); defer f.mu.Unlock(); return f.chats }
@@ -246,13 +250,13 @@ func TestThinkToggles(t *testing.T) {
 	r.exit(t)
 }
 
-func TestHintShowsTokensNotAGuessedPercent(t *testing.T) {
+func TestHintShowsContextLeftAndSpeed(t *testing.T) {
 	if !tools.JailWorks() {
 		t.Skip("bubblewrap not usable here")
 	}
 	r := newChat(t, "", reply("hello", ""))
 	r.start()
 	r.typeKeys("hi\r")
-	r.waitFor(t, "ctx 120 tokens") // the fake reports 100 prompt + 20 generated
+	r.waitFor(t, "ctx 120/1.0k · 880 left · 42 t/s") // the fake: 100 prompt + 20 generated, n_ctx 1000, 42 t/s
 	r.exit(t)
 }

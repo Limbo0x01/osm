@@ -27,12 +27,13 @@ type Config struct {
 	Log      func(Event) // progress for people; nil = quiet
 }
 
-// Event is one piece of progress. Kind: step (a model reply: Step, Prompt, Gen tokens), tool (Tool, Args as the model
+// Event is one piece of progress. Kind: step (a model reply: Step, Prompt, Gen tokens, TPS), tool (Tool, Args as the model
 // sent them, Out as the model saw it), answer (Text), verdict (Verdict), note (Text, prefixed "[agent] ", ...).
 // Args, Out and Text are untrusted: clean them (term.Clean) before printing.
 type Event struct {
 	Kind              string
 	Step, Prompt, Gen int
+	TPS               float64
 	Tool, Args, Out   string
 	Text              string
 	Verdict           evidence.Verdict
@@ -202,7 +203,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 		msgs = append(msgs, model.Msg{Role: "assistant", Content: m.Content, Reasoning: m.Reasoning, ToolCalls: m.ToolCalls})
 		lastTotal, since = rep.PromptTokens+rep.GenTokens, len(msgs)
 		st.Steps++
-		e.emit(Event{Kind: "step", Step: st.Steps, Prompt: rep.PromptTokens, Gen: rep.GenTokens})
+		e.emit(Event{Kind: "step", Step: st.Steps, Prompt: rep.PromptTokens, Gen: rep.GenTokens, TPS: rep.TPS})
 		if len(calls) == 0 {
 			var bad []evidence.Verdict
 			for _, v := range evidence.VerifyFlags(m.Content, "", st.Obs(), e.Cfg.Named) {

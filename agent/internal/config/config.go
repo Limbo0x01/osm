@@ -201,6 +201,38 @@ func Discover(ctx context.Context, c *Config, hc *http.Client) []Entry {
 	return out
 }
 
+// ServerWindow asks a llama-server for its context window per request slot (GET {origin}/props, no tokens);
+// 0 if the server doesn't say (hosted APIs: set limit.context in the config instead).
+func ServerWindow(ctx context.Context, p Provider, hc *http.Client) int {
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	origin := strings.TrimSuffix(strings.TrimSuffix(p.Options.BaseURL, "/"), "/v1")
+	req, err := http.NewRequestWithContext(ctx, "GET", origin+"/props", nil)
+	if err != nil {
+		return 0
+	}
+	if key, err := p.Key(); err == nil && key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return 0
+	}
+	defer resp.Body.Close()
+	var r struct {
+		Settings struct {
+			NCtx int `json:"n_ctx"`
+		} `json:"default_generation_settings"`
+	}
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&r) != nil {
+		return 0
+	}
+	return r.Settings.NCtx
+}
+
 // serves: the model ids from GET {baseURL}/models; ok=false if the server is unreachable, slow or refuses.
 func serves(ctx context.Context, hc *http.Client, p Provider) (ids []string, ok bool) {
 	key, err := p.Key()

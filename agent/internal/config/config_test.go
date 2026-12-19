@@ -115,3 +115,22 @@ func TestDiscoverMergesAndMarksOffline(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestServerWindow(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/props" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(`{"default_generation_settings":{"n_ctx":131072},"total_slots":1}`))
+	}))
+	defer srv.Close()
+	if n := ServerWindow(context.Background(), Provider{Options: Options{BaseURL: srv.URL + "/v1"}}, nil); n != 131072 {
+		t.Fatalf("llama-server window %d", n)
+	}
+	none := httptest.NewServer(http.NotFoundHandler()) // a hosted API has no /props
+	defer none.Close()
+	if n := ServerWindow(context.Background(), Provider{Options: Options{BaseURL: none.URL + "/v1"}}, nil); n != 0 {
+		t.Fatalf("unknown window must be 0, got %d", n)
+	}
+}
