@@ -1029,7 +1029,7 @@ func (c *chat) job(msg string) {
 	case r.bug != nil:
 		c.say(term.Red, fmt.Sprintf("internal error (a bug in osm, please report): %v", r.bug))
 	case r.err != nil:
-		c.say(term.Red, "model server: "+r.err.Error())
+		c.say(term.Red, r.err.Error()) // the model client names the server in every error
 	case r.stop == "killed" && ctx.Err() != nil:
 		c.say(term.Dim, "stopped ("+c.stopKey+")")
 	case r.stop == "killed":

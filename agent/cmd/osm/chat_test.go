@@ -919,3 +919,20 @@ func TestModelsFindsAndKeepsALocalServer(t *testing.T) {
 		t.Fatalf("found server not kept: %s", b)
 	}
 }
+
+func TestModelServerErrorsSayItOnce(t *testing.T) {
+	loading := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":{"message":"Loading model"}}`, 503)
+	}))
+	defer loading.Close()
+	for url, want := range map[string]string{"http://127.0.0.1:1/v1": "connection refused", loading.URL + "/v1": "Loading model"} {
+		r := newChat(t, `{"provider":{"local":{"options":{"baseURL":"`+url+`"}}}}`)
+		r.start()
+		r.typeKeys("hi\r")
+		r.waitFor(t, want)
+		r.exit(t)
+		if out := r.out.String(); strings.Count(out, "model server:") != 1 {
+			t.Fatalf("want \"model server:\" once: %s", out)
+		}
+	}
+}

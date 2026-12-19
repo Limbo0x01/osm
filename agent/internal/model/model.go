@@ -131,7 +131,7 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 	start := time.Now()
 	resp, err := hc.Do(hr)
 	if err != nil {
-		return Reply{}, err
+		return Reply{}, fmt.Errorf("model server: %w", err)
 	}
 	defer resp.Body.Close()
 	var rep Reply
@@ -142,7 +142,7 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 	} else { // also a server that ignored "stream"
 		raw, err := io.ReadAll(resp.Body)
 		if err != nil {
-			return Reply{}, err
+			return Reply{}, fmt.Errorf("model server: %w", err)
 		}
 		if resp.StatusCode != 200 {
 			return Reply{}, fmt.Errorf("model server: HTTP %d: %.300s", resp.StatusCode, raw)
@@ -246,7 +246,7 @@ func (c *Client) readStream(r io.Reader) (Reply, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return rep, err
+		return rep, fmt.Errorf("model server: %w", err)
 	}
 	if !got {
 		return rep, fmt.Errorf("model server: empty stream")
