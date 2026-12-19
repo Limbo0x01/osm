@@ -19,9 +19,11 @@ import (
 
 // fakeLLM serves /v1/models and scripted /v1/chat/completions replies, counting completion requests.
 type fakeLLM struct {
-	mu      sync.Mutex
-	replies []string
-	chats   int
+	mu        sync.Mutex
+	replies   []string
+	chats     int
+	hostTools bool             // serves llama-server's --tools endpoint
+	bodies    []map[string]any // chat requests as sent
 }
 
 func (f *fakeLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -35,6 +37,17 @@ func (f *fakeLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"default_generation_settings":{"n_ctx":1000}}`))
 		return
 	}
+	if r.URL.Path == "/tools" && f.hostTools {
+		w.Write([]byte(`[{"name":"exec_shell_command"}]`))
+		return
+	}
+	if r.URL.Path != "/v1/chat/completions" {
+		http.NotFound(w, r)
+		return
+	}
+	var body map[string]any
+	json.NewDecoder(r.Body).Decode(&body)
+	f.bodies = append(f.bodies, body)
 	f.chats++
 	msg := `{"role":"assistant","content":"I give up."}`
 	if len(f.replies) > 0 {
@@ -259,4 +272,59 @@ func TestHintShowsContextLeftAndSpeed(t *testing.T) {
 	r.typeKeys("hi\r")
 	r.waitFor(t, "ctx 120/1.0k · 880 left · 42 t/s") // the fake: 100 prompt + 20 generated, n_ctx 1000, 42 t/s
 	r.exit(t)
+}
+
+func (f *fakeLLM) firstMsg(t *testing.T) map[string]any {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.bodies) == 0 {
+		t.Fatal("no chat request")
+	}
+	return f.bodies[0]["messages"].([]any)[0].(map[string]any)
+}
+
+func TestNetworkJobRefusedWhenServerRunsCommands(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("hello", ""))
+	r.fake.hostTools = true
+	r.start()
+	r.typeKeys("look at http://127.0.0.1:9/ please\r")
+	r.waitFor(t, "--tools")
+	if n := r.fake.count(); n != 0 {
+		t.Fatalf("a network job reached the model %d times with the host-shell endpoint open", n)
+	}
+	r.typeKeys("hi\r") // no URL: no network, so it runs
+	r.waitFor(t, "hello")
+	r.exit(t)
+}
+
+func TestPlainChatTellsTheModelItIsOSM(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("hello", ""))
+	r.start()
+	r.typeKeys("who are you\r")
+	r.waitFor(t, "hello")
+	r.exit(t)
+	if m := r.fake.firstMsg(t); m["role"] != "system" || !strings.Contains(fmt.Sprint(m["content"]), "OSM") {
+		t.Fatalf("first message %v", m)
+	}
+}
+
+func TestCtfKeepsTheTrainedWording(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/ctf\r")
+	r.waitFor(t, "I give up.")
+	r.exit(t)
+	if m := r.fake.firstMsg(t); m["role"] != "user" {
+		t.Fatalf("/ctf must send only the trained task, got first message %v", m)
+	}
 }

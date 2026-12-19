@@ -309,3 +309,13 @@ func TestModelIsToldTheRealWorkingDir(t *testing.T) {
 		t.Fatalf("tools sent: %s", b)
 	}
 }
+
+func TestCompactKeepsTheSystemMessage(t *testing.T) {
+	r := newRig(t)
+	msgs := []model.Msg{{Role: "system", Content: "you are OSM"}, {Role: "user", Content: "q"}, {Role: "assistant", Content: "a"}}
+	for _, keep := range []bool{true, false} {
+		if out := r.eng.compact(msgs, keep); out[0].Role != "system" || out[1].Role != "user" {
+			t.Fatalf("keepLast=%v: %+v", keep, out)
+		}
+	}
+}

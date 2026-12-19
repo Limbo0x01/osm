@@ -204,33 +204,48 @@ func Discover(ctx context.Context, c *Config, hc *http.Client) []Entry {
 // ServerWindow asks a llama-server for its context window per request slot (GET {origin}/props, no tokens);
 // 0 if the server doesn't say (hosted APIs: set limit.context in the config instead).
 func ServerWindow(ctx context.Context, p Provider, hc *http.Client) int {
+	var r struct {
+		Settings struct {
+			NCtx int `json:"n_ctx"`
+		} `json:"default_generation_settings"`
+	}
+	if serverGet(ctx, p, hc, "/props", &r) != nil {
+		return 0
+	}
+	return r.Settings.NCtx
+}
+
+// HostTools: the server is a llama-server started with --tools, whose POST /tools runs shell commands on its host
+// for anyone who can reach it. A jail that shares the network could then escape through it.
+func HostTools(ctx context.Context, p Provider, hc *http.Client) bool {
+	var list []any
+	return serverGet(ctx, p, hc, "/tools", &list) == nil
+}
+
+// serverGet decodes GET {origin}{path} (origin: the base URL without /v1) into v; no tokens, 2 s timeout.
+func serverGet(ctx context.Context, p Provider, hc *http.Client, path string, v any) error {
 	if hc == nil {
 		hc = http.DefaultClient
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	origin := strings.TrimSuffix(strings.TrimSuffix(p.Options.BaseURL, "/"), "/v1")
-	req, err := http.NewRequestWithContext(ctx, "GET", origin+"/props", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", origin+path, nil)
 	if err != nil {
-		return 0
+		return err
 	}
 	if key, err := p.Key(); err == nil && key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return 0
+		return err
 	}
 	defer resp.Body.Close()
-	var r struct {
-		Settings struct {
-			NCtx int `json:"n_ctx"`
-		} `json:"default_generation_settings"`
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&r) != nil {
-		return 0
-	}
-	return r.Settings.NCtx
+	return json.NewDecoder(resp.Body).Decode(v)
 }
 
 // serves: the model ids from GET {baseURL}/models; ok=false if the server is unreachable, slow or refuses.

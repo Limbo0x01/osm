@@ -45,6 +45,10 @@ var commands = []term.Item{
 	{Label: "/exit", Detail: "quit"},
 }
 
+// identity starts a plain conversation (~30 tokens): without it the model names its base model, and runs tools
+// to explore before answering a greeting or a question it can answer.
+const identity = "You are OSM, a security agent in the user's terminal. Answer directly and briefly; use tools only when the request needs them."
+
 var urlRE = regexp.MustCompile(`https?://[^\s'"<>]+`)
 
 // chat is one interactive session. Nothing reaches the model and no run folder exists until the first job.
@@ -62,7 +66,8 @@ type chat struct {
 	think bool
 	steps int
 
-	window map[string]int // context window per "provider/model": limit.context, else the server's /props
+	window map[string]int  // context window per "provider/model": limit.context, else the server's /props
+	tools  map[string]bool // per base URL: the server runs shell commands for anyone (llama-server --tools)
 
 	mu         sync.Mutex // step, used and tps are written by the job's goroutine
 	step, used int        // current step; tokens in the context (last reply's prompt + generated)
@@ -97,6 +102,9 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 			continue
 		}
 		if strings.TrimSpace(text) != "" {
+			if c.msgs == nil { // plain chat (not /ctf, which keeps the trained wording): who it is, and to answer directly
+				c.msgs = []model.Msg{{Role: "system", Content: identity}}
+			}
 			c.job(text)
 		}
 	}
@@ -498,6 +506,18 @@ func (c *chat) windowOf(prov, id string, p config.Provider) int {
 	return c.window[k]
 }
 
+func (c *chat) hostTools(p config.Provider) bool {
+	u := p.Options.BaseURL
+	if v, ok := c.tools[u]; ok {
+		return v
+	}
+	if c.tools == nil {
+		c.tools = map[string]bool{}
+	}
+	c.tools[u] = config.HostTools(context.Background(), p, nil)
+	return c.tools[u]
+}
+
 type turnResult struct {
 	out          []model.Msg
 	answer, stop string
@@ -528,11 +548,15 @@ func (c *chat) job(msg string) {
 		ctxSize = win // compact against the real window, not the 16k default
 	}
 	e.Cfg.Ctx, e.Cfg.MaxSteps, e.Cfg.Think = ctxSize, c.steps, c.think
+	net := c.net // sticky for the conversation: follow-up messages talk about the same target
 	for _, u := range urlRE.FindAllString(msg, -1) {
-		if e.Tools.Scope.CheckURL(u) == nil {
-			c.net = true // sticky for the conversation: follow-up messages talk about the same target
-		}
+		net = net || e.Tools.Scope.CheckURL(u) == nil
 	}
+	if net && c.hostTools(p) {
+		c.say(term.Red, "not run: the model server "+p.Options.BaseURL+" was started with llama-server's --tools, so anything on this machine can run commands through it, and a network job could escape the sandbox that way. Restart it without --tools to work on URLs; messages without a URL still run.")
+		return
+	}
+	c.net = net
 	e.Tools.Box.Net = c.net
 	e.State.Task = msg
 	e.Sup.NewJob()

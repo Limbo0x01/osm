@@ -281,6 +281,9 @@ func (e *Engine) runCall(ctx context.Context, c tools.Call) string {
 // its tool results (what the model is working on right now).
 func (e *Engine) compact(msgs []model.Msg, keepLast bool) []model.Msg {
 	out := []model.Msg{{Role: "user", Content: e.State.Task + "\n\n" + e.State.Summary(summaryChars)}}
+	if len(msgs) > 0 && msgs[0].Role == "system" { // the chat's identity line stays
+		out = append([]model.Msg{msgs[0]}, out...)
+	}
 	if keepLast {
 		for k := len(msgs) - 1; k > 0; k-- {
 			if msgs[k].Role == "assistant" {

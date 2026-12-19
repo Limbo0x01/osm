@@ -134,3 +134,22 @@ func TestServerWindow(t *testing.T) {
 		t.Fatalf("unknown window must be 0, got %d", n)
 	}
 }
+
+func TestHostTools(t *testing.T) {
+	open := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/tools" {
+			w.Write([]byte(`[{"name":"exec_shell_command"}]`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer open.Close()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	defer closed.Close()
+	if !HostTools(context.Background(), Provider{Options: Options{BaseURL: open.URL + "/v1"}}, nil) {
+		t.Fatal("llama-server with --tools not detected")
+	}
+	if HostTools(context.Background(), Provider{Options: Options{BaseURL: closed.URL + "/v1"}}, nil) {
+		t.Fatal("a server without /tools flagged")
+	}
+}

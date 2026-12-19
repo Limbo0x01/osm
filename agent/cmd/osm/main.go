@@ -28,6 +28,7 @@ import (
 
 	"osm/internal/audit"
 	"osm/internal/blackboard"
+	"osm/internal/config"
 	"osm/internal/loop"
 	"osm/internal/model"
 	"osm/internal/scope"
@@ -226,6 +227,9 @@ func run() int {
 	defer al.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *url != "" && config.HostTools(ctx, config.Provider{Options: config.Options{BaseURL: *endpoint, APIKey: os.Getenv("OSM_API_KEY")}}, nil) {
+		return fail("the model server %s was started with llama-server's --tools: anything on this machine can run commands through it, so a web job could escape the sandbox. Restart it without --tools", *endpoint)
+	}
 	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: *jailHome, Hide: hidden(home), Net: *url != "", Timeout: *timeout},
 		Scope: sc}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens}
