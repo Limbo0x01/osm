@@ -42,7 +42,7 @@ var commands = []term.Item{
 	{Label: "/connect", Detail: "add a provider (name, base URL, API key)"},
 	{Label: "/new", Detail: "start a fresh conversation"},
 	{Label: "/resume", Detail: "continue an earlier conversation"},
-	{Label: "/compact", Detail: "replace old turns with a summary (no tokens)"},
+	{Label: "/compact", Detail: "keep what was said, drop tool output and thinking (no tokens)"},
 	{Label: "/ctf", Detail: "[URL] [description]  solve the challenge in this folder, or at URL"},
 	{Label: "/think", Detail: "[on|off]  model thinking (local servers)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
@@ -298,16 +298,16 @@ func (c *chat) command(text string) bool {
 	case "/resume":
 		c.resume()
 	case "/compact":
-		if c.eng == nil || len(c.msgs) < 4 {
+		n := len(c.msgs)
+		c.msgs = compact(c.msgs)
+		if len(c.msgs) == n {
 			c.say(term.Dim, "nothing to compact")
 			break
 		}
-		n := len(c.msgs)
-		c.msgs = c.eng.Compact(c.msgs)
 		c.mu.Lock()
 		c.used = chars(c.msgs) / 4 // an estimate until the next reply reports the real count
 		c.mu.Unlock()
-		c.say(term.Dim, fmt.Sprintf("compacted: %d messages -> %d (the task, a summary of what ran, the last answer)", n, len(c.msgs)))
+		c.say(term.Dim, fmt.Sprintf("compacted: %d messages -> %d (tool calls, their output and thinking dropped)", n, len(c.msgs)))
 	case "/think":
 		switch arg {
 		case "on", "off":
@@ -705,6 +705,21 @@ func (c *chat) resume() {
 	}
 }
 
+// compact keeps what was said, the user's messages and the model's answers, and drops tool traffic and thinking:
+// those are most of the tokens, and the answers already say what they found.
+func compact(msgs []model.Msg) []model.Msg {
+	var out []model.Msg
+	for _, m := range msgs {
+		switch {
+		case m.Role == "system" || m.Role == "user":
+			out = append(out, m)
+		case m.Role == "assistant" && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Content) != "":
+			out = append(out, model.Msg{Role: "assistant", Content: m.Content})
+		}
+	}
+	return out
+}
+
 func chars(msgs []model.Msg) int {
 	n := 0
 	for _, m := range msgs {
@@ -913,7 +928,11 @@ func toolInput(tool, args string) string {
 	json.Unmarshal([]byte(args), &a)
 	switch {
 	case tool == "run_shell" && a["command"] != nil:
-		return fmt.Sprint(a["command"])
+		first, rest, more := strings.Cut(strings.TrimSpace(fmt.Sprint(a["command"])), "\n")
+		if more {
+			first += fmt.Sprintf("  (+%d lines)", strings.Count(rest, "\n")+1)
+		}
+		return first
 	case tool == "http_request" && a["url"] != nil:
 		return strings.ToUpper(fmt.Sprint(a["method"])) + " " + fmt.Sprint(a["url"])
 	}

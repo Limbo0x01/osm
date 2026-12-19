@@ -470,19 +470,23 @@ func TestCompactShrinksTheConversation(t *testing.T) {
 	if !tools.JailWorks() {
 		t.Skip("bubblewrap not usable here")
 	}
-	r := newChat(t, "", reply("", "base64 -d cipher.txt"), reply("The flag is OSM{in_the_box}", ""), reply("all-done-now", ""))
+	r := newChat(t, "", reply("", "base64 -d cipher.txt"), reply("The flag is OSM{in_the_box}", ""), reply("second", ""), reply("all-done-now", ""))
 	r.start()
 	r.typeKeys("decode cipher.txt\r")
 	r.waitFor(t, "verified")
+	r.typeKeys("and then?\r")
+	r.waitFor(t, "second")
 	r.typeKeys("/compact\r")
 	r.waitFor(t, "compacted")
 	r.typeKeys("next\r")
 	r.waitFor(t, "all-done-now")
 	r.exit(t)
 	var m []any
-	json.Unmarshal([]byte(r.fake.sent(t, 2)), &m)
-	if len(m) != 4 { // identity, task + summary, the last answer, the new message
-		t.Fatalf("after /compact sent %d messages: %s", len(m), r.fake.sent(t, 2))
+	after := r.fake.sent(t, 3)
+	json.Unmarshal([]byte(after), &m)
+	// identity, both questions and both answers, the new message: no tool call, tool output or thinking
+	if len(m) != 6 || !strings.Contains(after, "OSM{in_the_box}") || strings.Contains(after, `"tool_calls"`) || strings.Contains(after, `"role":"tool"`) {
+		t.Fatalf("after /compact sent %d messages: %s", len(m), after)
 	}
 }
 
@@ -521,4 +525,10 @@ func TestTypingDuringAJobIsKept(t *testing.T) {
 	r.waitFor(t, "queued")
 	r.waitFor(t, "thinking off")
 	r.exit(t)
+}
+
+func TestToolLineShowsTheCommandsFirstLine(t *testing.T) {
+	if got := toolInput("run_shell", `{"command":"cat > a.py <<'EOF'\nprint(1)\nEOF"}`); got != "cat > a.py <<'EOF'  (+2 lines)" {
+		t.Fatalf("%q", got)
+	}
 }
