@@ -85,8 +85,15 @@ func inline(l string, base Style) []cell {
 
 // wrap breaks cells at spaces to fit width; prefix starts the first line, spaces of its width the rest.
 func (s *Screen) wrap(prefix string, cs []cell, width int) []string {
-	pw := len([]rune(prefix))
+	pw := StrWidth(prefix)
 	room := max(width-pw, 10)
+	w := func(cs []cell) int {
+		n := 0
+		for _, c := range cs {
+			n += RuneWidth(c.r)
+		}
+		return n
+	}
 	var lines [][]cell
 	var cur []cell
 	for len(cs) > 0 {
@@ -99,7 +106,7 @@ func (s *Screen) wrap(prefix string, cs []cell, width int) []string {
 		}
 		word := cs[:n]
 		cs = cs[n:]
-		if len(cur)+len(word) <= room {
+		if w(cur)+w(word) <= room {
 			cur = append(cur, word...)
 			continue
 		}
@@ -109,8 +116,13 @@ func (s *Screen) wrap(prefix string, cs []cell, width int) []string {
 		for len(word) > 0 && word[0].r == ' ' { // a wrapped line doesn't start with the break's spaces
 			word = word[1:]
 		}
-		for len(word) > room { // a word longer than the line is cut
-			lines, word = append(lines, word[:room]), word[room:]
+		for w(word) > room { // a word longer than the line is cut
+			k, n := 0, 0
+			for n+RuneWidth(word[k].r) <= room {
+				n += RuneWidth(word[k].r)
+				k++
+			}
+			lines, word = append(lines, word[:k]), word[k:]
 		}
 		cur = append(cur, word...)
 	}

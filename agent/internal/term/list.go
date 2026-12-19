@@ -103,15 +103,9 @@ func (l *List) Lines(width, rows int) []string {
 	out := []string{head}
 	out = append(out, body[off:min(len(body), off+n)]...)
 	for i, s := range out {
-		out[i] = cut(Clean(s), width)
+		out[i] = Cut(Clean(s), width)
 	}
 	return out
 }
 
 // cut keeps s within width-1 columns (one rune = one column).
-func cut(s string, width int) string {
-	if r := []rune(s); len(r) > width-1 {
-		return string(r[:max(0, width-2)]) + "…"
-	}
-	return s
-}

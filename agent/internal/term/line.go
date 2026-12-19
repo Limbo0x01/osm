@@ -110,11 +110,16 @@ func (l *Line) View(width int) (s string, cursor int) {
 		d = append(d, r)
 	}
 	d = []rune(Clean(string(d))) // pasted text may hold escape sequences
-	cur := len([]rune(l.Prompt)) + l.pos
 	w := max(1, width-1)
-	off := 0
-	if cur >= w {
-		off = cur - w + 1
+	start, col := 0, StrWidth(string(d[:len([]rune(l.Prompt))+l.pos])) // the cursor's column
+	for col >= w {                                                     // scroll right until the cursor fits
+		col -= RuneWidth(d[start])
+		start++
 	}
-	return string(d[off:min(len(d), off+w)]), cur - off
+	end, used := start, 0
+	for end < len(d) && used+RuneWidth(d[end]) <= w {
+		used += RuneWidth(d[end])
+		end++
+	}
+	return string(d[start:end]), col
 }

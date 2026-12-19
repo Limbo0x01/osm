@@ -252,7 +252,7 @@ func (c *chat) drawPrompt() {
 	}
 	hint += " · " + c.dirName() // last: the longest part, cut first on a narrow terminal
 	c.mu.Unlock()
-	lines = append(lines, c.scr.Style(term.Dim, cutTo(hint, w)))
+	lines = append(lines, c.scr.Style(term.Dim, term.Cut(hint, w)))
 	c.scr.Bottom(lines, cur)
 }
 
@@ -262,13 +262,6 @@ func kilo(n int) string {
 		return strconv.Itoa(n)
 	}
 	return strconv.FormatFloat(float64(n)/1000, 'f', 1, 64) + "k"
-}
-
-func cutTo(s string, w int) string {
-	if r := []rune(s); len(r) > w-1 {
-		return string(r[:max(0, w-2)]) + "…"
-	}
-	return s
 }
 
 func (c *chat) say(st term.Style, s string) { c.scr.Print(c.scr.Style(st, s)) }
@@ -582,7 +575,7 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 			s += fmt.Sprintf(" · step %d", c.step)
 		}
 		c.mu.Unlock()
-		lines := []string{c.scr.Style(term.Dim, cutTo(s+" · Esc stops", c.o.Width()))}
+		lines := []string{c.scr.Style(term.Dim, term.Cut(s+" · Esc stops", c.o.Width()))}
 		if c.line.Text() != "" {
 			v, _ := c.line.View(c.o.Width() - 10)
 			lines = append(lines, v+c.scr.Style(term.Dim, map[bool]string{true: "  (queued)", false: ""}[c.queued]))
@@ -634,7 +627,7 @@ func (c *chat) shell(line string) {
 	var err error
 	go func() { defer close(done); err = cmd.Run() }()
 	c.mu.Lock()
-	c.phase, c.step = "running "+cutTo(line, 30), 0
+	c.phase, c.step = "running "+term.Cut(line, 30), 0
 	c.mu.Unlock()
 	c.wait(cancel, done)
 	c.mu.Lock()
@@ -650,7 +643,7 @@ func (c *chat) shell(line string) {
 			c.say(term.Dim, fmt.Sprintf("… (%d more lines)", len(lines)-20))
 			break
 		}
-		c.say(term.Plain, cutTo(l, c.o.Width()))
+		c.say(term.Plain, term.Cut(l, c.o.Width()))
 	}
 	if c.msgs == nil {
 		c.msgs = []model.Msg{{Role: "system", Content: identity}}
@@ -676,7 +669,7 @@ func (c *chat) resume() {
 				break
 			}
 		}
-		items = append(items, term.Item{Label: cutTo(first, 70), Detail: filepath.Base(filepath.Dir(f)), Value: f})
+		items = append(items, term.Item{Label: term.Cut(first, 70), Detail: filepath.Base(filepath.Dir(f)), Value: f})
 	}
 	if len(items) == 0 {
 		c.say(term.Dim, "no saved conversations yet")
@@ -855,10 +848,10 @@ func (c *chat) render(ev loop.Event) {
 		c.step, c.used, c.tps = ev.Step, ev.Prompt+ev.Gen, ev.TPS
 		c.mu.Unlock()
 	case "tool":
-		lines := []string{s.Style(term.Cyan, "▸ "+ev.Tool) + "  " + s.Style(term.Plain, cutTo(toolInput(ev.Tool, ev.Args), w-len(ev.Tool)-4))}
+		lines := []string{s.Style(term.Cyan, "▸ "+ev.Tool) + "  " + s.Style(term.Plain, term.Cut(toolInput(ev.Tool, ev.Args), w-len(ev.Tool)-4))}
 		out := strings.Split(strings.TrimRight(ev.Out, "\n"), "\n")
 		for _, l := range out[:min(5, len(out))] {
-			lines = append(lines, s.Style(term.Dim, "  "+cutTo(l, w-2)))
+			lines = append(lines, s.Style(term.Dim, "  "+term.Cut(l, w-2)))
 		}
 		if len(out) > 5 {
 			lines = append(lines, s.Style(term.Dim, fmt.Sprintf("  … (%d more lines)", len(out)-5)))
