@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -733,5 +734,34 @@ func TestRunFoldersAreUnique(t *testing.T) {
 			t.Fatalf("run folder %s shared or missing", d)
 		}
 		seen[d] = true
+	}
+}
+
+func TestJailHidesHomeButKeepsItsTools(t *testing.T) {
+	hide := hidden("/home/u")
+	for _, want := range []string{"/home/u", "/media", "/mnt", fmt.Sprintf("/run/user/%d", os.Getuid())} {
+		if !slices.Contains(hide, want) {
+			t.Fatalf("%s not hidden: %v", want, hide)
+		}
+	}
+	t.Setenv("PATH", "/home/u/.local/bin:/usr/bin:/media/x/bin:/home/us/bin")
+	if got := shown(hide); !slices.Equal(got, []string{"/home/u/.local/bin", "/media/x/bin"}) {
+		t.Fatalf("tool folders shown in the jail: %v", got)
+	}
+}
+
+func TestHostedModelNeverSeesAnyConfiguredKey(t *testing.T) {
+	r := newChat(t, "", reply("ok-done", ""))
+	os.WriteFile(r.cfgPath, []byte(`{"model":"hosted/m1","provider":{`+
+		`"hosted":{"options":{"baseURL":"`+r.fakeURL+`/v1","apiKey":"key-hosted-12345"}},`+
+		`"other":{"options":{"baseURL":"http://127.0.0.1:1/v1","apiKey":"key-other-67890"}}}}`), 0o600)
+	r.start()
+	r.typeKeys("!echo key-other-67890 key-hosted-12345\r") // e.g. a !env whose output joins the conversation
+	r.waitFor(t, "key-other-67890")                        // shown to you, on your screen
+	r.typeKeys("what was that\r")
+	r.waitFor(t, "ok-done")
+	r.exit(t)
+	if s := r.fake.sent(t, 0); strings.Contains(s, "key-other") || strings.Contains(s, "key-hosted") || !strings.Contains(s, "[masked]") {
+		t.Fatalf("a key went to the hosted API: %s", s)
 	}
 }

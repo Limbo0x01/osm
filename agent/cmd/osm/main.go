@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -123,10 +124,26 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 		Color: os.Getenv("NO_COLOR") == "", Resize: resize})
 }
 
-// hidden: paths masked inside the jail. Run records and the flag memory hold earlier solves (a known flag must not
-// pass the evidence gate), and ~/.osm holds the chat config with API keys.
+// hidden: what the jail must not see. Your home: keys (~/.ssh, ~/.aws, ~/.gnupg), app configs, browser profiles,
+// ~/.osm (API keys, past solves a known flag could be read back from). Other disks. The session's sockets: an
+// ssh-agent there signs with your keys even with the network cut.
 func hidden(home string) []string {
-	return []string{filepath.Join(home, ".osm"), filepath.Join(home, ".osm_agent_flags.json")}
+	return []string{home, "/media", "/mnt", "/run/media", fmt.Sprintf("/run/user/%d", os.Getuid())}
+}
+
+// shown: the $PATH folders inside hidden trees (~/.local/bin holds the trained helpers bf and xorbrute), readable
+// in the jail so installed tools keep working.
+func shown(hide []string) []string {
+	var out []string
+	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
+		for _, h := range hide {
+			if strings.HasPrefix(p, h+"/") && !slices.Contains(out, p) {
+				out = append(out, p)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // exposesHome: dir is /, your home, or a folder above it. As the jail's writable folder it would cover the hidden
@@ -274,7 +291,8 @@ func run() int {
 	if *url != "" && config.HostTools(ctx, config.Provider{Options: config.Options{BaseURL: *endpoint, APIKey: os.Getenv("OSM_API_KEY")}}, nil) {
 		return fail("the model server %s was started with llama-server's --tools: anything on this machine can run commands through it, so a web job could escape the sandbox. Restart it without --tools", *endpoint)
 	}
-	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: *jailHome, Hide: hidden(home), Net: *url != "", Timeout: *timeout},
+	hide := hidden(home)
+	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: *jailHome, Hide: hide, Show: shown(hide), Net: *url != "", Timeout: *timeout},
 		Scope: sc}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens}
 	status := st.Status

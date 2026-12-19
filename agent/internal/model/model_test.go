@@ -241,3 +241,32 @@ func TestFinishReasonLengthMeansCut(t *testing.T) {
 		t.Fatalf("stream: %+v %v", rep, err)
 	}
 }
+
+func TestHostedRequestMasksSecrets(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`))
+	}))
+	defer srv.Close()
+	out := "AKIAABCDEFGHIJKLMNOP sk-ant-abcdefghijklmnopqrstuvwxyz0123 ghp_abcdefghijklmnopqrstuvwxyz0123456789 my-own-key-123 " +
+		"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaA\n-----END OPENSSH PRIVATE KEY----- flag{keep_this_one}"
+	msgs := []Msg{{Role: "user", Content: "q"}, {Role: "tool", Content: out}}
+	for _, key := range []string{"my-own-key-123", ""} {
+		body = ""
+		if _, err := (&Client{URL: srv.URL, Key: key, Mask: []string{"my-own-key-123"}}).Chat(context.Background(), msgs, nil, Params{}); err != nil {
+			t.Fatal(err)
+		}
+		masked := strings.Count(body, "[masked]")
+		if key != "" && (masked != 5 || !strings.Contains(body, "flag{keep_this_one}") || strings.Contains(body, "b3BlbnNzaA")) {
+			t.Fatalf("hosted request not masked right (%d masks): %s", masked, body)
+		}
+		if key == "" && masked != 0 {
+			t.Fatalf("a local server got masked text: %s", body)
+		}
+	}
+	if msgs[1].Content != out {
+		t.Fatal("the caller's messages were changed")
+	}
+}

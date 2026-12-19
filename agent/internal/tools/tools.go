@@ -35,14 +35,16 @@ const MaxOut = 3000 // chars of tool output the model sees (ctf/env.py)
 
 // Box is the jail: every folder read-only except Dir (the challenge, also the cwd), Home and a private /tmp.
 // Net=false also cuts the network (file challenges); Net=true shares the host's (a web target on its loopback).
-// Hide masks paths inside the jail (stored solves: run records, the flag memory file), so a known flag can't be
-// read back and pass as evidence.
+// Hide masks paths inside the jail: your home (keys, configs, stored solves a known flag could be read back from),
+// other disks, the session's agent sockets. Show re-exposes folders inside them read-only (tools on $PATH). The
+// environment starts empty: exported API keys and SSH_AUTH_SOCK don't reach a command.
 // shortcut: the rest of the host filesystem stays readable (ro-bind /, as in qwen_agent.py; the trained helpers
 // bf/xorbrute live in ~/.local/bin), so other flag copies on disk or a web challenge's server files served from
 // this host are visible. The eval path runs in ctf/env.py's docker box instead; upgrade to a minimal rootfs.
 type Box struct {
 	Dir, Home string
 	Hide      []string
+	Show      []string
 	Net       bool
 	Timeout   time.Duration
 }
@@ -87,9 +89,16 @@ func (b Box) Run(ctx context.Context, argv ...string) string {
 			jail = append(jail, "--ro-bind", "/dev/null", p)
 		}
 	}
-	jail = append(jail, "--bind", b.Dir, b.Dir, "--bind", b.Home, b.Home, "--setenv", "HOME", b.Home,
-		"--unsetenv", "DISPLAY", "--unsetenv", "WAYLAND_DISPLAY", // GUI tools fail fast, no window
-		"--chdir", b.Dir, "--unshare-pid", "--die-with-parent")
+	for _, p := range b.Show {
+		jail = append(jail, "--ro-bind-try", p, p)
+	}
+	jail = append(jail, "--bind", b.Dir, b.Dir, "--bind", b.Home, b.Home, "--clearenv", "--setenv", "HOME", b.Home)
+	for _, k := range []string{"PATH", "LANG", "TERM", "USER", "LOGNAME"} { // no DISPLAY: GUI tools fail fast
+		if v := os.Getenv(k); v != "" {
+			jail = append(jail, "--setenv", k, v)
+		}
+	}
+	jail = append(jail, "--chdir", b.Dir, "--unshare-pid", "--die-with-parent")
 	if !b.Net {
 		jail = append(jail, "--unshare-net")
 	}

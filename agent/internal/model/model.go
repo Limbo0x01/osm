@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -54,6 +55,7 @@ type Client struct {
 	// Stream, when set, gets the reply while it is generated (think: reasoning text, else answer text) and the
 	// request asks for server-sent events; Chat still returns the whole reply.
 	Stream func(think bool, text string)
+	Mask   []string // secrets (the configured API keys) masked out of what a hosted API is sent
 }
 
 type usage struct {
@@ -65,6 +67,22 @@ type timings struct {
 	Gen float64 `json:"predicted_per_second"` // llama-server's own measure
 }
 
+// secretRE: key-shaped text (private-key blocks, cut ones too; OpenAI/Anthropic, GitHub, AWS, Slack, Google keys).
+var secretRE = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\s\S]*)` +
+	`|\bsk-[A-Za-z0-9_-]{20,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}|\bAKIA[0-9A-Z]{16}\b` +
+	`|\bxox[abposr]-[A-Za-z0-9-]{10,}|\bAIza[0-9A-Za-z_-]{35}`)
+
+// mask hides keys in text bound for a hosted API: the shapes above, its own key and the values in c.Mask.
+// shortcut: "hosted" means "has a key"; a remote server without one gets the text as is.
+func (c *Client) mask(s string) string {
+	for _, k := range append(c.Mask, c.Key) {
+		if len(k) >= 8 {
+			s = strings.ReplaceAll(s, k, "[masked]")
+		}
+	}
+	return secretRE.ReplaceAllString(s, "[masked]")
+}
+
 // Chat sends one non-streaming completion request. tools is a JSON array of tool schemas (may be nil).
 // With a key (hosted API) only portable fields go out: OpenAI rejects llama.cpp's extras (top_k, min_p, ...) and
 // Claude 4.7+ rejects temperature < 1 and top_p, so the provider's own sampling defaults apply.
@@ -72,7 +90,7 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 	if c.Key != "" { // hosted APIs reject or bill thinking sent back (DeepSeek-style); a copy, the caller keeps it
 		msgs = slices.Clone(msgs)
 		for i := range msgs {
-			msgs[i].Reasoning = ""
+			msgs[i].Reasoning, msgs[i].Content = "", c.mask(msgs[i].Content)
 		}
 	}
 	req := map[string]any{"messages": msgs}

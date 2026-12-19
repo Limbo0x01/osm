@@ -189,3 +189,31 @@ func TestSchemaNamesTheRealWorkingDir(t *testing.T) {
 		t.Fatal("the trained schema text itself must stay verbatim")
 	}
 }
+
+func TestJailSeesNoSecrets(t *testing.T) {
+	// a home with a key, a tool folder on $PATH and the jail's own folders inside it (as ~/.osm_ctf_home is)
+	home := t.TempDir()
+	os.WriteFile(filepath.Join(home, "id_rsa"), []byte("SECRET-KEY"), 0o600)
+	bin := filepath.Join(home, "bin")
+	os.Mkdir(bin, 0o700)
+	os.WriteFile(filepath.Join(bin, "helper"), []byte("#!/bin/sh\necho helper-ran\n"), 0o700)
+	work, jailHome := filepath.Join(home, "chal"), filepath.Join(home, "jail")
+	os.Mkdir(work, 0o700)
+	os.Mkdir(jailHome, 0o700)
+	t.Setenv("FAKE_API_KEY", "sk-should-not-leak")
+	t.Setenv("SSH_AUTH_SOCK", "/run/user/1/agent.sock")
+	tl := newTools(t, false)
+	tl.Box = Box{Dir: work, Home: jailHome, Hide: []string{home}, Show: []string{bin}, Timeout: 10 * time.Second}
+	r := call(tl, "run_shell", map[string]string{"command": "cat " + home + "/id_rsa; echo key=$FAKE_API_KEY sock=$SSH_AUTH_SOCK home=$HOME; " +
+		bin + "/helper; echo w > out.txt && cat out.txt"})
+	for _, leak := range []string{"SECRET-KEY", "sk-should-not-leak", "agent.sock"} {
+		if strings.Contains(r.Out, leak) {
+			t.Fatalf("%s visible in the jail: %q", leak, r.Out)
+		}
+	}
+	for _, want := range []string{"helper-ran", "home=" + jailHome, "\nw"} {
+		if !strings.Contains(r.Out, want) {
+			t.Fatalf("missing %q (tool folder, jail home or work folder broke): %q", want, r.Out)
+		}
+	}
+}

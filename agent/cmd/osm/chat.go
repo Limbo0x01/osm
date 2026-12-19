@@ -552,6 +552,17 @@ func (c *chat) connectOther() {
 	c.addProvider(name, url, key)
 }
 
+// apiKeys: every configured provider's key, masked out of whatever a hosted API is sent.
+func (c *chat) apiKeys() []string {
+	var ks []string
+	for _, p := range c.cfg.Provider {
+		if k, err := p.Key(); err == nil && k != "" {
+			ks = append(ks, k)
+		}
+	}
+	return ks
+}
+
 // addProvider saves a provider (its configured models stay) and opens the model picker.
 func (c *chat) addProvider(name, url, key string) {
 	if c.cfg.Provider == nil {
@@ -622,7 +633,7 @@ func (c *chat) begin(task string) error {
 		os.WriteFile(filepath.Join(runDir, "resumed-from"), []byte(c.from), 0o600)
 	}
 	c.eng = &loop.Engine{
-		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Timeout: c.o.Timeout}, Scope: sc},
+		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Show: shown(hidden(c.o.Home)), Timeout: c.o.Timeout}, Scope: sc},
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
 		Audit: al,
 		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000},
@@ -883,7 +894,7 @@ func (c *chat) job(msg string) {
 		}
 	}
 	e := c.eng
-	e.Model = &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: httpWait, Stream: c.stream}
+	e.Model = &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: httpWait, Stream: c.stream, Mask: c.apiKeys()}
 	win := c.windowOf(prov, id, p)
 	if win > 0 {
 		ctxSize = win // compact against the real window, not the 16k default
