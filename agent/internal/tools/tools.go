@@ -45,6 +45,7 @@ type Box struct {
 	Dir, Home string
 	Hide      []string
 	Show      []string
+	Spill     string // where an output longer than MaxOut is saved whole (inside Home, so later calls read it); "" = dropped
 	Net       bool
 	Timeout   time.Duration
 }
@@ -118,7 +119,14 @@ func (b Box) Run(ctx context.Context, argv ...string) string {
 	}
 	s := strings.TrimSpace(strings.ToValidUTF8(string(out.b), "\uFFFD"))
 	if n := utf8.RuneCountInString(s); n > MaxOut {
-		s = string([]rune(s)[:MaxOut]) + fmt.Sprintf("\n... [%d more chars truncated]", n-MaxOut+out.lost)
+		note := fmt.Sprintf("%d more chars truncated", n-MaxOut+out.lost) // ctf/env.py's wording, which the model knows
+		if f, err := spillFile(b.Spill); err == nil {
+			_, err = f.WriteString(out.String())
+			if f.Close() == nil && err == nil {
+				note += "; all of it: " + f.Name()
+			}
+		}
+		s = string([]rune(s)[:MaxOut]) + "\n... [" + note + "]"
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return strings.TrimSpace(s + fmt.Sprintf("\n(command timed out after %ds and was killed)", int(b.Timeout.Seconds())))
@@ -127,6 +135,13 @@ func (b Box) Run(ctx context.Context, argv ...string) string {
 		return fmt.Sprintf("(exit code %d, no output)", cmd.ProcessState.ExitCode())
 	}
 	return s
+}
+
+func spillFile(dir string) (*os.File, error) {
+	if dir == "" {
+		return nil, errors.New("no spill folder")
+	}
+	return os.CreateTemp(dir, "out-*.txt")
 }
 
 type Tools struct {

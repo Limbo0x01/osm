@@ -291,8 +291,12 @@ func run() int {
 	if *url != "" && config.HostTools(ctx, config.Provider{Options: config.Options{BaseURL: *endpoint, APIKey: os.Getenv("OSM_API_KEY")}}, nil) {
 		return fail("the model server %s was started with llama-server's --tools: anything on this machine can run commands through it, so a web job could escape the sandbox. Restart it without --tools", *endpoint)
 	}
-	hide := hidden(home)
-	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: *jailHome, Hide: hide, Show: shown(hide), Net: *url != "", Timeout: *timeout},
+	hide, spill := hidden(home), filepath.Join(*jailHome, "out", filepath.Base(absRun)) // long outputs, whole
+	if err := os.MkdirAll(spill, 0o700); err != nil {
+		return fail("%v", err)
+	}
+	defer os.RemoveAll(spill)
+	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: *jailHome, Hide: hide, Show: shown(hide), Spill: spill, Net: *url != "", Timeout: *timeout},
 		Scope: sc}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens}
 	status := st.Status

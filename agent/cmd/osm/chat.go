@@ -601,6 +601,7 @@ func (c *chat) ctf(arg string) {
 func (c *chat) endConversation() {
 	if c.eng != nil {
 		c.eng.Audit.Close()
+		os.RemoveAll(c.eng.Tools.Box.Spill)
 	}
 	c.eng, c.msgs, c.net, c.verdicts, c.run, c.from = nil, nil, false, nil, "", ""
 	c.mu.Lock()
@@ -614,8 +615,8 @@ func (c *chat) begin(task string) error {
 	if err != nil {
 		return err
 	}
-	dir := c.workDir(runDir)
-	for _, d := range []string{dir, c.o.JailHome} {
+	dir, spill := c.workDir(runDir), filepath.Join(c.o.JailHome, "out", filepath.Base(runDir)) // long outputs, whole
+	for _, d := range []string{dir, spill} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
@@ -633,7 +634,7 @@ func (c *chat) begin(task string) error {
 		os.WriteFile(filepath.Join(runDir, "resumed-from"), []byte(c.from), 0o600)
 	}
 	c.eng = &loop.Engine{
-		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Show: shown(hidden(c.o.Home)), Timeout: c.o.Timeout}, Scope: sc},
+		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Show: shown(hidden(c.o.Home)), Spill: spill, Timeout: c.o.Timeout}, Scope: sc},
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
 		Audit: al,
 		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000},

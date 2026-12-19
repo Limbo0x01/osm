@@ -765,3 +765,24 @@ func TestHostedModelNeverSeesAnyConfiguredKey(t *testing.T) {
 		t.Fatalf("a key went to the hosted API: %s", s)
 	}
 }
+
+func TestLongOutputsLiveWithTheConversation(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "seq 1 5000"), reply("listed-it", ""))
+	r.start()
+	r.typeKeys("count\r")
+	r.waitFor(t, "listed-it")
+	if !strings.Contains(r.fake.sent(t, 1), "all of it: "+r.opts.JailHome) {
+		t.Fatalf("the model wasn't told where the whole output is: %s", r.fake.sent(t, 1))
+	}
+	saved, _ := filepath.Glob(filepath.Join(r.opts.JailHome, "out", "*", "out-*.txt"))
+	r.typeKeys("/new\r")
+	r.waitFor(t, "new conversation")
+	r.exit(t)
+	left, _ := filepath.Glob(filepath.Join(r.opts.JailHome, "out", "*", "*"))
+	if len(saved) != 1 || len(left) != 0 {
+		t.Fatalf("saved %v, left after /new %v", saved, left)
+	}
+}

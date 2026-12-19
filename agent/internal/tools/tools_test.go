@@ -217,3 +217,21 @@ func TestJailSeesNoSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestLongOutputIsSavedWhole(t *testing.T) {
+	tl := newTools(t, false)
+	tl.Box.Spill = filepath.Join(tl.Box.Home, "out")
+	os.Mkdir(tl.Box.Spill, 0o700)
+	r := call(tl, "run_shell", map[string]string{"command": "seq 1 5000"})
+	_, path, ok := strings.Cut(r.Out, "; all of it: ")
+	if !strings.Contains(r.Out, "more chars truncated") || !ok {
+		t.Fatalf("no saved-output note: %q", r.Out[max(0, len(r.Out)-200):])
+	}
+	path = strings.TrimSuffix(path, "]")
+	if b, err := os.ReadFile(path); err != nil || !strings.HasSuffix(strings.TrimSpace(string(b)), "\n5000") {
+		t.Fatalf("saved file %s: %v", path, err)
+	}
+	if r := call(tl, "run_shell", map[string]string{"command": "tail -1 " + path}); r.Out != "5000" {
+		t.Fatalf("the jail can't read the saved output: %q", r.Out)
+	}
+}
