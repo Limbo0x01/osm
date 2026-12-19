@@ -154,5 +154,12 @@ That doc was ~90% this plan reworded as a *prompt* (defers decisions we already 
 - **Status discipline:** label every capability proposed / implemented / tested / verified — never overclaim "done".
 - **Failure → regression:** a failed run is classified and turned into a held-out regression test (feeds the flywheel).
 
+## Lifted from the ChatGPT architecture review (added 2026-12-19)
+That doc (Aider/OpenCode/Cline/Goose/MCP lessons + six capabilities + token list) was ~80% this plan again: model gateway, tool runner, evidence gate, blackboard, supervisor, compaction, MCP client, eval suite. Rejected: SQLite (an outside dependency; the blackboard JSON is enough until something needs queries), the MCP Go SDK (an MCP client is a small stdlib JSON-RPC job when it's needed), its repo layout (renaming churn for no gain), and its order (code intelligence before the eval baseline). Additive:
+- **Code intelligence for source audits** (Aider's repo map): index symbols and references, rank them, send a map under a token budget (Aider defaults to ~1k), then fetch only the functions a hypothesis needs: routes, auth checks, input sources → dangerous sinks. Go code via `go/ast`; other languages via an external indexer run like `rg` (universal-ctags or the tree-sitter CLI), no go.mod dependency. Serves white-box web/bug bounty and source-given CTF challenges.
+- **Expose only the tools a task needs:** a tool registry with metadata, and the engine sends just the matching schemas. Moot at today's 2 tools; required before the Phase 2 tool list (nmap, ffuf, nuclei, sqlmap, ...) lands in every prompt.
+- **Finding lifecycle:** each finding carries a status (untested / suspected / confirmed / rejected), a confidence, and the alternative explanations checked. Only `confirmed` (evidence-gated) reaches a report.
+- **Same tasks, local vs cloud:** run the eval with Qwen4-35B and a frontier model on identical tasks; report solves, false positives, tool calls, tokens in/out and cost per solved task.
+
 ## Related
 - [[AI Pentest Agents Landscape]] · [[OSM]] · [[Agent Sandbox]] · [[RAG]] · [[Function Calling]] · [[Expert Iteration]] · [[MCP]] · [[Fine-tune playbook]] · [[Prompt Injection]] · [[graphify]] · [[Business Logic Errors]] · [[Choice Log-Likelihood Scoring]]
