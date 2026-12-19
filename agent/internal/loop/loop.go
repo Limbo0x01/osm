@@ -6,9 +6,11 @@ package loop
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"osm/internal/audit"
 	"osm/internal/blackboard"
@@ -27,6 +29,7 @@ type Config struct {
 	Think    bool
 	Reply    int         // tokens allowed per reply; 0 = 2048, what the 1.7B was trained with
 	Log      func(Event) // progress for people; nil = quiet
+	Delegate bool        // offer the delegate tool: a helper with its own context runs a sub-task (the chat)
 }
 
 // Event is one piece of progress. Kind: step (a model reply: Step, Prompt, Gen tokens, TPS), tool (Tool, Args as the model
@@ -39,6 +42,7 @@ type Event struct {
 	Tool, Args, Out   string
 	Text              string
 	Verdict           evidence.Verdict
+	Sub               bool // from a delegate's helper
 }
 
 // Text renders events as the one-shot CLI's progress lines on w, cleaned.
@@ -183,10 +187,10 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			msgs, lastTotal, since = e.compact(msgs, true), 0, 0
 			e.note("[agent] context nearly full: old turns replaced by the state summary")
 		}
-		rep, err := e.Model.Chat(ctx, msgs, e.Tools.Schema(), p)
+		rep, err := e.Model.Chat(ctx, msgs, e.schema(), p)
 		if err != nil && ctx.Err() == nil && strings.Contains(err.Error(), "context") {
 			msgs = e.compact(msgs, false) // overflow despite the estimate: task + summary only, once
-			rep, err = e.Model.Chat(ctx, msgs, e.Tools.Schema(), p)
+			rep, err = e.Model.Chat(ctx, msgs, e.schema(), p)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -247,7 +251,13 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 				}
 				return msgs, "", "killed", st.Save()
 			}
-			msgs = append(msgs, model.Msg{Role: "tool", Content: e.runCall(ctx, c), ToolCallID: callID(i)})
+			out := ""
+			if c.Name == "delegate" && e.Cfg.Delegate {
+				out = e.delegate(ctx, msgs, c)
+			} else {
+				out = e.runCall(ctx, c)
+			}
+			msgs = append(msgs, model.Msg{Role: "tool", Content: out, ToolCallID: callID(i)})
 		}
 		if err := st.Save(); err != nil {
 			return msgs, "", "", err
@@ -257,6 +267,54 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			return msgs, "", "", nil
 		}
 	}
+}
+
+const delegateSchema = `{"type": "function", "function": {"name": "delegate", "description": "Hand a self-contained sub-task to a helper with a fresh context and the same tools; you get back only its short report. Use it for long explorations whose details you won't need.", "parameters": {"type": "object", "properties": {"task": {"type": "string", "description": "what to do and what to report, with every detail it needs"}}, "required": ["task"]}}}`
+
+// schema: the job's tools, plus delegate when offered.
+func (e *Engine) schema() json.RawMessage {
+	s := e.Tools.Schema()
+	if !e.Cfg.Delegate {
+		return s
+	}
+	return json.RawMessage(strings.TrimSuffix(string(s), "]") + ", " + delegateSchema + "]")
+}
+
+// delegate runs a helper: a fresh context (the conversation's system message + the task), the same jail, scope,
+// blackboard, audit and caps (its calls and tokens count toward the job), 8 steps, no delegate of its own. Its text
+// isn't streamed to the screen and its events come marked Sub; the main context gets only its report.
+func (e *Engine) delegate(ctx context.Context, msgs []model.Msg, c tools.Call) string {
+	var a struct{ Task string }
+	if json.Unmarshal([]byte(c.Args), &a); strings.TrimSpace(a.Task) == "" {
+		return `delegate needs {"task": "..."}`
+	}
+	e.note("[agent] delegate: %s", a.Task)
+	child, m := *e, *e.Model
+	child.Model, child.Cfg.Delegate, child.Cfg.MaxSteps = &m, false, 8
+	if parent := e.Model.Stream; parent != nil {
+		m.Stream = func(think bool, _ string) { parent(think, "") } // the spinner's phase, not the text
+	}
+	child.Cfg.Log = func(ev Event) {
+		if ev.Sub = true; e.Cfg.Log != nil {
+			e.Cfg.Log(ev)
+		}
+	}
+	task := []model.Msg{{Role: "user", Content: a.Task + "\n\nUse the tools as needed, then end with a short report: what you found, with exact values."}}
+	if len(msgs) > 0 && msgs[0].Role == "system" {
+		task = append([]model.Msg{msgs[0]}, task...)
+	}
+	_, report, stop, err := child.Turn(ctx, task)
+	switch {
+	case err != nil:
+		report = "(the helper failed: " + err.Error() + ")"
+	case report == "":
+		report = "(the helper ended without a report" + map[bool]string{true: ": " + stop, false: ""}[stop != ""] + ")"
+	case utf8.RuneCountInString(report) > tools.MaxOut:
+		report = string([]rune(report)[:tools.MaxOut]) + "\n... [report cut]"
+	}
+	e.Audit.Write("delegate", map[string]any{"task": a.Task, "report": report})
+	e.emit(Event{Kind: "tool", Tool: "delegate", Args: c.Args, Out: report})
+	return report
 }
 
 // runCall: supervisor guards, then the tool (scope-checked inside), then the blackboard and the audit log.

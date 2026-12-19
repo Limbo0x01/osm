@@ -859,3 +859,23 @@ func TestModesAskBeforeRunning(t *testing.T) {
 		t.Fatal("an approved command didn't run")
 	}
 }
+
+func TestChatDelegatesAndIndentsTheHelper(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	args, _ := json.Marshal(map[string]string{"task": "read cipher.txt"})
+	call, _ := json.Marshal(map[string]any{"role": "assistant", "content": "", "tool_calls": []any{map[string]any{"id": "d1",
+		"type": "function", "function": map[string]any{"name": "delegate", "arguments": string(args)}}}})
+	r := newChat(t, "", string(call), reply("", "cat cipher.txt"), reply("helper-report", ""), reply("main-done", ""))
+	r.start()
+	r.typeKeys("look into it\r")
+	r.waitFor(t, "main-done")
+	r.exit(t)
+	tools, _ := json.Marshal(r.fake.bodies[0]["tools"])
+	out := r.out.String()
+	if !strings.Contains(string(tools), `"delegate"`) || !strings.Contains(out, "  ▸ run_shell  cat cipher.txt") ||
+		!strings.Contains(out, "▸ delegate  read cipher.txt") {
+		t.Fatalf("tools %s\nscreen: %s", tools, out)
+	}
+}

@@ -668,7 +668,7 @@ func (c *chat) begin(task string) error {
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
 		Audit: al,
 		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000},
-		Cfg:   loop.Config{Attempts: 1, Log: c.render},
+		Cfg:   loop.Config{Attempts: 1, Log: c.render, Delegate: true},
 	}
 	return nil
 }
@@ -1043,20 +1043,24 @@ func (c *chat) render(ev loop.Event) {
 	case "step":
 		c.endReply()
 		c.mu.Lock()
-		c.step, c.used, c.tps = ev.Step, ev.Prompt+ev.Gen, ev.TPS
+		if c.step = ev.Step; !ev.Sub { // a helper's context isn't the conversation's
+			c.used, c.tps = ev.Prompt+ev.Gen, ev.TPS
+		}
 		c.mu.Unlock()
 	case "tool":
-		lines := []string{s.Style(term.Cyan, "▸ "+ev.Tool) + "  " + s.Style(term.Plain, term.Cut(toolInput(ev.Tool, ev.Args), w-len(ev.Tool)-4))}
+		in := map[bool]string{true: "  ", false: ""}[ev.Sub] // a delegate's helper, indented
+		w -= len(in)
+		lines := []string{in + s.Style(term.Cyan, "▸ "+ev.Tool) + "  " + s.Style(term.Plain, term.Cut(toolInput(ev.Tool, ev.Args), w-len(ev.Tool)-4))}
 		out := strings.Split(strings.TrimRight(ev.Out, "\n"), "\n")
 		for _, l := range out[:min(5, len(out))] {
-			lines = append(lines, s.Style(term.Dim, "  "+term.Cut(l, w-2)))
+			lines = append(lines, in+s.Style(term.Dim, "  "+term.Cut(l, w-2)))
 		}
 		if len(out) > 5 {
-			lines = append(lines, s.Style(term.Dim, fmt.Sprintf("  … (%d more lines)", len(out)-5)))
+			lines = append(lines, in+s.Style(term.Dim, fmt.Sprintf("  … (%d more lines)", len(out)-5)))
 		}
 		s.Print(lines...)
 	case "answer":
-		if !c.streamed {
+		if !c.streamed && !ev.Sub { // a helper's report shows under its delegate line
 			s.Print(s.Markdown(ev.Text, w)...)
 		}
 	case "verdict":
@@ -1126,6 +1130,8 @@ func toolInput(tool, args string) string {
 		return first
 	case tool == "http_request" && a["url"] != nil:
 		return strings.ToUpper(fmt.Sprint(a["method"])) + " " + fmt.Sprint(a["url"])
+	case tool == "delegate" && a["task"] != nil:
+		return fmt.Sprint(a["task"])
 	}
 	return args
 }

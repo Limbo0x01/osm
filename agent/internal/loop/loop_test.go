@@ -361,3 +361,37 @@ func TestEachRequestStartsLikeTheLastOne(t *testing.T) {
 		}
 	}
 }
+
+func TestDelegateRunsAHelperWithItsOwnContext(t *testing.T) {
+	args, _ := json.Marshal(map[string]string{"task": "decode cipher.txt and report the flag"})
+	call, _ := json.Marshal(map[string]any{"role": "assistant", "content": "", "tool_calls": []any{
+		map[string]any{"id": "d1", "type": "function", "function": map[string]any{"name": "delegate", "arguments": string(args)}}}})
+	r := newRig(t, string(call), shellCall("base64 -d cipher.txt"), answer("report: the flag is OSM{in_the_box}"), answer("OSM{in_the_box}"))
+	r.eng.Cfg.Delegate = true
+	var subs []Event
+	r.eng.Cfg.Log = func(ev Event) {
+		if ev.Sub {
+			subs = append(subs, ev)
+		}
+	}
+	msgs := []model.Msg{{Role: "system", Content: "You are OSM."}, {Role: "user", Content: "solve it"}}
+	_, ans, _, err := r.eng.Turn(context.Background(), msgs)
+	if err != nil || ans != "OSM{in_the_box}" || len(r.fake.reqs) != 4 {
+		t.Fatalf("answer %q, err %v, %d requests", ans, err, len(r.fake.reqs))
+	}
+	tools := func(i int) string { b, _ := json.Marshal(r.fake.reqs[i]["tools"]); return string(b) }
+	if !strings.Contains(tools(0), `"delegate"`) || strings.Contains(tools(1), `"delegate"`) {
+		t.Fatal("the main model gets delegate, the helper doesn't (no nesting)")
+	}
+	child, _ := json.Marshal(r.fake.reqs[1]["messages"])
+	if strings.Contains(string(child), "solve it") || !strings.Contains(string(child), "You are OSM.") || !strings.Contains(string(child), "decode cipher.txt") {
+		t.Fatalf("the helper's context: %s", child)
+	}
+	last, _ := json.Marshal(r.fake.reqs[3]["messages"])
+	if !strings.Contains(string(last), "report: the flag is OSM{in_the_box}") || strings.Contains(string(last), "base64 -d") {
+		t.Fatalf("the main context gets the report, not the helper's steps: %s", last)
+	}
+	if len(subs) == 0 || subs[0].Kind != "step" || len(r.state.Execs) != 1 {
+		t.Fatalf("helper events %v, execs %v (the helper's call is on the job's blackboard, for the gate)", subs, r.state.Execs)
+	}
+}
