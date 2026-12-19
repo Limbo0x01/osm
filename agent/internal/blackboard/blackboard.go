@@ -1,0 +1,132 @@
+// Package blackboard is the engagement state (state.json): the source of truth, not the chat log. It holds every
+// tool execution with an id and output hash, the gate's verdicts (accepted and rejected), and blocked attempts.
+// A run resumes from it, and its Summary replaces old chat history when the context is full.
+package blackboard
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"osm/internal/evidence"
+)
+
+type Exec struct {
+	ID     string    `json:"id"`
+	Tool   string    `json:"tool"`
+	Input  string    `json:"input"`
+	Out    string    `json:"out"`
+	SHA256 string    `json:"sha256"` // of Out; the audit log carries the same hash
+	Ran    bool      `json:"ran"`    // executed against the target, so it counts as evidence
+	Time   time.Time `json:"time"`
+}
+
+type Failed struct {
+	Input  string `json:"input"`
+	Reason string `json:"reason"`
+}
+
+type State struct {
+	Task     string             `json:"task"`
+	Scope    string             `json:"scope"`
+	Assets   []string           `json:"assets"` // the targets: challenge dir, URL
+	Attempt  int                `json:"attempt"`
+	Steps    int                `json:"steps"`
+	Status   string             `json:"status"` // running | solved | unsolved | killed | error
+	Execs    []Exec             `json:"execs"`
+	Findings []evidence.Verdict `json:"findings"` // accepted and rejected, with reasons
+	Failed   []Failed           `json:"failed"`   // blocked or refused calls, with reasons
+	path     string
+}
+
+func New(path, task, scope string, assets []string) *State {
+	return &State{Task: task, Scope: scope, Assets: assets, Attempt: 1, Status: "running", path: path}
+}
+
+func Load(path string) (*State, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	s := &State{path: path}
+	if err := json.Unmarshal(b, s); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return s, nil
+}
+
+// Save writes atomically (temp file + rename), so a kill mid-write never leaves a torn state.json.
+func (s *State) Save() error {
+	b, err := json.MarshalIndent(s, "", " ")
+	if err != nil {
+		return err
+	}
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}
+
+func (s *State) AddExec(tool, input, out string, ran bool) Exec {
+	h := sha256.Sum256([]byte(out))
+	e := Exec{ID: fmt.Sprintf("e%d", len(s.Execs)+1), Tool: tool, Input: input, Out: out,
+		SHA256: hex.EncodeToString(h[:]), Ran: ran, Time: time.Now().UTC()}
+	s.Execs = append(s.Execs, e)
+	return e
+}
+
+func (s *State) Block(input, reason string) { s.Failed = append(s.Failed, Failed{input, reason}) }
+
+// Obs: the executions that count as evidence (they ran against the target; blocked or bad calls did not).
+func (s *State) Obs() []evidence.Obs {
+	var o []evidence.Obs
+	for _, e := range s.Execs {
+		if e.Ran {
+			o = append(o, evidence.Obs{ID: e.ID, Input: e.Input, Out: e.Out})
+		}
+	}
+	return o
+}
+
+func short(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+// Summary renders the state for the model in at most max chars: latest executions first to survive,
+// plus the last blocked calls and rejected answers. Terse: the model pays for every token.
+func (s *State) Summary(max int) string {
+	var tail []string
+	for _, f := range s.Failed[len(s.Failed)-min(len(s.Failed), 3):] {
+		tail = append(tail, fmt.Sprintf("blocked `%s`: %s", short(f.Input, 100), short(f.Reason, 100)))
+	}
+	n := 0
+	for i := len(s.Findings) - 1; i >= 0 && n < 3; i-- {
+		if v := s.Findings[i]; !v.OK {
+			tail, n = append(tail, fmt.Sprintf("rejected answer %s: %s", v.Claim, v.Reason)), n+1
+		}
+	}
+	head := "[State so far, from the engine's log (outputs shortened):"
+	used := len(head) + 1
+	for _, t := range tail {
+		used += len(t) + 1
+	}
+	var execs []string
+	for i := len(s.Execs) - 1; i >= 0; i-- {
+		e := s.Execs[i]
+		l := fmt.Sprintf("#%s %s `%s` -> %s", e.ID, e.Tool, short(e.Input, 120), short(e.Out, 160))
+		if used+len(l)+1 > max {
+			break
+		}
+		execs, used = append([]string{l}, execs...), used+len(l)+1
+	}
+	return strings.Join(append(append([]string{head}, execs...), tail...), "\n") + "]"
+}

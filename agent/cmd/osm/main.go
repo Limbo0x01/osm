@@ -1,0 +1,225 @@
+// osm runs the agent on one CTF challenge: a folder (-dir) or a web app (-url), against any OpenAI-compatible
+// model endpoint: a local llama-server (--jinja), or a hosted API with its key in $OSM_API_KEY.
+//
+//	osm -dir ~/chal/babyp -desc "Decode the note" -cat crypto -fmt 'EGCTF{...}'
+//	OSM_API_KEY=... osm -endpoint https://api.openai.com/v1 -model gpt-5 -dir ~/chal/babyp -desc "Decode the note"
+//	osm -url http://127.0.0.1:8000 -desc "login bypass"
+//	osm -resume ~/.osm/runs/20261219-150000/state.json
+//
+// Prints a JSON result line on stdout, progress on stderr. Exit 0 = a flag passed the evidence gate,
+// 1 = no flag, 2 = error / killed / refused to start.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"osm/internal/audit"
+	"osm/internal/blackboard"
+	"osm/internal/loop"
+	"osm/internal/model"
+	"osm/internal/scope"
+	"osm/internal/supervisor"
+	"osm/internal/tools"
+)
+
+// defaultFmt: no format named, so don't guess a prefix (qwen_agent.py DEFAULT_FMT).
+const defaultFmt = "the usual CTF format PREFIX{...}, e.g. flag{...} or EGCTF{...}"
+
+const tail = "Use the tools to solve it, then reply with the flag."
+
+// folderTask: the wording the model was trained on (qwen_agent.py ctf_prompt, folder form).
+func folderTask(dir, desc, cat, flagFmt string) string {
+	var names []string
+	es, _ := os.ReadDir(dir)
+	for _, e := range es {
+		if e.Name() != "challenge.txt" && len(names) < 20 {
+			names = append(names, e.Name())
+		}
+	}
+	files := strings.Join(names, ", ")
+	if files == "" {
+		files = "no files"
+	}
+	if desc == "" {
+		desc = "Find the flag."
+	}
+	if flagFmt == "" {
+		flagFmt = defaultFmt
+	}
+	return fmt.Sprintf("CTF challenge (%s): %s Challenge files are in %s, your shell's working directory (%s). "+
+		"The flag looks like %s. %s", cat, desc, dir, files, flagFmt, tail)
+}
+
+// webTask: qwen_agent.py ctf_prompt, URL form.
+func webTask(url, desc, flagFmt string) string {
+	desc = strings.Trim(desc, " .,:-")
+	if len(desc) > 8 {
+		desc = strings.ToUpper(desc[:1]) + desc[1:] + ". "
+	} else {
+		desc = ""
+	}
+	if flagFmt == "" {
+		flagFmt = defaultFmt
+	}
+	return fmt.Sprintf("CTF challenge (web): A web app is running at %s (reachable from your shell). %sFind the flag. "+
+		"The flag looks like %s. %s", url, desc, flagFmt, tail)
+}
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func main() { os.Exit(run()) }
+
+func run() int {
+	home, _ := os.UserHomeDir()
+	endpoint := flag.String("endpoint", env("OSM_ENDPOINT", "http://127.0.0.1:8090/v1"), "OpenAI-compatible base URL: local llama-server (--jinja) or a hosted API (key in $OSM_API_KEY)")
+	modelName := flag.String("model", os.Getenv("OSM_MODEL_NAME"), "model name (hosted APIs need it; llama-server ignores it)")
+	dir := flag.String("dir", "", "challenge folder: the jail's working dir, the only writable folder")
+	url := flag.String("url", "", "web challenge URL (the jail then shares the host network)")
+	desc := flag.String("desc", "", "challenge description")
+	cat := flag.String("cat", "misc", "challenge category (folder tasks)")
+	flagFmt := flag.String("fmt", "", "flag format, e.g. 'OSM{...}' (default: any PREFIX{...})")
+	task := flag.String("task", "", "the task prompt verbatim (instead of -desc/-cat/-fmt)")
+	resume := flag.String("resume", "", "state.json of a run to resume")
+	out := flag.String("out", "", "run folder for state.json + audit.jsonl (default ~/.osm/runs/<time>)")
+	scopeList := flag.String("scope", "127.0.0.0/8,::1,localhost", "allowed targets: CIDRs, IPs, hostnames")
+	maxSteps := flag.Int("max-steps", 10, "model turns with tool calls per attempt")
+	attempts := flag.Int("attempts", 3, "fresh attempts when one ends without an accepted flag")
+	maxCalls := flag.Int("max-calls", 60, "tool calls per task (hard cap)")
+	maxTokens := flag.Int("max-tokens", 100000, "generated tokens per task (hard cap)")
+	ctxSize := flag.Int("ctx", 16384, "the model's context window (llama-server's -c)")
+	timeout := flag.Duration("timeout", 60*time.Second, "per command")
+	noThink := flag.Bool("no-think", false, "thinking off (local llama-server)")
+	blockRepeats := flag.Bool("block-repeats", false, "don't run a shell call that nearly repeats an earlier one")
+	kill := flag.String("kill", filepath.Join(home, ".osm", "KILL"), "kill switch: while this file exists, agents stop")
+	jailHome := flag.String("home", filepath.Join(home, ".osm_ctf_home"), "HOME inside the jail (persistent tool caches)")
+	flag.Parse()
+	fail := func(f string, a ...any) int { fmt.Fprintf(os.Stderr, "osm: "+f+"\n", a...); return 2 }
+
+	if !tools.JailWorks() {
+		return fail("the bubblewrap jail is not usable (sudo apt install bubblewrap; Ubuntu 24.04 also needs the " +
+			"AppArmor profile from ctf/install_tools.sh). Not running model commands unconfined.")
+	}
+	var st *blackboard.State
+	var runDir string
+	if *resume != "" {
+		var err error
+		if st, err = blackboard.Load(*resume); err != nil {
+			return fail("resume: %v", err)
+		}
+		if len(st.Assets) == 0 {
+			return fail("resume: %s has no target", *resume)
+		}
+		runDir, *dir, *scopeList = filepath.Dir(*resume), st.Assets[0], st.Scope
+		if len(st.Assets) > 1 {
+			*url = st.Assets[1]
+		}
+	} else {
+		runDir = *out
+		if runDir == "" {
+			runDir = filepath.Join(home, ".osm", "runs", time.Now().Format("20060102-150405"))
+		}
+		if *dir == "" && *url == "" && *task == "" {
+			return fail("give -dir (challenge folder) or -url (web challenge); -h for help")
+		}
+		if *dir == "" {
+			*dir = filepath.Join(runDir, "work") // a web task has no folder: a scratch one
+		}
+	}
+	sc, err := scope.Parse(*scopeList)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if *url != "" {
+		if err := sc.CheckURL(*url); err != nil {
+			return fail("target %s is outside -scope %s: %v", *url, sc, err)
+		}
+	}
+	absDir, _ := filepath.Abs(*dir)
+	absRun, _ := filepath.Abs(runDir)
+	if absDir == "/" || absDir == home || strings.HasPrefix(absRun+"/", absDir+"/") {
+		return fail("-dir %s would make the run folder %s (state, audit) or your home writable from the jail", absDir, absRun)
+	}
+	for _, d := range []string{absDir, absRun, *jailHome} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return fail("%v", err)
+		}
+	}
+	if st == nil {
+		switch {
+		case *task != "":
+		case *url != "":
+			*task = webTask(*url, *desc, *flagFmt)
+		default:
+			*task = folderTask(absDir, *desc, *cat, *flagFmt)
+		}
+		assets := []string{absDir}
+		if *url != "" {
+			assets = append(assets, *url)
+		}
+		st = blackboard.New(filepath.Join(absRun, "state.json"), *task, sc.String(), assets)
+	}
+	named := !strings.Contains(st.Task, defaultFmt) // qwen_agent.py: a format the task names is kept as written
+	if st.Status == "solved" {
+		fmt.Fprintln(os.Stderr, "osm: this run is already solved")
+	}
+
+	al, err := audit.Open(filepath.Join(absRun, "audit.jsonl"), *kill)
+	if err != nil {
+		return fail("%v", err)
+	}
+	defer al.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	hide := []string{filepath.Join(home, ".osm"), filepath.Join(home, ".osm_agent_flags.json")} // stored solves
+	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: *jailHome, Hide: hide, Net: *url != "", Timeout: *timeout},
+		Scope: sc}
+	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens}
+	status := st.Status
+	if status != "solved" {
+		st.Status = "running"
+		mc := &model.Client{URL: *endpoint, Key: os.Getenv("OSM_API_KEY"), Model: *modelName,
+			HTTP: &http.Client{Timeout: 10 * time.Minute}} // a hung server can't block forever
+		eng := &loop.Engine{Model: mc, Tools: tl, State: st, Audit: al, Sup: sup,
+			Cfg: loop.Config{Named: named, MaxSteps: *maxSteps, Attempts: *attempts, Ctx: *ctxSize, Think: !*noThink, Log: os.Stderr}}
+		fmt.Fprintf(os.Stderr, "osm: %s\nosm: model %s %s\nosm: run folder %s\n", st.Task, *endpoint, *modelName, absRun)
+		if status, err = eng.Run(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "osm: %v\n", err)
+		}
+	}
+
+	res := map[string]any{"status": status, "attempts": st.Attempt, "steps": st.Steps,
+		"state": filepath.Join(absRun, "state.json"), "audit": filepath.Join(absRun, "audit.jsonl")}
+	var rejected []string
+	for _, v := range st.Findings {
+		if v.OK && res["flag"] == nil {
+			res["flag"], res["proof"] = v.Claim, v.ExecID
+		} else if !v.OK {
+			rejected = append(rejected, v.Claim)
+		}
+	}
+	res["rejected"] = rejected
+	b, _ := json.Marshal(res)
+	fmt.Println(string(b))
+	switch status {
+	case "solved":
+		return 0
+	case "unsolved":
+		return 1
+	}
+	return 2
+}

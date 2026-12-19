@@ -1,0 +1,208 @@
+// Package tools runs the model's tool calls: run_shell and http_request inside a bubblewrap jail, scope-checked
+// first. Output strings follow ../ctf/env.py, which the model trained on.
+package tools
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"osm/internal/scope"
+)
+
+// Schemas: CTF_TOOLS from ../osm/agent_tools.py, byte for byte (json.dumps), minus search_kb (no RAG for now).
+// The model learned these strings.
+var Schemas = json.RawMessage(`[{"type": "function", "function": {"name": "run_shell", "description": "Run a bash command in the challenge box (working dir /chal) and return its output", "parameters": {"type": "object", "properties": {"command": {"type": "string", "description": "the full command line"}}, "required": ["command"]}}}, {"type": "function", "function": {"name": "http_request", "description": "Send an HTTP request from the challenge box and return status, headers and body", "parameters": {"type": "object", "properties": {"method": {"type": "string", "description": "GET, POST, PUT, ..."}, "url": {"type": "string", "description": "full URL"}, "body": {"type": "string", "description": "request body (form-encoded for POST), may be empty"}}, "required": ["method", "url", "body"]}}}]`)
+
+const MaxOut = 3000 // chars of tool output the model sees (ctf/env.py)
+
+// Box is the jail: every folder read-only except Dir (the challenge, also the cwd), Home and a private /tmp.
+// Net=false also cuts the network (file challenges); Net=true shares the host's (a web target on its loopback).
+// Hide masks paths inside the jail (stored solves: run records, the flag memory file), so a known flag can't be
+// read back and pass as evidence.
+// shortcut: the rest of the host filesystem stays readable (ro-bind /, as in qwen_agent.py; the trained helpers
+// bf/xorbrute live in ~/.local/bin), so other flag copies on disk or a web challenge's server files served from
+// this host are visible. The eval path runs in ctf/env.py's docker box instead; upgrade to a minimal rootfs.
+type Box struct {
+	Dir, Home string
+	Hide      []string
+	Net       bool
+	Timeout   time.Duration
+}
+
+// JailWorks: bubblewrap with user and network namespaces (Ubuntu 24.04 needs the AppArmor profile from
+// ctf/install_tools.sh) and prlimit are usable.
+func JailWorks() bool {
+	if _, err := exec.LookPath("prlimit"); err != nil {
+		return false
+	}
+	return exec.Command("bwrap", "--ro-bind", "/", "/", "--unshare-net", "true").Run() == nil
+}
+
+// capped keeps the first 1 MiB of output and counts the rest, so a runaway command can't fill memory.
+type capped struct {
+	b    []byte
+	lost int
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	room := 1<<20 - len(c.b)
+	if room >= len(p) {
+		c.b = append(c.b, p...)
+	} else {
+		c.b, c.lost = append(c.b, p[:max(room, 0)]...), c.lost+len(p)-max(room, 0)
+	}
+	return len(p), nil
+}
+
+// Run executes argv in the jail and returns its combined output the way ctf/env.py formats it.
+func (b Box) Run(ctx context.Context, argv ...string) string {
+	ctx, cancel := context.WithTimeout(ctx, b.Timeout)
+	defer cancel()
+	jail := []string{"--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"}
+	for _, p := range b.Hide { // before the binds: Dir may sit inside a hidden folder
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			jail = append(jail, "--tmpfs", p)
+		} else if err == nil {
+			jail = append(jail, "--ro-bind", "/dev/null", p)
+		}
+	}
+	jail = append(jail, "--bind", b.Dir, b.Dir, "--bind", b.Home, b.Home, "--setenv", "HOME", b.Home,
+		"--unsetenv", "DISPLAY", "--unsetenv", "WAYLAND_DISPLAY", // GUI tools fail fast, no window
+		"--chdir", b.Dir, "--unshare-pid", "--die-with-parent")
+	if !b.Net {
+		jail = append(jail, "--unshare-net")
+	}
+	// a model command must not take the machine down (sft12 grew one past 16 GB): 4 GB heap, 2 GB files
+	jail = append(jail, "prlimit", "--data=4294967296", "--fsize=2147483648", "--")
+	cmd := exec.CommandContext(ctx, "bwrap", append(jail, argv...)...)
+	var out capped
+	cmd.Stdout, cmd.Stderr = &out, &out
+	// own process group: on timeout kill the whole pipeline, not just the shell (rev on binary input loops forever)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 2 * time.Second
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) && ctx.Err() == nil {
+		return "tool error: " + err.Error()
+	}
+	s := strings.TrimSpace(strings.ToValidUTF8(string(out.b), "\uFFFD"))
+	if n := utf8.RuneCountInString(s); n > MaxOut {
+		s = string([]rune(s)[:MaxOut]) + fmt.Sprintf("\n... [%d more chars truncated]", n-MaxOut+out.lost)
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		return strings.TrimSpace(s + fmt.Sprintf("\n(command timed out after %ds and was killed)", int(b.Timeout.Seconds())))
+	}
+	if s == "" {
+		return fmt.Sprintf("(exit code %d, no output)", cmd.ProcessState.ExitCode())
+	}
+	return s
+}
+
+type Tools struct {
+	Box   Box
+	Scope scope.Scope
+	HTTP  *http.Client
+}
+
+// Result of one call. Ran: it executed against the target, so its output is evidence. Input: what the model sent.
+type Result struct {
+	Out, Input, Blocked string
+	Ran                 bool
+}
+
+// Call runs one tool call; args is the JSON object string from the model. Failures are output, not errors.
+func (t *Tools) Call(ctx context.Context, name, args string) Result {
+	var a map[string]any
+	if err := json.Unmarshal([]byte(args), &a); err != nil || a == nil {
+		return Result{Out: "arguments must be a JSON object", Input: args}
+	}
+	str := func(k string) string {
+		if v, ok := a[k]; ok && v != nil {
+			if s, ok := v.(string); ok {
+				return s
+			}
+			return fmt.Sprint(v)
+		}
+		return ""
+	}
+	blocked := func(in string, err error) Result {
+		return Result{Input: in, Blocked: err.Error(),
+			Out: fmt.Sprintf("(not run: blocked by scope: %v. Allowed targets: %s)", err, t.Scope)}
+	}
+	switch name {
+	case "run_shell":
+		c := str("command")
+		if err := t.Scope.CheckCommand(c); err != nil {
+			return blocked(c, err)
+		}
+		return Result{Out: t.Box.Run(ctx, "bash", "-c", c), Input: c, Ran: true}
+	case "http_request":
+		m := strings.ToUpper(str("method"))
+		if m == "" {
+			m = "GET"
+		}
+		argv := []string{"curl", "-s", "-i", "-m", "20", "-X", m, str("url")} // ctf/env.py's curl_cmd
+		if body := str("body"); body != "" {
+			argv = append(argv, "--data-raw", body)
+		}
+		in := strings.Join(argv, " ")
+		if err := t.Scope.CheckURL(str("url")); err != nil {
+			return blocked(in, err)
+		}
+		return Result{Out: t.Box.Run(ctx, argv...), Input: in, Ran: true}
+	}
+	return Result{Out: fmt.Sprintf("unknown tool '%s'; available: run_shell, http_request", name), Input: args}
+}
+
+// Call parsed from reply text, for when the server left a <tool_call> unparsed. Args is a JSON object string.
+type Call struct{ Name, Args, Err string }
+
+var (
+	callRE  = regexp.MustCompile(`(?s)<tool_call>\s*(.*?)\s*</tool_call>`)
+	xmlCall = regexp.MustCompile(`(?s)^<function=([^>\n]+)>(.*?)</function>$`)
+	xmlArg  = regexp.MustCompile(`(?s)<parameter=([^>\n]+)>\n?(.*?)\n?</parameter>`)
+)
+
+// TextCalls parses Qwen3 '<tool_call>{json}</tool_call>' and Qwen4 '<tool_call><function=N><parameter=K>V
+// </parameter></function></tool_call>' blocks (port of qwen_agent.py calls()).
+func TextCalls(text string) []Call {
+	var out []Call
+	for _, m := range callRE.FindAllStringSubmatch(text, -1) {
+		if x := xmlCall.FindStringSubmatch(strings.TrimSpace(m[1])); x != nil {
+			args := map[string]string{}
+			for _, p := range xmlArg.FindAllStringSubmatch(x[2], -1) {
+				args[strings.TrimSpace(p[1])] = p[2]
+			}
+			b, _ := json.Marshal(args)
+			out = append(out, Call{Name: strings.TrimSpace(x[1]), Args: string(b)})
+			continue
+		}
+		var c struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		if err := json.Unmarshal([]byte(m[1]), &c); err != nil {
+			out = append(out, Call{Name: "?", Args: "{}", Err: "invalid tool call (neither JSON nor <function=...>)"})
+			continue
+		}
+		var buf bytes.Buffer
+		if json.Compact(&buf, c.Arguments) != nil {
+			buf.Reset()
+			buf.WriteString("{}")
+		}
+		out = append(out, Call{Name: c.Name, Args: buf.String()})
+	}
+	return out
+}

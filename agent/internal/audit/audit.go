@@ -1,0 +1,46 @@
+// Package audit is the append-only log of every command, its output hash and the engine's decision, plus the
+// kill switch: while the kill file exists, every agent stops before its next model call or tool run.
+package audit
+
+import (
+	"encoding/json"
+	"os"
+	"time"
+)
+
+type Log struct {
+	f    *os.File
+	kill string
+}
+
+// Open appends to path (created 0600; never truncated). kill is the kill-switch file.
+func Open(path, kill string) (*Log, error) {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	return &Log{f: f, kill: kill}, nil
+}
+
+// Write appends one JSON line {"time", "kind", ...fields} in a single write, flushed to disk.
+func (l *Log) Write(kind string, fields map[string]any) error {
+	e := map[string]any{"time": time.Now().UTC().Format(time.RFC3339Nano), "kind": kind}
+	for k, v := range fields {
+		e[k] = v
+	}
+	b, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	if _, err := l.f.Write(append(b, '\n')); err != nil {
+		return err
+	}
+	return l.f.Sync()
+}
+
+func (l *Log) Killed() bool {
+	_, err := os.Stat(l.kill)
+	return err == nil
+}
+
+func (l *Log) Close() error { return l.f.Close() }

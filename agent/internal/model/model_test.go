@@ -1,0 +1,124 @@
+package model
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+)
+
+const toolReply = `{"choices":[{"message":{"role":"assistant","content":"","reasoning_content":"look at files",
+	"tool_calls":[{"id":"c1","type":"function","function":{"name":"run_shell","arguments":"{\"command\":\"ls\"}"}}]}}],
+	"usage":{"prompt_tokens":120,"completion_tokens":30}}`
+
+var tools = json.RawMessage(`[{"type":"function","function":{"name":"run_shell"}}]`)
+var params = Params{Temperature: 0.6, TopP: 0.95, TopK: 20, MaxTokens: 2048, Think: true}
+
+func TestLocalServerGetsTunedSampling(t *testing.T) {
+	var got map[string]any
+	var auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			t.Errorf("path %s", r.URL.Path)
+		}
+		auth = r.Header.Get("Authorization")
+		json.NewDecoder(r.Body).Decode(&got)
+		w.Write([]byte(toolReply))
+	}))
+	defer srv.Close()
+
+	rep, err := (&Client{URL: srv.URL + "/v1"}).Chat(context.Background(), []Msg{{Role: "user", Content: "hi"}}, tools, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auth != "" {
+		t.Errorf("no key set, but sent Authorization %q", auth)
+	}
+	if got["max_tokens"].(float64) != 2048 || got["top_k"].(float64) != 20 || got["min_p"].(float64) != 0 || got["temperature"].(float64) != 0.6 {
+		t.Errorf("sampling params not sent: %v", got)
+	}
+	if got["chat_template_kwargs"].(map[string]any)["enable_thinking"] != true {
+		t.Errorf("enable_thinking not sent: %v", got["chat_template_kwargs"])
+	}
+	if len(got["tools"].([]any)) != 1 || got["messages"].([]any)[0].(map[string]any)["content"] != "hi" {
+		t.Errorf("tools/messages not sent: %v", got)
+	}
+	m := rep.Msg
+	if m.Reasoning != "look at files" || len(m.ToolCalls) != 1 || m.ToolCalls[0].Function.Name != "run_shell" ||
+		m.ToolCalls[0].Function.Arguments != `{"command":"ls"}` || rep.PromptTokens != 120 || rep.GenTokens != 30 {
+		t.Errorf("reply not decoded: %+v", rep)
+	}
+}
+
+// fakeAPI behaves like the hosted providers: a key is required, a model name is required, OpenAI rejects
+// fields it doesn't know, and Claude (4.7+) rejects temperature/top_p.
+func fakeAPI(t *testing.T) *httptest.Server {
+	known := map[string]bool{"model": true, "messages": true, "tools": true, "max_completion_tokens": true}
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sk-test" {
+			http.Error(w, `{"error":"invalid api key"}`, 401)
+			return
+		}
+		var req map[string]any
+		json.NewDecoder(r.Body).Decode(&req)
+		for k := range req {
+			if !known[k] {
+				http.Error(w, `{"error":"Unrecognized request argument supplied: `+k+`"}`, 400)
+				return
+			}
+		}
+		if req["model"] != "some-api-model" {
+			http.Error(w, `{"error":"model required"}`, 400)
+			return
+		}
+		w.Write([]byte(toolReply))
+	}))
+}
+
+func TestHostedAPIGetsOnlyPortableFields(t *testing.T) {
+	srv := fakeAPI(t)
+	defer srv.Close()
+	c := &Client{URL: srv.URL + "/v1", Key: "sk-test", Model: "some-api-model"}
+	rep, err := c.Chat(context.Background(), []Msg{{Role: "user", Content: "hi"}}, tools, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Msg.ToolCalls) != 1 {
+		t.Fatalf("reply not decoded: %+v", rep)
+	}
+	if _, err := (&Client{URL: srv.URL + "/v1", Model: "some-api-model"}).Chat(context.Background(),
+		[]Msg{{Role: "user", Content: "hi"}}, tools, params); err == nil {
+		t.Fatal("want an error without the key (HTTP 401)")
+	}
+}
+
+func TestChatHTTPErrorIsAnError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"context exceeded"}`, 400)
+	}))
+	defer srv.Close()
+	_, err := (&Client{URL: srv.URL}).Chat(context.Background(), []Msg{{Role: "user", Content: "x"}}, nil, Params{})
+	if err == nil {
+		t.Fatal("want error on HTTP 400")
+	}
+}
+
+// Live smoke test: OSM_ENDPOINT=http://127.0.0.1:PORT/v1 [OSM_MODEL_NAME=... OSM_API_KEY=...] go test ./internal/model -run Live
+func TestLiveOneCompletion(t *testing.T) {
+	url := os.Getenv("OSM_ENDPOINT")
+	if url == "" {
+		t.Skip("set OSM_ENDPOINT (llama-server --jinja, or an OpenAI-compatible API with OSM_API_KEY + OSM_MODEL_NAME)")
+	}
+	c := &Client{URL: url, Key: os.Getenv("OSM_API_KEY"), Model: os.Getenv("OSM_MODEL_NAME")}
+	rep, err := c.Chat(context.Background(), []Msg{{Role: "user", Content: "Reply with the word OK."}},
+		nil, Params{Temperature: 0.7, TopP: 0.8, TopK: 20, MaxTokens: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Msg.Content == "" || rep.GenTokens == 0 {
+		t.Fatalf("empty completion: %+v", rep)
+	}
+	t.Logf("reply: %q (%d prompt, %d gen tokens)", rep.Msg.Content, rep.PromptTokens, rep.GenTokens)
+}

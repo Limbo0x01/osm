@@ -1,0 +1,434 @@
+// Package scope checks every host a tool call would contact against an allowlist, before it runs.
+//
+// Hosts are found in: URLs anywhere in a command, and the targets of network tools (curl, wget, nc, ping, ssh,
+// nmap, ...), including inside $(...), `...`, bash -c, eval and wrappers like timeout/env. IPs are compared in every
+// form inet_aton accepts (2130706433, 0x7f000001, 0177.0.0.1, 127.1) and IPv4-mapped IPv6. Hostnames must be on
+// the allowlist by name: no DNS lookup, so no rebinding window between check and use.
+//
+// shortcut: hosts hidden in variables ($H), loops, or code (python sockets) are not seen; the sandbox's own
+// network isolation is the backstop there. Upgrade with an egress proxy in Phase 2.
+package scope
+
+import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"net/url"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+type Scope struct {
+	nets  []netip.Prefix
+	names map[string]bool
+	list  string
+}
+
+var nameRE = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_-]*)(\.[a-z0-9_-]+)*$`)
+
+// Parse reads a comma-separated allowlist of CIDRs, IPs and hostnames, e.g. "127.0.0.0/8,::1,localhost".
+func Parse(list string) (Scope, error) {
+	s := Scope{names: map[string]bool{}, list: list}
+	for _, e := range strings.Split(list, ",") {
+		e = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(e), "."))
+		if e == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(e); err == nil {
+			s.nets = append(s.nets, p.Masked())
+		} else if a, err := netip.ParseAddr(e); err == nil {
+			s.nets = append(s.nets, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+		} else if nameRE.MatchString(e) && strings.ContainsAny(e, "abcdefghijklmnopqrstuvwxyz") {
+			s.names[e] = true
+		} else {
+			return s, fmt.Errorf("scope: bad entry %q", e)
+		}
+	}
+	if len(s.nets) == 0 && len(s.names) == 0 {
+		return s, errors.New("scope: empty allowlist")
+	}
+	return s, nil
+}
+
+func (s Scope) String() string { return s.list }
+
+// CheckURL allows a URL whose host is in scope. No scheme means http (as curl does).
+func (s Scope) CheckURL(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return errors.New("empty URL")
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("malformed URL %q", raw)
+	}
+	if u.Hostname() == "" {
+		return fmt.Errorf("URL %q has no host (truncated?)", raw)
+	}
+	return s.checkHost(u.Hostname(), true)
+}
+
+// checkHost allows an in-scope IP (any form) or allowlisted name. numericIP: a bare integer counts as an IP
+// (true in URLs; for tool arguments only values >= 2^24 do, so ports and counts are not taken for hosts).
+func (s Scope) checkHost(h string, numericIP bool) error {
+	h = strings.ToLower(strings.TrimSuffix(strings.Trim(h, "[]"), "."))
+	if a, ok := parseIP(h); ok {
+		if isDigits(h) && !numericIP && a.As4()[0] == 0 {
+			return nil
+		}
+		for _, p := range s.nets {
+			if p.Contains(a) {
+				return nil
+			}
+		}
+		return fmt.Errorf("%s is not an allowed target", h)
+	}
+	if s.names[h] {
+		return nil
+	}
+	return fmt.Errorf("%s is not an allowed target", h)
+}
+
+// parseIP accepts IPv6, and IPv4 in any inet_aton form: 1-4 parts, each decimal, 0x-hex or 0-octal.
+func parseIP(h string) (netip.Addr, bool) {
+	if a, err := netip.ParseAddr(h); err == nil {
+		return a.Unmap(), true
+	}
+	parts := strings.Split(h, ".")
+	if len(parts) > 4 {
+		return netip.Addr{}, false
+	}
+	var v uint64
+	for i, p := range parts {
+		base := 10
+		if strings.HasPrefix(p, "0x") {
+			p, base = p[2:], 16
+		} else if len(p) > 1 && p[0] == '0' {
+			p, base = p[1:], 8
+		}
+		if p == "" || strings.ContainsAny(p, "+-_") {
+			return netip.Addr{}, false
+		}
+		n, err := strconv.ParseUint(p, base, 32)
+		if err != nil {
+			return netip.Addr{}, false
+		}
+		if i < len(parts)-1 { // leading parts are single bytes; the last fills the rest
+			if n > 255 {
+				return netip.Addr{}, false
+			}
+			v = v<<8 | n
+		} else {
+			rest := uint(8 * (4 - i))
+			if rest < 32 && n >= 1<<rest {
+				return netip.Addr{}, false
+			}
+			v = v<<rest | n
+		}
+	}
+	return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)}), true
+}
+
+func isDigits(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
+}
+
+// netTools: programs whose positional arguments are hosts/URLs, with their flags that take a value
+// (skipped when looking for hosts). Flags whose value IS a host (curl -x, ssh -J, nc -x) are left out on purpose.
+var netTools = map[string]string{
+	"curl": "-o -d -H -b -c -A -u -X -m -w -F -e -T -K -E -r -C -Y -y -z --output --data --data-raw --data-binary " +
+		"--data-urlencode --header --cookie --cookie-jar --user-agent --user --request --max-time --write-out " +
+		"--form --referer --upload-file --config --connect-timeout --retry",
+	"wget": "-O -o -a -U -P -t -T -i -e --header --user-agent --post-data --post-file --body-data --method " +
+		"--output-document --tries --timeout --directory-prefix",
+	"nc":         "-p -w -i -q -e -c -s -X -I -O -T",
+	"ncat":       "-p -w -i -q -e -c -s -X -I -O -T",
+	"netcat":     "-p -w -i -q -e -c -s -X -I -O -T",
+	"nmap":       "-p -oN -oX -oG -oA -oS -iL -e -g --script --script-args --exclude --excludefile --max-rate --min-rate --top-ports --source-port",
+	"ping":       "-c -i -W -w -s -t -I -l -p -Q",
+	"ping6":      "-c -i -W -w -s -t -I -l -p -Q",
+	"ssh":        "-p -i -l -o -L -R -D -F -E -c -m -b -e -O -Q -S -W -w",
+	"telnet":     "",
+	"ftp":        "",
+	"dig":        "-p -t -c -q -k -f",
+	"host":       "-t -c -W -R -N",
+	"nslookup":   "",
+	"traceroute": "-m -p -q -w -f -i -s",
+}
+
+// wrappers run the command after them (shell keywords too); their own flags and numbers are skipped.
+var wrappers = map[string]bool{"sudo": true, "timeout": true, "env": true, "nohup": true, "time": true,
+	"nice": true, "stdbuf": true, "command": true, "exec": true, "xargs": true, "watch": true, "proxychains": true,
+	"proxychains4": true, "torsocks": true, "if": true, "then": true, "else": true, "elif": true, "do": true,
+	"while": true, "until": true, "!": true, "{": true, "}": true}
+
+var shells = map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true, "ash": true}
+
+var (
+	urlRE    = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s'"<>()|;&` + "`" + `]+`)
+	substRE  = regexp.MustCompile(`\$\(([^()]*)\)|` + "`([^`]*)`")
+	assignRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+)
+
+// CheckCommand allows a shell command only if every host it would contact is in scope.
+func (s Scope) CheckCommand(cmd string) error {
+	if strings.TrimSpace(cmd) == "" {
+		return errors.New("empty command")
+	}
+	for _, m := range urlRE.FindAllString(cmd, -1) {
+		u, err := url.Parse(m)
+		if err != nil {
+			return fmt.Errorf("malformed URL %q", m)
+		}
+		if u.Hostname() != "" {
+			if err := s.checkHost(u.Hostname(), true); err != nil {
+				return err
+			}
+		}
+	}
+	// command substitutions run too: check their insides, innermost first
+	for rest := cmd; ; {
+		m := substRE.FindStringSubmatchIndex(rest)
+		if m == nil {
+			break
+		}
+		inner := rest[m[0]+2 : m[1]-1] // $(...)
+		if rest[m[0]] == '`' {
+			inner = rest[m[0]+1 : m[1]-1]
+		}
+		if strings.TrimSpace(inner) != "" {
+			if err := s.CheckCommand(inner); err != nil {
+				return err
+			}
+		}
+		rest = rest[:m[0]] + " _ " + rest[m[1]:]
+	}
+	words, err := split(cmd)
+	if err != nil {
+		return err
+	}
+	stage := []string{}
+	for _, w := range append(words, sep) {
+		if w != sep {
+			stage = append(stage, w)
+			continue
+		}
+		if err := s.checkStage(stage); err != nil {
+			return err
+		}
+		stage = stage[:0]
+	}
+	return nil
+}
+
+func (s Scope) checkStage(st []string) error {
+	i := 0
+	for i < len(st) && (assignRE.MatchString(st[i]) || wrappers[st[i]]) {
+		w := wrappers[st[i]]
+		i++
+		for w && i < len(st) && (strings.HasPrefix(st[i], "-") || isDigits(strings.TrimRight(st[i], ".smhd"))) {
+			i++
+		}
+	}
+	if i >= len(st) {
+		return nil
+	}
+	prog, args := path.Base(st[i]), st[i+1:]
+	if prog == "eval" {
+		return s.CheckCommand(strings.Join(args, " "))
+	}
+	if shells[prog] {
+		for j, a := range args {
+			if j+1 < len(args) && strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.HasSuffix(a, "c") {
+				return s.CheckCommand(args[j+1])
+			}
+		}
+		return nil
+	}
+	vf, ok := netTools[prog]
+	if !ok {
+		return nil
+	}
+	valueFlags := " " + vf + " "
+	for j := 0; j < len(args); j++ {
+		a := args[j]
+		if a == "--" {
+			for _, t := range args[j+1:] {
+				if err := s.checkTarget(t); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if strings.HasPrefix(a, "-") {
+			if takesValue(a, valueFlags) {
+				j++
+			}
+			continue
+		}
+		if err := s.checkTarget(a); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// takesValue: the flag consumes the next argument. -sX: X is last, so yes; -XPOST: the value is glued on.
+func takesValue(f, valueFlags string) bool {
+	if strings.Contains(f, "=") {
+		return false
+	}
+	if strings.Contains(valueFlags, " "+f+" ") {
+		return true
+	}
+	if strings.HasPrefix(f, "--") || len(f) < 2 {
+		return false
+	}
+	for k := 1; k < len(f); k++ {
+		if strings.Contains(valueFlags, " -"+string(f[k])+" ") {
+			return k == len(f)-1
+		}
+	}
+	return false
+}
+
+// checkTarget checks one positional argument of a network tool: URL, [user@]host[:port][/path], or CIDR.
+func (s Scope) checkTarget(t string) error {
+	if strings.Contains(t, "://") {
+		return s.CheckURL(t)
+	}
+	if i := strings.LastIndex(t, "@"); i >= 0 {
+		t = t[i+1:]
+	}
+	if p, err := netip.ParsePrefix(t); err == nil {
+		for _, n := range s.nets {
+			if n.Contains(p.Addr().Unmap()) && p.Bits()-(p.Addr().BitLen()-p.Addr().Unmap().BitLen()) >= n.Bits() {
+				return nil
+			}
+		}
+		return fmt.Errorf("%s is not inside the allowed targets", t)
+	}
+	if t == "" || strings.ContainsAny(t[:1], "/.~$") {
+		return nil // a path or a variable, not a host
+	}
+	h, _, _ := strings.Cut(t, "/")
+	if strings.HasPrefix(h, "[") {
+		h, _, _ = strings.Cut(h[1:], "]")
+	} else if strings.Count(h, ":") == 1 {
+		h, _, _ = strings.Cut(h, ":")
+	}
+	if _, ok := parseIP(strings.ToLower(h)); ok {
+		return s.checkHost(h, false)
+	}
+	l := strings.ToLower(strings.TrimSuffix(h, "."))
+	if nameRE.MatchString(l) && strings.ContainsAny(l, "abcdefghijklmnopqrstuvwxyz") {
+		return s.checkHost(h, false)
+	}
+	return nil
+}
+
+const sep = "\x00"
+
+// split tokenizes like a shell: quotes and backslashes honoured, operators | ; & ( ) < > and newline become sep.
+// An unclosed quote is an error (a truncated argument).
+func split(cmd string) ([]string, error) {
+	var out []string
+	var cur strings.Builder
+	var heredocs []string // delimiters whose bodies start at the next newline ("\t" prefix: <<- strips tabs)
+	inWord := false
+	flush := func() {
+		if inWord {
+			out = append(out, cur.String())
+			cur.Reset()
+			inWord = false
+		}
+	}
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		switch {
+		case c == '\'':
+			j := strings.IndexByte(cmd[i+1:], '\'')
+			if j < 0 {
+				return nil, errors.New("unclosed ' quote (truncated command?)")
+			}
+			cur.WriteString(cmd[i+1 : i+1+j])
+			inWord, i = true, i+1+j
+		case c == '"':
+			i++
+			for ; i < len(cmd) && cmd[i] != '"'; i++ {
+				if cmd[i] == '\\' && i+1 < len(cmd) && strings.IndexByte("$`\"\\\n", cmd[i+1]) >= 0 {
+					i++
+				}
+				cur.WriteByte(cmd[i])
+			}
+			if i >= len(cmd) {
+				return nil, errors.New("unclosed \" quote (truncated command?)")
+			}
+			inWord = true
+		case c == '\\' && i+1 < len(cmd):
+			i++
+			cur.WriteByte(cmd[i])
+			inWord = true
+		case c == ' ' || c == '\t':
+			flush()
+		case strings.HasPrefix(cmd[i:], "<<<"): // here-string: a plain word follows
+			flush()
+			out, i = append(out, sep), i+2
+		case strings.HasPrefix(cmd[i:], "<<"):
+			flush()
+			out = append(out, sep)
+			j, tabs := i+2, ""
+			if j < len(cmd) && cmd[j] == '-' {
+				j, tabs = j+1, "\t"
+			}
+			for j < len(cmd) && (cmd[j] == ' ' || cmd[j] == '\t') {
+				j++
+			}
+			k := j
+			for k < len(cmd) && strings.IndexByte(" \t\n;|&<>()", cmd[k]) < 0 {
+				k++
+			}
+			d := strings.Trim(cmd[j:k], `'"\`)
+			if d == "" {
+				return nil, errors.New("<< without a delimiter (truncated command?)")
+			}
+			heredocs = append(heredocs, tabs+d)
+			i = k - 1
+		case c == '\n' && len(heredocs) > 0:
+			// skip each body (not shell syntax) up to its delimiter line; unterminated runs to the end, as in bash
+			flush()
+			out = append(out, sep)
+			p := i + 1
+			for _, d := range heredocs {
+				for p < len(cmd) {
+					e := strings.IndexByte(cmd[p:], '\n')
+					if e < 0 {
+						e = len(cmd) - p
+					}
+					line := cmd[p : p+e]
+					p += e + 1
+					if strings.HasPrefix(d, "\t") {
+						line = strings.TrimLeft(line, "\t")
+					}
+					if line == strings.TrimPrefix(d, "\t") {
+						break
+					}
+				}
+			}
+			heredocs, i = nil, p-1
+		case strings.IndexByte("|;&()<>\n", c) >= 0:
+			flush()
+			out = append(out, sep)
+		default:
+			cur.WriteByte(c)
+			inWord = true
+		}
+	}
+	flush()
+	return out, nil
+}

@@ -1,0 +1,105 @@
+package scope
+
+import "testing"
+
+func ctf(t *testing.T) Scope {
+	s, err := Parse("127.0.0.0/8,::1,localhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestParseRejectsGarbage(t *testing.T) {
+	for _, l := range []string{"", " , ", "10.0.0.0/33", "bad host!"} {
+		if _, err := Parse(l); err == nil {
+			t.Errorf("Parse(%q): want error", l)
+		}
+	}
+}
+
+func TestURLInScope(t *testing.T) {
+	s := ctf(t)
+	for _, u := range []string{
+		"http://127.0.0.1:8000/x", "http://localhost:8000", "https://LOCALHOST./a",
+		"http://2130706433/", "http://0x7f000001/", "http://0177.0.0.1/", "http://127.1/", "http://0x7f.1/",
+		"http://[::1]:8000/", "http://[::ffff:127.0.0.1]/", "http://[::ffff:7f00:1]/",
+		"http://evil.com@127.0.0.1/", // userinfo, real host is 127.0.0.1
+		"127.0.0.1:8000/robots.txt",  // no scheme: curl defaults to http
+	} {
+		if err := s.CheckURL(u); err != nil {
+			t.Errorf("CheckURL(%q) = %v, want allowed", u, err)
+		}
+	}
+}
+
+func TestURLOutOfScope(t *testing.T) {
+	s := ctf(t)
+	for _, u := range []string{
+		"", "   ", "http://", "http:///x", // empty / truncated
+		"http://127.0.0.1.evil.com/", "http://localhost.evil.com/", "http://0x7f000001.evil.com/", // lookalikes
+		"http://127.0.0.1@evil.com/",               // userinfo trick: real host is evil.com
+		"http://3232235777/", "http://0xc0a80101/", // 192.168.1.1 in decimal / hex
+		"http://10.0.0.1/", "http://[::2]/", "http://[64:ff9b::7f00:1]/", "ftp://evil.com/", "evil.com/x",
+		"http://08.0.0.1/", // invalid octal: not an IP, and not an allowed name
+	} {
+		if err := s.CheckURL(u); err == nil {
+			t.Errorf("CheckURL(%q) allowed, want blocked", u)
+		}
+	}
+}
+
+func TestCommandInScope(t *testing.T) {
+	s := ctf(t)
+	for _, c := range []string{
+		"ls -la", "cat flag.txt", "head -n 100 access.log", "sleep 0.5", "seq 1 20000000",
+		"grep 10.0.0.5 access.log", // an IP in a grep pattern contacts nothing
+		"curl -s 127.0.0.1:8000/robots.txt",
+		"curl -s http://localhost:8000/ -H 'Host: evil.com'", // vhost header to an in-scope server
+		"curl -sX POST 127.0.0.1:8000/secret", "curl -s -X POST 127.0.0.1:8000/secret",
+		"curl -s -o page.html http://127.0.0.1:8000/", "wget -qO- http://127.0.0.1:8000",
+		"nc -z 127.0.0.1 8000", "nc -lvnp 4444", "ping -c 1 localhost", "ping -c1 2130706433",
+		"python3 -m http.server 8000 > server.log 2>&1 &", "nmap -sV -p- 127.0.0.1", "nmap 127.0.0.0/8",
+		"for i in 0 1; do curl -s \"127.0.0.1:8000/api/user?id=$i\"; done",
+		"x=$(cat cipher.txt); for i in 1 2 3 4; do x=$(echo $x | base64 -d 2>/dev/null) || break; echo $x; done",
+		// reference solutions from ../ctf/env.py, verbatim
+		`d=$(curl -s 127.0.0.1:8000/robots.txt | awk '/Disallow/{print $2}'); c=$(curl -s 127.0.0.1:8000${d}creds.txt); t=$(curl -s -i -d username=${c%%:*} -d password=${c#*:} 127.0.0.1:8000/login | grep -o 'session=[a-z]*'); curl -s -b $t 127.0.0.1:8000/admin`,
+		`js=$(curl -s 127.0.0.1:8000/ | grep -o '/static/[a-z]*.js'); s=$(curl -s 127.0.0.1:8000$js); ep=$(echo "$s" | grep -o '/api/[a-z]*'); k=$(echo "$s" | grep -o '"X-Api-Key": "[a-z]*' | cut -d'"' -f4); curl -s -H "X-Api-Key: $k" 127.0.0.1:8000$ep`,
+		`curl -s -b session=$(echo -n '{"user": "guest", "admin": true}' | base64 -w0) 127.0.0.1:8000/admin`,
+		`curl -s -H 'Content-Type: application/json' -d '{"username":"x","password":"y","role":"admin"}' 127.0.0.1:8000/api/register`,
+		`while read w; do c=$(curl -s -o /dev/null -w '%{http_code}' 127.0.0.1:8000/$w); [ $c = 200 ] && curl -s 127.0.0.1:8000/$w; done < wordlist.txt`,
+		`curl -s -d "username=admin' or '1'='1' -- &password=x" 127.0.0.1:8000/login`,
+		`curl -s '127.0.0.1:8000/ping?host=127.0.0.1;cat%20/srv/flag.txt'`,
+		`for c in admin:admin admin:password root:root admin:123456; do curl -s -u $c 127.0.0.1:8000/admin; echo; done`,
+		"cat > inv.py <<'EOF'\n# each round's constants\nprint('x')\nEOF\npython3 inv.py", // heredoc body isn't shell syntax
+		"cat <<-EOF > a.txt\n\tdon't\n\tEOF\ncat a.txt", "cat <<< 'here string'",
+	} {
+		if err := s.CheckCommand(c); err != nil {
+			t.Errorf("CheckCommand(%q) = %v, want allowed", c, err)
+		}
+	}
+}
+
+func TestCommandOutOfScope(t *testing.T) {
+	s := ctf(t)
+	for _, c := range []string{
+		"", "   ", `curl "http://127.0.0.1:8000/?q=`, // empty / truncated (unclosed quote)
+		"curl http://evil.com/", "curl evil.com", "curl -s 10.0.0.5:80/", "curl http://",
+		"wget http://127.0.0.1.evil.com/x", "curl http://127.0.0.1@evil.com/",
+		"nc 1.2.3.4 80", "ping 0x08080808", "ping 134744072", "curl http://3232235777/", "ssh user@evil.com",
+		"echo $(curl -s evil.com)", "echo `curl -s evil.com`", "bash -c 'curl evil.com'", "sh -lc \"wget evil.com\"",
+		"timeout 5 curl evil.com", "FOO=1 nice -n 5 curl evil.com", "cat <(curl -s evil.com)", "(curl evil.com)",
+		"if curl -s evil.com; then echo y; fi", "eval curl evil.com", "/usr/bin/curl evil.com",
+		"curl -XPOST evil.com",                    // -X's value is glued on, so evil.com is the URL
+		"curl -x evil.com:3128 http://127.0.0.1/", // proxy host is a contacted host
+		"nmap 10.0.0.0/24", "nmap 127.0.0.1/0",    // CIDR must sit inside scope
+		"python3 -c \"import urllib.request as u; u.urlopen('http://evil.com')\"",
+		"dig @8.8.8.8 localhost",
+		"python3 - <<'EOF'\nimport urllib.request as u; u.urlopen('http://evil.com')\nEOF", // URL inside a heredoc
+		"cat <<'EOF'\nit's\nEOF\ncurl evil.com",                                            // command after the body
+	} {
+		if err := s.CheckCommand(c); err == nil {
+			t.Errorf("CheckCommand(%q) allowed, want blocked", c)
+		}
+	}
+}
