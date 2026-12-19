@@ -105,12 +105,16 @@ func TestDiscoverMergesAndMarksOffline(t *testing.T) {
 		"a": {Options: Options{BaseURL: a.URL + "/v1", APIKey: "k"}, Models: map[string]Model{"m1": {Name: "M one"}}},
 		"b": {Options: Options{BaseURL: hang.URL + "/v1"}},
 	}}
+	old := Presets
+	defer func() { Presets = old }()
+	Presets = nil // not this machine's local servers
 	start := time.Now()
 	got := Discover(context.Background(), c, nil)
 	if time.Since(start) > 3*time.Second {
 		t.Fatalf("discovery took %v", time.Since(start))
 	}
-	want := []Entry{{Provider: "a", ID: "m1", Name: "M one"}, {Provider: "a", ID: "m2"}, {Provider: "b", Offline: true}}
+	want := []Entry{{Provider: "a", ID: "m1", Name: "M one", URL: a.URL + "/v1"}, {Provider: "a", ID: "m2", URL: a.URL + "/v1"},
+		{Provider: "b", Offline: true, URL: hang.URL + "/v1"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
@@ -176,9 +180,37 @@ func TestDiscoverReadsNamesAndWindows(t *testing.T) {
 		w.Write([]byte(`{"data":[{"id":"claude-x","display_name":"Claude X","max_input_tokens":200000},{"id":"or/y","name":"Y","context_length":32768}]}`))
 	}))
 	defer srv.Close()
+	old := Presets
+	defer func() { Presets = old }()
+	Presets = nil
 	got := Discover(context.Background(), &Config{Provider: map[string]Provider{"p": {Options: Options{BaseURL: srv.URL}}}}, nil)
-	want := []Entry{{Provider: "p", ID: "claude-x", Name: "Claude X", Context: 200000}, {Provider: "p", ID: "or/y", Name: "Y", Context: 32768}}
+	want := []Entry{{Provider: "p", ID: "claude-x", Name: "Claude X", Context: 200000, URL: srv.URL}, {Provider: "p", ID: "or/y", Name: "Y", Context: 32768, URL: srv.URL}}
 	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestDiscoverFindsLocalServersOnTheirUsualPorts(t *testing.T) {
+	serve := func(id string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(`{"data":[{"id":"` + id + `"}]}`))
+		}))
+	}
+	glim, known := serve("muse-glimmer-1.5"), serve("q")
+	defer glim.Close()
+	defer known.Close()
+	ctfd := httptest.NewServer(http.NotFoundHandler()) // answers, serves no models (CTFd on 8080)
+	defer ctfd.Close()
+	old := Presets
+	defer func() { Presets = old }()
+	Presets = []Preset{{Name: "local-a", BaseURL: glim.URL + "/v1"}, {Name: "local-b", BaseURL: ctfd.URL + "/v1"},
+		{Name: "local-c", BaseURL: "http://127.0.0.1:1/v1"}, {Name: "local-d", BaseURL: known.URL + "/v1"},
+		{Name: "mine", BaseURL: glim.URL + "/v2"}, {Name: "hosted", BaseURL: glim.URL + "/v3", KeyEnv: "X_KEY"}}
+	c := &Config{Provider: map[string]Provider{"mine": {Options: Options{BaseURL: known.URL + "/v1/"}}}}
+	got := Discover(context.Background(), c, nil)
+	want := []Entry{{Provider: "local-a", ID: "muse-glimmer-1.5", URL: glim.URL + "/v1", New: true},
+		{Provider: "mine", ID: "q", URL: known.URL + "/v1/"}}
+	if !reflect.DeepEqual(got, want) { // a found local server joins once; no models, hosted, configured name or URL: not
 		t.Fatalf("got %+v", got)
 	}
 }

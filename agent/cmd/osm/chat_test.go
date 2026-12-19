@@ -124,6 +124,9 @@ func newChat(t *testing.T, cfg string, replies ...string) *chatRig {
 	}
 	os.MkdirAll(filepath.Dir(r.cfgPath), 0o700)
 	os.WriteFile(r.cfgPath, []byte(cfg), 0o600)
+	old := config.Presets // /models also asks local presets' ports: not this machine's servers in tests
+	config.Presets = slices.DeleteFunc(slices.Clone(old), func(p config.Preset) bool { return p.KeyEnv == "" })
+	t.Cleanup(func() { config.Presets = old })
 	r.opts = chatOpts{Home: home, Cwd: cwd, CfgPath: r.cfgPath, Kill: filepath.Join(home, ".osm", "KILL"),
 		JailHome: t.TempDir(), Timeout: 10 * time.Second, Width: func() int { return 100 }}
 	return r
@@ -895,4 +898,24 @@ func TestPlainChatAnswersAreNotFlagClaims(t *testing.T) {
 	r.typeKeys("now find the flag\r") // from here the conversation is about flags: answers are checked
 	r.waitFor(t, "flag{guessed_it} not verified")
 	r.exit(t)
+}
+
+func TestModelsFindsAndKeepsALocalServer(t *testing.T) {
+	r := newChat(t, "", reply("hello from 8001", ""))
+	os.WriteFile(r.cfgPath, []byte(`{"provider":{"local":{"options":{"baseURL":"http://127.0.0.1:1/v1"}}}}`), 0o600) // the usual server is off
+	config.Presets = []config.Preset{{Name: "local-8001", BaseURL: r.fakeURL + "/v1"}}                               // newChat restores them
+	r.start()
+	r.typeKeys("/models\r")
+	r.waitFor(t, "local-8001  "+r.fakeURL+"/v1")
+	r.typeKeys("m2", "\r")
+	r.waitFor(t, "model: local-8001/m2")
+	r.typeKeys("hi\r")
+	r.waitFor(t, "hello from 8001")
+	r.exit(t)
+	b, _ := os.ReadFile(r.cfgPath)
+	var cfg config.Config
+	json.Unmarshal(b, &cfg)
+	if cfg.Provider["local-8001"].Options.BaseURL != r.fakeURL+"/v1" || cfg.Model != "local-8001/m2" {
+		t.Fatalf("found server not kept: %s", b)
+	}
 }

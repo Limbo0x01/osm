@@ -1,7 +1,8 @@
 package config
 
 // Preset is a provider osm knows: /connect fills in its base URL, and asks only for the key (hosted) or nothing
-// (a server on this machine). Every one speaks OpenAI's chat-completions API; models are listed live by /models.
+// (a server on this machine). Every one speaks OpenAI's chat-completions API; models are listed live by /models,
+// which also asks the local ones' ports, so a model started there shows up without /connect.
 type Preset struct {
 	Name, BaseURL string
 	KeyEnv        string // the variable its key usually lives in; "" = no key (local)
@@ -21,6 +22,8 @@ var Presets = []Preset{
 	{"together", "https://api.together.ai/v1", "TOGETHER_API_KEY", "open models"},
 	{"fireworks", "https://api.fireworks.ai/inference/v1", "FIREWORKS_API_KEY", "open models"},
 	{"local", "http://127.0.0.1:8090/v1", "", "llama.cpp llama-server (--jinja)"},
+	{"local-8001", "http://127.0.0.1:8001/v1", "", "llama.cpp llama-server on 8001"},
+	{"local-8080", "http://127.0.0.1:8080/v1", "", "llama.cpp llama-server's own default port"},
 	{"ollama", "http://127.0.0.1:11434/v1", "", "Ollama"},
 	{"lmstudio", "http://127.0.0.1:1234/v1", "", "LM Studio"},
 	{"vllm", "http://127.0.0.1:8000/v1", "", "vLLM"},

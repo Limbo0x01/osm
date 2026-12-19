@@ -153,13 +153,14 @@ func names(c *Config) []string {
 // Entry is one pickable model. Offline: the provider's server didn't answer (an Entry with no ID stands for a
 // provider that is offline and lists no models).
 type Entry struct {
-	Provider, ID, Name string
-	Context            int
-	Offline            bool
+	Provider, ID, Name, URL string
+	Context                 int
+	Offline                 bool
+	New                     bool // a local server found on a usual port (Presets), not in the config yet
 }
 
 // Discover asks every provider, in parallel and for at most 2 s each, which models it serves, and merges them with
-// the configured ones. Sorted by provider, then id.
+// the configured ones; local servers that answer on a usual port join as New. Sorted by provider, then id.
 func Discover(ctx context.Context, c *Config, hc *http.Client) []Entry {
 	if hc == nil {
 		hc = http.DefaultClient
@@ -167,31 +168,43 @@ func Discover(ctx context.Context, c *Config, hc *http.Client) []Entry {
 	var mu sync.Mutex
 	var out []Entry
 	var wg sync.WaitGroup
+	ask := func(name string, p Provider, found bool) {
+		defer wg.Done()
+		served, ok := serves(ctx, hc, p)
+		var es []Entry
+		seen := map[string]bool{}
+		for id, m := range p.Models {
+			seen[id] = true
+			es = append(es, Entry{Provider: name, ID: id, Name: m.Name, Context: m.Limit.Context, Offline: !ok})
+		}
+		for _, e := range served {
+			if !seen[e.ID] {
+				seen[e.ID] = true
+				e.Provider, e.New = name, found
+				es = append(es, e)
+			}
+		}
+		if !ok && len(es) == 0 && !found {
+			es = []Entry{{Provider: name, Offline: true}}
+		}
+		for i := range es {
+			es[i].URL = p.Options.BaseURL
+		}
+		mu.Lock()
+		out = append(out, es...)
+		mu.Unlock()
+	}
+	urls := map[string]bool{}
 	for _, name := range names(c) {
+		urls[strings.TrimSuffix(c.Provider[name].Options.BaseURL, "/")] = true
 		wg.Add(1)
-		go func(name string, p Provider) {
-			defer wg.Done()
-			served, ok := serves(ctx, hc, p)
-			var es []Entry
-			seen := map[string]bool{}
-			for id, m := range p.Models {
-				seen[id] = true
-				es = append(es, Entry{Provider: name, ID: id, Name: m.Name, Context: m.Limit.Context, Offline: !ok})
-			}
-			for _, e := range served {
-				if !seen[e.ID] {
-					seen[e.ID] = true
-					e.Provider = name
-					es = append(es, e)
-				}
-			}
-			if !ok && len(es) == 0 {
-				es = []Entry{{Provider: name, Offline: true}}
-			}
-			mu.Lock()
-			out = append(out, es...)
-			mu.Unlock()
-		}(name, c.Provider[name])
+		go ask(name, c.Provider[name], false)
+	}
+	for _, pr := range Presets { // local servers on their usual ports: a model started there shows up unconfigured
+		if _, named := c.Provider[pr.Name]; pr.KeyEnv == "" && !named && !urls[strings.TrimSuffix(pr.BaseURL, "/")] {
+			wg.Add(1)
+			go ask(pr.Name, Provider{Options: Options{BaseURL: pr.BaseURL}}, true)
+		}
 	}
 	wg.Wait()
 	sort.Slice(out, func(i, j int) bool {

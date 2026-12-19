@@ -439,9 +439,11 @@ func (c *chat) models() {
 	var items []term.Item
 	found := map[string]config.Entry{}
 	for _, e := range config.Discover(context.Background(), c.cfg, nil) {
-		g := e.Provider + "  " + c.cfg.Provider[e.Provider].Options.BaseURL
+		g := e.Provider + "  " + e.URL
 		if e.Offline {
 			g += "  (offline)"
+		} else if e.New {
+			g += "  (found running)"
 		}
 		it := term.Item{Group: g, Label: e.ID, Detail: e.Name, Value: e.Provider + "/" + e.ID}
 		found[it.Value] = e
@@ -456,6 +458,9 @@ func (c *chat) models() {
 	pick := c.pick(&term.List{Title: "Select model", Items: items})
 	if pick == nil {
 		return
+	}
+	if e := found[pick.Value]; e.New { // a server found on its usual port joins the config
+		c.cfg.Provider[e.Provider] = config.Provider{Options: config.Options{BaseURL: e.URL}}
 	}
 	if e := found[pick.Value]; e.Context > 0 && c.cfg.Provider[e.Provider].Models[e.ID].Limit.Context == 0 {
 		p := c.cfg.Provider[e.Provider] // keep the window the API reported: hosted APIs have no /props to ask later
