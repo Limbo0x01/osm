@@ -270,3 +270,21 @@ func TestHostedRequestMasksSecrets(t *testing.T) {
 		t.Fatal("the caller's messages were changed")
 	}
 }
+
+func TestStreamCutOffIsAnError(t *testing.T) {
+	for end, wantErr := range map[string]bool{
+		"": true, // the connection dropped mid-reply
+		`data: {"choices":[{"delta":{},"finish_reason":"stop"}]}` + "\n\n": false, // a finish without [DONE]
+		"data: [DONE]\n\n": false,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"def f():\"}}]}\n\n"+end)
+		}))
+		_, err := (&Client{URL: srv.URL, Stream: func(bool, string) {}}).Chat(context.Background(), []Msg{{Role: "user", Content: "x"}}, nil, Params{})
+		srv.Close()
+		if (err != nil) != wantErr || err != nil && !strings.Contains(err.Error(), "ended before the reply finished") {
+			t.Errorf("stream ending %q: err %v", end, err)
+		}
+	}
+}

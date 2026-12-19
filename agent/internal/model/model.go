@@ -176,13 +176,14 @@ func (c *Client) readStream(r io.Reader) (Reply, error) {
 	var content, reasoning strings.Builder
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 16<<20)
-	got := false
+	got, done := false, false // done: [DONE] or a finish_reason came; without either the connection dropped mid-reply
 	for sc.Scan() {
 		data, ok := strings.CutPrefix(sc.Text(), "data:")
 		if data = strings.TrimSpace(data); !ok || data == "" {
 			continue
 		}
 		if data == "[DONE]" {
+			done = true
 			break
 		}
 		var ch struct {
@@ -218,6 +219,7 @@ func (c *Client) readStream(r io.Reader) (Reply, error) {
 		}
 		for _, choice := range ch.Choices {
 			rep.Cut = rep.Cut || choice.Finish == "length"
+			done = done || choice.Finish != ""
 			d := choice.Delta
 			if d.Reasoning != "" {
 				reasoning.WriteString(d.Reasoning)
@@ -248,6 +250,9 @@ func (c *Client) readStream(r io.Reader) (Reply, error) {
 	}
 	if !got {
 		return rep, fmt.Errorf("model server: empty stream")
+	}
+	if !done {
+		return rep, fmt.Errorf("model server: the stream ended before the reply finished")
 	}
 	rep.Msg.Content, rep.Msg.Reasoning = content.String(), reasoning.String()
 	return rep, nil
