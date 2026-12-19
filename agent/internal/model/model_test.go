@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -198,5 +199,27 @@ func TestStreamErrorChunkAndPlainJSONFallback(t *testing.T) {
 	c.URL = plain.URL // a server that ignores "stream" answers with one JSON body
 	if rep, err := c.Chat(context.Background(), []Msg{{Role: "user", Content: "x"}}, nil, Params{}); err != nil || len(rep.Msg.ToolCalls) == 0 {
 		t.Fatalf("plain JSON reply to a stream request: %+v %v", rep, err)
+	}
+}
+
+func TestHostedAPIGetsNoReasoningBack(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		w.Write([]byte(toolReply))
+	}))
+	defer srv.Close()
+	hist := []Msg{{Role: "user", Content: "q"}, {Role: "assistant", Content: "a", Reasoning: "local thoughts"}, {Role: "user", Content: "q2"}}
+	(&Client{URL: srv.URL, Key: "k"}).Chat(context.Background(), hist, nil, Params{})
+	if strings.Contains(body, "reasoning_content") {
+		t.Fatalf("hosted request carries reasoning: %s", body)
+	}
+	if hist[1].Reasoning == "" {
+		t.Fatal("the caller's history was modified")
+	}
+	(&Client{URL: srv.URL}).Chat(context.Background(), hist, nil, Params{})
+	if !strings.Contains(body, "local thoughts") {
+		t.Fatal("a local server should keep the reasoning (its template may use it)")
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -67,6 +68,12 @@ type timings struct {
 // With a key (hosted API) only portable fields go out: OpenAI rejects llama.cpp's extras (top_k, min_p, ...) and
 // Claude 4.7+ rejects temperature < 1 and top_p, so the provider's own sampling defaults apply.
 func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p Params) (Reply, error) {
+	if c.Key != "" { // hosted APIs reject or bill thinking sent back (DeepSeek-style); a copy, the caller keeps it
+		msgs = slices.Clone(msgs)
+		for i := range msgs {
+			msgs[i].Reasoning = ""
+		}
+	}
 	req := map[string]any{"messages": msgs}
 	if c.Model != "" {
 		req["model"] = c.Model
