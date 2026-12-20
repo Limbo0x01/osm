@@ -46,7 +46,7 @@ var commands = []term.Item{
 	{Label: "/resume", Detail: "continue an earlier conversation"},
 	{Label: "/compact", Detail: "keep what was said, drop tool output and thinking (no tokens)"},
 	{Label: "/ctf", Detail: "[URL] [description]  solve the challenge in this folder, or at URL"},
-	{Label: "/think", Detail: "[on|off]  model thinking (local servers)"},
+	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
 	{Label: "/scope", Detail: "[targets]  hosts and networks the agent may touch"},
 	{Label: "/mode", Detail: "[yolo|auto|ask|plan]  run every command, ask for those that may change something, ask for all, or only look"},
@@ -125,7 +125,7 @@ type chat struct {
 	eng     *loop.Engine   // nil until the conversation's first job
 	extra   *tools.Extra   // the loadable tools, one per session
 	net     bool           // the jail shares the network: the conversation named an in-scope URL
-	think   bool
+	effort  string         // off|low|medium|high|xhigh
 	steps   int
 
 	window map[string]int // context window per "provider/model": limit.context, else the server's /props
@@ -150,7 +150,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 		return 2
 	}
 	c := &chat{o: o, cfg: cfg, scr: term.NewScreen(out, o.Color), keys: make(chan term.Key, 64),
-		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, think: true, steps: 10,
+		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10,
 		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"),
 			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md"), MCP: cfg.MCP}}
 	defer c.extra.Close() // the MCP servers osm started
@@ -443,16 +443,29 @@ func (c *chat) command(text string) bool {
 		c.mu.Unlock()
 		c.say(term.Dim, fmt.Sprintf("compacted: %d messages -> %d (tool calls, their output and thinking dropped)", n, len(c.msgs)))
 	case "/think":
-		switch arg {
-		case "on", "off":
-			c.think = arg == "on"
-		case "":
-			c.think = !c.think
+		switch {
+		case arg == "":
+			for i, e := range model.Efforts { // bare /think: cycle up, wrap to off
+				if e == c.effort {
+					c.effort = model.Efforts[(i+1)%len(model.Efforts)]
+					break
+				}
+			}
+		case arg == "on":
+			c.effort = "high"
 		default:
-			c.say(term.Red, "usage: /think [on|off]")
-			return true
+			if e, ok := model.NormalizeEffort(arg); ok {
+				c.effort = e
+			} else {
+				c.say(term.Red, "usage: /think [off|low|medium|high|xhigh]  (on = high)")
+				return true
+			}
 		}
-		c.say(term.Dim, map[bool]string{true: "thinking on", false: "thinking off"}[c.think])
+		if c.effort == "off" {
+			c.say(term.Dim, "thinking off")
+		} else {
+			c.say(term.Dim, fmt.Sprintf("thinking %s (budget %d tokens)", c.effort, model.EffortBudget[c.effort]))
+		}
 	case "/steps":
 		if n, err := strconv.Atoi(arg); err == nil && n > 0 {
 			c.steps = n
@@ -1284,7 +1297,7 @@ func (c *chat) job(msg string) {
 	}
 	e := c.eng
 	e.Model = cl
-	e.Cfg.Ctx, e.Cfg.MaxSteps, e.Cfg.Think = ctxSize, c.steps, c.think
+	e.Cfg.Ctx, e.Cfg.MaxSteps, e.Cfg.Effort = ctxSize, c.steps, c.effort
 	e.Cfg.Reply = min(8192, ctxSize/4) // answers and written scripts run longer than a CTF step; every common API accepts 8192
 	c.net = net
 	e.Tools.Box.Net, e.Tools.Plan = c.net, c.mode == "plan"

@@ -287,12 +287,16 @@ func TestPathMessageIsAJobNotACommand(t *testing.T) {
 func TestThinkToggles(t *testing.T) {
 	r := newChat(t, "")
 	r.start()
-	r.typeKeys("/think\r")
+	r.typeKeys("/think\r") // default high cycles up
+	r.waitFor(t, "thinking xhigh (budget 32768 tokens)")
+	r.typeKeys("/think\r") // ...and wraps to off
 	r.waitFor(t, "thinking off")
-	r.typeKeys("/think\r")
-	r.waitFor(t, "thinking on")
+	r.typeKeys("/think low\r")
+	r.waitFor(t, "thinking low (budget 1024 tokens)")
+	r.typeKeys("/think on\r") // legacy alias for high
+	r.waitFor(t, "thinking high (budget 16384 tokens)")
 	r.typeKeys("/think maybe\r")
-	r.waitFor(t, "usage: /think [on|off]")
+	r.waitFor(t, "usage: /think [off|low|medium|high|xhigh]")
 	r.exit(t)
 }
 

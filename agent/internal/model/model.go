@@ -34,10 +34,39 @@ type ToolCall struct {
 	} `json:"function"`
 }
 
+// Efforts, weakest to strongest. "off" is no reasoning; the rest scale the
+// thinking budget. Local llama.cpp has no effort knob, so a level becomes a
+// thinking_budget_tokens cap in chat_template_kwargs (plus reasoning_effort
+// for servers that honor it); hosted APIs get reasoning_effort (OpenAI,
+// OpenRouter, vLLM, DeepSeek). Servers that don't know a level ignore it.
+var Efforts = []string{"off", "low", "medium", "high", "xhigh"}
+
+// EffortBudget is the thinking-token cap for a level (0 = thinking off).
+// Clamped to the reply's MaxTokens when the request goes out.
+var EffortBudget = map[string]int{"off": 0, "low": 1024, "medium": 4096, "high": 16384, "xhigh": 32768}
+
+// NormalizeEffort canonicalizes a level: "" and "on" mean high (the old
+// default), case-insensitive. ok=false for anything else.
+func NormalizeEffort(s string) (eff string, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "on", "true", "1":
+		return "high", true
+	case "off", "false", "0", "none", "disabled":
+		return "off", true
+	}
+	s = strings.ToLower(strings.TrimSpace(s))
+	for _, e := range Efforts {
+		if e == s {
+			return e, true
+		}
+	}
+	return "", false
+}
+
 type Params struct {
 	Temperature, TopP float64
 	TopK, MaxTokens   int
-	Think             bool // Qwen3 enable_thinking
+	Effort            string // off|low|medium|high|xhigh; "" = high
 }
 
 type Reply struct {
@@ -97,12 +126,27 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 	if c.Model != "" {
 		req["model"] = c.Model
 	}
+	effort, _ := NormalizeEffort(p.Effort)
+	if effort == "" {
+		effort = "high"
+	}
 	if c.Key != "" {
 		req["max_completion_tokens"] = p.MaxTokens
+		if effort != "off" {
+			req["reasoning_effort"] = effort // OpenAI / OpenRouter / vLLM / DeepSeek
+		}
 	} else { // llama.cpp: the sampling the model was tuned with
+		ctk := map[string]any{"enable_thinking": effort != "off"}
+		if effort != "off" { // the template caps the think block; 0 = uncapped
+			budget := EffortBudget[effort]
+			if p.MaxTokens > 0 && budget > p.MaxTokens {
+				budget = p.MaxTokens
+			}
+			ctk["thinking_budget_tokens"] = budget
+			req["reasoning_effort"] = effort // vLLM/Ollama-compat servers; llama.cpp ignores it
+		}
 		for k, v := range map[string]any{"max_tokens": p.MaxTokens, "temperature": p.Temperature, "top_p": p.TopP,
-			"top_k": p.TopK, "min_p": 0, "cache_prompt": true,
-			"chat_template_kwargs": map[string]bool{"enable_thinking": p.Think}} {
+			"top_k": p.TopK, "min_p": 0, "cache_prompt": true, "chat_template_kwargs": ctk} {
 			req[k] = v
 		}
 	}

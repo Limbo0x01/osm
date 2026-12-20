@@ -17,7 +17,24 @@ const toolReply = `{"choices":[{"message":{"role":"assistant","content":"","reas
 	"usage":{"prompt_tokens":120,"completion_tokens":30}}`
 
 var tools = json.RawMessage(`[{"type":"function","function":{"name":"run_shell"}}]`)
-var params = Params{Temperature: 0.6, TopP: 0.95, TopK: 20, MaxTokens: 2048, Think: true}
+var params = Params{Temperature: 0.6, TopP: 0.95, TopK: 20, MaxTokens: 2048, Effort: "high"}
+
+func TestNormalizeEffort(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+		ok       bool
+	}{
+		{"", "high", true}, {"on", "high", true}, {"ON", "high", true}, {"1", "high", true},
+		{"off", "off", true}, {"False", "off", true}, {"none", "off", true},
+		{"low", "low", true}, {"MEDIUM", "medium", true}, {"high", "high", true}, {"xhigh", "xhigh", true},
+		{"ultra", "", false}, {"2", "", false},
+	} {
+		eff, ok := NormalizeEffort(tc.in)
+		if eff != tc.want || ok != tc.ok {
+			t.Errorf("NormalizeEffort(%q) = %q,%v; want %q,%v", tc.in, eff, ok, tc.want, tc.ok)
+		}
+	}
+}
 
 func TestLocalServerGetsTunedSampling(t *testing.T) {
 	var got map[string]any
@@ -42,8 +59,15 @@ func TestLocalServerGetsTunedSampling(t *testing.T) {
 	if got["max_tokens"].(float64) != 2048 || got["top_k"].(float64) != 20 || got["min_p"].(float64) != 0 || got["temperature"].(float64) != 0.6 {
 		t.Errorf("sampling params not sent: %v", got)
 	}
-	if got["chat_template_kwargs"].(map[string]any)["enable_thinking"] != true {
-		t.Errorf("enable_thinking not sent: %v", got["chat_template_kwargs"])
+	ctk := got["chat_template_kwargs"].(map[string]any)
+	if ctk["enable_thinking"] != true {
+		t.Errorf("enable_thinking not sent: %v", ctk)
+	}
+	if ctk["thinking_budget_tokens"].(float64) != 2048 { // high is 16384, clamped to the reply limit
+		t.Errorf("thinking budget not clamped to MaxTokens: %v", ctk)
+	}
+	if got["reasoning_effort"] != "high" {
+		t.Errorf("reasoning_effort not sent: %v", got)
 	}
 	if len(got["tools"].([]any)) != 1 || got["messages"].([]any)[0].(map[string]any)["content"] != "hi" {
 		t.Errorf("tools/messages not sent: %v", got)
@@ -58,7 +82,7 @@ func TestLocalServerGetsTunedSampling(t *testing.T) {
 // fakeAPI behaves like the hosted providers: a key is required, a model name is required, OpenAI rejects
 // fields it doesn't know, and Claude (4.7+) rejects temperature/top_p.
 func fakeAPI(t *testing.T) *httptest.Server {
-	known := map[string]bool{"model": true, "messages": true, "tools": true, "max_completion_tokens": true}
+	known := map[string]bool{"model": true, "messages": true, "tools": true, "max_completion_tokens": true, "reasoning_effort": true}
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer sk-test" {
 			http.Error(w, `{"error":"invalid api key"}`, 401)

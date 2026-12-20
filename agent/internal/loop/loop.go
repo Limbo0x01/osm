@@ -24,11 +24,11 @@ import (
 )
 
 type Config struct {
-	Named       bool // the task names the flag format, so the model's wrapper is kept
-	MaxSteps    int  // model turns with tool calls per attempt (push-backs and refused repeats don't count)
-	Attempts    int  // fresh attempts when one ends without an accepted flag
-	Ctx         int  // the model server's context window, in tokens
-	Think       bool
+	Named       bool        // the task names the flag format, so the model's wrapper is kept
+	MaxSteps    int         // model turns with tool calls per attempt (push-backs and refused repeats don't count)
+	Attempts    int         // fresh attempts when one ends without an accepted flag
+	Ctx         int         // the model server's context window, in tokens
+	Effort      string      // off|low|medium|high|xhigh; "" = high
 	Reply       int         // tokens allowed per reply; 0 = 2048, what the 1.7B was trained with
 	Log         func(Event) // progress for people; nil = quiet
 	Delegate    bool        // offer the delegate tool: a helper with its own context runs a sub-task (the chat)
@@ -104,8 +104,8 @@ func (e *Engine) note(format string, a ...any) {
 func (e *Engine) reply() int { return cmp.Or(e.Cfg.Reply, replyRoom) }
 
 func (e *Engine) params() model.Params {
-	p := model.Params{Temperature: 0.7, TopP: 0.8, TopK: 20, MaxTokens: e.reply(), Think: e.Cfg.Think}
-	if e.Cfg.Think {
+	p := model.Params{Temperature: 0.7, TopP: 0.8, TopK: 20, MaxTokens: e.reply(), Effort: e.Cfg.Effort}
+	if eff, _ := model.NormalizeEffort(p.Effort); eff != "" && eff != "off" {
 		p.Temperature, p.TopP = 0.6, 0.95
 	}
 	return p

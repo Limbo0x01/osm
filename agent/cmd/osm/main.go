@@ -223,7 +223,7 @@ func run() int {
 	maxTokens := flag.Int("max-tokens", 100000, "generated tokens per task (hard cap)")
 	ctxSize := flag.Int("ctx", 16384, "the model's context window (llama-server's -c)")
 	timeout := flag.Duration("timeout", 60*time.Second, "per command")
-	noThink := flag.Bool("no-think", false, "thinking off (local llama-server)")
+	noThink := flag.Bool("no-think", false, "thinking off (default: high)")
 	blockRepeats := flag.Bool("block-repeats", false, "don't run a shell call that nearly repeats an earlier one")
 	kill := flag.String("kill", filepath.Join(home, ".osm", "KILL"), "kill switch: while this file exists, agents stop")
 	jailHome := flag.String("home", filepath.Join(home, ".osm_ctf_home"), "HOME inside the jail (persistent tool caches)")
@@ -326,7 +326,7 @@ func run() int {
 		mc := &model.Client{URL: *endpoint, Key: os.Getenv("OSM_API_KEY"), Model: *modelName,
 			HTTP: &http.Client{Timeout: 10 * time.Minute}} // a hung server can't block forever
 		eng := &loop.Engine{Model: mc, Tools: tl, State: st, Audit: al, Sup: sup,
-			Cfg: loop.Config{Named: named, MaxSteps: *maxSteps, Attempts: *attempts, Ctx: *ctxSize, Think: !*noThink, Log: loop.Text(os.Stderr)}}
+			Cfg: loop.Config{Named: named, MaxSteps: *maxSteps, Attempts: *attempts, Ctx: *ctxSize, Effort: map[bool]string{true: "off", false: "high"}[*noThink], Log: loop.Text(os.Stderr)}}
 		fmt.Fprintf(os.Stderr, "osm: %s\nosm: model %s %s\nosm: run folder %s\n", st.Task, *endpoint, *modelName, absRun)
 		if status, err = eng.Run(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "osm: %v\n", err)

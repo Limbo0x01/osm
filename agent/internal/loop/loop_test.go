@@ -88,7 +88,7 @@ func newRig(t *testing.T, replies ...string) *rig {
 		Model: &model.Client{URL: srv.URL},
 		Tools: &tools.Tools{Box: tools.Box{Dir: r.dir, Home: t.TempDir(), Timeout: 10 * time.Second}, Scope: sc},
 		State: r.state, Audit: al, Sup: &supervisor.Supervisor{Dir: r.dir, MaxCalls: 60, MaxTokens: 1 << 30},
-		Cfg: Config{Named: true, MaxSteps: 10, Attempts: 1, Ctx: 16384, Think: true, Log: Text(&r.log)},
+		Cfg: Config{Named: true, MaxSteps: 10, Attempts: 1, Ctx: 16384, Effort: "high", Log: Text(&r.log)},
 	}
 	return r
 }
