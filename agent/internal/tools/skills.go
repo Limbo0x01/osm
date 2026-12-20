@@ -1,0 +1,96 @@
+package tools
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// Skill is a playbook: ~/.osm/skills/<Name>/SKILL.md, the user's own (never the work folder's: that may be the
+// target's text). Desc is its first line, or the description: field of a front matter block.
+type Skill struct{ Name, Desc, Dir string }
+
+var skillName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// Skills lists the playbooks in dir, sorted by name.
+func Skills(dir string) []Skill {
+	es, _ := os.ReadDir(dir) // sorted by name
+	var out []Skill
+	for _, e := range es {
+		d := filepath.Join(dir, e.Name())
+		if f, err := os.Open(filepath.Join(d, "SKILL.md")); err == nil && skillName.MatchString(e.Name()) {
+			out = append(out, Skill{e.Name(), describe(f), d})
+			f.Close()
+		}
+	}
+	return out
+}
+
+// describe: the description: field of a leading --- block, else the first non-empty line after it.
+func describe(f *os.File) string {
+	sc := bufio.NewScanner(f)
+	front, first := false, ""
+	for n := 0; sc.Scan() && n < 50; n++ {
+		l := strings.TrimSpace(sc.Text())
+		switch {
+		case n == 0 && l == "---":
+			front = true
+		case front && l == "---":
+			front = false
+		case front:
+			if v, ok := strings.CutPrefix(l, "description:"); ok {
+				return strings.Trim(strings.TrimSpace(v), `"'`)
+			}
+		case l != "":
+			if first == "" {
+				first = l
+			}
+			return first
+		}
+	}
+	return first
+}
+
+// playbookList: the playbooks for load's description: their names, or past 30 only how many.
+func playbookList(sk []Skill) string {
+	if len(sk) > 30 {
+		return fmt.Sprintf(" Playbooks: %d (load \"playbooks\" lists them).", len(sk))
+	}
+	var n []string
+	for _, s := range sk {
+		n = append(n, s.Name)
+	}
+	if len(n) == 0 {
+		return ""
+	}
+	return " Playbooks: " + strings.Join(n, ", ") + "."
+}
+
+// playbook: load's answer for a playbook name or "playbooks"; ok=false when name is neither.
+func (t *Tools) playbook(name string) (string, bool) {
+	sk := Skills(t.Extra.Skills)
+	if name == "playbooks" {
+		var l []string
+		for _, s := range sk {
+			l = append(l, s.Name+": "+s.Desc)
+		}
+		if len(l) == 0 {
+			return "no playbooks", true
+		}
+		return strings.Join(l, "\n"), true
+	}
+	for _, s := range sk {
+		if s.Name == name {
+			b, err := os.ReadFile(filepath.Join(s.Dir, "SKILL.md"))
+			if err != nil {
+				return "(cannot read playbook " + name + ": " + cause(err).Error() + ")", true
+			}
+			text := []rune(strings.ToValidUTF8(string(b), "\uFFFD"))
+			return fmt.Sprintf("playbook %s (its folder, read-only in the box: %s):\n%s", name, s.Dir, string(text[:min(len(text), 4000)])), true
+		}
+	}
+	return "", false
+}

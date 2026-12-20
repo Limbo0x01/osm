@@ -51,6 +51,7 @@ var commands = []term.Item{
 	{Label: "/mode", Detail: "[yolo|auto|ask]  run every command, ask for those that may change something, or ask for all"},
 	{Label: "/tasks", Detail: "the agent's step list for this conversation"},
 	{Label: "/context", Detail: "what fills the context window, part by part"},
+	{Label: "/skills", Detail: "the playbooks the agent can load (~/.osm/skills)"},
 	{Label: "/help", Detail: "list the commands"},
 	{Label: "/exit", Detail: "quit"},
 }
@@ -69,6 +70,7 @@ var examples = map[string]string{
 	"/mode":    "e.g. /mode auto on a live target: reads run, changes ask first",
 	"/tasks":   "e.g. see what the agent has left on a long engagement: /tasks",
 	"/context": "e.g. replies slow down: /context shows what fills the window",
+	"/skills":  "e.g. /skills lists playbooks; the agent loads one (idor, sqli) when the bug fits",
 	"/help":    "e.g. /help plan shows one command",
 	"/exit":    "e.g. /exit or Ctrl-D; the conversation stays for /resume",
 }
@@ -131,7 +133,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	}
 	c := &chat{o: o, cfg: cfg, scr: term.NewScreen(out, o.Color), keys: make(chan term.Key, 64),
 		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, think: true, steps: 10,
-		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{}}
+		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills")}}
 	c.scr.Width = o.Width
 	done := make(chan struct{})
 	defer close(done)
@@ -353,6 +355,14 @@ func (c *chat) command(text string) bool {
 		used, win := c.used, c.win
 		c.mu.Unlock()
 		c.say(term.Plain, strings.Join(contextReport(c.msgs, schema, used, win), "\n"))
+	case "/skills":
+		sk := tools.Skills(c.extra.Skills)
+		if len(sk) == 0 {
+			c.say(term.Dim, "no playbooks yet: put one in ~/.osm/skills/<name>/SKILL.md (first line: what it's for); docs/skills/idor/SKILL.md is one to copy")
+		}
+		for _, s := range sk {
+			c.say(term.Plain, fmt.Sprintf("  %-16s %s", s.Name, s.Desc))
+		}
 	case "/tasks":
 		if c.eng == nil || c.eng.State.TaskList() == "" {
 			c.say(term.Dim, "no task list yet")
@@ -733,7 +743,7 @@ func (c *chat) begin(task string) error {
 		os.WriteFile(filepath.Join(runDir, "resumed-from"), []byte(c.from), 0o600)
 	}
 	c.eng = &loop.Engine{
-		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Show: shown(c.o.Home, hidden(c.o.Home)), Env: jailEnv(c.o.Home), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow, Extra: c.extra},
+		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Show: append(shown(c.o.Home, hidden(c.o.Home)), c.extra.Skills), Env: jailEnv(c.o.Home), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow, Extra: c.extra},
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
 		Audit: al,
 		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000},
