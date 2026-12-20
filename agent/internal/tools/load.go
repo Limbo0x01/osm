@@ -1,0 +1,116 @@
+package tools
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Extra: the chat's loadable tools and the session's resources behind them, one per osm session. A conversation
+// starts with none of their schemas: the model asks for a group with load, so the first job's prompt stays small.
+// nil (one-shot) offers only the trained tools.
+type Extra struct {
+	Skills string // folder of playbooks, <name>/SKILL.md
+	Memory string // notes file
+}
+
+// group: tools loaded together; blurb is what the load description says about them.
+type group struct {
+	name, blurb string
+	tools       []string
+}
+
+var groups = []group{
+	{"files", "read, edit, write, grep, glob", []string{"read", "edit", "write", "grep", "glob"}},
+	{"tasks", "a step list", []string{"tasks"}},
+	{"jobs", "long commands in the background", []string{"job_start", "job_check", "job_stop"}},
+	{"memory", "notes from earlier sessions", []string{"remember"}},
+}
+
+// schemas: each loadable tool's function schema (terse: it is sent with every step once loaded).
+var schemas = map[string]string{
+	"read":      `{"type": "function", "function": {"name": "read", "description": "Read a text file, with line numbers.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "offset": {"type": "integer", "description": "first line, from 1"}, "limit": {"type": "integer", "description": "lines, default 200"}}, "required": ["path"]}}}`,
+	"edit":      `{"type": "function", "function": {"name": "edit", "description": "Replace one exact, unique piece of text in a file.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}}, "required": ["path", "old", "new"]}}}`,
+	"write":     `{"type": "function", "function": {"name": "write", "description": "Create or overwrite a file.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}}}`,
+	"grep":      `{"type": "function", "function": {"name": "grep", "description": "Search text files for a regexp; prints file:line: text.", "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}, "path": {"type": "string", "description": "file or folder, default the work folder"}}, "required": ["pattern"]}}}`,
+	"tasks":     `{"type": "function", "function": {"name": "tasks", "description": "Replace your task list for this job (shown to the user).", "parameters": {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"}, "done": {"type": "boolean"}}, "required": ["text"]}}}, "required": ["items"]}}}`,
+	"remember":  `{"type": "function", "function": {"name": "remember", "description": "Save one short note for later sessions (a fact about the target, a working payload).", "parameters": {"type": "object", "properties": {"note": {"type": "string"}}, "required": ["note"]}}}`,
+	"job_start": `{"type": "function", "function": {"name": "job_start", "description": "Start a long command (scan, brute force, server) in the background.", "parameters": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}}`,
+	"job_check": `{"type": "function", "function": {"name": "job_check", "description": "Wait up to wait seconds (max 120) for a job, then show its status and last lines.", "parameters": {"type": "object", "properties": {"id": {"type": "integer"}, "wait": {"type": "integer"}}, "required": ["id"]}}}`,
+	"job_stop":  `{"type": "function", "function": {"name": "job_stop", "description": "Stop a background job.", "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}}}`,
+	"glob":      `{"type": "function", "function": {"name": "glob", "description": "List files matching a pattern; ** spans folders.", "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}}, "required": ["pattern"]}}}`,
+}
+
+func groupOf(tool string) string {
+	for _, g := range groups {
+		if slices.Contains(g.tools, tool) {
+			return g.name
+		}
+	}
+	return ""
+}
+
+func (t *Tools) Loaded(name string) bool { return slices.Contains(t.loaded, name) }
+
+// NotLoaded: what the model sees when it calls a group's tool before loading the group; "" otherwise.
+func (t *Tools) NotLoaded(name string) string {
+	if g := groupOf(name); g != "" && !t.Loaded(name) {
+		return fmt.Sprintf("(not loaded: load %q first)", g)
+	}
+	return ""
+}
+
+// loadable: what load accepts, for its description and the reply to an unknown name.
+func (t *Tools) loadable() string {
+	var names []string
+	for _, g := range groups {
+		names = append(names, g.name)
+	}
+	return strings.Join(names, ", ")
+}
+
+func (t *Tools) loadSchema() string {
+	var parts []string
+	for _, g := range groups {
+		parts = append(parts, g.name+" ("+g.blurb+")")
+	}
+	sk, lead := Skills(t.Extra.Skills), "Load more tools into this conversation."
+	if len(sk) > 0 {
+		lead = "Load more tools or a playbook into this conversation."
+	}
+	desc, _ := json.Marshal(lead + " Tools: " + strings.Join(parts, ", ") + "." + playbookList(sk))
+	return `{"type": "function", "function": {"name": "load", "description": ` + string(desc) +
+		`, "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}}`
+}
+
+// extraSchemas: load, then each loaded tool, in load order (a new load only appends: the start stays the same).
+func (t *Tools) extraSchemas() []string {
+	out := []string{t.loadSchema()}
+	for _, n := range t.loaded {
+		out = append(out, schemas[n])
+	}
+	return out
+}
+
+func (t *Tools) load(name string) Result {
+	name = strings.TrimSpace(name)
+	for _, g := range groups {
+		if g.name == name {
+			for _, n := range g.tools {
+				if !t.Loaded(n) {
+					t.loaded = append(t.loaded, n)
+				}
+			}
+			out := "loaded " + g.name + ": " + strings.Join(g.tools, ", ")
+			if g.name == "memory" {
+				out += "\n" + notesText(t.Extra.Memory)
+			}
+			return Result{Out: out, Input: name}
+		}
+	}
+	if text, ok := t.playbook(name); ok {
+		return Result{Out: text, Input: name}
+	}
+	return Result{Out: fmt.Sprintf("nothing called %q. Can load: %s.%s", name, t.loadable(), playbookList(Skills(t.Extra.Skills))), Input: name}
+}

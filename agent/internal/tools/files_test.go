@@ -1,0 +1,188 @@
+package tools
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+func newFiles(t *testing.T) *Tools {
+	return &Tools{Box: Box{Dir: t.TempDir(), Home: t.TempDir(), Spill: t.TempDir()}}
+}
+
+func TestPathsStayInTheWorkFolder(t *testing.T) {
+	tl, outside := newFiles(t), t.TempDir()
+	os.WriteFile(filepath.Join(outside, "secret"), []byte("k\n"), 0o600)
+	os.Symlink(filepath.Join(outside, "secret"), filepath.Join(tl.Box.Dir, "link"))
+	os.Symlink(outside, filepath.Join(tl.Box.Dir, "linkdir"))
+	for _, p := range []string{"../x", filepath.Join(outside, "secret"), "link", "/etc/passwd"} {
+		if r := tl.readFile(p, 0, 0); r.Out != "(outside the work folder: use run_shell)" {
+			t.Errorf("read %s: %q", p, r.Out)
+		}
+	}
+	if r := tl.writeFile(context.Background(), "linkdir/new", "x"); !strings.Contains(r.Out, "outside the work folder") {
+		t.Errorf("write through a symlinked folder: %q", r.Out)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "new")); err == nil {
+		t.Fatal("wrote outside the work folder")
+	}
+	os.WriteFile(filepath.Join(tl.Box.Home, "out.txt"), []byte("spilled\n"), 0o600)
+	if r := tl.readFile(filepath.Join(tl.Box.Home, "out.txt"), 0, 0); !strings.Contains(r.Out, "1\tspilled") || !r.Ran {
+		t.Errorf("jail home read: %+v", r)
+	}
+}
+
+func TestReadNumbersLinesAndPages(t *testing.T) {
+	tl := newFiles(t)
+	p := filepath.Join(tl.Box.Dir, "x.txt")
+	os.WriteFile(p, []byte(strings.Repeat("x\n", 250)), 0o644)
+	r := tl.readFile("x.txt", 0, 0)
+	if !strings.HasPrefix(r.Out, "1\tx\n") || strings.Contains(r.Out, "201\t") || !strings.HasSuffix(r.Out, "(more: offset=201)") || r.Input != "x.txt" {
+		t.Fatalf("default read: %q", r.Out[max(0, len(r.Out)-80):])
+	}
+	if r := tl.readFile("x.txt", 201, 0); !strings.Contains(r.Out, "250\tx") || strings.Contains(r.Out, "more:") {
+		t.Fatalf("second page: %q", r.Out)
+	}
+	os.WriteFile(p, []byte(strings.Repeat(strings.Repeat("y", 100)+"\n", 100)), 0o644)
+	if r := tl.readFile("x.txt", 0, 0); utf8.RuneCountInString(r.Out) > MaxOut+100 || !strings.Contains(r.Out, "(more: offset=") {
+		t.Fatalf("char cap: %d chars, ends %q", len(r.Out), r.Out[len(r.Out)-40:])
+	}
+}
+
+func TestReadCutsLongLinesAndBinary(t *testing.T) {
+	tl := newFiles(t)
+	os.WriteFile(filepath.Join(tl.Box.Dir, "min.js"), []byte(strings.Repeat("a", 1<<20)), 0o644)
+	if r := tl.readFile("min.js", 0, 0); utf8.RuneCountInString(r.Out) > 2100 || !strings.Contains(r.Out, "…") {
+		t.Fatalf("long line: %d chars", len(r.Out))
+	}
+	os.WriteFile(filepath.Join(tl.Box.Dir, "bin"), []byte("ELF\x00\x01"), 0o644)
+	if r := tl.readFile("bin", 0, 0); !strings.Contains(r.Out, "binary file") {
+		t.Fatalf("binary: %q", r.Out)
+	}
+}
+
+func TestEditNeedsExactlyOneMatch(t *testing.T) {
+	tl, ctx := newFiles(t), context.Background()
+	p := filepath.Join(tl.Box.Dir, "f.txt")
+	os.WriteFile(p, []byte("a a"), 0o644)
+	if r := tl.editFile(ctx, "f.txt", "a", "b"); r.Out != "(old text found 2 times: give more context)" {
+		t.Fatalf("twice: %q", r.Out)
+	}
+	if r := tl.editFile(ctx, "f.txt", "zz", "b"); !strings.Contains(r.Out, "found 0 times") {
+		t.Fatalf("none: %q", r.Out)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "a a" {
+		t.Fatalf("changed: %q", b)
+	}
+	if r := tl.editFile(ctx, "f.txt", "a a", "b"); r.Out != "edited f.txt" || r.Ran {
+		t.Fatalf("unique: %+v", r)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "b" {
+		t.Fatalf("not edited: %q", b)
+	}
+}
+
+func TestWriteCreatesFolders(t *testing.T) {
+	tl := newFiles(t)
+	tl.writeFile(context.Background(), "d/e/f.txt", "hi")
+	if b, _ := os.ReadFile(filepath.Join(tl.Box.Dir, "d/e/f.txt")); string(b) != "hi" {
+		t.Fatalf("got %q", b)
+	}
+}
+
+func TestGrepAndGlob(t *testing.T) {
+	tl := newFiles(t)
+	for name, body := range map[string]string{"a.go": "package a\n", "sub/b.go": "package b\n", "sub/deep/c.txt": "needle\n",
+		"big.bin": "needle" + strings.Repeat("z", 2<<20)} {
+		os.MkdirAll(filepath.Dir(filepath.Join(tl.Box.Dir, name)), 0o755)
+		os.WriteFile(filepath.Join(tl.Box.Dir, name), []byte(body), 0o644)
+	}
+	if r := tl.grepFiles("needle", ""); r.Out != "sub/deep/c.txt:1: needle" || !r.Ran {
+		t.Fatalf("grep: %+v", r)
+	}
+	if r := tl.globFiles("**/*.go"); r.Out != "a.go\nsub/b.go" {
+		t.Fatalf("glob: %q", r.Out)
+	}
+	if r := tl.grepFiles("(", ""); !strings.HasPrefix(r.Out, "(bad pattern") || r.Ran {
+		t.Fatalf("bad pattern: %+v", r)
+	}
+	if r := tl.globFiles("*.none"); r.Out != "(no matches)" {
+		t.Fatalf("no glob match: %q", r.Out)
+	}
+}
+
+func TestAskGuardsFileWrites(t *testing.T) {
+	tl := newFiles(t)
+	var tool, input string
+	tl.Ask = func(_ context.Context, t, in string) bool { tool, input = t, in; return false }
+	if r := tl.writeFile(context.Background(), "f.txt", "x\n"); r.Out != "(not run: the user declined)" {
+		t.Fatalf("declined write: %q", r.Out)
+	}
+	if _, err := os.Stat(filepath.Join(tl.Box.Dir, "f.txt")); err == nil || tool != "write" || !strings.HasPrefix(input, "write f.txt") {
+		t.Fatalf("file made or wrong question: %s %q", tool, input)
+	}
+}
+
+func TestReadOnly(t *testing.T) {
+	tl := &Tools{}
+	for cmd, want := range map[string]bool{
+		"ls -la":                           true,
+		"cat note.txt | base64 -d | head":  true,
+		"strings bin && file bin; wc -l a": true,
+		"find . -name '*.txt'":             true,
+		"find . -delete":                   false,
+		"echo hi > out.txt":                false,
+		"cat $(ls)":                        false,
+		"python3 solve.py":                 false,
+		"sleep 1 & ls":                     false,
+		"FOO=1 ls":                         false,
+		"grep 'x;rm -rf .' a":              false, // a quoted ; splits into a segment that isn't read-only: ask
+		"ls\nrm a":                         false,
+	} {
+		if got := tl.ReadOnly("run_shell", cmd); got != want {
+			t.Errorf("ReadOnly(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+	if !tl.ReadOnly("http_request", "curl -s -i -m 20 -X GET http://127.0.0.1/") || tl.ReadOnly("http_request", "curl -s -i -m 20 -X POST http://127.0.0.1/") {
+		t.Error("GET is read-only, POST asks")
+	}
+	for tool, want := range map[string]bool{"read": true, "grep": true, "glob": true, "edit": false, "write": false} {
+		if tl.ReadOnly(tool, "x") != want {
+			t.Errorf("%s: want %v", tool, want)
+		}
+	}
+}
+
+func TestWriteThroughADanglingLinkIsRefused(t *testing.T) {
+	tl, outside := newFiles(t), t.TempDir()
+	os.Symlink(filepath.Join(outside, "nothere"), filepath.Join(tl.Box.Dir, "dangle"))
+	if r := tl.writeFile(context.Background(), "dangle", "x"); r.Out != "(outside the work folder: use run_shell)" {
+		t.Errorf("write through a dangling link: %q", r.Out)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "nothere")); err == nil {
+		t.Fatal("wrote outside through a dangling link")
+	}
+}
+
+func TestPlanModeOnlyLooks(t *testing.T) {
+	tl, ctx := newFiles(t), context.Background()
+	tl.Plan = true
+	asked := false
+	tl.Ask = func(context.Context, string, string) bool { asked = true; return true }
+	if r := tl.writeFile(ctx, "f.txt", "x"); r.Out != "(not run: plan mode: only looking. Put this step in the plan.)" || r.Blocked != "plan mode" || asked {
+		t.Fatalf("write in plan mode: %+v, asked %v", r, asked)
+	}
+	os.WriteFile(filepath.Join(tl.Box.Dir, "x"), []byte("hi\n"), 0o644)
+	if r := tl.readFile("x", 0, 0); r.Out != "1\thi" {
+		t.Fatalf("read in plan mode: %q", r.Out)
+	}
+	if _, ok := tl.allowed(ctx, "run_shell", "cat x"); !ok {
+		t.Fatal("a read-only command must run in plan mode")
+	}
+	if _, ok := tl.allowed(ctx, "run_shell", "echo > f"); ok {
+		t.Fatal("a command that writes must not run in plan mode")
+	}
+}
