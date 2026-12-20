@@ -82,6 +82,7 @@ func TestLessonsDiscoveryNudgeOncePerJob(t *testing.T) {
 	if strings.Contains(out, "learned lessons") {
 		t.Fatalf("nudge fired twice: %q", out)
 	}
+	s.NewJob()
 	out, _ = s.After("read", `{"path":"note.txt"}`, "data") // file-kind first calls nudge too
 	if !strings.Contains(out, "learned lessons") {
 		t.Fatalf("read nudge: %q", out)

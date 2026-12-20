@@ -101,3 +101,37 @@ roundtrip, draft→merge against a fake server) + `TestLessonOfferWritesTheLesso
 
 Live-tested 2026-12-20 against the 8101 target: solve → `y` → redacted `disallow-robot`
 lesson on disk; second run merged into the same file; `/lessons` + `forget` verified.
+
+## Does he learn? (measured)
+
+`ctf/lessons_eval.py` seeds a lesson from one seed, then runs fresh seeds with and without it:
+
+```
+python ctf/lessons_eval.py --kind robots --seed 1000 --seeds 1001 1002 1003 --no-think
+```
+
+First pass: lessons saved, never loaded — the model just curls, and `load` is new. Fixed with
+a discovery nudge (one per job, appended to the first fetch's output: the lesson names, "load
+one when the signs match") plus a load-description line saying lessons are past runs' verified
+steps. After the fix, `robots`, no-think, seeds 1001–1003:
+
+| | steps | wall | load call |
+|---|---|---|---|
+| control (fresh home) | 4, 7, 6 | 5.5, 9.8, 6.8s | none |
+| treatment (seeded) | 5, 5, 6 | 4.3, 4.6, 4.4s | `load "disallow-robot-route"` at call 2, 3/3 |
+
+The treatment run's shape: baseline curl → nudge → `load` → straight at the `Disallow` path.
+The win on a trivial kind is small (it was already easy); the point is the loop closes:
+find it once, read it back next time, no brute force.
+
+Same harness, harder kinds (no-think, seeds 1001–1003, seed lesson from seed 1000):
+
+| kind | control steps / wall | treatment steps / wall | loads |
+|---|---|---|---|
+| robots | 4–7 / 5.5–9.8s | 5–6 / 4.3–4.6s | 3/3 at call 2 |
+| sqli | 5–14 / 8.8–21.2s | 5–6 / 5.2–6.9s | 3/3 at calls 1–3 |
+| idor | 5–14 / 6.6–20.2s | 4–5 / 4.8–6.2s | 3/3 at calls 0–2 |
+
+Treatment is consistently faster, never worse. The idor lesson even carries the transferable
+insight (privileged account at `id=0`, not `id=1`) — that is what a lesson buys: the next run
+starts from the trick, not from probing.
