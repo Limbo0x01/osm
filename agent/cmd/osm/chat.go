@@ -48,7 +48,8 @@ var commands = []term.Item{
 	{Label: "/think", Detail: "[on|off]  model thinking (local servers)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
 	{Label: "/scope", Detail: "[targets]  hosts and networks the agent may touch"},
-	{Label: "/mode", Detail: "[yolo|auto|ask]  run every command, ask for those that may change something, or ask for all"},
+	{Label: "/mode", Detail: "[yolo|auto|ask|plan]  run every command, ask for those that may change something, ask for all, or only look"},
+	{Label: "/plan", Detail: "<task>  look only: the agent reads and plans, changes nothing until you say yes"},
 	{Label: "/tasks", Detail: "the agent's step list for this conversation"},
 	{Label: "/context", Detail: "what fills the context window, part by part"},
 	{Label: "/skills", Detail: "the playbooks the agent can load (~/.osm/skills)"},
@@ -75,6 +76,7 @@ var examples = map[string]string{
 	"/skills":  "e.g. /skills lists playbooks; the agent loads one (idor, sqli) when the bug fits",
 	"/memory":  "e.g. /memory add staging needs the header X-Env: stage",
 	"/writeup": "e.g. after confirming a bug: /writeup idor-report.md for the HackerOne report",
+	"/plan":    "e.g. /plan map the login flow of http://10.0.0.5 and say where to test",
 	"/help":    "e.g. /help plan shows one command",
 	"/exit":    "e.g. /exit or Ctrl-D; the conversation stays for /resume",
 }
@@ -105,7 +107,8 @@ type chat struct {
 	from string      // the saved conversation it was resumed from, if any
 
 	stopKey string         // what stopped the last job: Esc, Ctrl-C or the input ending
-	mode    string         // /mode: yolo, auto or ask
+	mode    string         // /mode: yolo, auto, ask or plan
+	before  string         // the mode plan mode returns to
 	asks    chan chan bool // a job's call waiting for the user's answer (job goroutine -> wait)
 	answer  chan bool      // the pending call's answer channel, nil when none
 	eng     *loop.Engine   // nil until the conversation's first job
@@ -418,14 +421,25 @@ func (c *chat) command(text string) bool {
 		c.say(term.Dim, fmt.Sprintf("tool steps per message: %d", c.steps))
 	case "/mode":
 		switch arg {
-		case "yolo", "auto", "ask":
-			c.mode = arg
+		case "yolo", "auto", "ask", "plan":
+			c.setMode(arg)
 		case "":
 		default:
-			c.say(term.Red, "usage: /mode [yolo|auto|ask]")
+			c.say(term.Red, "usage: /mode [yolo|auto|ask|plan]")
 			return true
 		}
 		c.say(term.Dim, "mode: "+c.mode)
+	case "/plan":
+		if arg == "" {
+			c.say(term.Red, "usage: /plan <task>")
+			break
+		}
+		c.setMode("plan")
+		c.say(term.Dim, "mode: plan (looking only)")
+		if c.msgs == nil {
+			c.msgs = []model.Msg{c.system()}
+		}
+		c.job(arg)
 	case "/scope":
 		if arg != "" {
 			sc, err := scope.Parse(arg)
@@ -476,6 +490,32 @@ func (c *chat) memory(arg string) {
 		return
 	}
 	c.say(term.Dim, "saved")
+}
+
+// setMode switches /mode; entering plan mode remembers the mode to go back to.
+func (c *chat) setMode(m string) {
+	if m == "plan" && c.mode != "plan" {
+		c.before = c.mode
+	}
+	c.mode = m
+}
+
+// yesNo asks one question on the bottom line and reads one key: y is yes; n, Esc, Ctrl-C or the input ending is no.
+func (c *chat) yesNo(question string) bool {
+	draw := func() { c.scr.Bottom([]string{c.scr.Style(term.Cyan, question)}, 0) }
+	draw()
+	for k := range c.keys {
+		switch {
+		case k.Code == term.Rune && (k.Rune == 'y' || k.Rune == 'Y'):
+			c.say(term.Dim, question+" y")
+			return true
+		case k.Code == term.Rune && (k.Rune == 'n' || k.Rune == 'N'), k.Code == term.Esc, k.Code == term.CtrlC:
+			c.say(term.Dim, question+" n")
+			return false
+		}
+		draw()
+	}
+	return false
 }
 
 // help lists every command with an example, or just the one named.
@@ -874,7 +914,7 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 
 // allow is the question before a jailed call runs (the jail's Ask), by /mode. It waits for the key loop's answer.
 func (c *chat) allow(ctx context.Context, tool, input string) bool {
-	if c.mode == "yolo" || c.mode == "auto" && c.eng.Tools.ReadOnly(tool, input) {
+	if c.mode == "yolo" || c.mode == "plan" || c.mode == "auto" && c.eng.Tools.ReadOnly(tool, input) { // plan: the tools let only reads through
 		return true
 	}
 	lines := []string{c.scr.Style(term.Cyan, "? "+tool)}
@@ -1127,7 +1167,11 @@ func (c *chat) job(msg string) {
 	e.Cfg.Ctx, e.Cfg.MaxSteps, e.Cfg.Think = ctxSize, c.steps, c.think
 	e.Cfg.Reply = min(8192, ctxSize/4) // answers and written scripts run longer than a CTF step; every common API accepts 8192
 	c.net = net
-	e.Tools.Box.Net = c.net
+	e.Tools.Box.Net, e.Tools.Plan = c.net, c.mode == "plan"
+	sent := msg
+	if e.Tools.Plan {
+		sent += "\n\nPlan mode: look with read-only tools, then reply with a numbered plan; change nothing."
+	}
 	e.State.Task = msg
 	flags := flagTalk.MatchString(msg) || slices.ContainsFunc(c.msgs, func(m model.Msg) bool {
 		return m.Role == "user" && flagTalk.MatchString(m.Content)
@@ -1151,7 +1195,7 @@ func (c *chat) job(msg string) {
 				r = turnResult{bug: p}
 			}
 		}()
-		r.out, r.answer, r.stop, r.err = e.Turn(ctx, append(c.msgs, model.Msg{Role: "user", Content: msg}))
+		r.out, r.answer, r.stop, r.err = e.Turn(ctx, append(c.msgs, model.Msg{Role: "user", Content: sent}))
 	}()
 	c.wait(cancel, done)
 	c.endReply() // a stopped reply's last partial line
@@ -1190,6 +1234,15 @@ func (c *chat) job(msg string) {
 	}
 	if err := e.State.Save(); err != nil {
 		c.say(term.Red, err.Error())
+	}
+	if e.Tools.Plan && r.answer != "" {
+		if !c.yesNo("carry out this plan? y: yes · n: no") {
+			c.say(term.Dim, "still in plan mode: refine the plan, or /mode to leave it")
+			return
+		}
+		c.mode = c.before
+		c.say(term.Dim, "mode: "+c.mode)
+		c.job("Carry out the plan above.")
 	}
 }
 

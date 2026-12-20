@@ -1026,3 +1026,32 @@ func TestResumeKeepsLoadedTools(t *testing.T) {
 		t.Fatalf("a resumed conversation lost its loaded tools: %s", tl)
 	}
 }
+
+func TestPlanThenCarryOut(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "echo x > a.txt"), reply("1. write a.txt", ""), reply("", "echo x > a.txt"), reply("done-it", ""))
+	r.start()
+	r.typeKeys("/plan look around\r")
+	r.waitFor(t, "carry out this plan?")
+	if _, err := os.Stat(filepath.Join(r.opts.Cwd, "a.txt")); err == nil {
+		t.Fatal("plan mode wrote a file")
+	}
+	r.typeKeys("y")
+	r.waitFor(t, "done-it")
+	r.typeKeys("/mode\r")
+	r.waitFor(t, "mode: yolo")
+	r.exit(t)
+	var m []map[string]any
+	json.Unmarshal([]byte(r.fake.sent(t, 2)), &m)
+	if last := m[len(m)-1]; last["content"] != "Carry out the plan above." {
+		t.Fatalf("carry-out message %v", last)
+	}
+	if !strings.Contains(r.fake.sent(t, 0), "Plan mode: look with read-only tools") {
+		t.Fatal("the planning message lacks the plan line")
+	}
+	if _, err := os.Stat(filepath.Join(r.opts.Cwd, "a.txt")); err != nil {
+		t.Fatal("the approved plan didn't run")
+	}
+}

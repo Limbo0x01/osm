@@ -176,6 +176,7 @@ type Tools struct {
 	HTTP  *http.Client
 	Ask   func(ctx context.Context, tool, input string) bool // before an in-scope call runs: false = don't (nil runs all)
 	Extra *Extra                                             // the chat's loadable tools; nil = only the trained two
+	Plan  bool                                               // plan mode: only read-only calls run
 
 	loaded []string // loaded tools, in load order
 }
@@ -263,6 +264,9 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 
 // allowed asks the user (t.Ask) about a call that passed its checks; false comes with the result the model sees.
 func (t *Tools) allowed(ctx context.Context, name, in string) (Result, bool) {
+	if t.Plan && !t.ReadOnly(name, in) {
+		return Result{Input: in, Blocked: "plan mode", Out: "(not run: plan mode: only looking. Put this step in the plan.)"}, false
+	}
 	if t.Ask != nil && !t.Ask(ctx, name, in) {
 		return Result{Input: in, Blocked: "the user declined", Out: "(not run: the user declined)"}, false
 	}

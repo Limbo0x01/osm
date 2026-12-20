@@ -499,3 +499,19 @@ func TestRestoreSkipsWhatIsGone(t *testing.T) {
 		t.Fatalf("loaded read %v, tasks %+v, execs %d", r.eng.Tools.Loaded("read"), r.state.Tasks, len(r.state.Execs))
 	}
 }
+
+func TestPlanModeHoldsInTheHelper(t *testing.T) {
+	r := newRig(t, toolCall("delegate", map[string]string{"task": "make the file"}), shellCall("echo x > made.txt"),
+		answer("helper done"), answer("main done"))
+	r.eng.Cfg.Delegate, r.eng.Tools.Plan = true, true
+	if _, _, _, err := r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "go"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, "made.txt")); err == nil {
+		t.Fatal("the helper wrote a file in plan mode")
+	}
+	msgs := r.fake.reqs[2]["messages"].([]any)
+	if last := msgs[len(msgs)-1].(map[string]any); !strings.Contains(fmt.Sprint(last["content"]), "plan mode") {
+		t.Fatalf("the helper saw %v", last)
+	}
+}
