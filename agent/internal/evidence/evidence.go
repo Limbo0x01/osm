@@ -52,6 +52,22 @@ var (
 	guessLine = regexp.MustCompile(`(?m)^\s*key=\d+ .* -> .*$`)              // xorbrute prints every readable XOR result
 )
 
+// Placeholder: a format example, not a claim: FLAG{...}, EGCTF{...}, flag{xxx}. Lessons print
+// the generic FLAG{...} everywhere, and models quote it back in their answers; gating on it
+// only teaches the model to distrust the gate. Placeholders never enter a verdict.
+func Placeholder(f string) bool {
+	switch inner(f) {
+	case "...", "…", "xxx", "XXX", "flag", "value":
+		return true
+	}
+	for _, r := range inner(f) {
+		if r != '.' && r != 'x' && r != 'X' {
+			return false
+		}
+	}
+	return true // all dots or all x's
+}
+
 // Flags returns the flag-shaped strings in the answer part of a reply (after any </think>), deduplicated.
 func Flags(reply string) []string {
 	if i := strings.LastIndex(reply, "</think>"); i >= 0 {
@@ -60,7 +76,7 @@ func Flags(reply string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, f := range FlagRE.FindAllString(reply, -1) {
-		if !seen[f] {
+		if !seen[f] && !Placeholder(f) {
 			seen[f] = true
 			out = append(out, f)
 		}

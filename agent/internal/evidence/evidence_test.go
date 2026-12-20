@@ -89,6 +89,23 @@ func TestAsPrintedUsesTheToolsWrapper(t *testing.T) {
 	}
 }
 
+func TestFlagsSkipPlaceholders(t *testing.T) {
+	got := Flags("the format is FLAG{...} and EGCTF{...}, real one: EGCTF{97ea_mrlimbo_1c1975c86b}")
+	if len(got) != 1 || got[0] != "EGCTF{97ea_mrlimbo_1c1975c86b}" {
+		t.Fatalf("placeholders must not be claims: %v", got)
+	}
+	for _, f := range []string{"FLAG{...}", "flag{xxx}", "X{...}", "CTF{...}"} {
+		if !Placeholder(f) {
+			t.Errorf("%s is a placeholder", f)
+		}
+	}
+	for _, f := range []string{"EGCTF{97ea_mrlimbo_1c1975c86b}", "OSM{in_the_box}", "FLAG{abc123def456}"} {
+		if Placeholder(f) {
+			t.Errorf("%s is a real claim", f)
+		}
+	}
+}
+
 func TestReasoningIsNotTheAnswer(t *testing.T) {
 	if fs := Flags("<think>maybe OSM{s0me_guess}</think>I have not found it."); len(fs) != 0 {
 		t.Fatalf("flags from the thinking part: %v", fs)
