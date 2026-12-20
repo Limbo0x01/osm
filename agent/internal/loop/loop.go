@@ -359,6 +359,25 @@ func (e *Engine) runCall(ctx context.Context, c tools.Call) string {
 	return out
 }
 
+// Restore brings back what a saved conversation had: its loaded tools and its last task list, by replaying those
+// calls unrecorded (the conversation already holds their results). What no longer loads is skipped.
+func (e *Engine) Restore(ctx context.Context, msgs []model.Msg) {
+	var last *model.ToolCall
+	for _, m := range msgs {
+		for i, c := range m.ToolCalls {
+			switch c.Function.Name {
+			case "load":
+				e.exec(ctx, tools.Call{Name: c.Function.Name, Args: c.Function.Arguments})
+			case "tasks":
+				last = &m.ToolCalls[i]
+			}
+		}
+	}
+	if last != nil {
+		e.setTasks(last.Function.Arguments)
+	}
+}
+
 // exec runs one call: the task list here (it is the engine's state, and never asks), the rest in the tools.
 func (e *Engine) exec(ctx context.Context, c tools.Call) tools.Result {
 	if c.Name != "tasks" || e.Tools.Extra == nil {
@@ -367,14 +386,19 @@ func (e *Engine) exec(ctx context.Context, c tools.Call) tools.Result {
 	if msg := e.Tools.NotLoaded(c.Name); msg != "" {
 		return tools.Result{Out: msg, Input: c.Args}
 	}
+	return e.setTasks(c.Args)
+}
+
+// setTasks replaces the task list with a tasks call's items.
+func (e *Engine) setTasks(args string) tools.Result {
 	var a struct {
 		Items []blackboard.Task `json:"items"`
 	}
-	if json.Unmarshal([]byte(c.Args), &a) != nil || a.Items == nil {
-		return tools.Result{Out: `tasks needs {"items": [{"text": "...", "done": false}]}`, Input: c.Args}
+	if json.Unmarshal([]byte(args), &a) != nil || a.Items == nil {
+		return tools.Result{Out: `tasks needs {"items": [{"text": "...", "done": false}]}`, Input: args}
 	}
 	e.State.Tasks = a.Items
-	return tools.Result{Out: cmp.Or(e.State.TaskList(), "task list cleared"), Input: c.Args}
+	return tools.Result{Out: cmp.Or(e.State.TaskList(), "task list cleared"), Input: args}
 }
 
 // compact replaces old history with the task + state summary; keepLast keeps the latest assistant turn and

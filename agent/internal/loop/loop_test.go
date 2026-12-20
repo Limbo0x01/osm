@@ -479,3 +479,23 @@ func TestTasksReplaceTheList(t *testing.T) {
 		t.Fatalf("model saw %v", last)
 	}
 }
+
+func TestRestoreSkipsWhatIsGone(t *testing.T) {
+	r := newRig(t)
+	r.eng.Tools.Extra = &tools.Extra{}
+	var msgs []model.Msg
+	for i, c := range []struct {
+		name string
+		args any
+	}{{"load", map[string]string{"name": "nosuch"}}, {"load", map[string]string{"name": "files"}},
+		{"tasks", map[string]any{"items": []any{map[string]any{"text": "x"}}}}} {
+		var m model.Msg
+		json.Unmarshal([]byte(toolCall(c.name, c.args)), &m)
+		m.ToolCalls[0].ID = fmt.Sprint(i)
+		msgs = append(msgs, m, model.Msg{Role: "tool", ToolCallID: fmt.Sprint(i), Content: "old result"})
+	}
+	r.eng.Restore(context.Background(), msgs)
+	if !r.eng.Tools.Loaded("read") || len(r.state.Tasks) != 1 || r.state.Tasks[0].Text != "x" || len(r.state.Execs) != 0 {
+		t.Fatalf("loaded read %v, tasks %+v, execs %d", r.eng.Tools.Loaded("read"), r.state.Tasks, len(r.state.Execs))
+	}
+}

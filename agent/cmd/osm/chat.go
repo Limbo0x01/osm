@@ -927,15 +927,38 @@ func (c *chat) resume() {
 }
 
 // compact keeps what was said, the user's messages and the model's answers, and drops tool traffic and thinking:
-// those are most of the tokens, and the answers already say what they found.
+// those are most of the tokens, and the answers already say what they found. Every load call and the latest task
+// list stay, with their results: they are what /resume rebuilds the loaded tools and the list from.
 func compact(msgs []model.Msg) []model.Msg {
+	lastTasks := [2]int{-1, -1} // message and call index of the latest tasks call
+	for i, m := range msgs {
+		for j, c := range m.ToolCalls {
+			if c.Function.Name == "tasks" {
+				lastTasks = [2]int{i, j}
+			}
+		}
+	}
 	var out []model.Msg
-	for _, m := range msgs {
+	kept := map[string]bool{} // the kept calls of the latest assistant message: their results follow it
+	for i, m := range msgs {
 		switch {
 		case m.Role == "system" || m.Role == "user":
 			out = append(out, m)
-		case m.Role == "assistant" && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Content) != "":
+		case m.Role == "assistant" && len(m.ToolCalls) > 0:
+			var calls []model.ToolCall
+			kept = map[string]bool{}
+			for j, c := range m.ToolCalls {
+				if c.Function.Name == "load" || lastTasks == [2]int{i, j} {
+					calls, kept[c.ID] = append(calls, c), true
+				}
+			}
+			if len(calls) > 0 {
+				out = append(out, model.Msg{Role: "assistant", ToolCalls: calls})
+			}
+		case m.Role == "assistant" && strings.TrimSpace(m.Content) != "":
 			out = append(out, model.Msg{Role: "assistant", Content: m.Content})
+		case m.Role == "tool" && kept[m.ToolCallID]:
+			out = append(out, model.Msg{Role: "tool", ToolCallID: m.ToolCallID, Content: m.Content})
 		}
 	}
 	return out
@@ -1018,6 +1041,7 @@ func (c *chat) job(msg string) {
 			c.say(term.Red, err.Error())
 			return
 		}
+		c.eng.Restore(context.Background(), c.msgs) // a resumed conversation's loaded tools and task list
 	}
 	e := c.eng
 	e.Model = &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: httpWait, Stream: c.stream, Mask: c.apiKeys()}

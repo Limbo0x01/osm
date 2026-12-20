@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"osm/internal/config"
+	"osm/internal/model"
 	"osm/internal/tools"
 )
 
@@ -977,5 +978,51 @@ func TestTasksShowWhole(t *testing.T) {
 	r.exit(t)
 	if out := r.out.String(); strings.Count(out, "☐ step7") != 2 || strings.Count(out, "☐ step1") != 2 {
 		t.Fatalf("want every task on screen, then again for /tasks:\n%s", out)
+	}
+}
+
+func TestCompactKeepsLoadsAndTheLastTaskList(t *testing.T) {
+	call := func(id, name string) model.ToolCall {
+		c := model.ToolCall{ID: id, Type: "function"}
+		c.Function.Name, c.Function.Arguments = name, "{}"
+		return c
+	}
+	in := []model.Msg{
+		{Role: "user", Content: "q"},
+		{Role: "assistant", Content: "loading", ToolCalls: []model.ToolCall{call("a", "load"), call("b", "run_shell")}},
+		{Role: "tool", ToolCallID: "a", Content: "loaded files"}, {Role: "tool", ToolCallID: "b", Content: "ls output"},
+		{Role: "assistant", ToolCalls: []model.ToolCall{call("c", "tasks")}}, {Role: "tool", ToolCallID: "c", Content: "☐ old"},
+		{Role: "assistant", ToolCalls: []model.ToolCall{call("d", "tasks")}}, {Role: "tool", ToolCallID: "d", Content: "☐ new"},
+		{Role: "assistant", Content: "the answer"},
+	}
+	want := []model.Msg{
+		{Role: "user", Content: "q"},
+		{Role: "assistant", ToolCalls: []model.ToolCall{call("a", "load")}}, {Role: "tool", ToolCallID: "a", Content: "loaded files"},
+		{Role: "assistant", ToolCalls: []model.ToolCall{call("d", "tasks")}}, {Role: "tool", ToolCallID: "d", Content: "☐ new"},
+		{Role: "assistant", Content: "the answer"},
+	}
+	got, _ := json.Marshal(compact(in))
+	if w, _ := json.Marshal(want); string(got) != string(w) {
+		t.Fatalf("compact:\n got %s\nwant %s", got, w)
+	}
+}
+
+func TestResumeKeepsLoadedTools(t *testing.T) {
+	r := newChat(t, "", toolCall("load", map[string]any{"name": "files"}), reply("loaded-ok", ""), reply("second-ok", ""))
+	r.start()
+	r.typeKeys("load the file tools\r")
+	r.waitFor(t, "loaded-ok")
+	r.exit(t)
+	r2 := r.again()
+	r2.start()
+	r2.typeKeys("/resume\r")
+	r2.waitFor(t, "load the file tools")
+	r2.typeKeys("\r")
+	r2.waitFor(t, "resumed")
+	r2.typeKeys("go on\r")
+	r2.waitFor(t, "second-ok")
+	r2.exit(t)
+	if tl, _ := json.Marshal(r.fake.bodies[2]["tools"]); !strings.Contains(string(tl), `"read"`) {
+		t.Fatalf("a resumed conversation lost its loaded tools: %s", tl)
 	}
 }
