@@ -52,6 +52,7 @@ var commands = []term.Item{
 	{Label: "/tasks", Detail: "the agent's step list for this conversation"},
 	{Label: "/context", Detail: "what fills the context window, part by part"},
 	{Label: "/skills", Detail: "the playbooks the agent can load (~/.osm/skills)"},
+	{Label: "/memory", Detail: "[add text | forget N]  notes kept across sessions (~/.osm/memory)"},
 	{Label: "/help", Detail: "list the commands"},
 	{Label: "/exit", Detail: "quit"},
 }
@@ -71,6 +72,7 @@ var examples = map[string]string{
 	"/tasks":   "e.g. see what the agent has left on a long engagement: /tasks",
 	"/context": "e.g. replies slow down: /context shows what fills the window",
 	"/skills":  "e.g. /skills lists playbooks; the agent loads one (idor, sqli) when the bug fits",
+	"/memory":  "e.g. /memory add staging needs the header X-Env: stage",
 	"/help":    "e.g. /help plan shows one command",
 	"/exit":    "e.g. /exit or Ctrl-D; the conversation stays for /resume",
 }
@@ -133,7 +135,8 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	}
 	c := &chat{o: o, cfg: cfg, scr: term.NewScreen(out, o.Color), keys: make(chan term.Key, 64),
 		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, think: true, steps: 10,
-		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills")}}
+		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"),
+			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md")}}
 	c.scr.Width = o.Width
 	done := make(chan struct{})
 	defer close(done)
@@ -363,6 +366,8 @@ func (c *chat) command(text string) bool {
 		for _, s := range sk {
 			c.say(term.Plain, fmt.Sprintf("  %-16s %s", s.Name, s.Desc))
 		}
+	case "/memory":
+		c.memory(arg)
 	case "/tasks":
 		if c.eng == nil || c.eng.State.TaskList() == "" {
 			c.say(term.Dim, "no task list yet")
@@ -435,6 +440,38 @@ func (c *chat) command(text string) bool {
 		c.say(term.Red, "unknown command "+name+"; /help lists them")
 	}
 	return true
+}
+
+// memory lists the notes kept across sessions, or adds or forgets one.
+func (c *chat) memory(arg string) {
+	verb, rest, _ := strings.Cut(arg, " ")
+	var err error
+	switch verb {
+	case "":
+		n := tools.Notes(c.extra.Memory)
+		if len(n) == 0 {
+			c.say(term.Dim, "no notes yet: /memory add <text>, or the agent saves one with remember")
+		}
+		for i, l := range n {
+			c.say(term.Plain, fmt.Sprintf("  %d. %s", i+1, l))
+		}
+		return
+	case "add":
+		err = tools.Remember(c.extra.Memory, rest)
+	case "forget":
+		n, aerr := strconv.Atoi(strings.TrimSpace(rest))
+		if err = aerr; err == nil {
+			err = tools.Forget(c.extra.Memory, n)
+		}
+	default:
+		c.say(term.Red, "usage: /memory [add text | forget N]")
+		return
+	}
+	if err != nil {
+		c.say(term.Red, err.Error())
+		return
+	}
+	c.say(term.Dim, "saved")
 }
 
 // help lists every command with an example, or just the one named.

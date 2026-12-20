@@ -221,6 +221,11 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 			return t.grepFiles(str("pattern"), str("path"))
 		case "glob":
 			return t.globFiles(str("pattern"))
+		case "remember":
+			if err := Remember(t.Extra.Memory, str("note")); err != nil {
+				return Result{Out: "(not saved: " + err.Error() + ")", Input: str("note")}
+			}
+			return Result{Out: "noted", Input: str("note")}
 		}
 	}
 	switch name {
