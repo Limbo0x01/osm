@@ -396,7 +396,7 @@ func (c *chat) command(text string) bool {
 				c.say(term.Dim, "no lessons yet: answer y to 'save how this was found as a lesson?' after a verified find")
 			}
 			for _, m := range ms {
-				c.say(term.Plain, fmt.Sprintf("  %-16s %s", m.Name, m.Desc))
+				c.say(term.Plain, fmt.Sprintf("  %-16s %-10s %s", m.Name, cmp.Or(m.Date, "-"), m.Desc))
 			}
 			if len(ms) > 0 {
 				c.say(term.Dim, "agent-written lessons in ~/.osm/lessons; /lessons forget NAME deletes one (bad lessons poison later hunts)")

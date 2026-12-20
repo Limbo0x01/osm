@@ -29,6 +29,9 @@ func TestRedact(t *testing.T) {
 		{"app.example.com:8443/api", "HOST:8443/api"},
 		{"key=abc123", "key=abc123"}, // short values are not secrets
 		{"curl -s -b session=abc123def456; theme=darkcolor", "curl -s -b session=VALUE; theme=VALUE"},
+		{"Authorization: Basic dXNlcjpwYXNzMTIz", "Authorization: Basic CREDENTIALS"},
+		{"curl -s -u admin:hunter2 http://127.0.0.1:8101/admin", "curl -s -u CREDENTIALS http://HOST:8101/admin"},
+		{"curl -s --user root:toor http://127.0.0.1:8101/", "curl -s --user CREDENTIALS http://HOST:8101/"},
 		{"?id=12345678&x=1", "?id=VALUE&x=1"}, // real values generalize, short ones stay
 		{"user:pass@host", "user:pass@host"},  // no scheme, no masking needed
 	} {

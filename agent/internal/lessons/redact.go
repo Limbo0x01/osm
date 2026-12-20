@@ -16,6 +16,8 @@ var (
 	urlRE    = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s'"<>()|;&` + "`" + `]+`)
 	cookieRE = regexp.MustCompile(`(?im)^((?:Cookie|Set-Cookie):\s*)([^\r\n]+)`)
 	bearerRE = regexp.MustCompile(`(?i)(Authorization:\s*Bearer\s+)\S+`)
+	basicRE  = regexp.MustCompile(`(?i)(Authorization:\s*Basic\s+)\S+`)
+	userRE   = regexp.MustCompile(`(?m)(^|\s)(-u|--user)\s*([A-Za-z0-9_.-]+:[^\s"']+)`)
 	kvRE     = regexp.MustCompile(`(?i)\b(token|password|passwd|secret|api[_-]?key|apikey|auth|session|sid|jwt|cookie)=([^\s&"';]+)`)
 	pairRE   = regexp.MustCompile(`\b([a-z_][a-z0-9_]*)=([^\s&"';]{8,})`) // any name=value with a real value: -b pairs, query params
 	uuidRE   = regexp.MustCompile(`\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b`)
@@ -51,6 +53,8 @@ func Redact(s string) string {
 	})
 	s = cookieRE.ReplaceAllString(s, "${1}name=VALUE; other=VALUE")
 	s = bearerRE.ReplaceAllString(s, "${1}TOKEN")
+	s = basicRE.ReplaceAllString(s, "${1}CREDENTIALS")
+	s = userRE.ReplaceAllString(s, "${1}${2} CREDENTIALS")
 	s = kvRE.ReplaceAllString(s, "${1}=VALUE")
 	s = flagRE.ReplaceAllString(s, "${1}{...}")
 	s = uuidRE.ReplaceAllString(s, "UUID") // before pairRE: a UUID is a UUID, not a value

@@ -139,7 +139,7 @@ func (s *Supervisor) After(name, args, out string) (string, bool) {
 	if name == "run_shell" && strings.Contains(out, "No such file") {
 		out += fmt.Sprintf("\n(files in the working directory %s: %s)", s.Dir, s.files())
 	}
-	if !s.hinted && len(s.Lessons) > 0 && (name == "run_shell" || name == "http_request") {
+	if !s.hinted && len(s.Lessons) > 0 && name != "load" { // file jobs start with read/grep too
 		s.hinted = true
 		out += "\n(learned lessons in this folder: " + strings.Join(s.Lessons, ", ") +
 			" — load one when the signs match: it is a past run's verified steps, and the load tool lists them)"

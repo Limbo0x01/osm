@@ -82,6 +82,14 @@ func TestLessonsDiscoveryNudgeOncePerJob(t *testing.T) {
 	if strings.Contains(out, "learned lessons") {
 		t.Fatalf("nudge fired twice: %q", out)
 	}
+	out, _ = s.After("read", `{"path":"note.txt"}`, "data") // file-kind first calls nudge too
+	if !strings.Contains(out, "learned lessons") {
+		t.Fatalf("read nudge: %q", out)
+	}
+	out, _ = s.After("load", `{"name":"x"}`, "loaded") // the load itself never nudges
+	if strings.Contains(out, "learned lessons") {
+		t.Fatalf("load must not nudge: %q", out)
+	}
 	s.NewJob()
 	out, _ = s.After("http_request", `{"method":"GET","url":"http://127.0.0.1:8101/"}`, "200 OK")
 	if !strings.Contains(out, "learned lessons") {
