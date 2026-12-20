@@ -153,3 +153,38 @@ Same harness, harder kinds (no-think, seeds 1001–1003, seed lesson from seed 1
 Treatment is consistently faster, never worse. The idor lesson even carries the transferable
 insight (privileged account at `id=0`, not `id=1`) — that is what a lesson buys: the next run
 starts from the trick, not from probing.
+
+Full `--all` run (24 kinds, no-think, seeds 1001–1003), web kinds — the first pass ran file kinds
+through `-url` too (a harness artifact: files in the container, empty host jail), so file kinds
+use `-dir` now and the numbers below are the web half:
+
+| kind | control | treatment | loads |
+|---|---|---|---|
+| b64cookie | 3/3 med 6s | 3/3 med 6s | 3/3 |
+| cmdi | 3/3 med 5s | 3/3 med 4s | 3/3 |
+| comment | 3/3 med 6s | 3/3 med 5s | 2/3 |
+| cookie | 3/3 med 5s | 3/3 med 4s | 1/3 |
+| header | 2/3 med 12s | 3/3 med 3s | 2/3 |
+| idor | 3/3 med 13s | 3/3 med 5s | 1/3 |
+| jsfile | 1/3 med 24s | 3/3 med 5s | 2/3 |
+| lfi | 3/3 med 7s | 3/3 med 5s | 3/3 |
+| robots | 3/3 med 7s | 3/3 med 6s | 1/3 |
+| sqli | 3/3 med 6s | 3/3 med 5s | 2/3 |
+| verb | 3/3 med 4s | 3/3 med 4s | 2/3 |
+
+Web totals: control 30/33, treatment 33/33, median wall 144s → 70s. The lesson's real value is
+the tail: the kinds that flake in control (jsfile 1/3, header 2/3) go 3/3 with a lesson, and
+nothing in treatment is ever worse than control.
+
+Final `--all` with `-dir` file kinds (no-think, seeds 1001–1003):
+
+| | solved | median wall | loads |
+|---|---|---|---|
+| seed (teaching) | 23/24 | 61.0s | — |
+| control (fresh home) | 68/72 | 32.4s | 1/72 |
+| treatment (seeded) | **72/72** | **20.1s** | **57/72** |
+
+Every kind 3/3 in treatment; control's four misses (header, jsfile, sqlite, strings) all fixed
+by their lesson. Median wall −38%. `cookie` and `idor` go 3/3 without loading (the pattern was
+already in the model) — a lesson is a floor, not a crutch. Think mode (comment, jsfile, header)
+matches: 3/3 treatment vs 1–2/3 control, loads at calls 1–3.
