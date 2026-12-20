@@ -54,7 +54,8 @@ var commands = []term.Item{
 	{Label: "/plan", Detail: "<task>  look only: the agent reads and plans, changes nothing until you say yes"},
 	{Label: "/tasks", Detail: "the agent's step list for this conversation"},
 	{Label: "/context", Detail: "what fills the context window, part by part"},
-	{Label: "/skills", Detail: "the playbooks the agent can load (~/.osm/skills)"},
+	{Label: "/skills", Detail: "human-written playbooks the agent can load (~/.osm/skills)"},
+	{Label: "/lessons", Detail: "[forget NAME]  learned lessons (~/.osm/lessons), the agent's own writes"},
 	{Label: "/memory", Detail: "[add text | forget N]  notes kept across sessions (~/.osm/memory)"},
 	{Label: "/writeup", Detail: "[file]  write a bug report or CTF writeup from the evidence"},
 	{Label: "/jobs", Detail: "[stop N]  commands running in the background"},
@@ -81,6 +82,7 @@ var examples = map[string]string{
 	"/tasks":      "e.g. see what the agent has left on a long engagement: /tasks",
 	"/context":    "e.g. replies slow down: /context shows what fills the window",
 	"/skills":     "e.g. /skills lists playbooks; the agent loads one (idor, sqli) when the bug fits",
+	"/lessons":    "e.g. /lessons forget disallow-robot when one goes stale",
 	"/memory":     "e.g. /memory add staging needs the header X-Env: stage",
 	"/writeup":    "e.g. after confirming a bug: /writeup idor-report.md for the HackerOne report",
 	"/plan":       "e.g. /plan map the login flow of http://10.0.0.5 and say where to test",
@@ -153,7 +155,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	}
 	c := &chat{o: o, cfg: cfg, scr: term.NewScreen(out, o.Color), keys: make(chan term.Key, 64),
 		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10, asked: map[string]bool{},
-		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"),
+		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"), Lessons: filepath.Join(o.Home, ".osm", "lessons"),
 			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md"), MCP: cfg.MCP}}
 	defer c.extra.Close() // the MCP servers osm started
 	c.scr.Width = o.Width
@@ -377,22 +379,27 @@ func (c *chat) command(text string) bool {
 		used, win := c.used, c.win
 		c.mu.Unlock()
 		c.say(term.Plain, strings.Join(contextReport(c.msgs, schema, used, win), "\n"))
-	case "/skills":
+	case "/skills": // human-written playbooks only; learned lessons have their own /lessons
+		sk := tools.Skills(c.extra.Skills)
+		if len(sk) == 0 {
+			c.say(term.Dim, "no playbooks yet: put one in ~/.osm/skills/<name>/SKILL.md (first line: what it's for); docs/skills/idor/SKILL.md is one to copy")
+		}
+		for _, s := range sk {
+			c.say(term.Plain, fmt.Sprintf("  %-16s %s", s.Name, s.Desc))
+		}
+	case "/lessons":
 		if name, ok := strings.CutPrefix(arg, "forget "); ok && strings.TrimSpace(name) != "" {
 			c.skillsForget(strings.TrimSpace(name))
 		} else {
-			ms := lessons.List(c.extra.Skills)
-			for _, m := range ms {
-				mark := "  "
-				if m.Learned {
-					mark = "* "
-				}
-				c.say(term.Plain, fmt.Sprintf("%s%-16s %s", mark, m.Name, m.Desc))
-			}
+			ms := lessons.List(c.extra.Lessons)
 			if len(ms) == 0 {
-				c.say(term.Dim, "no playbooks yet: put one in ~/.osm/skills/<name>/SKILL.md (first line: what it's for); docs/skills/idor/SKILL.md is one to copy")
-			} else {
-				c.say(term.Dim, "* = learned lesson (saved after a verified find, y/n at the prompt); /skills forget NAME deletes one")
+				c.say(term.Dim, "no lessons yet: answer y to 'save how this was found as a lesson?' after a verified find")
+			}
+			for _, m := range ms {
+				c.say(term.Plain, fmt.Sprintf("  %-16s %s", m.Name, m.Desc))
+			}
+			if len(ms) > 0 {
+				c.say(term.Dim, "agent-written lessons in ~/.osm/lessons; /lessons forget NAME deletes one (bad lessons poison later hunts)")
 			}
 		}
 	case "/memory":
@@ -965,7 +972,7 @@ func (c *chat) begin(task string) error {
 		os.WriteFile(filepath.Join(runDir, "resumed-from"), []byte(c.from), 0o600)
 	}
 	c.eng = &loop.Engine{
-		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Show: append(shown(c.o.Home, hidden(c.o.Home)), c.extra.Skills), Env: jailEnv(c.o.Home), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow, Extra: c.extra},
+		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Show: append(shown(c.o.Home, hidden(c.o.Home)), c.extra.Skills, c.extra.Lessons), Env: jailEnv(c.o.Home), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow, Extra: c.extra},
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
 		Audit: al,
 		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000},

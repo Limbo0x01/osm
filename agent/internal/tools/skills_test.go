@@ -33,7 +33,24 @@ func TestSkillsListAndLoad(t *testing.T) {
 	if r := tl.Call(context.Background(), "load", `{"name":"playbooks"}`); !strings.Contains(r.Out, "jwt: JWT attacks") {
 		t.Fatalf("playbooks: %q", r.Out)
 	}
-	if s := string(tl.Schema()); !strings.Contains(s, "Playbooks: idor, jwt.") || !strings.Contains(s, "or a playbook") {
+	if s := string(tl.Schema()); !strings.Contains(s, "Playbooks: idor, jwt.") || !strings.Contains(s, "a playbook or a learned lesson") {
+		t.Fatalf("description: %s", s)
+	}
+}
+
+func TestLoadFindsLessonInLessonsDir(t *testing.T) {
+	sk, ls := t.TempDir(), t.TempDir()
+	addSkill(t, sk, "idor", "human playbook\n")
+	addSkill(t, ls, "disallow-robot", "---\ndescription: robots.txt Disallow leak\nlearned: true\n---\n# disallow-robot\n## Proof\nx\n")
+	tl := newFiles(t)
+	tl.Extra = &Extra{Skills: sk, Lessons: ls}
+	if r := tl.Call(context.Background(), "load", `{"name":"disallow-robot"}`); !strings.HasPrefix(r.Out, "playbook disallow-robot") || !strings.Contains(r.Out, "## Proof") {
+		t.Fatalf("load lesson: %+v", r)
+	}
+	if r := tl.Call(context.Background(), "load", `{"name":"playbooks"}`); !strings.Contains(r.Out, "# learned lessons:") || !strings.Contains(r.Out, "* disallow-robot: robots.txt Disallow leak") {
+		t.Fatalf("playbooks with lessons: %q", r.Out)
+	}
+	if s := string(tl.Schema()); !strings.Contains(s, "Lessons (learned): disallow-robot.") {
 		t.Fatalf("description: %s", s)
 	}
 }

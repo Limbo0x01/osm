@@ -1,7 +1,7 @@
 # Lessons: the agent remembers how it got there
 
 The agent learns across programs the way a human does: it writes down what worked, and reads it
-back before the next hunt. No training, no weights — lessons are playbooks in `~/.osm/skills`,
+back before the next hunt. No training, no weights — lessons are playbooks in `~/.osm/lessons`,
 loaded on demand like everything else, so they cost zero tokens until the agent asks for one.
 
 ## When a lesson is offered
@@ -40,7 +40,7 @@ delete the lesson (below) and the next run writes a better one.
    folds the new run into it: both techniques kept, dead ends deduped. Kinds are normalized
    before matching (noise words dropped, plurals stemmed, sorted), so `robots-txt-disallowed-
    path-leak` and `robots-txt-disallow-leak` are the same kind.
-4. **Save.** `~/.osm/skills/<kind>/SKILL.md`, stamped `learned: true`, `date`, `source`
+4. **Save.** `~/.osm/lessons/<kind>/SKILL.md`, stamped `learned: true`, `date`, `source`
    (the state.json path). The loader sees it immediately.
 
 Cost: one request, ~1–2k tokens in, only when you say yes. Merge runs cost two.
@@ -73,22 +73,18 @@ what output proves it real, and what a false positive looks like
 
 ## Using them
 
-Lessons are ordinary playbooks: they show in the `load` description and `/skills` (marked `*`):
-
-```
-> /skills
-* idor-numeric        idor-numeric-ids: numeric ids in path/query/body, no ownership check
-  playbooks           (hand-written ones have no mark)
-```
-
-The agent loads the one that fits with `load "idor-numeric"` and reads the file. Hand-written
-playbooks (`docs/skills/idor/SKILL.md` and friends) live alongside, same folder, same format.
+Lessons live apart from human playbooks: `~/.osm/skills` is yours, `~/.osm/lessons` is the
+agent's. The `load` tool searches both and shows both in its description
+(`Playbooks: idor, jwt. Lessons (learned): disallow-robot.`), so the agent loads the one that
+fits with `load "disallow-robot"` and reads the file. Provenance stays obvious: a lesson is
+always agent-written, a playbook is always yours.
 
 ## Managing them
 
 ```
-/skills                    list everything, learned lessons marked *
-/skills forget <name>      delete one (y/n confirm; refuses missing names and path traversal)
+/skills                    human-written playbooks (~/.osm/skills)
+/lessons                   learned lessons (~/.osm/lessons)
+/lessons forget <name>     delete one (y/n confirm; refuses missing names and path traversal)
 ```
 
 A bad lesson costs you one `forget` and one re-run. Edit `SKILL.md` by hand any time — the next
@@ -104,4 +100,4 @@ roundtrip, draft→merge against a fake server) + `TestLessonOfferWritesTheLesso
 `cmd/osm/chat_test.go` (pty-free rig, y/n flow, leak assertion).
 
 Live-tested 2026-12-20 against the 8101 target: solve → `y` → redacted `disallow-robot`
-lesson on disk; second run merged into the same file; `/skills` + `forget` verified.
+lesson on disk; second run merged into the same file; `/lessons` + `forget` verified.

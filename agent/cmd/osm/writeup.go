@@ -134,7 +134,7 @@ func (c *chat) lessonOffer() {
 	c.mu.Lock()
 	c.phase = "writing the lesson"
 	c.mu.Unlock()
-	text, err := lessons.Generate(context.Background(), cl, c.extra.Skills, lessons.FromState(c.eng.State))
+	text, err := lessons.Generate(context.Background(), cl, c.extra.Lessons, lessons.FromState(c.eng.State))
 	c.mu.Lock()
 	c.phase = ""
 	c.mu.Unlock()
@@ -142,7 +142,7 @@ func (c *chat) lessonOffer() {
 		c.say(term.Red, "lesson: "+err.Error())
 		return
 	}
-	path, err := lessons.Write(c.extra.Skills, text, c.eng.State.Path())
+	path, err := lessons.Write(c.extra.Lessons, text, c.eng.State.Path())
 	if err != nil {
 		c.say(term.Red, "lesson: "+err.Error())
 		return
@@ -153,7 +153,7 @@ func (c *chat) lessonOffer() {
 // skillsForget deletes one learned lesson (or playbook) by name, after a y/n.
 func (c *chat) skillsForget(name string) {
 	found := false
-	for _, m := range lessons.List(c.extra.Skills) {
+	for _, m := range lessons.List(c.extra.Lessons) {
 		found = found || m.Name == name
 	}
 	if !found {
@@ -163,7 +163,7 @@ func (c *chat) skillsForget(name string) {
 	if !c.yesNo("delete " + name + "? y: yes · n: no") {
 		return
 	}
-	if err := lessons.Forget(c.extra.Skills, name); err != nil {
+	if err := lessons.Forget(c.extra.Lessons, name); err != nil {
 		c.say(term.Red, err.Error())
 		return
 	}

@@ -70,19 +70,27 @@ func playbookList(sk []Skill) string {
 }
 
 // playbook: load's answer for a playbook name or "playbooks"; ok=false when name is neither.
+// Human playbooks live in Skills, learned lessons in Lessons (the agent's own writes); the
+// agent loads either the same way, but they never mix in storage.
 func (t *Tools) playbook(name string) (string, bool) {
-	sk := Skills(t.Extra.Skills)
+	sk, ls := Skills(t.Extra.Skills), Skills(t.Extra.Lessons)
 	if name == "playbooks" {
 		var l []string
 		for _, s := range sk {
 			l = append(l, s.Name+": "+s.Desc)
 		}
+		if len(ls) > 0 {
+			l = append(l, "# learned lessons:")
+			for _, s := range ls {
+				l = append(l, "* "+s.Name+": "+s.Desc)
+			}
+		}
 		if len(l) == 0 {
-			return "no playbooks", true
+			return "no playbooks, no lessons yet", true
 		}
 		return strings.Join(l, "\n"), true
 	}
-	for _, s := range sk {
+	for _, s := range append(append([]Skill{}, sk...), ls...) {
 		if s.Name == name {
 			b, err := os.ReadFile(filepath.Join(s.Dir, "SKILL.md"))
 			if err != nil {
@@ -93,4 +101,16 @@ func (t *Tools) playbook(name string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// lessonList: the learned lessons for load's description, or "" when there are none.
+func lessonList(ls []Skill) string {
+	if len(ls) == 0 {
+		return ""
+	}
+	var n []string
+	for _, s := range ls {
+		n = append(n, s.Name)
+	}
+	return " Lessons (learned): " + strings.Join(n, ", ") + "."
 }

@@ -414,7 +414,7 @@ func TestLessonOfferWritesTheLesson(t *testing.T) {
 	r.typeKeys("y") // save it as a lesson
 	r.waitFor(t, "lesson saved:")
 	r.exit(t)
-	path := filepath.Join(r.opts.Home, ".osm", "skills", "b64-layer", "SKILL.md")
+	path := filepath.Join(r.opts.Home, ".osm", "lessons", "b64-layer", "SKILL.md")
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("lesson not written: %v", err)

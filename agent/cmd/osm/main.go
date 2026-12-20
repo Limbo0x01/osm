@@ -345,9 +345,9 @@ func run() int {
 		wallSeconds = time.Since(t0).Seconds()
 		fmt.Fprintf(os.Stderr, "osm: done in %.1fs (%d steps)\n", wallSeconds, st.Steps)
 		if *saveLesson && status == "solved" {
-			skillsDir := filepath.Join(home, ".osm", "skills")
-			if text, err := lessons.Generate(context.Background(), mc, skillsDir, lessons.FromState(st)); err == nil {
-				if path, err := lessons.Write(skillsDir, text, st.Path()); err == nil {
+			lessonsDir := filepath.Join(home, ".osm", "lessons")
+			if text, err := lessons.Generate(context.Background(), mc, lessonsDir, lessons.FromState(st)); err == nil {
+				if path, err := lessons.Write(lessonsDir, text, st.Path()); err == nil {
 					fmt.Fprintf(os.Stderr, "osm: lesson saved %s\n", path)
 				}
 			} else {

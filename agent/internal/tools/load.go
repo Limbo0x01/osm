@@ -13,9 +13,10 @@ import (
 // starts with none of their schemas: the model asks for a group with load, so the first job's prompt stays small.
 // nil (one-shot) offers only the trained tools.
 type Extra struct {
-	Skills string                // folder of playbooks, <name>/SKILL.md
-	Memory string                // notes file
-	MCP    map[string]mcp.Server // config.json's servers; none starts before a load asks for its tools
+	Skills  string                // folder of playbooks (human-written), <name>/SKILL.md
+	Lessons string                // folder of learned lessons (agent-written), same shape
+	Memory  string                // notes file
+	MCP     map[string]mcp.Server // config.json's servers; none starts before a load asks for its tools
 
 	conns    map[string]*mcp.Conn
 	mcpTools map[string]mcpTool // by model name, mcp__SERVER__TOOL
@@ -81,15 +82,16 @@ func (t *Tools) loadSchema() string {
 	for _, g := range groups {
 		parts = append(parts, g.name+" ("+g.blurb+")")
 	}
-	sk, lead := Skills(t.Extra.Skills), "Load more tools into this conversation."
-	if len(sk) > 0 {
-		lead = "Load more tools or a playbook into this conversation."
+	sk, ls := Skills(t.Extra.Skills), Skills(t.Extra.Lessons)
+	lead := "Load more tools into this conversation."
+	if len(sk)+len(ls) > 0 {
+		lead = "Load more tools, a playbook or a learned lesson into this conversation."
 	}
 	mcpPart := ""
 	if len(t.Extra.MCP) > 0 {
 		mcpPart = ` MCP tools of your servers (` + strings.Join(sortedNames(t.Extra.MCP), ", ") + `): "mcp" plus words, e.g. "mcp decompile", loads those whose name or description holds every word; "mcp" alone lists them.`
 	}
-	desc, _ := json.Marshal(lead + " Tools: " + strings.Join(parts, ", ") + "." + mcpPart + playbookList(sk))
+	desc, _ := json.Marshal(lead + " Tools: " + strings.Join(parts, ", ") + "." + mcpPart + playbookList(sk) + lessonList(ls))
 	return `{"type": "function", "function": {"name": "load", "description": ` + string(desc) +
 		`, "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}}`
 }
@@ -129,5 +131,5 @@ func (t *Tools) load(ctx context.Context, name string) Result {
 	if text, ok := t.playbook(name); ok {
 		return Result{Out: text, Input: name}
 	}
-	return Result{Out: fmt.Sprintf("nothing called %q. Can load: %s.%s", name, t.loadable(), playbookList(Skills(t.Extra.Skills))), Input: name}
+	return Result{Out: fmt.Sprintf("nothing called %q. Can load: %s.%s%s", name, t.loadable(), playbookList(Skills(t.Extra.Skills)), lessonList(Skills(t.Extra.Lessons))), Input: name}
 }
