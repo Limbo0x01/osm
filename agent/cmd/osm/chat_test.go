@@ -430,7 +430,7 @@ func TestClickViewMapsViewportRows(t *testing.T) {
 	c.scr.Print("banner") // row 1
 	c.views = []toolView{{row: 2, tool: "run_shell", input: "ls", out: []string{"a", "b", "c", "d", "e", "f"}, open: false}}
 	c.scr.Print("▸ run_shell  ls", "a", "b", "c", "d", "e", "… (1 more lines)") // header at row 2, 6 lines
-	c.scr.Print("▸ http_request  GET /")                                    // row 9
+	c.scr.Print("▸ http_request  GET /")                                        // row 9
 	// height 24, total rows 9: viewport row y maps to abs = 9 + 0 - 24 + y; header row 2 is at y = 17
 	c.clickView(17)
 	if !c.views[0].open {

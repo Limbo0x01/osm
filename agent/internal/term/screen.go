@@ -29,7 +29,9 @@ type Screen struct {
 	color bool
 	block []string
 	col   int
-	rows  int // lines ever printed above the block (absolute row of the next Print's first line)
+	rows  int      // lines ever printed above the block (absolute row of the next Print's first line)
+	hist  []string // every line ever printed, styled as written (the scrollback the wheel replays)
+	off   int      // scrollback offset: 0 = live tail, >0 = scrolled that many lines up
 	// Width, when set, is the terminal's width now. A terminal that got narrower rewraps the block's first line,
 	// leaving the cursor rows below its start; the next redraw moves up to that start first.
 	Width func() int
@@ -53,11 +55,28 @@ func (s *Screen) BlockRows() int {
 	return len(s.block)
 }
 
+// HistLen and Offset: the scrollback bookkeeping click handlers need (Offset 0 = live tail).
+func (s *Screen) HistLen() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.hist)
+}
+func (s *Screen) Offset() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.off
+}
+
 // Print writes lines above the block. Text from a model, a tool or a server must go through Style first.
 func (s *Screen) Print(lines ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.rows += len(lines)
+	s.hist = append(s.hist, lines...)
+	if s.off > 0 { // scrolled up: the new lines land below the view, replay keeps the view put
+		s.replay(&strings.Builder{})
+		return
+	}
 	var b strings.Builder
 	s.home(&b)
 	for _, l := range lines {
@@ -121,14 +140,33 @@ func (s *Screen) Raw(b []byte) {
 	io.WriteString(s.w, string(b))
 }
 
-// Scroll re-emits DEC scrollback scroll (CSI 5~ / 6~) so the wheel works with mouse
-// tracking on: the terminal hands wheel events to the app, the app scrolls the buffer.
-func (s *Screen) Scroll(lines int) {
-	seq := "\x1b[6~" // up
-	if lines < 0 {
-		seq, lines = "\x1b[5~", -lines // down
+// replay redraws the visible window from hist: the last Height-block rows ending at
+// len(hist)-off, then the block. Called from Print (when scrolled) and Scroll.
+func (s *Screen) replay(b *strings.Builder) {
+	s.home(b)
+	win := Height(1) - len(s.block)
+	if win < 1 {
+		win = 1
 	}
-	s.Raw([]byte(strings.Repeat(seq, lines)))
+	end := len(s.hist) - s.off
+	if end < 0 {
+		end = 0
+	}
+	start := max(0, end-win)
+	for _, l := range s.hist[start:end] {
+		b.WriteString(l + "\n")
+	}
+	s.draw(b)
+	io.WriteString(s.w, b.String())
+}
+
+// Scroll moves the scrollback offset (positive = up) and replays. The terminal hands
+// wheel events to the app under mouse tracking, so the app scrolls its own history.
+func (s *Screen) Scroll(lines int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.off = max(0, min(s.off+lines, len(s.hist)))
+	s.replay(&strings.Builder{})
 }
 
 // Cursor shows or hides the terminal cursor (hidden while a job runs).

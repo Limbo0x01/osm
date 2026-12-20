@@ -1543,9 +1543,10 @@ func (c *chat) navView(dir int) {
 
 // clickView toggles the view whose header sits on terminal row y (SGR mouse, viewport-relative).
 func (c *chat) clickView(y int) {
-	abs := c.scr.Rows() - 1 + c.scr.BlockRows() - term.Height(1) + y // last printed line + block, back up one viewport
+	win := term.Height(1) - c.scr.BlockRows()
+	idx := c.scr.HistLen() - c.scr.Offset() - win + y - 1 // viewport row y -> 0-based hist index
 	for i, v := range c.views {
-		if v.row == abs {
+		if v.row-1 == idx {
 			c.toggleView(i)
 			return
 		}

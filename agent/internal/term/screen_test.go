@@ -9,16 +9,28 @@ import (
 	"unsafe"
 )
 
-func TestScrollEmitsDecSequences(t *testing.T) {
+func TestScrollReplaysHistory(t *testing.T) {
 	var buf bytes.Buffer
 	s := NewScreen(&buf, true)
-	s.Scroll(2)
-	if got := buf.String(); got != "\x1b[6~\x1b[6~" {
-		t.Fatalf("up: %q", got)
+	s.Print("l1", "l2", "l3", "l4")
+	s.Bottom([]string{"> "}, 2)
+	if s.HistLen() != 4 || s.Offset() != 0 {
+		t.Fatalf("hist %d off %d", s.HistLen(), s.Offset())
 	}
-	s.Scroll(-1)
-	if got := buf.String()[8:]; got != "\x1b[5~" { // two 4-byte sequences already written
-		t.Fatalf("down: %q", got)
+	s.Scroll(2)
+	if s.Offset() != 2 {
+		t.Fatalf("off after up: %d", s.Offset())
+	}
+	if !strings.Contains(buf.String(), "\r\x1b[Jl1\nl2\n>") { // replay: home, window l1..l2, block
+		t.Fatalf("replay up:\n%q", buf.String())
+	}
+	s.Scroll(-99) // clamp at the live tail
+	if s.Offset() != 0 {
+		t.Fatalf("off after down: %d", s.Offset())
+	}
+	s.Scroll(99) // clamp at the top of history
+	if s.Offset() != 4 {
+		t.Fatalf("off at top: %d", s.Offset())
 	}
 }
 
