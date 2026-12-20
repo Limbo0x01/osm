@@ -53,6 +53,7 @@ var commands = []term.Item{
 	{Label: "/context", Detail: "what fills the context window, part by part"},
 	{Label: "/skills", Detail: "the playbooks the agent can load (~/.osm/skills)"},
 	{Label: "/memory", Detail: "[add text | forget N]  notes kept across sessions (~/.osm/memory)"},
+	{Label: "/writeup", Detail: "[file]  write a bug report or CTF writeup from the evidence"},
 	{Label: "/help", Detail: "list the commands"},
 	{Label: "/exit", Detail: "quit"},
 }
@@ -73,6 +74,7 @@ var examples = map[string]string{
 	"/context": "e.g. replies slow down: /context shows what fills the window",
 	"/skills":  "e.g. /skills lists playbooks; the agent loads one (idor, sqli) when the bug fits",
 	"/memory":  "e.g. /memory add staging needs the header X-Env: stage",
+	"/writeup": "e.g. after confirming a bug: /writeup idor-report.md for the HackerOne report",
 	"/help":    "e.g. /help plan shows one command",
 	"/exit":    "e.g. /exit or Ctrl-D; the conversation stays for /resume",
 }
@@ -368,6 +370,8 @@ func (c *chat) command(text string) bool {
 		}
 	case "/memory":
 		c.memory(arg)
+	case "/writeup":
+		c.writeup(arg)
 	case "/tasks":
 		if c.eng == nil || c.eng.State.TaskList() == "" {
 			c.say(term.Dim, "no task list yet")
@@ -1075,14 +1079,27 @@ type turnResult struct {
 var httpWait = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 10 * time.Minute}}
 
 // job runs one message through the engine: tool steps until the model answers, then the evidence gate.
-func (c *chat) job(msg string) {
-	prov, id, p, ctxSize, err := c.cfg.Current()
+// client: the current model's client and context: ctx is the real window when known (win), else the configured
+// size, so compaction works against what the server holds.
+func (c *chat) client() (cl *model.Client, p config.Provider, ctx, win int, err error) {
+	prov, id, p, ctx, err := c.cfg.Current()
 	key := ""
 	if err == nil {
 		key, err = p.Key()
 	}
 	if err != nil {
-		c.say(term.Red, fmt.Sprintf("model %s: %v (/models or /connect)", prov, err))
+		return nil, p, 0, 0, fmt.Errorf("model %s: %v (/models or /connect)", prov, err)
+	}
+	if win = c.windowOf(prov, id, p); win > 0 {
+		ctx = win
+	}
+	return &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: httpWait, Stream: c.stream, Mask: c.apiKeys()}, p, ctx, win, nil
+}
+
+func (c *chat) job(msg string) {
+	cl, p, ctxSize, win, err := c.client()
+	if err != nil {
+		c.say(term.Red, err.Error())
 		return
 	}
 	sc, err := scope.Parse(c.cfg.Scope)
@@ -1106,11 +1123,7 @@ func (c *chat) job(msg string) {
 		c.eng.Restore(context.Background(), c.msgs) // a resumed conversation's loaded tools and task list
 	}
 	e := c.eng
-	e.Model = &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: httpWait, Stream: c.stream, Mask: c.apiKeys()}
-	win := c.windowOf(prov, id, p)
-	if win > 0 {
-		ctxSize = win // compact against the real window, not the 16k default
-	}
+	e.Model = cl
 	e.Cfg.Ctx, e.Cfg.MaxSteps, e.Cfg.Think = ctxSize, c.steps, c.think
 	e.Cfg.Reply = min(8192, ctxSize/4) // answers and written scripts run longer than a CTF step; every common API accepts 8192
 	c.net = net
@@ -1121,7 +1134,7 @@ func (c *chat) job(msg string) {
 	})
 	e.Cfg.NoFlagCheck = !flags
 	e.Sup.NewJob()
-	e.Audit.Write("start", map[string]any{"task": msg, "model": prov + "/" + id})
+	e.Audit.Write("start", map[string]any{"task": msg, "model": c.modelName()})
 	c.mu.Lock()
 	c.step, c.win = 0, win
 	c.mu.Unlock()

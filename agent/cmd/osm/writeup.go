@@ -1,0 +1,104 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"osm/internal/blackboard"
+	"osm/internal/model"
+	"osm/internal/term"
+)
+
+// writeupPrompt asks for a report built only from the engine's evidence: the task, the accepted findings, and the
+// calls that ran against the target (newest kept first, ~8,000 chars, then in time order).
+func writeupPrompt(st *blackboard.State, ctf bool) string {
+	cut := func(s string, n int) string {
+		if r := []rune(s); len(r) > n {
+			return string(r[:n]) + "…"
+		}
+		return s
+	}
+	var b strings.Builder
+	if ctf {
+		b.WriteString("Write a CTF writeup in Markdown: the challenge, the steps that solved it (exact commands), and the flag.")
+	} else {
+		b.WriteString("Write a bug report in Markdown: title, severity, affected URL/endpoint, steps to reproduce with the " +
+			"exact requests, evidence, impact, fix.")
+	}
+	b.WriteString(" Use only the evidence below; mark anything it does not show as (unverified).\n\nTask: " + st.Task + "\n")
+	for _, v := range st.Findings {
+		if v.OK {
+			fmt.Fprintf(&b, "\nAccepted finding: %s (proof %s)", v.Claim, v.ExecID)
+		}
+	}
+	var ev []string
+	used := 0
+	for i := len(st.Execs) - 1; i >= 0; i-- {
+		e := st.Execs[i]
+		if !e.Ran { // the model's own writes and failed calls are not evidence
+			continue
+		}
+		l := fmt.Sprintf("#%s %s %s -> %s", e.ID, e.Tool, cut(e.Input, 300), cut(e.Out, 1200))
+		if used+len(l) > 8000 {
+			break
+		}
+		ev, used = append([]string{l}, ev...), used+len(l)+1
+	}
+	return b.String() + "\n\nEvidence (tool calls, oldest first):\n" + strings.Join(ev, "\n")
+}
+
+// writeup asks the model, without tools, for a report from the evidence and saves it in the work folder.
+func (c *chat) writeup(file string) {
+	if c.eng == nil {
+		c.say(term.Dim, "nothing to write up yet: run a job first")
+		return
+	}
+	cl, _, ctxSize, _, err := c.client()
+	if err != nil {
+		c.say(term.Red, err.Error())
+		return
+	}
+	cl.Stream = nil // the report goes to a file; the spinner shows progress
+	msgs := []model.Msg{{Role: "user", Content: writeupPrompt(c.eng.State, !c.eng.Cfg.NoFlagCheck)}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	var rep model.Reply
+	go func() {
+		defer close(done)
+		rep, err = cl.Chat(ctx, msgs, nil, model.Params{Temperature: 0.3, TopP: 0.9, TopK: 20, MaxTokens: min(8192, ctxSize/4)})
+	}()
+	c.mu.Lock()
+	c.phase, c.step = "writing the report", 0
+	c.mu.Unlock()
+	c.wait(cancel, done)
+	c.mu.Lock()
+	c.phase = ""
+	c.mu.Unlock()
+	text := strings.TrimSpace(rep.Msg.Content)
+	switch {
+	case ctx.Err() != nil:
+		c.say(term.Dim, "stopped ("+c.stopKey+")")
+		return
+	case err != nil:
+		c.say(term.Red, err.Error())
+		return
+	case text == "":
+		c.say(term.Red, "no report: the model returned no text")
+		return
+	}
+	path := cmp.Or(file, "writeup-"+time.Now().Format("20060102-1504")+".md")
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(c.eng.Tools.Box.Dir, path)
+	}
+	if err := os.WriteFile(path, []byte(text+"\n"), 0o644); err != nil {
+		c.say(term.Red, err.Error())
+		return
+	}
+	c.say(term.Green, "saved "+tilde(path, c.o.Home))
+}
