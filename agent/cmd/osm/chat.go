@@ -50,6 +50,7 @@ var commands = []term.Item{
 	{Label: "/scope", Detail: "[targets]  hosts and networks the agent may touch"},
 	{Label: "/mode", Detail: "[yolo|auto|ask]  run every command, ask for those that may change something, or ask for all"},
 	{Label: "/tasks", Detail: "the agent's step list for this conversation"},
+	{Label: "/context", Detail: "what fills the context window, part by part"},
 	{Label: "/help", Detail: "list the commands"},
 	{Label: "/exit", Detail: "quit"},
 }
@@ -67,6 +68,7 @@ var examples = map[string]string{
 	"/scope":   "e.g. /scope 10.10.11.0/24,app.example.com before testing that program",
 	"/mode":    "e.g. /mode auto on a live target: reads run, changes ask first",
 	"/tasks":   "e.g. see what the agent has left on a long engagement: /tasks",
+	"/context": "e.g. replies slow down: /context shows what fills the window",
 	"/help":    "e.g. /help plan shows one command",
 	"/exit":    "e.g. /exit or Ctrl-D; the conversation stays for /resume",
 }
@@ -338,6 +340,19 @@ func (c *chat) command(text string) bool {
 		return false
 	case "/help":
 		c.help(arg)
+	case "/context":
+		if len(c.msgs) == 0 {
+			c.say(term.Dim, "nothing sent yet")
+			break
+		}
+		var schema json.RawMessage
+		if c.eng != nil {
+			schema = c.eng.Schema()
+		}
+		c.mu.Lock()
+		used, win := c.used, c.win
+		c.mu.Unlock()
+		c.say(term.Plain, strings.Join(contextReport(c.msgs, schema, used, win), "\n"))
 	case "/tasks":
 		if c.eng == nil || c.eng.State.TaskList() == "" {
 			c.say(term.Dim, "no task list yet")

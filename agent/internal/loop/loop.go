@@ -196,10 +196,10 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			msgs, lastTotal, since = e.compact(msgs, true), 0, 0
 			e.note("[agent] context nearly full: old turns replaced by the state summary")
 		}
-		rep, err := e.Model.Chat(ctx, msgs, e.schema(), p)
+		rep, err := e.Model.Chat(ctx, msgs, e.Schema(), p)
 		if err != nil && ctx.Err() == nil && overflowRE.MatchString(err.Error()) {
 			msgs = e.compact(msgs, false) // overflow despite the estimate: task + summary only, once
-			rep, err = e.Model.Chat(ctx, msgs, e.schema(), p)
+			rep, err = e.Model.Chat(ctx, msgs, e.Schema(), p)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -288,8 +288,8 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 
 const delegateSchema = `{"type": "function", "function": {"name": "delegate", "description": "Hand a self-contained sub-task to a helper with a fresh context and the same tools; you get back only its short report. Use it for long explorations whose details you won't need.", "parameters": {"type": "object", "properties": {"task": {"type": "string", "description": "what to do and what to report, with every detail it needs"}}, "required": ["task"]}}}`
 
-// schema: the job's tools, plus delegate when offered.
-func (e *Engine) schema() json.RawMessage {
+// Schema: the job's tools, plus delegate when offered.
+func (e *Engine) Schema() json.RawMessage {
 	s := e.Tools.Schema()
 	if !e.Cfg.Delegate {
 		return s
