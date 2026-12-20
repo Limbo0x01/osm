@@ -32,13 +32,15 @@ const (
 	CtrlU
 	CtrlW
 	Paste
-	Newline // Alt+Enter: a line break inside the input
-	Resize  // the window changed size: nothing to apply, only a redraw
-	Click   // mouse press (SGR 1006): X, Y are 1-based terminal columns/rows
-	WheelUp // mouse wheel up: scroll the scrollback (3 lines a notch)
-	WheelDn // mouse wheel down
-	PageUp  // Page Up: scroll the scrollback 10 lines
-	PageDn  // Page Down
+	Newline  // Alt+Enter: a line break inside the input
+	Resize   // the window changed size: nothing to apply, only a redraw
+	Click    // mouse press (SGR 1006): X, Y are 1-based terminal columns/rows
+	WheelUp  // mouse wheel up: scroll the scrollback (3 lines a notch)
+	WheelDn  // mouse wheel down
+	PageUp   // Page Up: scroll the scrollback 10 lines
+	PageDn   // Page Down
+	DragMove // left button held, mouse moved (1002 motion): extend the selection to X, Y
+	DragEnd  // left button released (final 'm'): yank the selection
 )
 
 // Key is one key press; Rune for Code Rune, Text for a bracketed paste (newlines normalized to "\n"),
@@ -174,17 +176,24 @@ func csi(params string, final byte) Key {
 		return Key{Code: Home}
 	case 'F':
 		return Key{Code: End}
-	case 'M', 'm': // SGR mouse: ESC [ < b;x;y M (press) / m (release)
+	case 'M', 'm': // SGR mouse: ESC [ < b;x;y M (press/motion) / m (release)
 		var b, x, y int
-		if _, err := fmt.Sscanf(strings.TrimPrefix(params, "<"), "%d;%d;%d", &b, &x, &y); err == nil && final == 'M' {
-			switch b { // wheel buttons are exact values, checked first (64 & 3 == 0 would match the click case)
-			case 64:
-				return Key{Code: WheelUp}
-			case 65:
-				return Key{Code: WheelDn}
-			}
-			if b&3 == 0 { // left button
-				return Key{Code: Click, X: x, Y: y}
+		if _, err := fmt.Sscanf(strings.TrimPrefix(params, "<"), "%d;%d;%d", &b, &x, &y); err == nil {
+			if final == 'M' {
+				switch b { // wheel buttons are exact values, checked first (64 & 3 == 0 would match the click case)
+				case 64:
+					return Key{Code: WheelUp}
+				case 65:
+					return Key{Code: WheelDn}
+				}
+				if b&32 != 0 && b&3 == 0 { // motion flag + left button held
+					return Key{Code: DragMove, X: x, Y: y}
+				}
+				if b&3 == 0 { // left button press
+					return Key{Code: Click, X: x, Y: y}
+				}
+			} else if b&3 == 0 { // left button release
+				return Key{Code: DragEnd, X: x, Y: y}
 			}
 		}
 		return Key{Code: -1}

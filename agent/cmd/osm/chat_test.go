@@ -422,22 +422,62 @@ func TestToolViewExpandToggle(t *testing.T) {
 	r.typeKeys("\r") // a plain Enter still submits (not swallowed by the view keys)
 	r.waitFor(t, "done")
 	r.exit(t)
+	if n := strings.Count(r.out.String(), "▾ run_shell"); n != 1 {
+		t.Fatalf("expanded header printed %d times (want 1: in-place, no duplicates)", n)
+	}
+	if n := strings.Count(r.out.String(), "▸ run_shell"); n < 2 { // initial + collapsed re-draw
+		t.Fatalf("collapsed header printed %d times", n)
+	}
+}
+
+func TestHistIdxShortHistory(t *testing.T) { // history shorter than the viewport: idx 0 is row 1
+	var buf bytes.Buffer
+	c := &chat{scr: term.NewScreen(&buf, false), o: chatOpts{Width: func() int { return 80 }}}
+	c.scr.Print("l1", "l2", "l3", "l4")
+	for y, want := range map[int]int{1: 0, 2: 1, 4: 3} {
+		if got := c.histIdx(y); got != want {
+			t.Fatalf("row %d: idx %d want %d", y, got, want)
+		}
+	}
 }
 
 func TestClickViewMapsViewportRows(t *testing.T) {
 	var buf bytes.Buffer
 	c := &chat{scr: term.NewScreen(&buf, false), o: chatOpts{Width: func() int { return 80 }}}
-	c.scr.Print("banner") // row 1
-	c.views = []toolView{{row: 2, tool: "run_shell", input: "ls", out: []string{"a", "b", "c", "d", "e", "f"}, open: false}}
-	c.scr.Print("▸ run_shell  ls", "a", "b", "c", "d", "e", "… (1 more lines)") // header at row 2, 6 lines
-	c.scr.Print("▸ http_request  GET /")                                        // row 9
-	// height 24, total rows 9: viewport row y maps to abs = 9 + 0 - 24 + y; header row 2 is at y = 17
-	c.clickView(17)
-	if !c.views[0].open {
-		t.Fatalf("click on row 18 should open the first view:\n%s", buf.String())
+	c.scr.Print("banner") // hist idx 0
+	v := &toolView{tool: "run_shell", input: "ls", out: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}}
+	c.views = []toolView{*v}
+	c.printView(&c.views[0], "", 80) // header at hist idx 1, 7 lines: header + 5 + hint
+	c.scr.Print("▸ http_request  GET /")
+	// height 24, no block, hist 9 < win: header idx 1 is viewport row 2
+	if c.scr.HistLen() != 9 || c.views[0].start != 1 || c.views[0].span != 7 {
+		t.Fatalf("setup: hist %d start %d span %d", c.scr.HistLen(), c.views[0].start, c.views[0].span)
 	}
-	if !strings.Contains(buf.String(), "f") {
-		t.Fatalf("expanded print should show line f:\n%s", buf.String())
+	c.clickView(2) // expand, in place
+	if !c.views[0].open || c.views[0].span != 11 || c.scr.HistLen() != 13 {
+		t.Fatalf("expanded: open %v span %d hist %d", c.views[0].open, c.views[0].span, c.scr.HistLen())
+	}
+	c.clickView(2) // hide, in place: start is clamped at 0, header stays on row 2
+	// no duplicate left behind
+	if c.views[0].open || c.views[0].span != 7 || c.scr.HistLen() != 9 {
+		t.Fatalf("hidden: open %v span %d hist %d", c.views[0].open, c.views[0].span, c.scr.HistLen())
+	}
+	if n := strings.Count(buf.String(), "run_shell  ls"); n < 2 { // initial + one re-draw, never three
+		t.Fatalf("header printed %d times in buffer", n)
+	}
+}
+
+// Drag-select: press, move, release -> highlight in the replay, plain text on yank.
+func TestSelectionHighlightAndYank(t *testing.T) {
+	var buf bytes.Buffer
+	s := term.NewScreen(&buf, false)
+	s.Print("plain", "\x1b[36mcyan\x1b[0m", "tail")
+	s.SetSelection(1, 2)
+	if !strings.Contains(buf.String(), "\x1b[7m\x1b[36mcyan\x1b[0m\x1b[7m\x1b[0m") {
+		t.Fatalf("highlighted replay:\n%q", buf.String())
+	}
+	if got := s.Yank(); got != "cyan\ntail\n" {
+		t.Fatalf("yank: %q", got)
 	}
 }
 

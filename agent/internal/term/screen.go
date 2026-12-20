@@ -1,8 +1,11 @@
 package term
 
 import (
+	"encoding/base64"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"strings"
 	"sync"
 )
@@ -24,21 +27,22 @@ var sgr = map[Style]string{Dim: "2", Bold: "1", Green: "32", Red: "31", Cyan: "3
 // stays at the bottom. The cursor always rests on the block's first line, so a redraw needs only relative moves.
 // Block lines must fit the width (no wrapping), which Line.View and List.Lines ensure.
 type Screen struct {
-	mu    sync.Mutex
-	w     io.Writer
-	color bool
-	block []string
-	col   int
-	rows  int      // lines ever printed above the block (absolute row of the next Print's first line)
-	hist  []string // every line ever printed, styled as written (the scrollback the wheel replays)
-	off   int      // scrollback offset: 0 = live tail, >0 = scrolled that many lines up
+	mu     sync.Mutex
+	w      io.Writer
+	color  bool
+	block  []string
+	col    int
+	rows   int      // lines ever printed above the block (absolute row of the next Print's first line)
+	hist   []string // every line ever printed, styled as written (the scrollback the wheel replays)
+	off    int      // scrollback offset: 0 = live tail, >0 = scrolled that many lines up
+	lo, hi int      // selection in hist indices, inclusive; lo < 0 = none
 	// Width, when set, is the terminal's width now. A terminal that got narrower rewraps the block's first line,
 	// leaving the cursor rows below its start; the next redraw moves up to that start first.
 	Width func() int
 	drawW int // the width at the last redraw
 }
 
-func NewScreen(w io.Writer, color bool) *Screen { return &Screen{w: w, color: color} }
+func NewScreen(w io.Writer, color bool) *Screen { return &Screen{w: w, color: color, lo: -1, hi: -1} }
 
 // Rows is the absolute row the next Print's first line lands on (1-based, from the top of the
 // scrollback): click handlers map a viewport row back to a view by it.
@@ -65,6 +69,76 @@ func (s *Screen) Offset() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.off
+}
+
+// SetSelection marks hist[lo..hi] (inclusive, either order) for highlight; hi < 0 clears it.
+// Replays so the highlight shows immediately.
+func (s *Screen) SetSelection(lo, hi int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if hi < 0 || lo < 0 {
+		s.lo, s.hi = -1, -1
+	} else if lo > hi {
+		s.lo, s.hi = hi, lo
+	} else {
+		s.lo, s.hi = lo, hi
+	}
+	s.replay(&strings.Builder{})
+}
+
+// Selection is the current selection, or ok=false when there is none.
+func (s *Screen) Selection() (lo, hi int, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lo, s.hi, s.lo >= 0 && s.hi >= s.lo
+}
+
+// Yank copies the selection to the clipboard: OSC 52 for the terminal, and tmux's buffer
+// when inside tmux (Shift+V pastes it). Returns the plain text; no selection = "".
+func (s *Screen) Yank() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lo < 0 || s.hi < s.lo || len(s.hist) == 0 {
+		return ""
+	}
+	lo := max(0, min(s.lo, len(s.hist)-1))
+	hi := max(lo, min(s.hi, len(s.hist)-1))
+	text := strings.Join(stripANSI(s.hist[lo:hi+1]), "\n") + "\n"
+	io.WriteString(s.w, "\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(text))+"\x1b\\")
+	if os.Getenv("TMUX") != "" { // best effort; the OSC 52 above already went out
+		cmd := exec.Command("tmux", "load-buffer", "-")
+		cmd.Stdin = strings.NewReader(text)
+		_ = cmd.Run()
+	}
+	return text
+}
+
+// stripANSI drops SGR/CSI sequences (the styled hist lines) for clipboard text.
+func stripANSI(lines []string) []string {
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		var b strings.Builder
+		for i := 0; i < len(l); {
+			if l[i] == 0x1b && i+1 < len(l) && l[i+1] == '[' {
+				j := i + 2
+				for j < len(l) && (l[j] < 0x40 || l[j] > 0x7e) {
+					j++
+				}
+				i = min(j+1, len(l)) // skip through the final byte
+				continue
+			}
+			b.WriteByte(l[i])
+			i++
+		}
+		out = append(out, b.String())
+	}
+	return out
+}
+
+// highlight wraps a styled line in reverse video; every reset re-asserts the reverse so
+// the line stays highlighted end to end.
+func highlight(l string) string {
+	return "\x1b[7m" + strings.ReplaceAll(l, "\x1b[0m", "\x1b[0m\x1b[7m") + "\x1b[0m"
 }
 
 // Print writes lines above the block. Text from a model, a tool or a server must go through Style first.
@@ -153,7 +227,10 @@ func (s *Screen) replay(b *strings.Builder) {
 		end = 0
 	}
 	start := max(0, end-win)
-	for _, l := range s.hist[start:end] {
+	for i, l := range s.hist[start:end] {
+		if s.lo >= 0 && start+i >= s.lo && start+i <= s.hi {
+			l = highlight(l)
+		}
 		b.WriteString(l + "\n")
 	}
 	s.draw(b)
@@ -167,6 +244,28 @@ func (s *Screen) Scroll(lines int) {
 	defer s.mu.Unlock()
 	s.off = max(0, min(s.off+lines, len(s.hist)))
 	s.replay(&strings.Builder{})
+}
+
+// Splice replaces hist[start:start+oldLen] with lines in place (expand/collapse a tool
+// view without appending a duplicate) and replays. Returns the new span length.
+func (s *Screen) Splice(start, oldLen int, lines []string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if start < 0 {
+		start = 0
+	}
+	if start > len(s.hist) {
+		start = len(s.hist)
+	}
+	if oldLen < 0 || start+oldLen > len(s.hist) {
+		oldLen = len(s.hist) - start
+	}
+	n := append(append(s.hist[:start], lines...), s.hist[start+oldLen:]...)
+	s.hist = n
+	s.rows = len(n)
+	s.off = max(0, min(s.off, len(n)))
+	s.replay(&strings.Builder{})
+	return len(lines)
 }
 
 // Cursor shows or hides the terminal cursor (hidden while a job runs).

@@ -100,7 +100,7 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 	}
 	var once sync.Once
 	cleanup := func() {
-		once.Do(func() { os.Stdout.WriteString("\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?25h"); restore() })
+		once.Do(func() { os.Stdout.WriteString("\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[?25h"); restore() })
 	}
 	defer cleanup()
 	defer func() {
@@ -112,8 +112,8 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	go func() { <-sig; cleanup(); os.Exit(2) }()
-	os.Stdout.WriteString("\x1b[?2004h")            // bracketed paste: a pasted multi-line text arrives as one input
-	os.Stdout.WriteString("\x1b[?1000h\x1b[?1006h") // mouse reporting (SGR): clicks on tool headers expand them
+	os.Stdout.WriteString("\x1b[?2004h")                       // bracketed paste: a pasted multi-line text arrives as one input
+	os.Stdout.WriteString("\x1b[?1000h\x1b[?1002h\x1b[?1006h") // mouse reporting (SGR + motion): clicks expand, drags select
 	cwd, _ := os.Getwd()
 	winch, resize := make(chan os.Signal, 1), make(chan struct{}, 1)
 	signal.Notify(winch, syscall.SIGWINCH)

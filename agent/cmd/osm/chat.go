@@ -150,15 +150,17 @@ type chat struct {
 	sel   int        // index into views; -1 = none yet
 }
 
-// toolView: one tool event, kept whole for expansion. row is the absolute scrollback row of
-// its header line (term.Screen.Rows at print time), so a mouse click maps back to it.
+// toolView: one tool event, kept whole for expansion. start/span locate its lines in the
+// screen's history, so a toggle splices the block in place (no duplicate copies) and a
+// mouse click maps back to the header by index.
 type toolView struct {
-	row, n int
-	in     string // indent: "  " for a delegate's helper, "" otherwise
-	tool   string
-	input  string
-	out    []string
-	open   bool
+	start, span int
+	n           int
+	in          string // indent: "  " for a delegate's helper, "" otherwise
+	tool        string
+	input       string
+	out         []string
+	open        bool
 }
 
 func runChat(in io.Reader, out io.Writer, o chatOpts) int {
@@ -297,6 +299,12 @@ func (c *chat) prompt() (text string, ok bool) {
 		case term.Click:
 			c.clickView(k.Y)
 			c.drawPrompt()
+			continue
+		case term.DragMove:
+			c.dragTo(k.Y)
+			continue
+		case term.DragEnd:
+			c.dragEnd()
 			continue
 		case term.WheelUp:
 			c.scr.Scroll(3)
@@ -1125,6 +1133,10 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 				c.navView(1)
 			case k.Code == term.Click:
 				c.clickView(k.Y)
+			case k.Code == term.DragMove:
+				c.dragTo(k.Y)
+			case k.Code == term.DragEnd:
+				c.dragEnd()
 			case k.Code == term.WheelUp:
 				c.scr.Scroll(3)
 			case k.Code == term.WheelDn:
@@ -1495,8 +1507,9 @@ const (
 )
 
 // printView draws one tool event: collapsed = header + first 5 lines + a count of the rest;
-// open = up to viewMaxLines. Toggling re-prints the block below the scrollback.
-func (c *chat) printView(v toolView, in string, w int) {
+// open = up to viewMaxLines. First draw appends to history; re-draws splice into the same
+// span, so expanding and hiding never duplicate the block.
+func (c *chat) printView(v *toolView, in string, w int) {
 	s := c.scr
 	glyph := "▸"
 	if v.open {
@@ -1518,17 +1531,23 @@ func (c *chat) printView(v toolView, in string, w int) {
 		}
 		lines = append(lines, in+s.Style(term.Dim, hint))
 	}
+	if v.span > 0 {
+		v.span = s.Splice(v.start, v.span, lines)
+		return
+	}
+	v.start = s.HistLen()
 	s.Print(lines...)
+	v.span = len(lines)
 }
 
-// toggleView flips the selected view and re-prints it. Ctrl+O; click on a header does the same.
+// toggleView flips the selected view and re-prints it in place. Ctrl+O; click on a header does the same.
 func (c *chat) toggleView(i int) {
 	if i < 0 || i >= len(c.views) {
 		return
 	}
 	c.sel = i
 	c.views[i].open = !c.views[i].open
-	c.printView(c.views[i], c.views[i].in, c.o.Width())
+	c.printView(&c.views[i], c.views[i].in, c.o.Width())
 }
 
 // navView moves the selection (Ctrl+B prev, Ctrl+N next) and re-prints the selected view.
@@ -1538,20 +1557,42 @@ func (c *chat) navView(dir int) {
 	}
 	c.sel = min(max(c.sel+dir, 0), len(c.views)-1)
 	c.views[c.sel].open = false // nav previews collapsed; Ctrl+O opens it
-	c.printView(c.views[c.sel], c.views[c.sel].in, c.o.Width())
+	c.printView(&c.views[c.sel], c.views[c.sel].in, c.o.Width())
 }
 
-// clickView toggles the view whose header sits on terminal row y (SGR mouse, viewport-relative).
-func (c *chat) clickView(y int) {
+// histIdx maps a 1-based terminal row y to a 0-based index into the screen's history,
+// through the current scroll offset. The window starts at max(0, end-win) (replay's
+// formula): with a short history that is 0, so idx 0 sits on terminal row 1.
+func (c *chat) histIdx(y int) int {
 	win := term.Height(1) - c.scr.BlockRows()
-	idx := c.scr.HistLen() - c.scr.Offset() - win + y - 1 // viewport row y -> 0-based hist index
-	for i, v := range c.views {
-		if v.row-1 == idx {
+	end := c.scr.HistLen() - c.scr.Offset()
+	start := max(0, end-win)
+	return max(0, min(start+y-1, c.scr.HistLen()-1))
+}
+
+// clickView: a header click toggles its view; any other click starts a selection.
+func (c *chat) clickView(y int) {
+	idx := c.histIdx(y)
+	for i := range c.views {
+		if c.views[i].start == idx {
 			c.toggleView(i)
 			return
 		}
 	}
+	c.scr.SetSelection(idx, idx)
 }
+
+// dragTo extends the selection to row y (left button held, 1002 motion).
+func (c *chat) dragTo(y int) {
+	lo, _, ok := c.scr.Selection()
+	if !ok {
+		return
+	}
+	c.scr.SetSelection(lo, c.histIdx(y))
+}
+
+// dragEnd yanks the selection (OSC 52 + tmux load-buffer) and keeps it highlighted.
+func (c *chat) dragEnd() { c.scr.Yank() }
 
 // render shows the engine's progress. Everything from the model or a tool goes through Style (cleaned).
 func (c *chat) render(ev loop.Event) {
@@ -1567,16 +1608,16 @@ func (c *chat) render(ev loop.Event) {
 	case "tool":
 		in := map[bool]string{true: "  ", false: ""}[ev.Sub] // a delegate's helper, indented
 		w -= len(in)
-		v := toolView{row: s.Rows(), in: in, tool: ev.Tool, input: toolInput(ev.Tool, ev.Args),
+		v := &toolView{in: in, tool: ev.Tool, input: toolInput(ev.Tool, ev.Args),
 			out: strings.Split(strings.TrimRight(ev.Out, "\n"), "\n")}
 		v.n = len(v.out)
 		v.open = ev.Tool == "tasks" // the list is for the user: all of it
-		c.views = append(c.views, v)
+		c.views = append(c.views, *v)
 		if len(c.views) > 12 {
 			c.views = c.views[len(c.views)-12:]
 		}
 		c.sel = len(c.views) - 1
-		c.printView(v, in, w)
+		c.printView(&c.views[c.sel], in, w)
 	case "answer":
 		if !c.streamed && !ev.Sub { // a helper's report shows under its delegate line
 			s.Print(s.Markdown(ev.Text, w)...)
