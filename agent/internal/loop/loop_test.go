@@ -131,6 +131,49 @@ func TestSolveIsGatedAndRecorded(t *testing.T) {
 	}
 }
 
+// multiCall builds one reply with several run_shell calls, each sleeping a second.
+func multiCall(cmds ...string) string {
+	calls := []any{}
+	for i, cmd := range cmds {
+		args, _ := json.Marshal(map[string]string{"command": cmd})
+		calls = append(calls, map[string]any{"id": fmt.Sprintf("c%d", i+1), "type": "function",
+			"function": map[string]any{"name": "run_shell", "arguments": string(args)}})
+	}
+	b, _ := json.Marshal(map[string]any{"role": "assistant", "content": "", "tool_calls": calls})
+	return string(b)
+}
+
+func TestParallelBatchRunsConcurrentAndRecordsInOrder(t *testing.T) {
+	r := newRig(t, shellCall("base64 -d cipher.txt"), // decode the flag first, so the gate has proof
+		multiCall("sleep 1; echo one", "sleep 1; echo two", "sleep 1; echo three"),
+		answer("The flag is OSM{in_the_box}"))
+	start := time.Now()
+	if status, err := r.eng.Run(context.Background()); err != nil || status != "solved" {
+		t.Fatalf("status %q err %v\n%s", status, err, r.log.String())
+	}
+	if d := time.Since(start); d > 2500*time.Millisecond { // sequential would take 3s of sleeps alone
+		t.Fatalf("batch took %v, want under 2.5s (parallel)", d)
+	}
+	l, err := blackboard.Load(filepath.Join(r.run, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Execs) != 4 || l.Execs[1].ID != "e2" || l.Execs[2].ID != "e3" || l.Execs[3].ID != "e4" ||
+		l.Execs[1].Out != "one" || l.Execs[2].Out != "two" || l.Execs[3].Out != "three" {
+		t.Fatalf("execs in call order: %+v", l.Execs)
+	}
+	msgs := r.fake.reqs[2]["messages"].([]any) // the third request sees all three tool messages
+	if len(msgs) != 7 {
+		t.Fatalf("messages: %v", msgs)
+	}
+	for i, want := range []string{"one", "two", "three"} {
+		m := msgs[4+i].(map[string]any)
+		if m["role"] != "tool" || m["content"] != want || m["tool_call_id"] != fmt.Sprintf("c%d", i+1) {
+			t.Fatalf("tool message %d: %v", i, m)
+		}
+	}
+}
+
 func TestFabricatedFlagIsPushedBackThenRejected(t *testing.T) {
 	r := newRig(t, shellCall("cat cipher.txt"), answer("OSM{fake_flag_x}"), answer("I have not found it yet."))
 	status, _ := r.eng.Run(context.Background())
@@ -277,8 +320,10 @@ func TestStopBetweenCallsAnswersEveryCall(t *testing.T) {
 	r.eng.Audit = al
 	out, _, stop, _ := r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "go"}})
 	n := len(out)
+	// parallel batch: both approved before the first one runs, so both run and both get answered;
+	// the kill file lands and the loop stops at the next check.
 	if stop != "killed" || n < 2 || out[n-2].Role != "tool" || out[n-2].ToolCallID != "a" ||
-		out[n-1].ToolCallID != "b" || out[n-1].Content != "(not run: stopped)" {
+		out[n-1].ToolCallID != "b" || !strings.Contains(out[n-1].Content, "cipher.txt") {
 		t.Fatalf("stop %q, tail %+v", stop, out[max(0, n-2):])
 	}
 }

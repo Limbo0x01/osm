@@ -34,6 +34,43 @@ func TestIdenticalCallsNudgeThenStop(t *testing.T) {
 	}
 }
 
+func TestFetchKey(t *testing.T) {
+	for _, tc := range []struct{ name, args, want string }{
+		{"http_request", `{"method":"GET","url":"http://127.0.0.1:8101/"}`, "fetch GET http://127.0.0.1:8101/"},
+		{"http_request", `{"url":"http://127.0.0.1:8101/x"}`, "fetch GET http://127.0.0.1:8101/x"}, // method defaults
+		{"http_request", `{"method":"post","url":"http://127.0.0.1:8101/login"}`, "fetch POST http://127.0.0.1:8101/login"},
+		{"run_shell", sh("curl -s -i http://127.0.0.1:8101/"), "fetch GET http://127.0.0.1:8101/"},
+		{"run_shell", sh("curl -s -X POST -d 'a=1' http://127.0.0.1:8101/login"), "fetch POST http://127.0.0.1:8101/login"},
+		{"run_shell", sh("curl -sXPOST 127.0.0.1:8101/x"), "fetch POST 127.0.0.1:8101/x"},
+		{"run_shell", sh("curl -s -o page.html http://127.0.0.1:8101/ | head"), "fetch GET http://127.0.0.1:8101/"},
+		{"read", `{"path":"note.txt"}`, "read note.txt"},
+	} {
+		k, ok := fetchKey(tc.name, tc.args)
+		if !ok || k != tc.want {
+			t.Errorf("fetchKey(%s) = %q,%v; want %q", tc.name, k, ok, tc.want)
+		}
+	}
+	if _, ok := fetchKey("run_shell", sh("curl -s http://a/ | curl -s http://b/")); ok {
+		t.Error("two curl stages: want no fetch key")
+	}
+	if _, ok := fetchKey("run_shell", sh("ls -la")); ok {
+		t.Error("ls: want no fetch key")
+	}
+}
+
+func TestSameTargetSameResultNudge(t *testing.T) {
+	s := newSup(t)
+	s.After("http_request", `{"method":"GET","url":"http://127.0.0.1:8101/"}`, "HTTP/1.0 200 OK")
+	out, _ := s.After("run_shell", sh("curl -s -i http://127.0.0.1:8101/"), "HTTP/1.0 200 OK") // same target, other tool
+	if !strings.HasPrefix(out, "(same target, same result") {
+		t.Fatalf("want same-target nudge, got %q", out)
+	}
+	out, _ = s.After("run_shell", sh("curl -s -i http://127.0.0.1:8101/"), "HTTP/1.0 200 OK\nchanged body") // new output: no nudge
+	if strings.HasPrefix(out, "(same target") {
+		t.Fatalf("changed output must not nudge: %q", out)
+	}
+}
+
 func TestSameOutputThreeTimesNudges(t *testing.T) {
 	s := newSup(t)
 	s.After("run_shell", sh("a1"), "same")

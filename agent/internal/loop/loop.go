@@ -12,6 +12,7 @@ import (
 	"osm/internal/hooks"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"osm/internal/audit"
@@ -263,20 +264,30 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			}
 			return fmt.Sprintf("call_%d_%d", st.Steps, i)
 		}
-		for i, c := range calls {
-			if e.Audit.Killed() || ctx.Err() != nil {
-				for ; i < len(calls); i++ { // hosted APIs reject a conversation with an unanswered tool call
-					msgs = append(msgs, model.Msg{Role: "tool", Content: "(not run: stopped)", ToolCallID: callID(i)})
-				}
+		if parallelBatch(calls) { // independent IO calls in one reply: run them together
+			outs, killed := e.runBatch(ctx, calls)
+			for i, out := range outs {
+				msgs = append(msgs, model.Msg{Role: "tool", Content: out, ToolCallID: callID(i)})
+			}
+			if killed {
 				return msgs, "", "killed", st.Save()
 			}
-			out := ""
-			if c.Name == "delegate" && e.Cfg.Delegate {
-				out = e.delegate(ctx, msgs, c)
-			} else {
-				out = e.runCall(ctx, c)
+		} else {
+			for i, c := range calls {
+				if e.Audit.Killed() || ctx.Err() != nil {
+					for ; i < len(calls); i++ { // hosted APIs reject a conversation with an unanswered tool call
+						msgs = append(msgs, model.Msg{Role: "tool", Content: "(not run: stopped)", ToolCallID: callID(i)})
+					}
+					return msgs, "", "killed", st.Save()
+				}
+				out := ""
+				if c.Name == "delegate" && e.Cfg.Delegate {
+					out = e.delegate(ctx, msgs, c)
+				} else {
+					out = e.runCall(ctx, c)
+				}
+				msgs = append(msgs, model.Msg{Role: "tool", Content: out, ToolCallID: callID(i)})
 			}
-			msgs = append(msgs, model.Msg{Role: "tool", Content: out, ToolCallID: callID(i)})
 		}
 		if err := st.Save(); err != nil {
 			return msgs, "", "", err
@@ -345,37 +356,120 @@ func (e *Engine) hookCheck(ctx context.Context, c tools.Call) string {
 	return e.Hooks.Check(ctx, c.Name, json.RawMessage(c.Args))
 }
 
-func (e *Engine) runCall(ctx context.Context, c tools.Call) string {
-	var out string
+// parallelBatch: every call is plain IO (a shell or HTTP fetch, a file tool, remember). Anything that
+// mutates shared state (load's tool list, tasks, background jobs, MCP conns) or recurses (delegate)
+// runs the old sequential path, so no shared state is ever touched by two goroutines at once.
+var parallelTools = map[string]bool{"run_shell": true, "http_request": true, "read": true, "edit": true,
+	"write": true, "grep": true, "glob": true, "remember": true}
+
+func parallelBatch(calls []tools.Call) bool {
+	if len(calls) < 2 {
+		return false
+	}
+	for _, c := range calls {
+		if !parallelTools[c.Name] {
+			return false
+		}
+	}
+	return true
+}
+
+// prepCall is the stateful front half of a call: supervisor guards, parse errors, before hooks. out is the
+// model's answer when the call must not run (run=false); the bookkeeping (State.Block, audit) happens here,
+// in call order, before any execution starts.
+func (e *Engine) prepCall(ctx context.Context, c tools.Call) (out string, run bool) {
 	if why := e.Sup.Before(c.Name, c.Args); why != "" {
 		e.State.Block(c.Args, why)
 		e.Audit.Write("refuse", map[string]any{"tool": c.Name, "args": c.Args, "reason": why})
-		out = why
-	} else if c.Err != "" {
-		out = c.Err
-	} else if why := e.hookCheck(ctx, c); why != "" {
+		return why, false
+	}
+	if c.Err != "" {
+		return c.Err, false
+	}
+	if why := e.hookCheck(ctx, c); why != "" {
 		e.State.Block(c.Args, why)
 		e.Audit.Write("hook", map[string]any{"tool": c.Name, "args": c.Args, "reason": why})
-		out = "(not run: blocked by a hook: " + why + ")"
+		return "(not run: blocked by a hook: " + why + ")", false
+	}
+	return "", true
+}
+
+// runExec is the stateless middle: the tool itself plus the after hooks. No blackboard, audit or
+// supervisor state, so it is safe to run concurrently.
+func (e *Engine) runExec(ctx context.Context, c tools.Call) (r tools.Result, out string) {
+	r = e.exec(ctx, c)
+	out = r.Out
+	if c.Name != "load" {
+		if note := e.Hooks.Note(ctx, c.Name, json.RawMessage(c.Args), r.Out); note != "" {
+			out += "\n[hook] " + note
+		}
+	}
+	return r, out
+}
+
+// recordCall is the stateful back half: blackboard, audit, supervisor nudges, screen. Sequential, in call
+// order, so exec ids and the audit log read exactly like the sequential path.
+func (e *Engine) recordCall(c tools.Call, r tools.Result, out string) string {
+	if r.Blocked != "" {
+		e.State.Block(r.Input, r.Blocked)
+		e.Audit.Write("block", map[string]any{"tool": c.Name, "input": r.Input, "reason": r.Blocked})
 	} else {
-		r := e.exec(ctx, c)
-		if r.Blocked != "" {
-			e.State.Block(r.Input, r.Blocked)
-			e.Audit.Write("block", map[string]any{"tool": c.Name, "input": r.Input, "reason": r.Blocked})
-		} else {
-			x := e.State.AddExec(c.Name, r.Input, r.Out, r.Ran)
-			e.Audit.Write("exec", map[string]any{"id": x.ID, "tool": c.Name, "input": r.Input, "sha256": x.SHA256, "ran": r.Ran})
-		}
-		out = r.Out
-		if c.Name != "load" {
-			if note := e.Hooks.Note(ctx, c.Name, json.RawMessage(c.Args), r.Out); note != "" {
-				out += "\n[hook] " + note
-			}
-		}
+		x := e.State.AddExec(c.Name, r.Input, r.Out, r.Ran)
+		e.Audit.Write("exec", map[string]any{"id": x.ID, "tool": c.Name, "input": r.Input, "sha256": x.SHA256, "ran": r.Ran})
 	}
 	out, _ = e.Sup.After(c.Name, c.Args, out)
 	e.emit(Event{Kind: "tool", Tool: c.Name, Args: c.Args, Out: out})
 	return out
+}
+
+// runCall: prep, exec, record, one call at a time.
+func (e *Engine) runCall(ctx context.Context, c tools.Call) string {
+	out, run := e.prepCall(ctx, c)
+	if !run {
+		out, _ = e.Sup.After(c.Name, c.Args, out)
+		e.emit(Event{Kind: "tool", Tool: c.Name, Args: c.Args, Out: out})
+		return out
+	}
+	r, out := e.runExec(ctx, c)
+	return e.recordCall(c, r, out)
+}
+
+// runBatch runs a parallelBatch: preps in order, execs concurrently, records in order. killed means a
+// stop was seen during prep; the started calls still finish, the rest answer "(not run: stopped)".
+func (e *Engine) runBatch(ctx context.Context, calls []tools.Call) (outs []string, killed bool) {
+	outs = make([]string, len(calls))
+	preps := make([]bool, len(calls))
+	for i, c := range calls {
+		if e.Audit.Killed() || ctx.Err() != nil {
+			killed = true
+			for ; i < len(calls); i++ {
+				outs[i], preps[i] = "(not run: stopped)", false
+			}
+			break
+		}
+		outs[i], preps[i] = e.prepCall(ctx, c)
+	}
+	results := make([]tools.Result, len(calls))
+	var wg sync.WaitGroup
+	for i, c := range calls {
+		if !preps[i] {
+			continue
+		}
+		wg.Add(1)
+		go func(i int, c tools.Call) {
+			defer wg.Done()
+			var out string
+			results[i], out = e.runExec(ctx, c)
+			outs[i] = out
+		}(i, c)
+	}
+	wg.Wait()
+	for i, c := range calls {
+		if preps[i] {
+			outs[i] = e.recordCall(c, results[i], outs[i])
+		}
+	}
+	return outs, killed
 }
 
 // Restore brings back what a saved conversation had: its loaded tools and its last task list, by replaying those

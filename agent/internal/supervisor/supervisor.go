@@ -24,11 +24,13 @@ type Supervisor struct {
 	lastKey       string
 	repeats       int
 	outs          []string
+	seen          map[string]string // fetch/read key -> first output, for the same-target nudge
 }
 
 // NewAttempt resets the per-attempt guards; the caps keep counting.
 func (s *Supervisor) NewAttempt() {
 	s.done, s.lastKey, s.repeats, s.outs, s.Blocked = nil, "", 0, nil, 0
+	s.seen = map[string]string{}
 }
 
 // NewJob starts a fresh job (one chat message): the per-attempt state and the caps both reset.
@@ -152,7 +154,111 @@ func (s *Supervisor) After(name, args, out string) (string, bool) {
 	}
 	s.lastKey = key
 	s.outs = append(s.outs, out)
+	if k, ok := fetchKey(name, args); ok { // same target fetched again, byte-identical: the model is re-reading, not re-checking
+		if prev, seen := s.seen[k]; seen && prev == out {
+			first := strings.SplitN(out, "\n", 2)[0]
+			if len(first) > 120 {
+				first = first[:120] + "…"
+			}
+			out = "(same target, same result as an earlier call above (" + first + "): the answer is already in your context. " +
+				"Decode or parse it, or move to a different target.)\n" + out
+		} else {
+			if s.seen == nil {
+				s.seen = map[string]string{}
+			}
+			s.seen[k] = out
+		}
+	}
 	return out, stuck
+}
+
+// fetchKey names a call by the thing it fetches: "fetch GET http://host/x" for http_request and single-curl
+// shells, "read path" for the read tool. ok=false for everything else (multi-stage pipelines, other tools).
+func fetchKey(name, args string) (string, bool) {
+	var a map[string]any
+	if json.Unmarshal([]byte(args), &a) != nil {
+		return "", false
+	}
+	str := func(k string) string {
+		if v, ok := a[k].(string); ok {
+			return v
+		}
+		return ""
+	}
+	switch name {
+	case "http_request":
+		m := strings.ToUpper(str("method"))
+		if m == "" {
+			m = "GET"
+		}
+		if u := str("url"); u != "" {
+			return "fetch " + m + " " + u, true
+		}
+	case "read":
+		if p := str("path"); p != "" {
+			return "read " + p, true
+		}
+	case "run_shell":
+		if u, m, ok := shellFetch(str("command")); ok {
+			return "fetch " + m + " " + u, true
+		}
+	}
+	return "", false
+}
+
+// takesNext: a short-flag cluster eats the next argument only when a value-taking flag sits in last
+// position (-so eats the next arg; -sXPOST has its value glued on after X, so nothing is eaten).
+func takesNext(f string) bool {
+	const valueFlags = "odHbcAumwFTeKzYX" // curl: -o -d -H -b -c -A -u -m -w -F -T -E -K -z -Y -X
+	for i := 1; i < len(f); i++ {
+		if strings.IndexByte(valueFlags, f[i]) >= 0 {
+			return i == len(f)-1
+		}
+	}
+	return false
+}
+
+// shellFetch finds the one curl/wget URL of a command (one pipeline stage, one URL); the rest is not a fetch.
+func shellFetch(c string) (url, method string, ok bool) {
+	stages := strings.FieldsFunc(c, func(r rune) bool { return strings.ContainsRune(";|&", r) })
+	var found []string
+	m := "GET"
+	for _, st := range stages {
+		f := strings.Fields(st)
+		if len(f) == 0 || (f[0] != "curl" && f[0] != "wget") {
+			continue
+		}
+		for i := 1; i < len(f); i++ {
+			switch {
+			case f[i] == "-X" || f[i] == "--request":
+				if i+1 < len(f) {
+					m = strings.ToUpper(f[i+1])
+					i++
+				}
+			case strings.HasPrefix(f[i], "-X") && len(f[i]) > 2: // -XPOST
+				m = strings.ToUpper(f[i][2:])
+			case strings.HasPrefix(f[i], "-") && !strings.HasPrefix(f[i], "--"):
+				if j := strings.IndexByte(f[i][1:], 'X'); j >= 0 && j+1 < len(f[i])-1 {
+					m = strings.ToUpper(f[i][j+2:]) // -sXPOST: method glued after the X
+				}
+				if takesNext(f[i]) { // a value-taking flag in last position eats the next arg
+					i++
+				}
+			case strings.HasPrefix(f[i], "--") && !strings.Contains(f[i], "=") &&
+				strings.HasPrefix(f[i], "--output"), strings.HasPrefix(f[i], "--data"), strings.HasPrefix(f[i], "--header"),
+				strings.HasPrefix(f[i], "--user"), strings.HasPrefix(f[i], "--max-time"):
+				i++
+			default:
+				if !strings.HasPrefix(f[i], "-") { // a positional arg: the URL
+					found = append(found, f[i])
+				}
+			}
+		}
+	}
+	if len(found) != 1 {
+		return "", "", false
+	}
+	return found[0], m, true
 }
 
 // Looping: the 1.7B sometimes degenerates into one short pattern (""""... for 2048 tokens): the last 600 chars
