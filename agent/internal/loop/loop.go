@@ -344,7 +344,7 @@ func (e *Engine) runCall(ctx context.Context, c tools.Call) string {
 	} else if c.Err != "" {
 		out = c.Err
 	} else {
-		r := e.Tools.Call(ctx, c.Name, c.Args)
+		r := e.exec(ctx, c)
 		if r.Blocked != "" {
 			e.State.Block(r.Input, r.Blocked)
 			e.Audit.Write("block", map[string]any{"tool": c.Name, "input": r.Input, "reason": r.Blocked})
@@ -357,6 +357,24 @@ func (e *Engine) runCall(ctx context.Context, c tools.Call) string {
 	out, _ = e.Sup.After(c.Name, c.Args, out)
 	e.emit(Event{Kind: "tool", Tool: c.Name, Args: c.Args, Out: out})
 	return out
+}
+
+// exec runs one call: the task list here (it is the engine's state, and never asks), the rest in the tools.
+func (e *Engine) exec(ctx context.Context, c tools.Call) tools.Result {
+	if c.Name != "tasks" || e.Tools.Extra == nil {
+		return e.Tools.Call(ctx, c.Name, c.Args)
+	}
+	if msg := e.Tools.NotLoaded(c.Name); msg != "" {
+		return tools.Result{Out: msg, Input: c.Args}
+	}
+	var a struct {
+		Items []blackboard.Task `json:"items"`
+	}
+	if json.Unmarshal([]byte(c.Args), &a) != nil || a.Items == nil {
+		return tools.Result{Out: `tasks needs {"items": [{"text": "...", "done": false}]}`, Input: c.Args}
+	}
+	e.State.Tasks = a.Items
+	return tools.Result{Out: cmp.Or(e.State.TaskList(), "task list cleared"), Input: c.Args}
 }
 
 // compact replaces old history with the task + state summary; keepLast keeps the latest assistant turn and

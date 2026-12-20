@@ -25,6 +25,12 @@ type Exec struct {
 	Time   time.Time `json:"time"`
 }
 
+// Task is one step of the model's task list (the tasks tool).
+type Task struct {
+	Text string `json:"text"`
+	Done bool   `json:"done"`
+}
+
 type Failed struct {
 	Input  string `json:"input"`
 	Reason string `json:"reason"`
@@ -40,6 +46,7 @@ type State struct {
 	Execs    []Exec             `json:"execs"`
 	Findings []evidence.Verdict `json:"findings"` // accepted and rejected, with reasons
 	Failed   []Failed           `json:"failed"`   // blocked or refused calls, with reasons
+	Tasks    []Task             `json:"tasks,omitempty"`
 	path     string
 }
 
@@ -104,6 +111,15 @@ func short(s string, n int) string {
 	return s
 }
 
+// TaskList: the task list, one "☐ text" or "☑ text" line per task; "" when there is none.
+func (s *State) TaskList() string {
+	var l []string
+	for _, t := range s.Tasks {
+		l = append(l, map[bool]string{true: "☑ ", false: "☐ "}[t.Done]+t.Text)
+	}
+	return strings.Join(l, "\n")
+}
+
 // Summary renders the state for the model in at most max chars: latest executions first to survive,
 // plus the last blocked calls and rejected answers. Terse: the model pays for every token.
 func (s *State) Summary(max int) string {
@@ -116,6 +132,9 @@ func (s *State) Summary(max int) string {
 		if v := s.Findings[i]; !v.OK {
 			tail, n = append(tail, fmt.Sprintf("rejected answer %s: %s", v.Claim, v.Reason)), n+1
 		}
+	}
+	if l := s.TaskList(); l != "" {
+		tail = append(tail, "tasks:\n"+l)
 	}
 	head := "[State so far, from the engine's log (outputs shortened):"
 	used := len(head) + 1

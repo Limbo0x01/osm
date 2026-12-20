@@ -49,6 +49,7 @@ var commands = []term.Item{
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
 	{Label: "/scope", Detail: "[targets]  hosts and networks the agent may touch"},
 	{Label: "/mode", Detail: "[yolo|auto|ask]  run every command, ask for those that may change something, or ask for all"},
+	{Label: "/tasks", Detail: "the agent's step list for this conversation"},
 	{Label: "/help", Detail: "list the commands"},
 	{Label: "/exit", Detail: "quit"},
 }
@@ -65,6 +66,7 @@ var examples = map[string]string{
 	"/steps":   "e.g. a long recon that stops too early: /steps 30",
 	"/scope":   "e.g. /scope 10.10.11.0/24,app.example.com before testing that program",
 	"/mode":    "e.g. /mode auto on a live target: reads run, changes ask first",
+	"/tasks":   "e.g. see what the agent has left on a long engagement: /tasks",
 	"/help":    "e.g. /help plan shows one command",
 	"/exit":    "e.g. /exit or Ctrl-D; the conversation stays for /resume",
 }
@@ -336,6 +338,12 @@ func (c *chat) command(text string) bool {
 		return false
 	case "/help":
 		c.help(arg)
+	case "/tasks":
+		if c.eng == nil || c.eng.State.TaskList() == "" {
+			c.say(term.Dim, "no task list yet")
+			break
+		}
+		c.say(term.Plain, c.eng.State.TaskList())
 	case "/models":
 		c.models()
 	case "/connect":
@@ -1101,12 +1109,15 @@ func (c *chat) render(ev loop.Event) {
 		in := map[bool]string{true: "  ", false: ""}[ev.Sub] // a delegate's helper, indented
 		w -= len(in)
 		lines := []string{in + s.Style(term.Cyan, "▸ "+ev.Tool) + "  " + s.Style(term.Plain, term.Cut(toolInput(ev.Tool, ev.Args), w-len(ev.Tool)-4))}
-		out := strings.Split(strings.TrimRight(ev.Out, "\n"), "\n")
-		for _, l := range out[:min(5, len(out))] {
+		out, n := strings.Split(strings.TrimRight(ev.Out, "\n"), "\n"), 5
+		if ev.Tool == "tasks" { // the list is for the user: all of it
+			n = len(out)
+		}
+		for _, l := range out[:min(n, len(out))] {
 			lines = append(lines, in+s.Style(term.Dim, "  "+term.Cut(l, w-2)))
 		}
-		if len(out) > 5 {
-			lines = append(lines, in+s.Style(term.Dim, fmt.Sprintf("  … (%d more lines)", len(out)-5)))
+		if len(out) > n {
+			lines = append(lines, in+s.Style(term.Dim, fmt.Sprintf("  … (%d more lines)", len(out)-n)))
 		}
 		s.Print(lines...)
 	case "answer":
@@ -1182,6 +1193,9 @@ func toolInput(tool, args string) string {
 		return strings.ToUpper(fmt.Sprint(a["method"])) + " " + fmt.Sprint(a["url"])
 	case tool == "delegate" && a["task"] != nil:
 		return fmt.Sprint(a["task"])
+	case tool == "tasks":
+		items, _ := a["items"].([]any)
+		return fmt.Sprintf("%d items", len(items))
 	}
 	for _, k := range []string{"path", "pattern", "name", "command", "id"} {
 		if a[k] != nil {

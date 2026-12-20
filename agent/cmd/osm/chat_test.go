@@ -960,3 +960,22 @@ func TestChatLoadsFileToolsOnDemand(t *testing.T) {
 		t.Fatalf("read result not sent or not shown:\n%s", r.out.String())
 	}
 }
+
+func TestTasksShowWhole(t *testing.T) {
+	var items []map[string]any
+	for i := 1; i <= 7; i++ {
+		items = append(items, map[string]any{"text": fmt.Sprintf("step%d", i)})
+	}
+	r := newChat(t, "", toolCall("load", map[string]any{"name": "tasks"}), toolCall("tasks", map[string]any{"items": items}),
+		reply("listed", ""))
+	r.start()
+	r.typeKeys("plan the engagement\r")
+	r.waitFor(t, "listed")
+	r.typeKeys("/tasks\r")
+	r.waitFor(t, "> /tasks")
+	time.Sleep(200 * time.Millisecond)
+	r.exit(t)
+	if out := r.out.String(); strings.Count(out, "☐ step7") != 2 || strings.Count(out, "☐ step1") != 2 {
+		t.Fatalf("want every task on screen, then again for /tasks:\n%s", out)
+	}
+}

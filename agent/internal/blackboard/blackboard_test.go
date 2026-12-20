@@ -84,3 +84,11 @@ func TestObsKeepsTypedInputs(t *testing.T) {
 		t.Fatalf("a call that didn't run must keep its input and no output: %+v", obs)
 	}
 }
+
+func TestSummaryKeepsTheTaskList(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "s.json"), "task", "127.0.0.0/8", nil)
+	s.Tasks = []Task{{"map endpoints", false}, {"login", true}}
+	if sum := s.Summary(4000); !strings.Contains(sum, "☐ map endpoints") || !strings.Contains(sum, "☑ login") {
+		t.Fatalf("summary lost the task list:\n%s", sum)
+	}
+}

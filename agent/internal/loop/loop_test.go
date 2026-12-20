@@ -453,3 +453,29 @@ func TestOnlyAnOverflowCompactsAndRetries(t *testing.T) {
 		}
 	}
 }
+
+func toolCall(name string, args any) string {
+	a, _ := json.Marshal(args)
+	b, _ := json.Marshal(map[string]any{"role": "assistant", "content": "", "tool_calls": []any{
+		map[string]any{"id": "c1", "type": "function", "function": map[string]any{"name": name, "arguments": string(a)}}}})
+	return string(b)
+}
+
+func TestTasksReplaceTheList(t *testing.T) {
+	items := func(ts ...map[string]any) map[string]any { return map[string]any{"items": ts} }
+	r := newRig(t, toolCall("load", map[string]string{"name": "tasks"}),
+		toolCall("tasks", items(map[string]any{"text": "a"}, map[string]any{"text": "b", "done": true})),
+		toolCall("tasks", items(map[string]any{"text": "c"})), answer("done"))
+	r.eng.Tools.Extra = &tools.Extra{}
+	if _, _, _, err := r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "plan it"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.state.Tasks) != 1 || r.state.Tasks[0] != (blackboard.Task{Text: "c"}) {
+		t.Fatalf("tasks %+v", r.state.Tasks)
+	}
+	msgs := r.fake.reqs[2]["messages"].([]any)
+	last := msgs[len(msgs)-1].(map[string]any)
+	if s := fmt.Sprint(last["content"]); last["role"] != "tool" || !strings.Contains(s, "☐ a") || !strings.Contains(s, "☑ b") {
+		t.Fatalf("model saw %v", last)
+	}
+}
