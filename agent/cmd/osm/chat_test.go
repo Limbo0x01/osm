@@ -936,3 +936,23 @@ func TestModelServerErrorsSayItOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpShowsAnExampleForEveryCommand(t *testing.T) {
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/help\r")
+	r.waitFor(t, "!cmd")
+	r.typeKeys("/help mode\r")
+	r.waitFor(t, "> /help mode")
+	time.Sleep(200 * time.Millisecond)
+	r.exit(t)
+	out := r.out.String()
+	for _, it := range commands {
+		if ex := examples[it.Label]; ex == "" || !strings.Contains(out, ex) || len(ex) > 80 {
+			t.Errorf("%s: example %q missing from /help or over 80 chars", it.Label, ex)
+		}
+	}
+	if strings.Count(out, examples["/mode"]) != 2 || strings.Count(out, examples["/models"]) != 1 {
+		t.Fatalf("/help mode should print only /mode:\n%s", out)
+	}
+}

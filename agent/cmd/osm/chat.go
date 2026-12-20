@@ -53,6 +53,22 @@ var commands = []term.Item{
 	{Label: "/exit", Detail: "quit"},
 }
 
+// examples: one real use per command, shown under it by /help.
+var examples = map[string]string{
+	"/models":  "e.g. a hard target needs a bigger model: /models, pick it, Enter",
+	"/connect": "e.g. /connect openrouter, paste the key, then pick a model",
+	"/new":     "e.g. done with one program, starting the next: /new",
+	"/resume":  "e.g. continue yesterday's recon on the same program: /resume",
+	"/compact": "e.g. the context is nearly full after long scans: /compact, then go on",
+	"/ctf":     "e.g. /ctf http://127.0.0.1:8080 login page, flag in the admin panel",
+	"/think":   "e.g. a quick question that needs no reasoning: /think off",
+	"/steps":   "e.g. a long recon that stops too early: /steps 30",
+	"/scope":   "e.g. /scope 10.10.11.0/24,app.example.com before testing that program",
+	"/mode":    "e.g. /mode auto on a live target: reads run, changes ask first",
+	"/help":    "e.g. /help plan shows one command",
+	"/exit":    "e.g. /exit or Ctrl-D; the conversation stays for /resume",
+}
+
 // identity starts a plain conversation (~30 tokens): without it the model names its base model, and runs tools
 // to explore before answering a greeting or a question it can answer.
 const identity = "You are OSM, a security agent in the user's terminal. Answer directly and briefly; use tools only when the request needs them."
@@ -318,10 +334,7 @@ func (c *chat) command(text string) bool {
 	case "/exit", "/quit":
 		return false
 	case "/help":
-		for _, it := range commands {
-			c.say(term.Plain, fmt.Sprintf("  %-9s %s", it.Label, it.Detail))
-		}
-		c.say(term.Dim, "  !cmd      run cmd in your shell; its output joins the conversation\n  Alt+Enter or \\ then Enter: new line · Esc or Ctrl-C stops a job · Up/Down: history")
+		c.help(arg)
 	case "/models":
 		c.models()
 	case "/connect":
@@ -388,6 +401,29 @@ func (c *chat) command(text string) bool {
 		c.say(term.Red, "unknown command "+name+"; /help lists them")
 	}
 	return true
+}
+
+// help lists every command with an example, or just the one named.
+func (c *chat) help(name string) {
+	if name != "" && !strings.HasPrefix(name, "/") {
+		name = "/" + name
+	}
+	shown := false
+	for _, it := range commands {
+		if name == "" || it.Label == name {
+			c.say(term.Plain, fmt.Sprintf("  %-9s %s", it.Label, it.Detail))
+			c.say(term.Dim, "            "+examples[it.Label])
+			shown = true
+		}
+	}
+	switch {
+	case !shown:
+		c.say(term.Red, "unknown command "+name+"; /help lists them")
+	case name == "":
+		c.say(term.Dim, "  !cmd      run cmd in your shell; its output joins the conversation\n"+
+			"  the agent can hand a sub-task to a helper with its own context, e.g. \"have a helper enumerate the subdomains\"\n"+
+			"  Alt+Enter or \\ then Enter: new line · Esc or Ctrl-C stops a job · Up/Down: history")
+	}
 }
 
 func (c *chat) save() {
