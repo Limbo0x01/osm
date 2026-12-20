@@ -147,7 +147,7 @@ func (c *chat) lessonOffer() {
 		c.say(term.Red, "lesson: "+err.Error())
 		return
 	}
-	c.say(term.Green, "lesson saved: "+tilde(path, c.o.Home)+" (learned; load it next time with load \""+lessons.KindOf(text)+"\")")
+	c.say(term.Green, "lesson saved: "+tilde(path, c.o.Home)+" (learned; load it next time with load \""+filepath.Base(filepath.Dir(path))+"\")")
 }
 
 // skillsForget deletes one learned lesson (or playbook) by name, after a y/n.
