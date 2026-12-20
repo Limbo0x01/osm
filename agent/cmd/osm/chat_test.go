@@ -17,6 +17,7 @@ import (
 
 	"osm/internal/config"
 	"osm/internal/model"
+	"osm/internal/term"
 	"osm/internal/tools"
 )
 
@@ -399,6 +400,44 @@ func TestChatStreamsTheAnswerOnce(t *testing.T) {
 	}
 	if !strings.Contains(out, "▸ run_shell") || !strings.Contains(out, "T1NNe2luX3RoZV9ib3h9") {
 		t.Fatalf("streamed tool call not run:\n%s", out)
+	}
+}
+
+func TestToolViewExpandToggle(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "seq 1 10"), reply("done", ""))
+	r.start()
+	r.typeKeys("list ten\r")
+	r.waitFor(t, "… (5 more lines)") // collapsed: header + first 5
+	if strings.Contains(r.out.String(), "\n10\n") {
+		t.Fatal("line 10 must not show collapsed")
+	}
+	r.typeKeys("\x0f") // Ctrl+O: expand the last view
+	r.waitFor(t, "▾ run_shell")
+	r.waitFor(t, "10")
+	r.typeKeys("\x0f") // collapse again
+	r.waitFor(t, "… (5 more lines)")
+	r.typeKeys("\r") // a plain Enter still submits (not swallowed by the view keys)
+	r.waitFor(t, "done")
+	r.exit(t)
+}
+
+func TestClickViewMapsViewportRows(t *testing.T) {
+	var buf bytes.Buffer
+	c := &chat{scr: term.NewScreen(&buf, false), o: chatOpts{Width: func() int { return 80 }}}
+	c.scr.Print("banner") // row 1
+	c.views = []toolView{{row: 2, tool: "run_shell", input: "ls", out: []string{"a", "b", "c", "d", "e", "f"}, open: false}}
+	c.scr.Print("▸ run_shell  ls", "a", "b", "c", "d", "e", "… (1 more lines)") // header at row 2, 6 lines
+	c.scr.Print("▸ http_request  GET /")                                    // row 9
+	// height 24, total rows 9: viewport row y maps to abs = 9 + 0 - 24 + y; header row 2 is at y = 17
+	c.clickView(17)
+	if !c.views[0].open {
+		t.Fatalf("click on row 18 should open the first view:\n%s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "f") {
+		t.Fatalf("expanded print should show line f:\n%s", buf.String())
 	}
 }
 

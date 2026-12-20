@@ -2,6 +2,7 @@ package term
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 )
@@ -22,21 +23,27 @@ const (
 	Tab
 	Esc
 	CtrlA
+	CtrlB // select previous tool view
 	CtrlC
 	CtrlD
 	CtrlE
+	CtrlN // select next tool view
+	CtrlO // toggle the selected tool view open/closed
 	CtrlU
 	CtrlW
 	Paste
 	Newline // Alt+Enter: a line break inside the input
 	Resize  // the window changed size: nothing to apply, only a redraw
+	Click   // mouse press (SGR 1006): X, Y are 1-based terminal columns/rows
 )
 
-// Key is one key press; Rune for Code Rune, Text for a bracketed paste (newlines normalized to "\n").
+// Key is one key press; Rune for Code Rune, Text for a bracketed paste (newlines normalized to "\n"),
+// X/Y for Click (1-based terminal column and row).
 type Key struct {
 	Code Code
 	Rune rune
 	Text string
+	X, Y int
 }
 
 var pasteEnd = []byte("\x1b[201~")
@@ -44,7 +51,8 @@ var pasteEnd = []byte("\x1b[201~")
 var ss3 = map[byte]Code{'A': Up, 'B': Down, 'C': Right, 'D': Left, 'H': Home, 'F': End}
 
 var ctrl = map[byte]Code{'\r': Enter, '\n': Enter, 0x7f: Backspace, 0x08: Backspace, '\t': Tab,
-	0x01: CtrlA, 0x03: CtrlC, 0x04: CtrlD, 0x05: CtrlE, 0x15: CtrlU, 0x17: CtrlW}
+	0x01: CtrlA, 0x02: CtrlB, 0x03: CtrlC, 0x04: CtrlD, 0x05: CtrlE, 0x0e: CtrlN, 0x0f: CtrlO,
+	0x15: CtrlU, 0x17: CtrlW}
 
 // Decoder turns terminal input into keys. Escape sequences, UTF-8 runes and pastes may arrive split over several
 // reads, so it carries the unfinished part over to the next Feed.
@@ -92,10 +100,10 @@ func (d *Decoder) Feed(chunk []byte) []Key {
 				d.pend = append([]byte(nil), buf[i:]...)
 				return keys
 			}
-			if k == Paste {
+			if k.Code == Paste {
 				d.pasting = true
-			} else if k >= 0 {
-				keys = append(keys, Key{Code: k})
+			} else if k.Code >= 0 {
+				keys = append(keys, k)
 			}
 			i += n
 			continue
@@ -121,58 +129,64 @@ func (d *Decoder) Feed(chunk []byte) []Key {
 }
 
 // escape decodes the sequence at the start of b: its length, the key (-1 = ignored), ok=false if unfinished.
-func escape(b []byte) (n int, k Code, ok bool) {
+func escape(b []byte) (n int, k Key, ok bool) {
 	if len(b) < 2 {
-		return 0, 0, false
+		return 0, Key{}, false
 	}
 	switch b[1] {
 	case 'O': // SS3: ESC O x
 		if len(b) < 3 {
-			return 0, 0, false
+			return 0, Key{}, false
 		}
-		if k, known := ss3[b[2]]; known {
-			return 3, k, true
+		if c, known := ss3[b[2]]; known {
+			return 3, Key{Code: c}, true
 		}
-		return 3, -1, true
+		return 3, Key{Code: -1}, true
 	case '[': // CSI: ESC [ params final
 		for j := 2; j < len(b); j++ {
 			if c := b[j]; c >= 0x40 && c <= 0x7e {
 				return j + 1, csi(string(b[2:j]), c), true
 			}
 		}
-		return 0, 0, false
+		return 0, Key{}, false
 	}
 	if b[1] == '\r' {
-		return 2, Newline, true
+		return 2, Key{Code: Newline}, true
 	}
-	return 1, Esc, true // ESC then a plain key (Alt+key): Esc, and the key follows
+	return 1, Key{Code: Esc}, true // ESC then a plain key (Alt+key): Esc, and the key follows
 }
 
-func csi(params string, final byte) Code {
+func csi(params string, final byte) Key {
 	switch final {
 	case 'A':
-		return Up
+		return Key{Code: Up}
 	case 'B':
-		return Down
+		return Key{Code: Down}
 	case 'C':
-		return Right
+		return Key{Code: Right}
 	case 'D':
-		return Left
+		return Key{Code: Left}
 	case 'H':
-		return Home
+		return Key{Code: Home}
 	case 'F':
-		return End
+		return Key{Code: End}
+	case 'M', 'm': // SGR mouse: ESC [ < b;x;y M (press) / m (release)
+		var b, x, y int
+		if _, err := fmt.Sscanf(strings.TrimPrefix(params, "<"), "%d;%d;%d", &b, &x, &y); err == nil && final == 'M' && b&3 == 0 { // left button only
+			return Key{Code: Click, X: x, Y: y}
+		}
+		return Key{Code: -1}
 	case '~':
 		switch params {
 		case "1", "7":
-			return Home
+			return Key{Code: Home}
 		case "4", "8":
-			return End
+			return Key{Code: End}
 		case "3":
-			return Delete
+			return Key{Code: Delete}
 		case "200":
-			return Paste
+			return Key{Code: Paste}
 		}
 	}
-	return -1
+	return Key{Code: -1}
 }

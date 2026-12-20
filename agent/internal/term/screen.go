@@ -29,6 +29,7 @@ type Screen struct {
 	color bool
 	block []string
 	col   int
+	rows  int // lines ever printed above the block (absolute row of the next Print's first line)
 	// Width, when set, is the terminal's width now. A terminal that got narrower rewraps the block's first line,
 	// leaving the cursor rows below its start; the next redraw moves up to that start first.
 	Width func() int
@@ -37,10 +38,26 @@ type Screen struct {
 
 func NewScreen(w io.Writer, color bool) *Screen { return &Screen{w: w, color: color} }
 
+// Rows is the absolute row the next Print's first line lands on (1-based, from the top of the
+// scrollback): click handlers map a viewport row back to a view by it.
+func (s *Screen) Rows() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rows + 1
+}
+
+// BlockRows is how many lines the bottom block takes now.
+func (s *Screen) BlockRows() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.block)
+}
+
 // Print writes lines above the block. Text from a model, a tool or a server must go through Style first.
 func (s *Screen) Print(lines ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.rows += len(lines)
 	var b strings.Builder
 	s.home(&b)
 	for _, l := range lines {

@@ -35,6 +35,15 @@ func MakeRaw(fd int) (restore func(), err error) {
 	return func() { ioctl(fd, syscall.TCSETS, unsafe.Pointer(&old)) }, nil
 }
 
+// Height of the terminal in rows, 24 if unknown.
+func Height(fd int) int {
+	var ws struct{ Row, Col, X, Y uint16 }
+	if ioctl(fd, syscall.TIOCGWINSZ, unsafe.Pointer(&ws)) != nil || ws.Row == 0 {
+		return 24
+	}
+	return int(ws.Row)
+}
+
 // Width of the terminal in columns, 80 if unknown.
 func Width(fd int) int {
 	var ws struct{ Row, Col, X, Y uint16 }

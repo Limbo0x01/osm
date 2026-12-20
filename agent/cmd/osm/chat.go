@@ -145,6 +145,20 @@ type chat struct {
 	step, used int        // current step; tokens in the context (last reply's prompt + generated)
 	tps        float64    // last reply's generation speed
 	win        int        // the current model's context window, 0 = unknown
+
+	views []toolView // the last tool events, expandable (Ctrl+O / Ctrl+B / Ctrl+N / click)
+	sel   int        // index into views; -1 = none yet
+}
+
+// toolView: one tool event, kept whole for expansion. row is the absolute scrollback row of
+// its header line (term.Screen.Rows at print time), so a mouse click maps back to it.
+type toolView struct {
+	row, n int
+	in     string // indent: "  " for a delegate's helper, "" otherwise
+	tool   string
+	input  string
+	out    []string
+	open   bool
 }
 
 func runChat(in io.Reader, out io.Writer, o chatOpts) int {
@@ -267,6 +281,24 @@ func (c *chat) prompt() (text string, ok bool) {
 			continue
 		}
 		armed = false
+		switch k.Code { // tool-view navigation: not text keys, never reach the input line
+		case term.CtrlO:
+			c.toggleView(c.sel)
+			c.drawPrompt()
+			continue
+		case term.CtrlB:
+			c.navView(-1)
+			c.drawPrompt()
+			continue
+		case term.CtrlN:
+			c.navView(1)
+			c.drawPrompt()
+			continue
+		case term.Click:
+			c.clickView(k.Y)
+			c.drawPrompt()
+			continue
+		}
 		if sel := c.suggestion(); sel != nil {
 			switch k.Code {
 			case term.Up, term.Down:
@@ -1077,6 +1109,14 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 				}
 				c.decide(k.Rune != 'n')
 			case c.answer != nil: // other keys don't reach the input line while a call waits
+			case k.Code == term.CtrlO:
+				c.toggleView(c.sel)
+			case k.Code == term.CtrlB:
+				c.navView(-1)
+			case k.Code == term.CtrlN:
+				c.navView(1)
+			case k.Code == term.Click:
+				c.clickView(k.Y)
 			case k.Code == term.Enter:
 				c.queued = strings.TrimSpace(c.line.Text()) != ""
 			case !c.queued:
@@ -1433,6 +1473,69 @@ func (c *chat) job(msg string) {
 	}
 }
 
+const (
+	viewHeadLines = 5   // lines shown collapsed
+	viewMaxLines  = 120 // lines shown expanded; the rest lives in state.json / the spill file
+)
+
+// printView draws one tool event: collapsed = header + first 5 lines + a count of the rest;
+// open = up to viewMaxLines. Toggling re-prints the block below the scrollback.
+func (c *chat) printView(v toolView, in string, w int) {
+	s := c.scr
+	glyph := "▸"
+	if v.open {
+		glyph = "▾"
+	}
+	lines := []string{in + s.Style(term.Cyan, glyph+" "+v.tool) + "  " + s.Style(term.Plain, term.Cut(v.input, w-len(v.tool)-4))}
+	n := viewHeadLines
+	if v.open {
+		n = viewMaxLines
+	}
+	n = min(n, len(v.out))
+	for _, l := range v.out[:n] {
+		lines = append(lines, in+s.Style(term.Dim, "  "+term.Cut(l, w-2)))
+	}
+	if len(v.out) > n {
+		hint := fmt.Sprintf("  … (%d more lines)", len(v.out)-n)
+		if !v.open {
+			hint += "  ·  Ctrl+O / click the header to expand"
+		}
+		lines = append(lines, in+s.Style(term.Dim, hint))
+	}
+	s.Print(lines...)
+}
+
+// toggleView flips the selected view and re-prints it. Ctrl+O; click on a header does the same.
+func (c *chat) toggleView(i int) {
+	if i < 0 || i >= len(c.views) {
+		return
+	}
+	c.sel = i
+	c.views[i].open = !c.views[i].open
+	c.printView(c.views[i], c.views[i].in, c.o.Width())
+}
+
+// navView moves the selection (Ctrl+B prev, Ctrl+N next) and re-prints the selected view.
+func (c *chat) navView(dir int) {
+	if len(c.views) == 0 {
+		return
+	}
+	c.sel = min(max(c.sel+dir, 0), len(c.views)-1)
+	c.views[c.sel].open = false // nav previews collapsed; Ctrl+O opens it
+	c.printView(c.views[c.sel], c.views[c.sel].in, c.o.Width())
+}
+
+// clickView toggles the view whose header sits on terminal row y (SGR mouse, viewport-relative).
+func (c *chat) clickView(y int) {
+	abs := c.scr.Rows() - 1 + c.scr.BlockRows() - term.Height(1) + y // last printed line + block, back up one viewport
+	for i, v := range c.views {
+		if v.row == abs {
+			c.toggleView(i)
+			return
+		}
+	}
+}
+
 // render shows the engine's progress. Everything from the model or a tool goes through Style (cleaned).
 func (c *chat) render(ev loop.Event) {
 	s, w := c.scr, c.o.Width()
@@ -1447,18 +1550,16 @@ func (c *chat) render(ev loop.Event) {
 	case "tool":
 		in := map[bool]string{true: "  ", false: ""}[ev.Sub] // a delegate's helper, indented
 		w -= len(in)
-		lines := []string{in + s.Style(term.Cyan, "▸ "+ev.Tool) + "  " + s.Style(term.Plain, term.Cut(toolInput(ev.Tool, ev.Args), w-len(ev.Tool)-4))}
-		out, n := strings.Split(strings.TrimRight(ev.Out, "\n"), "\n"), 5
-		if ev.Tool == "tasks" { // the list is for the user: all of it
-			n = len(out)
+		v := toolView{row: s.Rows(), in: in, tool: ev.Tool, input: toolInput(ev.Tool, ev.Args),
+			out: strings.Split(strings.TrimRight(ev.Out, "\n"), "\n")}
+		v.n = len(v.out)
+		v.open = ev.Tool == "tasks" // the list is for the user: all of it
+		c.views = append(c.views, v)
+		if len(c.views) > 12 {
+			c.views = c.views[len(c.views)-12:]
 		}
-		for _, l := range out[:min(n, len(out))] {
-			lines = append(lines, in+s.Style(term.Dim, "  "+term.Cut(l, w-2)))
-		}
-		if len(out) > n {
-			lines = append(lines, in+s.Style(term.Dim, fmt.Sprintf("  … (%d more lines)", len(out)-n)))
-		}
-		s.Print(lines...)
+		c.sel = len(c.views) - 1
+		c.printView(v, in, w)
 	case "answer":
 		if !c.streamed && !ev.Sub { // a helper's report shows under its delegate line
 			s.Print(s.Markdown(ev.Text, w)...)

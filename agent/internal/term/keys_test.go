@@ -25,6 +25,7 @@ func TestDecoderKeys(t *testing.T) {
 		{"\x1b[H\x1b[F\x1b[1~\x1b[4~\x1bOH", []Code{Home, End, Home, End, Home}},
 		{"\x1b[3~", []Code{Delete}},
 		{"\x01\x03\x04\x05\x15\x17\t", []Code{CtrlA, CtrlC, CtrlD, CtrlE, CtrlU, CtrlW, Tab}},
+		{"\x0f\x02\x0e", []Code{CtrlO, CtrlB, CtrlN}},
 		{"\x1b", []Code{Esc}},
 	}
 	for _, c := range cases {
@@ -33,7 +34,13 @@ func TestDecoderKeys(t *testing.T) {
 			t.Errorf("%q: got %v want %v", c.in, got, c.want)
 		}
 	}
-	var d Decoder
+	var d Decoder // SGR mouse: press only, left button only
+	if ks := d.Feed([]byte("\x1b[<0;10;7M")); len(ks) != 1 || ks[0].Code != Click || ks[0].X != 10 || ks[0].Y != 7 {
+		t.Fatalf("click: %+v", ks)
+	}
+	if ks := d.Feed([]byte("\x1b[<0;10;7m")); len(ks) != 0 {
+		t.Fatalf("release is ignored: %+v", ks)
+	}
 	if ks := d.Feed([]byte("é")); len(ks) != 1 || ks[0].Rune != 'é' {
 		t.Fatalf("utf-8: %+v", ks)
 	}
