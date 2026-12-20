@@ -55,6 +55,7 @@ var commands = []term.Item{
 	{Label: "/skills", Detail: "the playbooks the agent can load (~/.osm/skills)"},
 	{Label: "/memory", Detail: "[add text | forget N]  notes kept across sessions (~/.osm/memory)"},
 	{Label: "/writeup", Detail: "[file]  write a bug report or CTF writeup from the evidence"},
+	{Label: "/jobs", Detail: "[stop N]  commands running in the background"},
 	{Label: "/help", Detail: "list the commands"},
 	{Label: "/exit", Detail: "quit"},
 }
@@ -77,6 +78,7 @@ var examples = map[string]string{
 	"/memory":  "e.g. /memory add staging needs the header X-Env: stage",
 	"/writeup": "e.g. after confirming a bug: /writeup idor-report.md for the HackerOne report",
 	"/plan":    "e.g. /plan map the login flow of http://10.0.0.5 and say where to test",
+	"/jobs":    "e.g. the agent started an ffuf scan in the background: /jobs, /jobs stop 1",
 	"/help":    "e.g. /help plan shows one command",
 	"/exit":    "e.g. /exit or Ctrl-D; the conversation stays for /resume",
 }
@@ -373,6 +375,8 @@ func (c *chat) command(text string) bool {
 		}
 	case "/memory":
 		c.memory(arg)
+	case "/jobs":
+		c.jobs(arg)
 	case "/writeup":
 		c.writeup(arg)
 	case "/tasks":
@@ -458,6 +462,33 @@ func (c *chat) command(text string) bool {
 		c.say(term.Red, "unknown command "+name+"; /help lists them")
 	}
 	return true
+}
+
+// jobs lists the background jobs, or stops one.
+func (c *chat) jobs(arg string) {
+	if c.eng == nil || len(c.eng.Tools.Jobs()) == 0 {
+		c.say(term.Dim, "no background jobs")
+		return
+	}
+	if n, ok := strings.CutPrefix(arg, "stop "); ok {
+		id, err := strconv.Atoi(strings.TrimSpace(n))
+		if err == nil {
+			err = c.eng.Tools.StopJob(id)
+		}
+		if err != nil {
+			c.say(term.Red, err.Error())
+		} else {
+			c.say(term.Dim, fmt.Sprintf("job %d stopped", id))
+		}
+		return
+	}
+	for _, j := range c.eng.Tools.Jobs() {
+		state := fmt.Sprintf("exited %d after %s", j.Exit, j.Took.Round(time.Second))
+		if j.Running {
+			state = "running " + j.Took.Round(time.Second).String()
+		}
+		c.say(term.Plain, fmt.Sprintf("  %d  %-22s %s", j.ID, state, j.Command))
+	}
 }
 
 // memory lists the notes kept across sessions, or adds or forgets one.
@@ -791,6 +822,7 @@ func (c *chat) ctf(arg string) {
 func (c *chat) endConversation() {
 	if c.eng != nil {
 		c.eng.Audit.Close()
+		c.eng.Tools.StopJobs() // their logs live in the spill folder
 		os.RemoveAll(c.eng.Tools.Box.Spill)
 	}
 	c.eng, c.msgs, c.net, c.verdicts, c.run, c.from = nil, nil, false, nil, "", ""

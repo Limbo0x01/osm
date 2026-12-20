@@ -97,6 +97,26 @@ func (c *Capped) String() string { return strings.ToValidUTF8(string(c.b), "\uFF
 func (b Box) Run(ctx context.Context, argv ...string) string {
 	ctx, cancel := context.WithTimeout(ctx, b.Timeout)
 	defer cancel()
+	cmd := b.command(ctx, argv...)
+	var out Capped
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) && ctx.Err() == nil {
+		return "tool error: " + err.Error()
+	}
+	s := b.Limit(strings.TrimSpace(strings.ToValidUTF8(string(out.b), "\uFFFD")), out.lost)
+	if ctx.Err() == context.DeadlineExceeded {
+		return strings.TrimSpace(s + fmt.Sprintf("\n(command timed out after %ds and was killed)", int(b.Timeout.Seconds())))
+	}
+	if s == "" {
+		return fmt.Sprintf("(exit code %d, no output)", cmd.ProcessState.ExitCode())
+	}
+	return s
+}
+
+// command: argv in the jail, in its own process group, which ctx's end kills whole.
+func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	jail := []string{"--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"}
 	for _, p := range b.Hide { // before the binds: Dir may sit inside a hidden folder
 		if st, err := os.Stat(p); err == nil && st.IsDir() {
@@ -125,25 +145,11 @@ func (b Box) Run(ctx context.Context, argv ...string) string {
 	// a model command must not take the machine down (sft12 grew one past 16 GB): 4 GB heap, 2 GB files
 	jail = append(jail, "prlimit", "--data=4294967296", "--fsize=2147483648", "--")
 	cmd := exec.CommandContext(ctx, "bwrap", append(jail, argv...)...)
-	var out Capped
-	cmd.Stdout, cmd.Stderr = &out, &out
 	// own process group: on timeout kill the whole pipeline, not just the shell (rev on binary input loops forever)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
-	err := cmd.Run()
-	var exit *exec.ExitError
-	if err != nil && !errors.As(err, &exit) && ctx.Err() == nil {
-		return "tool error: " + err.Error()
-	}
-	s := b.Limit(strings.TrimSpace(strings.ToValidUTF8(string(out.b), "\uFFFD")), out.lost)
-	if ctx.Err() == context.DeadlineExceeded {
-		return strings.TrimSpace(s + fmt.Sprintf("\n(command timed out after %ds and was killed)", int(b.Timeout.Seconds())))
-	}
-	if s == "" {
-		return fmt.Sprintf("(exit code %d, no output)", cmd.ProcessState.ExitCode())
-	}
-	return s
+	return cmd
 }
 
 // Limit cuts s to MaxOut chars for the model, saving all of it to a spill file the note names. lost: bytes
@@ -179,6 +185,7 @@ type Tools struct {
 	Plan  bool                                               // plan mode: only read-only calls run
 
 	loaded []string // loaded tools, in load order
+	jobs   []*job   // background jobs, id = index+1
 }
 
 // Result of one call. Ran: it executed against the target, so its output is evidence. Input: what the model sent.
@@ -202,10 +209,6 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 		}
 		return ""
 	}
-	blocked := func(in string, err error) Result {
-		return Result{Input: in, Blocked: err.Error(),
-			Out: fmt.Sprintf("(not run: blocked by scope: %v. Allowed targets: %s)", err, t.Scope)}
-	}
 	num := func(k string) int { f, _ := a[k].(float64); return int(f) }
 	if t.Extra != nil && groupOf(name) != "" {
 		if msg := t.NotLoaded(name); msg != "" {
@@ -227,6 +230,12 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 				return Result{Out: "(not saved: " + err.Error() + ")", Input: str("note")}
 			}
 			return Result{Out: "noted", Input: str("note")}
+		case "job_start":
+			return t.jobStart(ctx, str("command"))
+		case "job_check":
+			return t.jobCheck(ctx, num("id"), num("wait"))
+		case "job_stop":
+			return t.jobStop(num("id"))
 		}
 	}
 	switch name {
@@ -237,7 +246,7 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 	case "run_shell":
 		c := str("command")
 		if err := t.Scope.CheckCommand(c); err != nil {
-			return blocked(c, err)
+			return t.scopeBlocked(c, err)
 		}
 		return t.run(ctx, name, c, "bash", "-c", c)
 	case "http_request":
@@ -251,7 +260,7 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 		}
 		in := strings.Join(argv, " ")
 		if err := t.Scope.CheckURL(str("url")); err != nil {
-			return blocked(in, err)
+			return t.scopeBlocked(in, err)
 		}
 		return t.run(ctx, name, in, argv...)
 	}
@@ -260,6 +269,12 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 		avail = strings.Join(append([]string{avail, "load"}, t.loaded...), ", ")
 	}
 	return Result{Out: fmt.Sprintf("unknown tool '%s'; available: %s", name, avail), Input: args}
+}
+
+// scopeBlocked: what the model sees when a call names a target outside the scope.
+func (t *Tools) scopeBlocked(in string, err error) Result {
+	return Result{Input: in, Blocked: err.Error(),
+		Out: fmt.Sprintf("(not run: blocked by scope: %v. Allowed targets: %s)", err, t.Scope)}
 }
 
 // allowed asks the user (t.Ask) about a call that passed its checks; false comes with the result the model sees.
@@ -301,7 +316,7 @@ func (t *Tools) ReadOnly(tool, input string) bool {
 	case "http_request": // "curl -s -i -m 20 -X METHOD URL", with no body
 		f := strings.Fields(input)
 		return len(f) == 8 && (f[6] == "GET" || f[6] == "HEAD")
-	case "run_shell":
+	case "run_shell", "job_start":
 		return readOnlyShell(input)
 	}
 	return false
