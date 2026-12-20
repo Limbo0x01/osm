@@ -26,6 +26,9 @@ func TestURLInScope(t *testing.T) {
 		"http://[::1]:8000/", "http://[::ffff:127.0.0.1]/", "http://[::ffff:7f00:1]/",
 		"http://evil.com@127.0.0.1/", // userinfo, real host is 127.0.0.1
 		"127.0.0.1:8000/robots.txt",  // no scheme: curl defaults to http
+		"http://127.0.0.1:8101$p",    // variable glued on, no slash: the path suffix, host is in scope
+		"http://127.0.0.1:8101/$p", "http://user@127.0.0.1:8101$p",
+		"http://$H/", // host itself is a variable: cannot check it, sandbox net isolation is the backstop
 	} {
 		if err := s.CheckURL(u); err != nil {
 			t.Errorf("CheckURL(%q) = %v, want allowed", u, err)
@@ -41,7 +44,8 @@ func TestURLOutOfScope(t *testing.T) {
 		"http://127.0.0.1@evil.com/",               // userinfo trick: real host is evil.com
 		"http://3232235777/", "http://0xc0a80101/", // 192.168.1.1 in decimal / hex
 		"http://10.0.0.1/", "http://[::2]/", "http://[64:ff9b::7f00:1]/", "ftp://evil.com/", "evil.com/x",
-		"http://08.0.0.1/", // invalid octal: not an IP, and not an allowed name
+		"http://evil.com:8101$p", // variable suffix does not launder an out-of-scope host
+		"http://08.0.0.1/",       // invalid octal: not an IP, and not an allowed name
 	} {
 		if err := s.CheckURL(u); err == nil {
 			t.Errorf("CheckURL(%q) allowed, want blocked", u)
@@ -71,6 +75,7 @@ func TestCommandInScope(t *testing.T) {
 		`curl -s -d "username=admin' or '1'='1' -- &password=x" 127.0.0.1:8000/login`,
 		`curl -s '127.0.0.1:8000/ping?host=127.0.0.1;cat%20/srv/flag.txt'`,
 		`for c in admin:admin admin:password root:root admin:123456; do curl -s -u $c 127.0.0.1:8000/admin; echo; done`,
+		`for p in /robots.txt /jmzbgtytme; do echo "== $p"; curl -s -i http://127.0.0.1:8101$p; done`,
 		"cat > inv.py <<'EOF'\n# each round's constants\nprint('x')\nEOF\npython3 inv.py", // heredoc body isn't shell syntax
 		"cat <<-EOF > a.txt\n\tdon't\n\tEOF\ncat a.txt", "cat <<< 'here string'",
 	} {
@@ -85,6 +90,7 @@ func TestCommandOutOfScope(t *testing.T) {
 	for _, c := range []string{
 		"", "   ", `curl "http://127.0.0.1:8000/?q=`, // empty / truncated (unclosed quote)
 		"curl http://evil.com/", "curl evil.com", "curl -s 10.0.0.5:80/", "curl http://",
+		`for p in /a; do curl -s -i http://evil.com:8101$p; done`,
 		"wget http://127.0.0.1.evil.com/x", "curl http://127.0.0.1@evil.com/",
 		"nc 1.2.3.4 80", "ping 0x08080808", "ping 134744072", "curl http://3232235777/", "ssh user@evil.com",
 		"echo $(curl -s evil.com)", "echo `curl -s evil.com`", "bash -c 'curl evil.com'", "sh -lc \"wget evil.com\"",

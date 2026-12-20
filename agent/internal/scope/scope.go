@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"net/url"
 	"path"
 	"regexp"
 	"strconv"
@@ -60,17 +59,46 @@ func (s Scope) CheckURL(raw string) error {
 	if raw == "" {
 		return errors.New("empty URL")
 	}
-	if !strings.Contains(raw, "://") {
-		raw = "http://" + raw
-	}
-	u, err := url.Parse(raw)
+	h, err := hostOf(raw)
 	if err != nil {
-		return fmt.Errorf("malformed URL %q", raw)
+		return err
 	}
-	if u.Hostname() == "" {
+	if h == "" {
+		if strings.Contains(raw, "$") { // the host itself is a shell variable: nothing to check
+			return nil
+		}
 		return fmt.Errorf("URL %q has no host (truncated?)", raw)
 	}
-	return s.checkHost(u.Hostname(), true)
+	return s.checkHost(h, true)
+}
+
+// hostOf pulls the host out of a URL without url.Parse: a variable glued onto the authority
+// ("http://127.0.0.1:8101$p", the loop idiom) makes url.Parse reject the port, and the variable
+// is a path suffix, not part of the host. "" when the host itself is a variable.
+func hostOf(raw string) (string, error) {
+	rest := raw
+	if i := strings.Index(rest, "://"); i >= 0 {
+		rest = rest[i+3:]
+	}
+	if rest == "" {
+		return "", errors.New("empty URL")
+	}
+	auth := rest
+	if i := strings.IndexAny(auth, "/?#"); i >= 0 {
+		auth = auth[:i]
+	}
+	if i := strings.LastIndexByte(auth, '@'); i >= 0 { // userinfo ends at the last @
+		auth = auth[i+1:]
+	}
+	if i := strings.IndexByte(auth, '$'); i >= 0 {
+		auth = auth[:i]
+	}
+	if i := strings.IndexByte(auth, ']'); i >= 0 { // [::1]:8000 -> [::1]
+		auth = auth[:i+1]
+	} else if i := strings.IndexByte(auth, ':'); i >= 0 { // host:port -> host
+		auth = auth[:i]
+	}
+	return auth, nil
 }
 
 // checkHost allows an in-scope IP (any form) or allowlisted name. numericIP: a bare integer counts as an IP
@@ -181,12 +209,12 @@ func (s Scope) CheckCommand(cmd string) error {
 		return errors.New("empty command")
 	}
 	for _, m := range urlRE.FindAllString(cmd, -1) {
-		u, err := url.Parse(m)
+		h, err := hostOf(m)
 		if err != nil {
-			return fmt.Errorf("malformed URL %q", m)
+			return err
 		}
-		if u.Hostname() != "" {
-			if err := s.checkHost(u.Hostname(), true); err != nil {
+		if h != "" { // "" = the host is a shell variable: nothing to check here
+			if err := s.checkHost(h, true); err != nil {
 				return err
 			}
 		}
