@@ -56,31 +56,35 @@ var commands = []term.Item{
 	{Label: "/memory", Detail: "[add text | forget N]  notes kept across sessions (~/.osm/memory)"},
 	{Label: "/writeup", Detail: "[file]  write a bug report or CTF writeup from the evidence"},
 	{Label: "/jobs", Detail: "[stop N]  commands running in the background"},
+	{Label: "/checkpoint", Detail: "save a copy of the work folder"},
+	{Label: "/undo", Detail: "[list | N]  put the work folder back as at a checkpoint"},
 	{Label: "/help", Detail: "list the commands"},
 	{Label: "/exit", Detail: "quit"},
 }
 
 // examples: one real use per command, shown under it by /help.
 var examples = map[string]string{
-	"/models":  "e.g. a hard target needs a bigger model: /models, pick it, Enter",
-	"/connect": "e.g. /connect openrouter, paste the key, then pick a model",
-	"/new":     "e.g. done with one program, starting the next: /new",
-	"/resume":  "e.g. continue yesterday's recon on the same program: /resume",
-	"/compact": "e.g. the context is nearly full after long scans: /compact, then go on",
-	"/ctf":     "e.g. /ctf http://127.0.0.1:8080 login page, flag in the admin panel",
-	"/think":   "e.g. a quick question that needs no reasoning: /think off",
-	"/steps":   "e.g. a long recon that stops too early: /steps 30",
-	"/scope":   "e.g. /scope 10.10.11.0/24,app.example.com before testing that program",
-	"/mode":    "e.g. /mode auto on a live target: reads run, changes ask first",
-	"/tasks":   "e.g. see what the agent has left on a long engagement: /tasks",
-	"/context": "e.g. replies slow down: /context shows what fills the window",
-	"/skills":  "e.g. /skills lists playbooks; the agent loads one (idor, sqli) when the bug fits",
-	"/memory":  "e.g. /memory add staging needs the header X-Env: stage",
-	"/writeup": "e.g. after confirming a bug: /writeup idor-report.md for the HackerOne report",
-	"/plan":    "e.g. /plan map the login flow of http://10.0.0.5 and say where to test",
-	"/jobs":    "e.g. the agent started an ffuf scan in the background: /jobs, /jobs stop 1",
-	"/help":    "e.g. /help plan shows one command",
-	"/exit":    "e.g. /exit or Ctrl-D; the conversation stays for /resume",
+	"/models":     "e.g. a hard target needs a bigger model: /models, pick it, Enter",
+	"/connect":    "e.g. /connect openrouter, paste the key, then pick a model",
+	"/new":        "e.g. done with one program, starting the next: /new",
+	"/resume":     "e.g. continue yesterday's recon on the same program: /resume",
+	"/compact":    "e.g. the context is nearly full after long scans: /compact, then go on",
+	"/ctf":        "e.g. /ctf http://127.0.0.1:8080 login page, flag in the admin panel",
+	"/think":      "e.g. a quick question that needs no reasoning: /think off",
+	"/steps":      "e.g. a long recon that stops too early: /steps 30",
+	"/scope":      "e.g. /scope 10.10.11.0/24,app.example.com before testing that program",
+	"/mode":       "e.g. /mode auto on a live target: reads run, changes ask first",
+	"/tasks":      "e.g. see what the agent has left on a long engagement: /tasks",
+	"/context":    "e.g. replies slow down: /context shows what fills the window",
+	"/skills":     "e.g. /skills lists playbooks; the agent loads one (idor, sqli) when the bug fits",
+	"/memory":     "e.g. /memory add staging needs the header X-Env: stage",
+	"/writeup":    "e.g. after confirming a bug: /writeup idor-report.md for the HackerOne report",
+	"/plan":       "e.g. /plan map the login flow of http://10.0.0.5 and say where to test",
+	"/jobs":       "e.g. the agent started an ffuf scan in the background: /jobs, /jobs stop 1",
+	"/checkpoint": "e.g. before letting the agent patch the exploit: /checkpoint",
+	"/undo":       "e.g. the agent broke the working script: /undo puts the folder back",
+	"/help":       "e.g. /help plan shows one command",
+	"/exit":       "e.g. /exit or Ctrl-D; the conversation stays for /resume",
 }
 
 // identity starts a plain conversation (~30 tokens): without it the model names its base model, and runs tools
@@ -377,6 +381,16 @@ func (c *chat) command(text string) bool {
 		c.memory(arg)
 	case "/jobs":
 		c.jobs(arg)
+	case "/checkpoint":
+		if c.eng == nil {
+			c.say(term.Dim, "no work folder yet: run a job first")
+		} else if n, err := c.checkpoint(); err != nil {
+			c.say(term.Red, "no checkpoint: "+err.Error())
+		} else {
+			c.say(term.Dim, fmt.Sprintf("checkpoint %d saved", n))
+		}
+	case "/undo":
+		c.undo(arg)
 	case "/writeup":
 		c.writeup(arg)
 	case "/tasks":
@@ -861,6 +875,9 @@ func (c *chat) begin(task string) error {
 		Audit: al,
 		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000},
 		Cfg:   loop.Config{Attempts: 1, Log: c.render, Delegate: true},
+	}
+	if _, err := c.checkpoint(); err != nil {
+		c.say(term.Dim, "no automatic checkpoint: "+err.Error())
 	}
 	return nil
 }
