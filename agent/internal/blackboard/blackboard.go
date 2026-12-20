@@ -82,13 +82,16 @@ func (s *State) AddExec(tool, input, out string, ran bool) Exec {
 
 func (s *State) Block(input, reason string) { s.Failed = append(s.Failed, Failed{input, reason}) }
 
-// Obs: the executions that count as evidence (they ran against the target; blocked or bad calls did not).
+// Obs: every recorded call, in order. Only those that ran against the target keep their output (evidence); the
+// others keep just their input, so a flag the model typed into one (a file it wrote) is known as typed.
 func (s *State) Obs() []evidence.Obs {
 	var o []evidence.Obs
 	for _, e := range s.Execs {
+		ob := evidence.Obs{ID: e.ID, Input: e.Input}
 		if e.Ran {
-			o = append(o, evidence.Obs{ID: e.ID, Input: e.Input, Out: e.Out})
+			ob.Out = e.Out
 		}
+		o = append(o, ob)
 	}
 	return o
 }

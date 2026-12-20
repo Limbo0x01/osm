@@ -932,3 +932,31 @@ func TestHelpShowsAnExampleForEveryCommand(t *testing.T) {
 		t.Fatalf("/help mode should print only /mode:\n%s", out)
 	}
 }
+
+var callN int
+
+// toolCall: an assistant reply with one call to any tool (reply only makes run_shell calls).
+func toolCall(name string, args map[string]any) string {
+	callN++
+	a, _ := json.Marshal(args)
+	b, _ := json.Marshal(map[string]any{"role": "assistant", "content": "", "tool_calls": []any{map[string]any{
+		"id": fmt.Sprintf("t%d", callN), "type": "function", "function": map[string]any{"name": name, "arguments": string(a)}}}})
+	return string(b)
+}
+
+func TestChatLoadsFileToolsOnDemand(t *testing.T) {
+	r := newChat(t, "", toolCall("load", map[string]any{"name": "files"}), toolCall("read", map[string]any{"path": "cipher.txt"}),
+		reply("done-reading", ""))
+	r.start()
+	r.typeKeys("read the cipher\r")
+	r.waitFor(t, "done-reading")
+	r.exit(t)
+	first, _ := json.Marshal(r.fake.bodies[0]["tools"])
+	second, _ := json.Marshal(r.fake.bodies[1]["tools"])
+	if !strings.Contains(string(first), `"load"`) || strings.Contains(string(first), `"read"`) || !strings.Contains(string(second), `"read"`) {
+		t.Fatalf("tools before %s\nafter %s", first, second)
+	}
+	if !strings.Contains(r.fake.sent(t, 2), "T1NNe2luX3RoZV9ib3h9") || !strings.Contains(r.out.String(), "▸ read  cipher.txt") {
+		t.Fatalf("read result not sent or not shown:\n%s", r.out.String())
+	}
+}

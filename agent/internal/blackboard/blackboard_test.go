@@ -20,8 +20,8 @@ func TestExecsGetIdsAndHashes(t *testing.T) {
 		t.Fatalf("hash %s", a.SHA256)
 	}
 	obs := s.Obs()
-	if len(obs) != 1 || obs[0] != (evidence.Obs{ID: "e1", Input: "ls", Out: "note.txt"}) {
-		t.Fatalf("only target executions are evidence: %+v", obs)
+	if len(obs) != 2 || obs[0] != (evidence.Obs{ID: "e1", Input: "ls", Out: "note.txt"}) || obs[1] != (evidence.Obs{ID: "e2", Input: "{}"}) {
+		t.Fatalf("only target executions' output is evidence; every input counts as typed: %+v", obs)
 	}
 }
 
@@ -74,5 +74,13 @@ func TestSummaryIsShortAndKeepsTheLatest(t *testing.T) {
 	}
 	if strings.Contains(sum, strings.Repeat("A", 200)) {
 		t.Error("an output was not shortened")
+	}
+}
+
+func TestObsKeepsTypedInputs(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "state.json"), "task", "127.0.0.0/8", nil)
+	s.AddExec("write", "OSM{x}", "wrote", false)
+	if obs := s.Obs(); len(obs) != 1 || obs[0].Input != "OSM{x}" || obs[0].Out != "" {
+		t.Fatalf("a call that didn't run must keep its input and no output: %+v", obs)
 	}
 }

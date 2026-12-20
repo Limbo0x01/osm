@@ -19,22 +19,29 @@ type Verdict struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// Check accepts claim if some observation's output matches it and that observation's input does not:
-// "echo FLAG" output is the model's own words, not evidence.
+// Check accepts claim if some observation's output matches it while neither that observation's input nor an
+// earlier one's does: "echo FLAG" output is the model's own words, and so is a file it wrote then read back.
 func Check(claim string, obs []Obs, match func(text, claim string) bool) Verdict {
-	typed := false
+	typed, after, seen := false, false, false
 	for _, o := range obs {
-		if !match(o.Out, claim) {
-			continue
+		in := match(o.Input, claim)
+		if match(o.Out, claim) {
+			switch {
+			case in:
+				typed = true
+			case seen:
+				after = true
+			default:
+				return Verdict{Claim: claim, OK: true, ExecID: o.ID}
+			}
 		}
-		if match(o.Input, claim) {
-			typed = true
-			continue
-		}
-		return Verdict{Claim: claim, OK: true, ExecID: o.ID}
+		seen = seen || in
 	}
-	if typed {
+	switch {
+	case typed:
 		return Verdict{Claim: claim, Reason: "only appears in output of a command you typed it into, not found by a tool"}
+	case after:
+		return Verdict{Claim: claim, Reason: "only appears after you typed it into a command, not found by a tool"}
 	}
 	return Verdict{Claim: claim, Reason: "does not appear in any tool output so far"}
 }

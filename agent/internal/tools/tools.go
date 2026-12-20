@@ -37,6 +37,9 @@ func (t *Tools) Schema() json.RawMessage {
 	for i, r := range all {
 		parts[i] = string(r)
 	}
+	if t.Extra != nil {
+		parts = append(parts, t.extraSchemas()...)
+	}
 	dir, _ := json.Marshal(t.Box.Dir)
 	s := "[" + strings.Join(parts, ", ") + "]"
 	return json.RawMessage(strings.Replace(s, "(working dir /chal)", "(working dir "+string(dir[1:len(dir)-1])+")", 1))
@@ -172,6 +175,9 @@ type Tools struct {
 	Scope scope.Scope
 	HTTP  *http.Client
 	Ask   func(ctx context.Context, tool, input string) bool // before an in-scope call runs: false = don't (nil runs all)
+	Extra *Extra                                             // the chat's loadable tools; nil = only the trained two
+
+	loaded []string // loaded tools, in load order
 }
 
 // Result of one call. Ran: it executed against the target, so its output is evidence. Input: what the model sent.
@@ -199,7 +205,29 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 		return Result{Input: in, Blocked: err.Error(),
 			Out: fmt.Sprintf("(not run: blocked by scope: %v. Allowed targets: %s)", err, t.Scope)}
 	}
+	num := func(k string) int { f, _ := a[k].(float64); return int(f) }
+	if t.Extra != nil && groupOf(name) != "" {
+		if msg := t.NotLoaded(name); msg != "" {
+			return Result{Out: msg, Input: args}
+		}
+		switch name {
+		case "read":
+			return t.readFile(str("path"), num("offset"), num("limit"))
+		case "edit":
+			return t.editFile(ctx, str("path"), str("old"), str("new"))
+		case "write":
+			return t.writeFile(ctx, str("path"), str("content"))
+		case "grep":
+			return t.grepFiles(str("pattern"), str("path"))
+		case "glob":
+			return t.globFiles(str("pattern"))
+		}
+	}
 	switch name {
+	case "load":
+		if t.Extra != nil {
+			return t.load(str("name"))
+		}
 	case "run_shell":
 		c := str("command")
 		if err := t.Scope.CheckCommand(c); err != nil {
@@ -221,7 +249,11 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 		}
 		return t.run(ctx, name, in, argv...)
 	}
-	return Result{Out: fmt.Sprintf("unknown tool '%s'; available: run_shell, http_request", name), Input: args}
+	avail := "run_shell, http_request"
+	if t.Extra != nil {
+		avail = strings.Join(append([]string{avail, "load"}, t.loaded...), ", ")
+	}
+	return Result{Out: fmt.Sprintf("unknown tool '%s'; available: %s", name, avail), Input: args}
 }
 
 // allowed asks the user (t.Ask) about a call that passed its checks; false comes with the result the model sees.

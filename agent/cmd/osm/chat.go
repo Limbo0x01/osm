@@ -99,6 +99,7 @@ type chat struct {
 	asks    chan chan bool // a job's call waiting for the user's answer (job goroutine -> wait)
 	answer  chan bool      // the pending call's answer channel, nil when none
 	eng     *loop.Engine   // nil until the conversation's first job
+	extra   *tools.Extra   // the loadable tools, one per session
 	net     bool           // the jail shares the network: the conversation named an in-scope URL
 	think   bool
 	steps   int
@@ -126,7 +127,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	}
 	c := &chat{o: o, cfg: cfg, scr: term.NewScreen(out, o.Color), keys: make(chan term.Key, 64),
 		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, think: true, steps: 10,
-		mode: "yolo", asks: make(chan chan bool)}
+		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{}}
 	c.scr.Width = o.Width
 	done := make(chan struct{})
 	defer close(done)
@@ -709,7 +710,7 @@ func (c *chat) begin(task string) error {
 		os.WriteFile(filepath.Join(runDir, "resumed-from"), []byte(c.from), 0o600)
 	}
 	c.eng = &loop.Engine{
-		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Show: shown(c.o.Home, hidden(c.o.Home)), Env: jailEnv(c.o.Home), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow},
+		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Show: shown(c.o.Home, hidden(c.o.Home)), Env: jailEnv(c.o.Home), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow, Extra: c.extra},
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
 		Audit: al,
 		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000},
@@ -1181,6 +1182,11 @@ func toolInput(tool, args string) string {
 		return strings.ToUpper(fmt.Sprint(a["method"])) + " " + fmt.Sprint(a["url"])
 	case tool == "delegate" && a["task"] != nil:
 		return fmt.Sprint(a["task"])
+	}
+	for _, k := range []string{"path", "pattern", "name", "command", "id"} {
+		if a[k] != nil {
+			return fmt.Sprint(a[k])
+		}
 	}
 	return args
 }
