@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"osm/internal/blackboard"
+	"osm/internal/lessons"
 	"osm/internal/model"
 	"osm/internal/term"
 )
@@ -101,4 +102,62 @@ func (c *chat) writeup(file string) {
 		return
 	}
 	c.say(term.Green, "saved "+tilde(path, c.o.Home))
+	c.lessonOffer() // a writeup is the bug-bounty confirmation moment
+}
+
+// lessonOffer asks once per accepted finding whether its record becomes a lesson, then writes
+// it from the blackboard (redacted, one model request). The human gate is the whole point: one
+// bad lesson makes later hunts worse, so nothing is saved without a y.
+func (c *chat) lessonOffer() {
+	if c.eng == nil {
+		return
+	}
+	var fresh []string
+	for _, v := range c.eng.State.Findings {
+		if v.OK && !c.asked[v.Claim] {
+			c.asked[v.Claim] = true
+			fresh = append(fresh, v.Claim)
+		}
+	}
+	if len(fresh) == 0 {
+		return
+	}
+	if !c.yesNo("save how this was found as a lesson? y: yes · n: no") {
+		return
+	}
+	cl, _, _, _, err := c.client()
+	if err != nil {
+		c.say(term.Red, err.Error())
+		return
+	}
+	cl.Stream = nil
+	c.mu.Lock()
+	c.phase = "writing the lesson"
+	c.mu.Unlock()
+	text, err := lessons.Generate(context.Background(), cl, c.extra.Skills, lessons.FromState(c.eng.State))
+	c.mu.Lock()
+	c.phase = ""
+	c.mu.Unlock()
+	if err != nil {
+		c.say(term.Red, "lesson: "+err.Error())
+		return
+	}
+	path, err := lessons.Write(c.extra.Skills, text, c.eng.State.Path())
+	if err != nil {
+		c.say(term.Red, "lesson: "+err.Error())
+		return
+	}
+	c.say(term.Green, "lesson saved: "+tilde(path, c.o.Home)+" (learned; load it next time with load \""+lessons.KindOf(text)+"\")")
+}
+
+// skillsForget deletes one learned lesson (or playbook) by name, after a y/n.
+func (c *chat) skillsForget(name string) {
+	if !c.yesNo("delete " + name + "? y: yes · n: no") {
+		return
+	}
+	if err := lessons.Forget(c.extra.Skills, name); err != nil {
+		c.say(term.Red, err.Error())
+		return
+	}
+	c.say(term.Green, "deleted "+name)
 }

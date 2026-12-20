@@ -54,6 +54,9 @@ func New(path, task, scope string, assets []string) *State {
 	return &State{Task: task, Scope: scope, Assets: assets, Attempt: 1, Status: "running", path: path}
 }
 
+// Path is where Save writes state.json.
+func (s *State) Path() string { return s.path }
+
 func Load(path string) (*State, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {

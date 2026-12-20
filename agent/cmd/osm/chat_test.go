@@ -192,6 +192,8 @@ func TestJobSolvesAndShowsVerdict(t *testing.T) {
 	r.start()
 	r.typeKeys("decode cipher.txt\r")
 	r.waitFor(t, "✓ OSM{in_the_box} verified (proof e1)")
+	r.typeKeys("n") // decline the lesson offer
+	r.waitFor(t, "lesson? y: yes · n: no n")
 	r.exit(t)
 	if !strings.Contains(r.out.String(), "▸ run_shell  base64 -d cipher.txt") {
 		t.Fatalf("tool call not shown:\n%s", r.out.String())
@@ -400,6 +402,33 @@ func TestChatStreamsTheAnswerOnce(t *testing.T) {
 	}
 }
 
+func TestLessonOfferWritesTheLesson(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	draft := "---\ndescription: b64: decode layers until readable\nkind: b64-layers\n---\n# b64-layers\n## Signs\n- base64 alphabet\n## Steps\n1. loop base64 -d\n## Dead ends\n- hex first\n## Proof\nflag in output\n"
+	r := newChat(t, "", reply("", "base64 -d cipher.txt"), reply("The flag is OSM{in_the_box}", ""), reply(draft, ""))
+	r.start()
+	r.typeKeys("decode cipher.txt\r")
+	r.waitFor(t, "✓ OSM{in_the_box} verified (proof e1)")
+	r.typeKeys("y") // save it as a lesson
+	r.waitFor(t, "lesson saved:")
+	r.exit(t)
+	path := filepath.Join(r.opts.Home, ".osm", "skills", "b64-layers", "SKILL.md")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("lesson not written: %v", err)
+	}
+	for _, want := range []string{"learned: true", "kind: b64-layers", "## Proof", "base64 -d"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("lesson missing %q:\n%s", want, b)
+		}
+	}
+	if strings.Contains(string(b), "127.0.0.1") {
+		t.Fatal("lesson leaks the host")
+	}
+}
+
 func TestVerdictShownOncePerFlag(t *testing.T) {
 	if !tools.JailWorks() {
 		t.Skip("bubblewrap not usable here")
@@ -409,6 +438,8 @@ func TestVerdictShownOncePerFlag(t *testing.T) {
 	r.start()
 	r.typeKeys("decode cipher.txt\r")
 	r.waitFor(t, "verified (proof e1)")
+	r.typeKeys("n") // decline the lesson offer
+	r.waitFor(t, "lesson? y: yes · n: no n")
 	r.typeKeys("hash it\r")
 	r.waitFor(t, "Its sha256")
 	r.exit(t)

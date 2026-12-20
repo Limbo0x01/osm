@@ -33,6 +33,7 @@ import (
 	"osm/internal/blackboard"
 	"osm/internal/config"
 	"osm/internal/evidence"
+	"osm/internal/lessons"
 	"osm/internal/loop"
 	"osm/internal/model"
 	"osm/internal/scope"
@@ -227,6 +228,7 @@ func run() int {
 	blockRepeats := flag.Bool("block-repeats", false, "don't run a shell call that nearly repeats an earlier one")
 	kill := flag.String("kill", filepath.Join(home, ".osm", "KILL"), "kill switch: while this file exists, agents stop")
 	jailHome := flag.String("home", filepath.Join(home, ".osm_ctf_home"), "HOME inside the jail (persistent tool caches)")
+	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/skills)")
 	ver := flag.Bool("version", false, "print the version and exit")
 	flag.BoolVar(ver, "v", false, "print the version and exit (shorthand)")
 	flag.Parse()
@@ -342,6 +344,16 @@ func run() int {
 		}
 		wallSeconds = time.Since(t0).Seconds()
 		fmt.Fprintf(os.Stderr, "osm: done in %.1fs (%d steps)\n", wallSeconds, st.Steps)
+		if *saveLesson && status == "solved" {
+			skillsDir := filepath.Join(home, ".osm", "skills")
+			if text, err := lessons.Generate(context.Background(), mc, skillsDir, lessons.FromState(st)); err == nil {
+				if path, err := lessons.Write(skillsDir, text, st.Path()); err == nil {
+					fmt.Fprintf(os.Stderr, "osm: lesson saved %s\n", path)
+				}
+			} else {
+				fmt.Fprintf(os.Stderr, "osm: lesson: %v\n", err)
+			}
+		}
 	}
 
 	res := map[string]any{"version": versionString(), "status": status, "attempts": st.Attempt, "steps": st.Steps,

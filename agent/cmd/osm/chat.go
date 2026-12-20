@@ -22,6 +22,7 @@ import (
 	"osm/internal/audit"
 	"osm/internal/blackboard"
 	"osm/internal/config"
+	"osm/internal/lessons"
 	"osm/internal/loop"
 	"osm/internal/model"
 	"osm/internal/scope"
@@ -134,6 +135,7 @@ type chat struct {
 	printed  int             // its rendered lines already on screen
 	streamed bool            // the last reply was shown while generated, so its answer isn't printed again
 	verdicts map[string]bool // flag -> verdict shown this conversation (a flag repeated later isn't re-announced)
+	asked    map[string]bool // finding -> lesson offer already made (one prompt per find)
 	queued   bool            // Enter was pressed during a job: the input line is sent when the job ends
 
 	mu         sync.Mutex // step, used, tps and phase are written by the job's goroutine
@@ -150,7 +152,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 		return 2
 	}
 	c := &chat{o: o, cfg: cfg, scr: term.NewScreen(out, o.Color), keys: make(chan term.Key, 64),
-		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10,
+		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10, asked: map[string]bool{},
 		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"),
 			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md"), MCP: cfg.MCP}}
 	defer c.extra.Close() // the MCP servers osm started
@@ -376,12 +378,21 @@ func (c *chat) command(text string) bool {
 		c.mu.Unlock()
 		c.say(term.Plain, strings.Join(contextReport(c.msgs, schema, used, win), "\n"))
 	case "/skills":
-		sk := tools.Skills(c.extra.Skills)
-		if len(sk) == 0 {
-			c.say(term.Dim, "no playbooks yet: put one in ~/.osm/skills/<name>/SKILL.md (first line: what it's for); docs/skills/idor/SKILL.md is one to copy")
-		}
-		for _, s := range sk {
-			c.say(term.Plain, fmt.Sprintf("  %-16s %s", s.Name, s.Desc))
+		if name, ok := strings.CutPrefix(arg, "forget "); ok && strings.TrimSpace(name) != "" {
+			c.skillsForget(strings.TrimSpace(name))
+		} else {
+			for _, m := range lessons.List(c.extra.Skills) {
+				mark := "  "
+				if m.Learned {
+					mark = "* "
+				}
+				c.say(term.Plain, fmt.Sprintf("%s%-16s %s", mark, m.Name, m.Desc))
+			}
+			if n := len(lessons.List(c.extra.Skills)); n == 0 {
+				c.say(term.Dim, "no playbooks yet: put one in ~/.osm/skills/<name>/SKILL.md (first line: what it's for); docs/skills/idor/SKILL.md is one to copy")
+			} else {
+				c.say(term.Dim, "* = learned lesson (saved after a verified find, y/n at the prompt); /skills forget NAME deletes one")
+			}
 		}
 	case "/memory":
 		c.memory(arg)
@@ -1365,6 +1376,7 @@ func (c *chat) job(msg string) {
 	if r.answer != "" {
 		e.Gate(r.answer, msg)
 	}
+	c.lessonOffer() // verified flag = confirmation moment: offer the lesson, one keypress
 	e.Audit.Write("end", map[string]any{"stop": r.stop, "wall_s": time.Since(t0).Seconds()})
 	if b, err := json.Marshal(c.msgs); err == nil {
 		os.WriteFile(filepath.Join(c.run, "conversation.json"), b, 0o600) // for /resume
