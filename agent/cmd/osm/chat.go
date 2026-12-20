@@ -58,6 +58,7 @@ var commands = []term.Item{
 	{Label: "/jobs", Detail: "[stop N]  commands running in the background"},
 	{Label: "/checkpoint", Detail: "save a copy of the work folder"},
 	{Label: "/undo", Detail: "[list | N]  put the work folder back as at a checkpoint"},
+	{Label: "/hooks", Detail: "your scripts that check or log tool calls (config.json)"},
 	{Label: "/help", Detail: "list the commands"},
 	{Label: "/exit", Detail: "quit"},
 }
@@ -83,6 +84,7 @@ var examples = map[string]string{
 	"/jobs":       "e.g. the agent started an ffuf scan in the background: /jobs, /jobs stop 1",
 	"/checkpoint": "e.g. before letting the agent patch the exploit: /checkpoint",
 	"/undo":       "e.g. the agent broke the working script: /undo puts the folder back",
+	"/hooks":      "e.g. log every request the agent sends: an after hook on http_request",
 	"/help":       "e.g. /help plan shows one command",
 	"/exit":       "e.g. /exit or Ctrl-D; the conversation stays for /resume",
 }
@@ -391,6 +393,19 @@ func (c *chat) command(text string) bool {
 		}
 	case "/undo":
 		c.undo(arg)
+	case "/hooks":
+		n := 0
+		for _, when := range []string{"before", "after"} {
+			for _, h := range c.cfg.Hooks[when] {
+				c.say(term.Plain, fmt.Sprintf("  %-6s %-16s %s", when, h.Tool, h.Run))
+				n++
+			}
+		}
+		if n == 0 {
+			c.say(term.Dim, `no hooks. A before hook blocks a call unless it exits 0; an after hook's output is shown to the agent. Each gets {"tool","input"} (plus "output" after) on stdin:`+"\n"+
+				`  "hooks": {"before": [{"tool": "run_shell", "run": "~/bin/check.sh"}], "after": [{"tool": "*", "run": "..."}]}`+"\n"+
+				"add them to ~/.osm/config.json, then /new")
+		}
 	case "/writeup":
 		c.writeup(arg)
 	case "/tasks":
@@ -866,6 +881,9 @@ func (c *chat) begin(task string) error {
 		return err
 	}
 	c.run = runDir
+	if cfg, err := config.Load(c.o.CfgPath); err == nil { // hooks added since osm started apply from the next conversation
+		c.cfg.Hooks = cfg.Hooks
+	}
 	if c.from != "" { // this run continues that conversation: /resume lists only this one
 		os.WriteFile(filepath.Join(runDir, "resumed-from"), []byte(c.from), 0o600)
 	}
@@ -874,6 +892,7 @@ func (c *chat) begin(task string) error {
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
 		Audit: al,
 		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000},
+		Hooks: c.cfg.Hooks,
 		Cfg:   loop.Config{Attempts: 1, Log: c.render, Delegate: true},
 	}
 	if _, err := c.checkpoint(); err != nil {

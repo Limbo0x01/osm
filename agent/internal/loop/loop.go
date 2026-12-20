@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"osm/internal/hooks"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -77,6 +78,7 @@ type Engine struct {
 	State *blackboard.State
 	Audit *audit.Log
 	Sup   *supervisor.Supervisor
+	Hooks hooks.Hooks // the user's scripts around each call
 	Cfg   Config
 }
 
@@ -335,6 +337,14 @@ func (e *Engine) delegate(ctx context.Context, msgs []model.Msg, c tools.Call) s
 }
 
 // runCall: supervisor guards, then the tool (scope-checked inside), then the blackboard and the audit log.
+// hookCheck: the before hooks' verdict; load only changes the tool list, so it isn't hooked.
+func (e *Engine) hookCheck(ctx context.Context, c tools.Call) string {
+	if c.Name == "load" {
+		return ""
+	}
+	return e.Hooks.Check(ctx, c.Name, json.RawMessage(c.Args))
+}
+
 func (e *Engine) runCall(ctx context.Context, c tools.Call) string {
 	var out string
 	if why := e.Sup.Before(c.Name, c.Args); why != "" {
@@ -343,6 +353,10 @@ func (e *Engine) runCall(ctx context.Context, c tools.Call) string {
 		out = why
 	} else if c.Err != "" {
 		out = c.Err
+	} else if why := e.hookCheck(ctx, c); why != "" {
+		e.State.Block(c.Args, why)
+		e.Audit.Write("hook", map[string]any{"tool": c.Name, "args": c.Args, "reason": why})
+		out = "(not run: blocked by a hook: " + why + ")"
 	} else {
 		r := e.exec(ctx, c)
 		if r.Blocked != "" {
@@ -353,6 +367,11 @@ func (e *Engine) runCall(ctx context.Context, c tools.Call) string {
 			e.Audit.Write("exec", map[string]any{"id": x.ID, "tool": c.Name, "input": r.Input, "sha256": x.SHA256, "ran": r.Ran})
 		}
 		out = r.Out
+		if c.Name != "load" {
+			if note := e.Hooks.Note(ctx, c.Name, json.RawMessage(c.Args), r.Out); note != "" {
+				out += "\n[hook] " + note
+			}
+		}
 	}
 	out, _ = e.Sup.After(c.Name, c.Args, out)
 	e.emit(Event{Kind: "tool", Tool: c.Name, Args: c.Args, Out: out})

@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"osm/internal/hooks"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -43,6 +44,7 @@ type Config struct {
 	Model    string              `json:"model,omitempty"` // "provider/model-id"
 	Scope    string              `json:"scope,omitempty"`
 	Provider map[string]Provider `json:"provider,omitempty"`
+	Hooks    hooks.Hooks         `json:"hooks,omitempty"` // the user's scripts around tool calls
 }
 
 const (

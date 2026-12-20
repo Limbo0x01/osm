@@ -1055,3 +1055,22 @@ func TestPlanThenCarryOut(t *testing.T) {
 		t.Fatal("the approved plan didn't run")
 	}
 }
+
+func TestHooksAddedWhileOpenApplyAfterNew(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "echo x > f"), reply("done-1", ""))
+	b, _ := os.ReadFile(r.cfgPath)
+	r.start()
+	r.typeKeys("/hooks\r")
+	r.waitFor(t, "no hooks") // osm has read config.json: the hook below is added while it runs
+	os.WriteFile(r.cfgPath, []byte(strings.Replace(string(b), `{"provider"`, `{"hooks":{"before":[{"tool":"*","run":"echo held; exit 1"}]},"provider"`, 1)), 0o600)
+	r.typeKeys("/new\r")
+	r.typeKeys("make f\r")
+	r.waitFor(t, "done-1")
+	r.exit(t)
+	if _, err := os.Stat(filepath.Join(r.opts.Cwd, "f")); err == nil || !strings.Contains(r.fake.sent(t, 1), "blocked by a hook") {
+		t.Fatal("a hook added to config.json while osm runs must apply to the next conversation")
+	}
+}

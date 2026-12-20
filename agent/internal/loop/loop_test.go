@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"osm/internal/hooks"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -513,5 +514,22 @@ func TestPlanModeHoldsInTheHelper(t *testing.T) {
 	msgs := r.fake.reqs[2]["messages"].([]any)
 	if last := msgs[len(msgs)-1].(map[string]any); !strings.Contains(fmt.Sprint(last["content"]), "plan mode") {
 		t.Fatalf("the helper saw %v", last)
+	}
+}
+
+func TestHookBlocksBeforeTheJail(t *testing.T) {
+	r := newRig(t, shellCall("echo x > f"), answer("done"))
+	r.eng.Hooks = hooks.Hooks{"before": {{Tool: "*", Run: "echo no writes; exit 1"}}}
+	if _, _, _, err := r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "go"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, "f")); err == nil {
+		t.Fatal("a blocked call ran")
+	}
+	if b, _ := json.Marshal(r.fake.reqs[1]["messages"]); !strings.Contains(string(b), "blocked by a hook: hook echo no writes; exit 1: no writes (exit 1)") {
+		t.Fatalf("the model saw %s", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.run, "audit.jsonl")); !strings.Contains(string(b), `"hook"`) {
+		t.Fatalf("audit %s", b)
 	}
 }

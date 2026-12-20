@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"osm/internal/hooks"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -212,5 +213,17 @@ func TestDiscoverFindsLocalServersOnTheirUsualPorts(t *testing.T) {
 		{Provider: "mine", ID: "q", URL: known.URL + "/v1/"}}
 	if !reflect.DeepEqual(got, want) { // a found local server joins once; no models, hosted, configured name or URL: not
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestConfigKeepsHooks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	c := Default()
+	c.Hooks = hooks.Hooks{"before": {{Tool: "run_shell", Run: "~/bin/check.sh"}}, "after": {{Tool: "*", Run: "tee -a log"}}}
+	if err := c.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if back, err := Load(path); err != nil || !reflect.DeepEqual(back.Hooks, c.Hooks) {
+		t.Fatalf("hooks %+v %v", back.Hooks, err)
 	}
 }
