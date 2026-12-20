@@ -351,8 +351,10 @@ func run() int {
 		lessons.RecordUse(filepath.Join(home, ".osm", "lessons"), st, status == "solved")
 		if *saveLesson && status == "solved" {
 			lessonsDir := filepath.Join(home, ".osm", "lessons")
-			if text, err := lessons.Generate(context.Background(), mc, lessonsDir, lessons.FromState(st)); err == nil {
-				if path, err := lessons.Write(lessonsDir, text, st.Path()); err == nil {
+			if text, unchanged, err := lessons.Generate(context.Background(), mc, lessonsDir, lessons.FromState(st), nil); err == nil {
+				if unchanged {
+					fmt.Fprintf(os.Stderr, "osm: lesson already covered, nothing new\n")
+				} else if path, err := lessons.Write(lessonsDir, text, st.Path()); err == nil {
 					fmt.Fprintf(os.Stderr, "osm: lesson saved %s\n", path)
 				}
 			} else {

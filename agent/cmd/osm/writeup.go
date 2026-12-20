@@ -131,15 +131,30 @@ func (c *chat) lessonOffer() {
 		return
 	}
 	cl.Stream = nil
-	c.mu.Lock()
-	c.phase = "writing the lesson"
-	c.mu.Unlock()
-	text, err := lessons.Generate(context.Background(), cl, c.extra.Lessons, lessons.FromState(c.eng.State))
+	done := make(chan struct{})
+	var text string
+	var unchanged bool
+	go func() {
+		defer close(done)
+		text, unchanged, err = lessons.Generate(context.Background(), cl, c.extra.Lessons, lessons.FromState(c.eng.State), func(name string, secs float64) {
+			c.mu.Lock()
+			c.phase = "lesson: " + name
+			c.mu.Unlock()
+			if secs > 0 { // stage finished: say how long it took
+				c.say(term.Dim, "[lesson] "+name+" · "+fmt.Sprintf("%.1fs", secs))
+			}
+		})
+	}()
+	c.wait(func() {}, done) // spinner + stage + seconds, like a job
 	c.mu.Lock()
 	c.phase = ""
 	c.mu.Unlock()
 	if err != nil {
 		c.say(term.Red, "lesson: "+err.Error())
+		return
+	}
+	if unchanged {
+		c.say(term.Dim, "lesson already covered: nothing new to add (no file rewritten)")
 		return
 	}
 	path, err := lessons.Write(c.extra.Lessons, text, c.eng.State.Path())

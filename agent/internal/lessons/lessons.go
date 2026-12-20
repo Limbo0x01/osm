@@ -76,8 +76,10 @@ func (r Record) Transcript(max int) string {
 
 // DraftPrompt: one request turns a record into a lesson. The template is the contract: the engine
 // reads kind/description back out of the frontmatter, everything else is the model's prose.
-func DraftPrompt(r Record) string {
-	return `Write a reusable lesson for this confirmed find, in the format below. Generalize everything:
+// existing is the library's name + description list: the model picks a kind that already exists
+// when the bug is the same shape, so the merge step finds it instead of duplicating it.
+func DraftPrompt(r Record, existing []Meta) string {
+	prompt := `Write a reusable lesson for this confirmed find, in the format below. Generalize everything:
 no real hosts, IPs, tokens, cookies or values: use HOST, IP, TOKEN, VALUE, UUID, FLAG{...} and
 placeholder paths. A lesson that only works on one target is useless. Keep it short: the next agent
 reads it before a fresh hunt, it is not a report.
@@ -103,9 +105,16 @@ what did NOT work and is worth skipping next time (from the blocked calls and th
 ## Proof
 what output proved it real, and how to tell a real hit from a false positive
 
-Evidence from the run:
-
-` + r.Transcript(9000)
+`
+	if len(existing) > 0 {
+		prompt += "Existing lessons in the library (name: description):\n"
+		for _, m := range existing {
+			prompt += "  " + m.Name + ": " + m.Desc + "\n"
+		}
+		prompt += "Pick the kind of an existing lesson when this run is the same shape: it merges into " +
+			"that file instead of duplicating it. Only coin a new kind for a genuinely new shape.\n\n"
+	}
+	return prompt + "Evidence from the run:\n\n" + r.Transcript(9000)
 }
 
 // MergePrompt: a lesson for this kind already exists. Fold the new run into it: keep both
@@ -117,23 +126,40 @@ func MergePrompt(existing, draft string) string {
 		"EXISTING LESSON:\n" + existing + "\n\nNEW RUN LESSON:\n" + draft
 }
 
-// Generate: one model request for a draft lesson, plus a merge request when a lesson for the
-// same kind already exists in dir. Returns the final file text.
-func Generate(ctx context.Context, cl *model.Client, dir string, r Record) (string, error) {
-	rep, err := ask(ctx, cl, DraftPrompt(r))
+// Generate: draft, then a merge request when a lesson for the same kind already exists in dir.
+// onStage fires per stage (name, elapsed seconds) so the caller can show progress; nil is fine.
+// unchanged reports the merge added nothing: the caller skips the write and says so, instead of
+// re-stamping the same file every run.
+func Generate(ctx context.Context, cl *model.Client, dir string, r Record, onStage func(name string, secs float64)) (text string, unchanged bool, err error) {
+	stage := func(name string) func() {
+		t0 := time.Now()
+		if onStage != nil {
+			onStage(name, 0)
+		}
+		return func() {
+			if onStage != nil {
+				onStage(name+" done", time.Since(t0).Seconds())
+			}
+		}
+	}
+	doneDraft := stage("drafting the lesson")
+	rep, err := ask(ctx, cl, DraftPrompt(r, List(dir)))
+	doneDraft()
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	draft := strings.TrimSpace(rep)
 	if path, ok := FindByKind(dir, NormalizeKind(KindOf(draft))); ok {
 		if old, err := os.ReadFile(path); err == nil {
+			done := stage("merging with " + NormalizeKind(KindOf(draft)))
 			merged, err := ask(ctx, cl, MergePrompt(string(old), draft))
+			done()
 			if err == nil && strings.Contains(merged, "## Proof") {
-				return strings.TrimSpace(merged), nil
+				return strings.TrimSpace(merged), strings.TrimSpace(merged) == strings.TrimSpace(string(old)), nil
 			}
 		}
 	}
-	return draft, nil
+	return draft, false, nil
 }
 
 func ask(ctx context.Context, cl *model.Client, prompt string) (string, error) {

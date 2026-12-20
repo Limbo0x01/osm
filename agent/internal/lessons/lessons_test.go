@@ -197,12 +197,47 @@ func TestGenerateDraftThenMerge(t *testing.T) {
 	defer srv.Close()
 	st := blackboard.New(filepath.Join(t.TempDir(), "state.json"), "task", "scope", []string{"x"})
 	st.AddExec("run_shell", "curl -s http://127.0.0.1:8101/orders/1", "ok", true)
-	text, err := Generate(context.Background(), &model.Client{URL: srv.URL + "/v1"}, dir, FromState(st))
+	text, _, err := Generate(context.Background(), &model.Client{URL: srv.URL + "/v1"}, dir, FromState(st), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(text, "merged") {
 		t.Fatalf("want the merged lesson (2 requests), got:\n%s", text)
+	}
+}
+
+func TestDraftPromptListsTheLibrary(t *testing.T) {
+	st := blackboard.New(filepath.Join(t.TempDir(), "state.json"), "task", "scope", []string{"x"})
+	p := DraftPrompt(FromState(st), []Meta{{Name: "disallow-robot", Desc: "robots.txt Disallow leak"}})
+	for _, want := range []string{"Existing lessons in the library", "disallow-robot: robots.txt Disallow leak", "same shape"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("draft prompt missing %q", want)
+		}
+	}
+	if strings.Contains(DraftPrompt(FromState(st), nil), "Existing lessons") {
+		t.Error("empty library: no library section")
+	}
+}
+
+func TestGenerateUnchangedMergeSkipsTheWrite(t *testing.T) {
+	dir := t.TempDir()
+	old := "---\ndescription: old\nkind: idor-numeric-ids\n---\n# idor-numeric-ids\n## Proof\nsame\n"
+	path, err := Write(dir, old, "src1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := os.ReadFile(path) // as stamped on disk: what the merge prompt sees
+	// merge returns the existing file byte for byte: nothing new this run
+	srv := fakeLessonServer(t, []string{old, string(saved)})
+	defer srv.Close()
+	st := blackboard.New(filepath.Join(t.TempDir(), "state.json"), "task", "scope", []string{"x"})
+	st.AddExec("run_shell", "curl -s http://127.0.0.1:8101/orders/1", "ok", true)
+	text, unchanged, err := Generate(context.Background(), &model.Client{URL: srv.URL + "/v1"}, dir, FromState(st), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !unchanged {
+		t.Fatalf("identical merge must report unchanged:\n%s", text)
 	}
 }
 
@@ -212,7 +247,7 @@ func TestGenerateNewKindOneRequest(t *testing.T) {
 	srv := fakeLessonServer(t, []string{draft})
 	defer srv.Close()
 	st := blackboard.New(filepath.Join(t.TempDir(), "state.json"), "task", "scope", []string{"x"})
-	text, err := Generate(context.Background(), &model.Client{URL: srv.URL + "/v1"}, dir, FromState(st))
+	text, _, err := Generate(context.Background(), &model.Client{URL: srv.URL + "/v1"}, dir, FromState(st), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
