@@ -392,11 +392,23 @@ func (c *chat) command(text string) bool {
 			c.skillsForget(strings.TrimSpace(name))
 		} else {
 			ms := lessons.List(c.extra.Lessons)
+			stats := lessons.LoadStats(c.extra.Lessons)
+			stale := map[string]bool{}
+			for _, k := range lessons.Stale(stats) {
+				stale[k] = true
+			}
 			if len(ms) == 0 {
 				c.say(term.Dim, "no lessons yet: answer y to 'save how this was found as a lesson?' after a verified find")
 			}
 			for _, m := range ms {
-				c.say(term.Plain, fmt.Sprintf("  %-16s %-10s %s", m.Name, cmp.Or(m.Date, "-"), m.Desc))
+				line := fmt.Sprintf("  %-16s %-10s %s", m.Name, cmp.Or(m.Date, "-"), m.Desc)
+				if s := stats[m.Name]; s != nil {
+					line += fmt.Sprintf("  [used %d · solved %d · last %s]", s.Loaded, s.Solved, s.Last)
+				}
+				if stale[lessons.NormalizeKind(m.Name)] {
+					line += "  STALE?"
+				}
+				c.say(term.Plain, line)
 			}
 			if len(ms) > 0 {
 				c.say(term.Dim, "agent-written lessons in ~/.osm/lessons; /lessons forget NAME deletes one (bad lessons poison later hunts)")
@@ -1390,10 +1402,12 @@ func (c *chat) job(msg string) {
 	case r.stop != "":
 		c.say(term.Dim, "stopped: "+r.stop)
 	}
+	solved := false
 	if r.answer != "" {
-		e.Gate(r.answer, msg)
+		solved = e.Gate(r.answer, msg)
 	}
-	c.lessonOffer() // verified flag = confirmation moment: offer the lesson, one keypress
+	lessons.RecordUse(c.extra.Lessons, e.State, solved) // stale-decay bookkeeping, once per job
+	c.lessonOffer()                                     // verified flag = confirmation moment: offer the lesson, one keypress
 	e.Audit.Write("end", map[string]any{"stop": r.stop, "wall_s": time.Since(t0).Seconds()})
 	if b, err := json.Marshal(c.msgs); err == nil {
 		os.WriteFile(filepath.Join(c.run, "conversation.json"), b, 0o600) // for /resume

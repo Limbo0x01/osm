@@ -90,6 +90,24 @@ always agent-written, a playbook is always yours.
 A bad lesson costs you one `forget` and one re-run. Edit `SKILL.md` by hand any time — the next
 merge reads it as the "existing lesson".
 
+## Training on past runs
+
+Lessons are the no-training half. The other half: every solved run is also SFT data.
+
+```bash
+python ctf/lessons_export.py ~/.osm/runs --out experiments/lessons-sft.jsonl
+python scripts/distill_sft.py train --model /media/limbo/Gaming/OSM/osm-qwen-final \
+  --data experiments/lessons-sft.jsonl <your other rows> --out <run> --epochs 1 \
+  --lr 5e-5 --rank 16 --accum 8 --max-len 2048 --no-ckpt-layers 16
+```
+
+`lessons_export.py` reads `state.json` (one-shot, reconstructed) and `conversation.json`
+(chat, real messages + reasoning), keeps only gate-solved runs with the flag in a Ran exec,
+dedupes by flag, and emits the same `{messages, tools, a, think, kind}` rows as
+`ctf/rft_data.py` — half with renamed tools/args. Then the usual gate before promoting:
+`ctf/go_eval.py` (no-think + think) and `ctf_eval.py` on fresh seeds. Only wins go in;
+the evidence gate is the filter, a fabricated flag never reaches the dataset.
+
 ## Code
 
 `internal/lessons` — `redact.go` (deterministic masking), `lessons.go` (record → transcript →
