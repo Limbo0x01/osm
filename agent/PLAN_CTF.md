@@ -75,7 +75,13 @@ New code lives here only. `../osm`, `../ctf`, `../scripts` are read for logic/ke
 - `PLAN.md` (overview + decisions) · `PLAN_BUGBOUNTY.md` (next phase) · `RESEARCH_landscape.md` (the agents studied + lessons)
 
 ## Status — Phase 0 engine skeleton (2026-12-19)
-Built in Go (`go.mod` module `osm`, Go 1.22): backlog items 1, 3–8. **Not done yet:** item 2 (ctf_eval shim + baseline number), 9 (CI), 10 (eval ≥ baseline).
+Built in Go (`go.mod` module `osm`, Go 1.22): backlog items 1–8. **Not done yet:** 9 (CI), 10 (eval ≥ baseline, think-on run).
+
+## Baseline — 2026-12-20, `ctf/go_eval.py`, Qwen4-35B-A3B (muse-glimmer-1.5, 8001, no-think)
+24 kinds × n=3, seeds 1000+, 4 workers, max-steps 8 × attempts 3. `experiments/go_eval_baseline-not-think.jsonl`.
+**solved 93.1% (67/72), found 100%, fp_rate 0.0.** Crypto 1.0, forensics 1.0, web 0.848. Held-out kinds 1.0.
+Weak: comment 1/3, header 1/3, jsfile 2/3 — all misses are `found=1` at the 24-step cap: the model sees the
+flag and keeps probing instead of answering. Next: think-on run, then step-budget/answer-when-you-have-it work.
 
 | Piece | Where | Status |
 |---|---|---|
