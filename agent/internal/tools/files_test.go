@@ -186,3 +186,20 @@ func TestPlanModeOnlyLooks(t *testing.T) {
 		t.Fatal("a command that writes must not run in plan mode")
 	}
 }
+
+func TestGrepShowsTheMatchInALongLine(t *testing.T) {
+	tl := newFiles(t)
+	os.WriteFile(filepath.Join(tl.Box.Dir, "app.min.js"), []byte(strings.Repeat("x", 5000)+`apiKey="AKIA-1"`+strings.Repeat("y", 5000)+"\n"), 0o644)
+	r := tl.grepFiles("apiKey", "")
+	if !strings.Contains(r.Out, `apiKey="AKIA-1"`) || !strings.HasPrefix(r.Out, "app.min.js:1: …x") || !strings.HasSuffix(r.Out, "y…") || len([]rune(r.Out)) > 330 {
+		t.Fatalf("grep in a minified file: %q", r.Out)
+	}
+}
+
+func TestGrepOnTheTrimmedCRDoesNotPanic(t *testing.T) {
+	tl := newFiles(t)
+	os.WriteFile(filepath.Join(tl.Box.Dir, "dos.txt"), []byte(strings.Repeat("z", 400)+"\r\n"), 0o644)
+	if r := tl.grepFiles(`\r$`, ""); !strings.HasPrefix(r.Out, "dos.txt:1: zzz") {
+		t.Fatalf("%q", r.Out)
+	}
+}

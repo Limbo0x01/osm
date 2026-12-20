@@ -222,9 +222,7 @@ func (t *Tools) grepFiles(pattern, path string) Result {
 		for i, l := range strings.Split(string(b), "\n") {
 			if re.MatchString(l) {
 				l = strings.TrimRight(l, "\r")
-				if rs := []rune(l); len(rs) > 300 {
-					l = string(rs[:300]) + "…"
-				}
+				l = around(l, re)
 				if hits = append(hits, fmt.Sprintf("%s:%d: %s", t.rel(p), i+1, l)); len(hits) == grepHits {
 					hits = append(hits, "(stopped at 100 matches)")
 					return filepath.SkipAll
@@ -237,6 +235,27 @@ func (t *Tools) grepFiles(pattern, path string) Result {
 		return Result{Out: "(no matches)", Input: in, Ran: true}
 	}
 	return Result{Out: t.Box.Limit(strings.Join(hits, "\n"), 0), Input: in, Ran: true}
+}
+
+// around: a long line cut to 300 chars around its first match (minified JS: the key sits 25 KB in).
+func around(l string, re *regexp.Regexp) string {
+	rs := []rune(l)
+	if len(rs) <= 300 {
+		return l
+	}
+	at := 0
+	if loc := re.FindStringIndex(l); loc != nil { // nil when the match was the trailing \r grep trimmed
+		at = utf8.RuneCountInString(l[:loc[0]])
+	}
+	from := max(0, min(at-100, len(rs)-300))
+	out := string(rs[from : from+300])
+	if from > 0 {
+		out = "…" + out
+	}
+	if from+300 < len(rs) {
+		out += "…"
+	}
+	return out
 }
 
 // globRE: a glob as an anchored regexp; ** spans folders ("**/*.go" matches a.go and x/y/b.go).
