@@ -114,6 +114,23 @@ func (s *Screen) Style(st Style, untrusted string) string {
 	return "\x1b[" + sgr[st] + "m" + t + "\x1b[0m"
 }
 
+// Raw writes bytes straight through (scrollback scroll sequences, terminal modes).
+func (s *Screen) Raw(b []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	io.WriteString(s.w, string(b))
+}
+
+// Scroll re-emits DEC scrollback scroll (CSI 5~ / 6~) so the wheel works with mouse
+// tracking on: the terminal hands wheel events to the app, the app scrolls the buffer.
+func (s *Screen) Scroll(lines int) {
+	seq := "\x1b[6~" // up
+	if lines < 0 {
+		seq, lines = "\x1b[5~", -lines // down
+	}
+	s.Raw([]byte(strings.Repeat(seq, lines)))
+}
+
 // Cursor shows or hides the terminal cursor (hidden while a job runs).
 func (s *Screen) Cursor(show bool) {
 	s.mu.Lock()

@@ -35,6 +35,10 @@ const (
 	Newline // Alt+Enter: a line break inside the input
 	Resize  // the window changed size: nothing to apply, only a redraw
 	Click   // mouse press (SGR 1006): X, Y are 1-based terminal columns/rows
+	WheelUp // mouse wheel up: scroll the scrollback (3 lines a notch)
+	WheelDn // mouse wheel down
+	PageUp  // Page Up: scroll the scrollback 10 lines
+	PageDn  // Page Down
 )
 
 // Key is one key press; Rune for Code Rune, Text for a bracketed paste (newlines normalized to "\n"),
@@ -172,8 +176,16 @@ func csi(params string, final byte) Key {
 		return Key{Code: End}
 	case 'M', 'm': // SGR mouse: ESC [ < b;x;y M (press) / m (release)
 		var b, x, y int
-		if _, err := fmt.Sscanf(strings.TrimPrefix(params, "<"), "%d;%d;%d", &b, &x, &y); err == nil && final == 'M' && b&3 == 0 { // left button only
-			return Key{Code: Click, X: x, Y: y}
+		if _, err := fmt.Sscanf(strings.TrimPrefix(params, "<"), "%d;%d;%d", &b, &x, &y); err == nil && final == 'M' {
+			switch b { // wheel buttons are exact values, checked first (64 & 3 == 0 would match the click case)
+			case 64:
+				return Key{Code: WheelUp}
+			case 65:
+				return Key{Code: WheelDn}
+			}
+			if b&3 == 0 { // left button
+				return Key{Code: Click, X: x, Y: y}
+			}
 		}
 		return Key{Code: -1}
 	case '~':
@@ -184,6 +196,10 @@ func csi(params string, final byte) Key {
 			return Key{Code: End}
 		case "3":
 			return Key{Code: Delete}
+		case "5":
+			return Key{Code: PageUp}
+		case "6":
+			return Key{Code: PageDn}
 		case "200":
 			return Key{Code: Paste}
 		}

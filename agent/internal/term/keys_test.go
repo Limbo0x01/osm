@@ -41,6 +41,15 @@ func TestDecoderKeys(t *testing.T) {
 	if ks := d.Feed([]byte("\x1b[<0;10;7m")); len(ks) != 0 {
 		t.Fatalf("release is ignored: %+v", ks)
 	}
+	if ks := d.Feed([]byte("\x1b[<64;5;3M")); len(ks) != 1 || ks[0].Code != WheelUp {
+		t.Fatalf("wheel up: %+v", ks)
+	}
+	if ks := d.Feed([]byte("\x1b[<65;5;3M")); len(ks) != 1 || ks[0].Code != WheelDn {
+		t.Fatalf("wheel down: %+v", ks)
+	}
+	if ks := d.Feed([]byte("\x1b[5~\x1b[6~")); len(ks) != 2 || ks[0].Code != PageUp || ks[1].Code != PageDn {
+		t.Fatalf("page keys: %+v", ks)
+	}
 	if ks := d.Feed([]byte("é")); len(ks) != 1 || ks[0].Rune != 'é' {
 		t.Fatalf("utf-8: %+v", ks)
 	}

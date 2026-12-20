@@ -9,6 +9,19 @@ import (
 	"unsafe"
 )
 
+func TestScrollEmitsDecSequences(t *testing.T) {
+	var buf bytes.Buffer
+	s := NewScreen(&buf, true)
+	s.Scroll(2)
+	if got := buf.String(); got != "\x1b[6~\x1b[6~" {
+		t.Fatalf("up: %q", got)
+	}
+	s.Scroll(-1)
+	if got := buf.String()[8:]; got != "\x1b[5~" { // two 4-byte sequences already written
+		t.Fatalf("down: %q", got)
+	}
+}
+
 func TestScreenPrintKeepsBlockBelow(t *testing.T) {
 	var b bytes.Buffer
 	s := NewScreen(&b, false)

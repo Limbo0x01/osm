@@ -298,6 +298,14 @@ func (c *chat) prompt() (text string, ok bool) {
 			c.clickView(k.Y)
 			c.drawPrompt()
 			continue
+		case term.WheelUp:
+			c.scr.Scroll(3)
+		case term.WheelDn:
+			c.scr.Scroll(-3)
+		case term.PageUp:
+			c.scr.Scroll(10)
+		case term.PageDn:
+			c.scr.Scroll(-10)
 		}
 		if sel := c.suggestion(); sel != nil {
 			switch k.Code {
@@ -1117,6 +1125,14 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 				c.navView(1)
 			case k.Code == term.Click:
 				c.clickView(k.Y)
+			case k.Code == term.WheelUp:
+				c.scr.Scroll(3)
+			case k.Code == term.WheelDn:
+				c.scr.Scroll(-3)
+			case k.Code == term.PageUp:
+				c.scr.Scroll(10)
+			case k.Code == term.PageDn:
+				c.scr.Scroll(-10)
 			case k.Code == term.Enter:
 				c.queued = strings.TrimSpace(c.line.Text()) != ""
 			case !c.queued:
