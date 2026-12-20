@@ -125,7 +125,7 @@ func Generate(ctx context.Context, cl *model.Client, dir string, r Record) (stri
 		return "", err
 	}
 	draft := strings.TrimSpace(rep)
-	if path, ok := FindByKind(dir, KindOf(draft)); ok {
+	if path, ok := FindByKind(dir, NormalizeKind(KindOf(draft))); ok {
 		if old, err := os.ReadFile(path); err == nil {
 			merged, err := ask(ctx, cl, MergePrompt(string(old), draft))
 			if err == nil && strings.Contains(merged, "## Proof") {
@@ -137,12 +137,19 @@ func Generate(ctx context.Context, cl *model.Client, dir string, r Record) (stri
 }
 
 func ask(ctx context.Context, cl *model.Client, prompt string) (string, error) {
-	rep, err := cl.Chat(ctx, []model.Msg{{Role: "user", Content: prompt}}, nil,
-		model.Params{Temperature: 0.2, TopP: 0.9, TopK: 20, MaxTokens: 4096, Effort: "high"})
-	if err != nil {
-		return "", err
+	// medium effort, not high: a thinking budget clamped to the reply limit can eat the whole
+	// reply and come back with empty content. Retry once thinking-off if that happens.
+	for _, eff := range []string{"medium", "off"} {
+		rep, err := cl.Chat(ctx, []model.Msg{{Role: "user", Content: prompt}}, nil,
+			model.Params{Temperature: 0.2, TopP: 0.9, TopK: 20, MaxTokens: 8192, Effort: eff})
+		if err != nil {
+			return "", err
+		}
+		if strings.Contains(rep.Msg.Content, "## Proof") {
+			return rep.Msg.Content, nil
+		}
 	}
-	return rep.Msg.Content, nil
+	return "", fmt.Errorf("lesson: model returned no lesson (no ## Proof section)")
 }
 
 // frontmatter reads the leading --- block into a key -> value map.
@@ -176,6 +183,37 @@ func KindOf(text string) string {
 		}
 	}
 	return ""
+}
+
+// NormalizeKind collapses the model's naming variants of the same bug into one slug, so the
+// second run finds the first run's lesson and merges instead of duplicating: drop the noise
+// words every model writes, stem trailing -ed/-s, sort. "robots-txt-disallowed-path-leak" and
+// "robots-txt-disallow-leak" both become "disallow-robots".
+var kindNoise = map[string]bool{"txt": true, "leak": true, "hidden": true, "unauth": true,
+	"unauthenticated": true, "path": true, "endpoint": true, "file": true, "www": true, "in": true}
+
+var kindAlias = map[string]string{"disallowed": "disallow"}
+
+func NormalizeKind(slug string) string {
+	var words []string
+	seen := map[string]bool{}
+	for _, w := range strings.FieldsFunc(slug, func(r rune) bool { return r == '-' || r == '_' }) {
+		if kindNoise[w] {
+			continue
+		}
+		if a, ok := kindAlias[w]; ok {
+			w = a
+		} else if len(w) > 2 && strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss") {
+			w = strings.TrimSuffix(w, "s")
+		}
+		if seen[w] {
+			continue
+		}
+		seen[w] = true
+		words = append(words, w)
+	}
+	sort.Strings(words)
+	return strings.Join(words, "-")
 }
 
 // Meta is one saved lesson, for /skills and FindByKind.
@@ -224,10 +262,11 @@ func List(dir string) []Meta {
 	return out
 }
 
-// FindByKind: the saved lesson for a kind slug, if one exists.
+// FindByKind: the saved lesson for a kind slug, if one exists. Kinds are compared normalized,
+// so a new run's naming variant finds the lesson an earlier run saved under another slug.
 func FindByKind(dir, kind string) (string, bool) {
 	for _, m := range List(dir) {
-		if m.Learned && m.Kind == kind {
+		if m.Learned && NormalizeKind(m.Kind) == NormalizeKind(kind) {
 			return filepath.Join(m.Dir, "SKILL.md"), true
 		}
 	}
@@ -237,7 +276,10 @@ func FindByKind(dir, kind string) (string, bool) {
 // Write saves lesson text as ~/.osm/skills/<kind>/SKILL.md, stamping source and date into the
 // frontmatter when the model left them out. Returns the file written.
 func Write(dir, text, source string) (string, error) {
-	kind := KindOf(text)
+	if !strings.Contains(text, "## ") {
+		return "", fmt.Errorf("lesson: no sections in the model output, refusing to save an empty lesson")
+	}
+	kind := NormalizeKind(KindOf(text))
 	if kind == "" {
 		kind = "learned-" + time.Now().Format("20060102-150405")
 	}
@@ -276,7 +318,8 @@ func stamp(text string, kv map[string]string) string {
 			}
 			break
 		}
-		if k, _, ok := strings.Cut(strings.TrimSpace(lines[i]), ":"); ok {
+		if k, _, ok := strings.Cut(strings.TrimSpace(lines[i]), ":"); ok && kv[k] != "" {
+			lines[i] = k + ": " + kv[k] // rewrite, don't duplicate: first occurrence wins when reading
 			seen[k] = true
 		}
 	}

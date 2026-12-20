@@ -16,7 +16,8 @@ var (
 	urlRE    = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s'"<>()|;&` + "`" + `]+`)
 	cookieRE = regexp.MustCompile(`(?im)^((?:Cookie|Set-Cookie):\s*)([^\r\n]+)`)
 	bearerRE = regexp.MustCompile(`(?i)(Authorization:\s*Bearer\s+)\S+`)
-	kvRE     = regexp.MustCompile(`(?i)\b(token|password|passwd|secret|api[_-]?key|apikey|auth|session|sid|jwt|cookie)=([^\s&"']+)`)
+	kvRE     = regexp.MustCompile(`(?i)\b(token|password|passwd|secret|api[_-]?key|apikey|auth|session|sid|jwt|cookie)=([^\s&"';]+)`)
+	pairRE   = regexp.MustCompile(`\b([a-z_][a-z0-9_]*)=([^\s&"';]{8,})`) // any name=value with a real value: -b pairs, query params
 	uuidRE   = regexp.MustCompile(`\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b`)
 	ipRE     = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 	hexRE    = regexp.MustCompile(`\b[0-9a-fA-F]{16,}\b`)
@@ -52,9 +53,10 @@ func Redact(s string) string {
 	s = bearerRE.ReplaceAllString(s, "${1}TOKEN")
 	s = kvRE.ReplaceAllString(s, "${1}=VALUE")
 	s = flagRE.ReplaceAllString(s, "${1}{...}")
-	s = uuidRE.ReplaceAllString(s, "UUID")
+	s = uuidRE.ReplaceAllString(s, "UUID") // before pairRE: a UUID is a UUID, not a value
 	s = ipRE.ReplaceAllString(s, "IP")
 	s = hexRE.ReplaceAllString(s, "HEX")
+	s = pairRE.ReplaceAllString(s, "${1}=VALUE")
 	s = bareHosts(s)
 	return s
 }

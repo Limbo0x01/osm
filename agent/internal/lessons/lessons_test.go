@@ -28,10 +28,56 @@ func TestRedact(t *testing.T) {
 		{"10.0.0.5", "IP"}, {"0123456789abcdef0123456789abcdef", "HEX"},
 		{"app.example.com:8443/api", "HOST:8443/api"},
 		{"key=abc123", "key=abc123"}, // short values are not secrets
+		{"curl -s -b session=abc123def456; theme=darkcolor", "curl -s -b session=VALUE; theme=VALUE"},
+		{"?id=12345678&x=1", "?id=VALUE&x=1"}, // real values generalize, short ones stay
+		{"user:pass@host", "user:pass@host"},  // no scheme, no masking needed
 	} {
 		if got := Redact(tc.in); got != tc.want {
 			t.Errorf("Redact(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestNormalizeKind(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"robots-txt-disallowed-path-leak", "disallow-robot"},
+		{"robots-txt-disallow-leak", "disallow-robot"},
+		{"idor-numeric-ids", "id-idor-numeric"},
+		{"idor-uuid-in-header", "header-idor-uuid"},
+		{"sqli-error-based", "based-error-sqli"},
+		{"cmdi-backticks", "backtick-cmdi"},
+		{"", ""},
+	} {
+		if got := NormalizeKind(tc.in); got != tc.want {
+			t.Errorf("NormalizeKind(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestWriteNormalizesKindAndDedupes(t *testing.T) {
+	dir := t.TempDir()
+	mk := func(kind string) string {
+		return "---\ndescription: d\nkind: " + kind + "\n---\n# " + kind + "\n## Proof\nx\n"
+	}
+	p1, err := Write(dir, mk("robots-txt-disallowed-path-leak"), "run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := Write(dir, mk("robots-txt-disallow-leak"), "run2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p1 != p2 || !strings.HasSuffix(p1, "disallow-robot/SKILL.md") {
+		t.Fatalf("want one normalized file, got %s and %s", p1, p2)
+	}
+	if ms := List(dir); len(ms) != 1 || ms[0].Kind != "disallow-robot" {
+		t.Fatalf("list: %+v", ms)
+	}
+}
+
+func TestWriteRefusesEmptyLesson(t *testing.T) {
+	if _, err := Write(t.TempDir(), "---\nkind: x\n---\n", "src"); err == nil {
+		t.Fatal("frontmatter-only output must not save")
 	}
 }
 
@@ -68,16 +114,16 @@ A sees B's order
 		}
 	}
 	ms := List(dir)
-	if len(ms) != 1 || !ms[0].Learned || ms[0].Kind != "idor-numeric-ids" || ms[0].Name != "idor-numeric-ids" {
+	if len(ms) != 1 || !ms[0].Learned || ms[0].Kind != "id-idor-numeric" || ms[0].Name != "id-idor-numeric" {
 		t.Fatalf("list: %+v", ms)
 	}
-	if p, ok := FindByKind(dir, "idor-numeric-ids"); !ok || p != path {
+	if p, ok := FindByKind(dir, "idor-numeric-ids"); !ok || p != path { // raw slug finds the normalized file
 		t.Fatalf("FindByKind: %s %v", p, ok)
 	}
 	if _, ok := FindByKind(dir, "nope"); ok {
 		t.Fatal("FindByKind(nope) found something")
 	}
-	if err := Forget(dir, "idor-numeric-ids"); err != nil {
+	if err := Forget(dir, "id-idor-numeric"); err != nil {
 		t.Fatal(err)
 	}
 	if len(List(dir)) != 0 {

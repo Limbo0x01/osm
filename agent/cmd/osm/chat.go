@@ -381,14 +381,15 @@ func (c *chat) command(text string) bool {
 		if name, ok := strings.CutPrefix(arg, "forget "); ok && strings.TrimSpace(name) != "" {
 			c.skillsForget(strings.TrimSpace(name))
 		} else {
-			for _, m := range lessons.List(c.extra.Skills) {
+			ms := lessons.List(c.extra.Skills)
+			for _, m := range ms {
 				mark := "  "
 				if m.Learned {
 					mark = "* "
 				}
 				c.say(term.Plain, fmt.Sprintf("%s%-16s %s", mark, m.Name, m.Desc))
 			}
-			if n := len(lessons.List(c.extra.Skills)); n == 0 {
+			if len(ms) == 0 {
 				c.say(term.Dim, "no playbooks yet: put one in ~/.osm/skills/<name>/SKILL.md (first line: what it's for); docs/skills/idor/SKILL.md is one to copy")
 			} else {
 				c.say(term.Dim, "* = learned lesson (saved after a verified find, y/n at the prompt); /skills forget NAME deletes one")
@@ -930,7 +931,7 @@ func (c *chat) endConversation() {
 		c.eng.Tools.StopJobs() // their logs live in the spill folder
 		os.RemoveAll(c.eng.Tools.Box.Spill)
 	}
-	c.eng, c.msgs, c.net, c.verdicts, c.run, c.from = nil, nil, false, nil, "", ""
+	c.eng, c.msgs, c.net, c.verdicts, c.asked, c.run, c.from = nil, nil, false, nil, map[string]bool{}, "", ""
 	c.mu.Lock()
 	c.used, c.tps = 0, 0
 	c.mu.Unlock()

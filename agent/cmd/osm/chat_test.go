@@ -414,12 +414,12 @@ func TestLessonOfferWritesTheLesson(t *testing.T) {
 	r.typeKeys("y") // save it as a lesson
 	r.waitFor(t, "lesson saved:")
 	r.exit(t)
-	path := filepath.Join(r.opts.Home, ".osm", "skills", "b64-layers", "SKILL.md")
+	path := filepath.Join(r.opts.Home, ".osm", "skills", "b64-layer", "SKILL.md")
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("lesson not written: %v", err)
 	}
-	for _, want := range []string{"learned: true", "kind: b64-layers", "## Proof", "base64 -d"} {
+	for _, want := range []string{"learned: true", "kind: b64-layer", "## Proof", "base64 -d"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("lesson missing %q:\n%s", want, b)
 		}

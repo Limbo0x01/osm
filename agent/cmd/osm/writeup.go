@@ -152,6 +152,14 @@ func (c *chat) lessonOffer() {
 
 // skillsForget deletes one learned lesson (or playbook) by name, after a y/n.
 func (c *chat) skillsForget(name string) {
+	found := false
+	for _, m := range lessons.List(c.extra.Skills) {
+		found = found || m.Name == name
+	}
+	if !found {
+		c.say(term.Red, "no such lesson or playbook: "+name+" (see /skills)")
+		return
+	}
 	if !c.yesNo("delete " + name + "? y: yes · n: no") {
 		return
 	}
