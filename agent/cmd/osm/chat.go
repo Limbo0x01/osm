@@ -179,7 +179,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	}
 	defer c.endConversation()
 	c.line.History = loadHistory(c.histPath())
-	c.scr.Print(c.scr.Style(term.Bold, "OSM") + c.scr.Style(term.Dim, " · "+c.modelName()+" · "+c.dirName()+" · /help for commands"))
+	c.scr.Print(c.scr.Style(term.Bold, "OSM "+versionString()) + c.scr.Style(term.Dim, " · "+c.modelName()+" · "+c.dirName()+" · /help for commands"))
 	for {
 		text, ok := c.prompt()
 		if !ok {
@@ -1319,6 +1319,7 @@ func (c *chat) job(msg string) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	t0 := time.Now()
 	done := make(chan struct{})
 	var r turnResult
 	go func() {
@@ -1332,6 +1333,9 @@ func (c *chat) job(msg string) {
 	}()
 	c.wait(cancel, done)
 	c.endReply() // a stopped reply's last partial line
+	c.mu.Lock()
+	c.say(term.Dim, fmt.Sprintf("done in %.1fs · %d steps", time.Since(t0).Seconds(), c.step))
+	c.mu.Unlock()
 	if r.out != nil {
 		c.msgs = r.out
 		if r.answer == "" { // say why the request went unanswered, or the next message revives it
@@ -1361,7 +1365,7 @@ func (c *chat) job(msg string) {
 	if r.answer != "" {
 		e.Gate(r.answer, msg)
 	}
-	e.Audit.Write("end", map[string]any{"stop": r.stop})
+	e.Audit.Write("end", map[string]any{"stop": r.stop, "wall_s": time.Since(t0).Seconds()})
 	if b, err := json.Marshal(c.msgs); err == nil {
 		os.WriteFile(filepath.Join(c.run, "conversation.json"), b, 0o600) // for /resume
 	}

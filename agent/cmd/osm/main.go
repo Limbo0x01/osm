@@ -227,7 +227,13 @@ func run() int {
 	blockRepeats := flag.Bool("block-repeats", false, "don't run a shell call that nearly repeats an earlier one")
 	kill := flag.String("kill", filepath.Join(home, ".osm", "KILL"), "kill switch: while this file exists, agents stop")
 	jailHome := flag.String("home", filepath.Join(home, ".osm_ctf_home"), "HOME inside the jail (persistent tool caches)")
+	ver := flag.Bool("version", false, "print the version and exit")
+	flag.BoolVar(ver, "v", false, "print the version and exit (shorthand)")
 	flag.Parse()
+	if *ver {
+		fmt.Println("osm " + versionString())
+		return 0
+	}
 	fail := func(f string, a ...any) int { fmt.Fprintf(os.Stderr, "osm: "+f+"\n", a...); return 2 }
 
 	if !tools.JailWorks() {
@@ -321,20 +327,25 @@ func run() int {
 		Scope: sc}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens}
 	status := st.Status
+	wallSeconds := 0.0 // seconds in eng.Run; 0 when the run was already solved
 	if status != "solved" {
 		st.Status = "running"
 		mc := &model.Client{URL: *endpoint, Key: os.Getenv("OSM_API_KEY"), Model: *modelName,
 			HTTP: &http.Client{Timeout: 10 * time.Minute}} // a hung server can't block forever
 		eng := &loop.Engine{Model: mc, Tools: tl, State: st, Audit: al, Sup: sup,
 			Cfg: loop.Config{Named: named, MaxSteps: *maxSteps, Attempts: *attempts, Ctx: *ctxSize, Effort: map[bool]string{true: "off", false: "high"}[*noThink], Log: loop.Text(os.Stderr)}}
-		fmt.Fprintf(os.Stderr, "osm: %s\nosm: model %s %s\nosm: run folder %s\n", st.Task, *endpoint, *modelName, absRun)
+		fmt.Fprintf(os.Stderr, "osm %s\nosm: %s\nosm: model %s %s\nosm: run folder %s\n",
+			versionString(), st.Task, *endpoint, *modelName, absRun)
+		t0 := time.Now()
 		if status, err = eng.Run(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "osm: %v\n", err)
 		}
+		wallSeconds = time.Since(t0).Seconds()
+		fmt.Fprintf(os.Stderr, "osm: done in %.1fs (%d steps)\n", wallSeconds, st.Steps)
 	}
 
-	res := map[string]any{"status": status, "attempts": st.Attempt, "steps": st.Steps,
-		"state": filepath.Join(absRun, "state.json"), "audit": filepath.Join(absRun, "audit.jsonl")}
+	res := map[string]any{"version": versionString(), "status": status, "attempts": st.Attempt, "steps": st.Steps,
+		"wall_s": wallSeconds, "state": filepath.Join(absRun, "state.json"), "audit": filepath.Join(absRun, "audit.jsonl")}
 	flagged, proof, rejected := pickFlag(st.Findings, *flagFmt)
 	if flagged != "" {
 		res["flag"], res["proof"] = flagged, proof
