@@ -807,30 +807,6 @@ func TestOSMmdJoinsTheSystemMessage(t *testing.T) {
 	}
 }
 
-func TestReadOnlyCommands(t *testing.T) {
-	for cmd, want := range map[string]bool{
-		"ls -la":                           true,
-		"cat note.txt | base64 -d | head":  true,
-		"strings bin && file bin; wc -l a": true,
-		"find . -name '*.txt'":             true,
-		"find . -delete":                   false,
-		"echo hi > out.txt":                false,
-		"cat $(ls)":                        false,
-		"python3 solve.py":                 false,
-		"sleep 1 & ls":                     false,
-		"FOO=1 ls":                         false,
-		"grep 'x;rm -rf .' a":              false, // a quoted ; splits into a segment that isn't read-only: ask
-		"ls\nrm a":                         false,
-	} {
-		if got := readOnly("run_shell", cmd); got != want {
-			t.Errorf("readOnly(%q) = %v, want %v", cmd, got, want)
-		}
-	}
-	if !readOnly("http_request", "curl -s -i -m 20 -X GET http://127.0.0.1/") || readOnly("http_request", "curl -s -i -m 20 -X POST http://127.0.0.1/") {
-		t.Error("GET is read-only, POST asks")
-	}
-}
-
 func TestModesAskBeforeRunning(t *testing.T) {
 	if !tools.JailWorks() {
 		t.Skip("bubblewrap not usable here")

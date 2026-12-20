@@ -133,17 +133,7 @@ func (b Box) Run(ctx context.Context, argv ...string) string {
 	if err != nil && !errors.As(err, &exit) && ctx.Err() == nil {
 		return "tool error: " + err.Error()
 	}
-	s := strings.TrimSpace(strings.ToValidUTF8(string(out.b), "\uFFFD"))
-	if n := utf8.RuneCountInString(s); n > MaxOut {
-		note := fmt.Sprintf("%d more chars truncated", n-MaxOut+out.lost) // ctf/env.py's wording, which the model knows
-		if f, err := spillFile(b.Spill); err == nil {
-			_, err = f.WriteString(out.String())
-			if f.Close() == nil && err == nil {
-				note += "; all of it: " + f.Name()
-			}
-		}
-		s = string([]rune(s)[:MaxOut]) + "\n... [" + note + "]"
-	}
+	s := b.Limit(strings.TrimSpace(strings.ToValidUTF8(string(out.b), "\uFFFD")), out.lost)
 	if ctx.Err() == context.DeadlineExceeded {
 		return strings.TrimSpace(s + fmt.Sprintf("\n(command timed out after %ds and was killed)", int(b.Timeout.Seconds())))
 	}
@@ -151,6 +141,23 @@ func (b Box) Run(ctx context.Context, argv ...string) string {
 		return fmt.Sprintf("(exit code %d, no output)", cmd.ProcessState.ExitCode())
 	}
 	return s
+}
+
+// Limit cuts s to MaxOut chars for the model, saving all of it to a spill file the note names. lost: bytes
+// already dropped before s (Capped's overflow).
+func (b Box) Limit(s string, lost int) string {
+	n := utf8.RuneCountInString(s)
+	if n <= MaxOut {
+		return s
+	}
+	note := fmt.Sprintf("%d more chars truncated", n-MaxOut+lost) // ctf/env.py's wording, which the model knows
+	if f, err := spillFile(b.Spill); err == nil {
+		_, err = f.WriteString(s)
+		if f.Close() == nil && err == nil {
+			note += "; all of it: " + f.Name()
+		}
+	}
+	return string([]rune(s)[:MaxOut]) + "\n... [" + note + "]"
 }
 
 func spillFile(dir string) (*os.File, error) {
@@ -217,12 +224,76 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 	return Result{Out: fmt.Sprintf("unknown tool '%s'; available: run_shell, http_request", name), Input: args}
 }
 
-// run asks first (t.Ask, after the scope check passed), then runs argv in the jail.
-func (t *Tools) run(ctx context.Context, name, in string, argv ...string) Result {
+// allowed asks the user (t.Ask) about a call that passed its checks; false comes with the result the model sees.
+func (t *Tools) allowed(ctx context.Context, name, in string) (Result, bool) {
 	if t.Ask != nil && !t.Ask(ctx, name, in) {
-		return Result{Input: in, Blocked: "the user declined", Out: "(not run: the user declined)"}
+		return Result{Input: in, Blocked: "the user declined", Out: "(not run: the user declined)"}, false
+	}
+	return Result{}, true
+}
+
+// run asks first (after the scope check passed), then runs argv in the jail.
+func (t *Tools) run(ctx context.Context, name, in string, argv ...string) Result {
+	if r, ok := t.allowed(ctx, name, in); !ok {
+		return r
 	}
 	return Result{Out: t.Box.Run(ctx, argv...), Input: in, Ran: true}
+}
+
+// readOnlyCmds: commands that only read, each with the flags that would make it write or run something else.
+var readOnlyCmds = map[string][]string{
+	"ls": nil, "cat": nil, "head": nil, "tail": nil, "strings": nil, "grep": nil, "wc": nil, "stat": nil, "pwd": nil,
+	"echo": nil, "cd": nil, "base64": nil, "base32": nil, "sha256sum": nil, "sha1sum": nil, "md5sum": nil, "od": nil,
+	"hexdump": nil, "tr": nil, "cut": nil, "rev": nil, "readelf": nil, "objdump": nil, "nm": nil, "diff": nil, "cmp": nil,
+	"id": nil, "uname": nil, "du": nil, "jq": nil,
+	"file": {"-C", "--compile"},
+	"find": {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"},
+}
+
+// ReadOnly: the call only reads, so /mode auto runs it without asking. input is what Ask gets. Fails closed:
+// whatever these rules can't read asks.
+// shortcut: no shell parser; quotes aren't understood, so a ; or | inside quotes splits and the call asks.
+func (t *Tools) ReadOnly(tool, input string) bool {
+	switch tool {
+	case "read", "grep", "glob":
+		return true
+	case "http_request": // "curl -s -i -m 20 -X METHOD URL", with no body
+		f := strings.Fields(input)
+		return len(f) == 8 && (f[6] == "GET" || f[6] == "HEAD")
+	case "run_shell":
+		return readOnlyShell(input)
+	}
+	return false
+}
+
+func readOnlyShell(input string) bool {
+	if strings.ContainsAny(input, "`<>\n\r") || strings.Contains(input, "$(") {
+		return false
+	}
+	input = strings.NewReplacer("&&", ";", "||", ";", "|", ";").Replace(input)
+	if strings.Contains(input, "&") { // a background job
+		return false
+	}
+	ran := false
+	for _, seg := range strings.Split(input, ";") {
+		f := strings.Fields(seg)
+		if len(f) == 0 {
+			continue
+		}
+		banned, ok := readOnlyCmds[f[0]]
+		if !ok {
+			return false
+		}
+		for _, a := range f[1:] {
+			for _, b := range banned {
+				if a == b || strings.HasPrefix(a, b+"=") {
+					return false
+				}
+			}
+		}
+		ran = true
+	}
+	return ran
 }
 
 // Call parsed from reply text, for when the server left a <tool_call> unparsed. Args is a JSON object string.

@@ -799,7 +799,7 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 
 // allow is the question before a jailed call runs (the jail's Ask), by /mode. It waits for the key loop's answer.
 func (c *chat) allow(ctx context.Context, tool, input string) bool {
-	if c.mode == "yolo" || c.mode == "auto" && readOnly(tool, input) {
+	if c.mode == "yolo" || c.mode == "auto" && c.eng.Tools.ReadOnly(tool, input) {
 		return true
 	}
 	lines := []string{c.scr.Style(term.Cyan, "? "+tool)}
@@ -1183,50 +1183,4 @@ func toolInput(tool, args string) string {
 		return fmt.Sprint(a["task"])
 	}
 	return args
-}
-
-// readOnlyCmds: commands that only read, each with the flags that would make it write or run something else.
-var readOnlyCmds = map[string][]string{
-	"ls": nil, "cat": nil, "head": nil, "tail": nil, "strings": nil, "grep": nil, "wc": nil, "stat": nil, "pwd": nil,
-	"echo": nil, "cd": nil, "base64": nil, "base32": nil, "sha256sum": nil, "sha1sum": nil, "md5sum": nil, "od": nil,
-	"hexdump": nil, "tr": nil, "cut": nil, "rev": nil, "readelf": nil, "objdump": nil, "nm": nil, "diff": nil, "cmp": nil,
-	"id": nil, "uname": nil, "du": nil, "jq": nil,
-	"file": {"-C", "--compile"},
-	"find": {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"},
-}
-
-// readOnly: /mode auto runs the call without asking. Fails closed: whatever these rules can't read asks.
-// shortcut: no shell parser; quotes aren't understood, so a ; or | inside quotes splits and the call asks.
-func readOnly(tool, input string) bool {
-	if tool == "http_request" { // "curl -s -i -m 20 -X METHOD URL", with no body
-		f := strings.Fields(input)
-		return len(f) == 8 && (f[6] == "GET" || f[6] == "HEAD")
-	}
-	if tool != "run_shell" || strings.ContainsAny(input, "`<>\n\r") || strings.Contains(input, "$(") {
-		return false
-	}
-	input = strings.NewReplacer("&&", ";", "||", ";", "|", ";").Replace(input)
-	if strings.Contains(input, "&") { // a background job
-		return false
-	}
-	ran := false
-	for _, seg := range strings.Split(input, ";") {
-		f := strings.Fields(seg)
-		if len(f) == 0 {
-			continue
-		}
-		banned, ok := readOnlyCmds[f[0]]
-		if !ok {
-			return false
-		}
-		for _, a := range f[1:] {
-			for _, b := range banned {
-				if a == b || strings.HasPrefix(a, b+"=") {
-					return false
-				}
-			}
-		}
-		ran = true
-	}
-	return ran
 }
