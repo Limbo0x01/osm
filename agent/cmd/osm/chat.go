@@ -656,11 +656,18 @@ func (c *chat) setMode(m string) {
 	c.mode = m
 }
 
-// lessonNames: the learned lesson names in a dir, for the supervisor's discovery nudge.
+// lessonNames: "name: description" per lesson in a dir, for the supervisor's discovery nudge.
 func lessonNames(dir string) []string {
 	var out []string
 	for _, m := range lessons.List(dir) {
-		out = append(out, m.Name)
+		if m.Desc != "" {
+			if r := []rune(m.Desc); len(r) > 48 { // the nudge line stays readable
+				m.Desc = string(r[:48]) + "…"
+			}
+			out = append(out, m.Name+": "+m.Desc)
+		} else {
+			out = append(out, m.Name)
+		}
 	}
 	return out
 }

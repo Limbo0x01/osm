@@ -18,7 +18,7 @@ type Supervisor struct {
 	BlockRepeats        bool     // don't run a shell call that nearly repeats an earlier one (qwen_agent --block-repeats)
 	MaxCalls, MaxTokens int      // per task, across attempts; 0 = no cap
 	Blocked             int      // near-duplicates refused this attempt (they don't use up the step budget)
-	Lessons             []string // learned lesson names in ~/.osm/lessons (one discovery nudge per job)
+	Lessons             []string // learned lessons as "name: description" in ~/.osm/lessons (one discovery nudge per job)
 
 	calls, tokens int
 	done          []string // normalized shell commands this attempt
@@ -141,8 +141,12 @@ func (s *Supervisor) After(name, args, out string) (string, bool) {
 	}
 	if !s.hinted && len(s.Lessons) > 0 && name != "load" { // file jobs start with read/grep too
 		s.hinted = true
-		out += "\n(learned lessons in this folder: " + strings.Join(s.Lessons, ", ") +
-			" — load one when the signs match: it is a past run's verified steps, and the load tool lists them)"
+		list := s.Lessons
+		if len(list) > 12 { // a long list buries the fit: first 12 by name, the rest in load "playbooks"
+			list = append(append([]string{}, s.Lessons[:12]...), fmt.Sprintf("+ %d more", len(s.Lessons)-12))
+		}
+		out += "\n(learned lessons: " + strings.Join(list, " · ") +
+			" — load one when the signs match: it is a past run's verified steps)"
 	}
 	var a any
 	json.Unmarshal([]byte(args), &a)

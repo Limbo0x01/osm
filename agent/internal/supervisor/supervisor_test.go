@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,9 +74,9 @@ func TestSameTargetSameResultNudge(t *testing.T) {
 
 func TestLessonsDiscoveryNudgeOncePerJob(t *testing.T) {
 	s := newSup(t)
-	s.Lessons = []string{"disallow-robot", "idor-numeric"}
+	s.Lessons = []string{"disallow-robot: robots.txt leak", "idor-numeric: ids, no check"}
 	out, _ := s.After("run_shell", sh("curl -s http://127.0.0.1:8101/"), "200 OK")
-	if !strings.Contains(out, `(learned lessons in this folder: disallow-robot, idor-numeric`) {
+	if !strings.Contains(out, `(learned lessons: disallow-robot: robots.txt leak · idor-numeric: ids, no check`) {
 		t.Fatalf("first call nudge: %q", out)
 	}
 	out, _ = s.After("run_shell", sh("curl -s http://127.0.0.1:8101/x"), "200 OK")
@@ -95,6 +96,17 @@ func TestLessonsDiscoveryNudgeOncePerJob(t *testing.T) {
 	out, _ = s.After("http_request", `{"method":"GET","url":"http://127.0.0.1:8101/"}`, "200 OK")
 	if !strings.Contains(out, "learned lessons") {
 		t.Fatalf("new job nudge: %q", out)
+	}
+}
+
+func TestLessonsNudgeCapsAtTwelve(t *testing.T) {
+	s := newSup(t)
+	for i := 0; i < 15; i++ {
+		s.Lessons = append(s.Lessons, fmt.Sprintf("k%02d: desc", i))
+	}
+	out, _ := s.After("run_shell", sh("ls"), "ok")
+	if !strings.Contains(out, "+ 3 more") || strings.Contains(out, "k14") {
+		t.Fatalf("capped nudge: %q", out)
 	}
 }
 
