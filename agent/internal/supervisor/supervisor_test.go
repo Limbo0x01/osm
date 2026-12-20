@@ -71,6 +71,24 @@ func TestSameTargetSameResultNudge(t *testing.T) {
 	}
 }
 
+func TestLessonsDiscoveryNudgeOncePerJob(t *testing.T) {
+	s := newSup(t)
+	s.Lessons = []string{"disallow-robot", "idor-numeric"}
+	out, _ := s.After("run_shell", sh("curl -s http://127.0.0.1:8101/"), "200 OK")
+	if !strings.Contains(out, `(learned lessons in this folder: disallow-robot, idor-numeric`) {
+		t.Fatalf("first call nudge: %q", out)
+	}
+	out, _ = s.After("run_shell", sh("curl -s http://127.0.0.1:8101/x"), "200 OK")
+	if strings.Contains(out, "learned lessons") {
+		t.Fatalf("nudge fired twice: %q", out)
+	}
+	s.NewJob()
+	out, _ = s.After("http_request", `{"method":"GET","url":"http://127.0.0.1:8101/"}`, "200 OK")
+	if !strings.Contains(out, "learned lessons") {
+		t.Fatalf("new job nudge: %q", out)
+	}
+}
+
 func TestSameOutputThreeTimesNudges(t *testing.T) {
 	s := newSup(t)
 	s.After("run_shell", sh("a1"), "same")

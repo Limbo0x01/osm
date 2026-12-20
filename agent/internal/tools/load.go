@@ -87,6 +87,9 @@ func (t *Tools) loadSchema() string {
 	if len(sk)+len(ls) > 0 {
 		lead = "Load more tools, a playbook or a learned lesson into this conversation."
 	}
+	if len(ls) > 0 {
+		lead += " Learned lessons are past runs' verified steps for this bug kind: before brute-forcing, load the one whose description matches what you see."
+	}
 	mcpPart := ""
 	if len(t.Extra.MCP) > 0 {
 		mcpPart = ` MCP tools of your servers (` + strings.Join(sortedNames(t.Extra.MCP), ", ") + `): "mcp" plus words, e.g. "mcp decompile", loads those whose name or description holds every word; "mcp" alone lists them.`

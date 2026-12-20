@@ -644,6 +644,15 @@ func (c *chat) setMode(m string) {
 	c.mode = m
 }
 
+// lessonNames: the learned lesson names in a dir, for the supervisor's discovery nudge.
+func lessonNames(dir string) []string {
+	var out []string
+	for _, m := range lessons.List(dir) {
+		out = append(out, m.Name)
+	}
+	return out
+}
+
 // yesNo asks one question on the bottom line and reads one key: y is yes; n, Esc, Ctrl-C or the input ending is no.
 func (c *chat) yesNo(question string) bool {
 	draw := func() { c.scr.Bottom([]string{c.scr.Style(term.Cyan, question)}, 0) }
@@ -975,7 +984,7 @@ func (c *chat) begin(task string) error {
 		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Show: append(shown(c.o.Home, hidden(c.o.Home)), c.extra.Skills, c.extra.Lessons), Env: jailEnv(c.o.Home), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow, Extra: c.extra},
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
 		Audit: al,
-		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000},
+		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000, Lessons: lessonNames(c.extra.Lessons)},
 		Hooks: c.cfg.Hooks,
 		Cfg:   loop.Config{Attempts: 1, Log: c.render, Delegate: true},
 	}

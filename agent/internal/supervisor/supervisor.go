@@ -14,10 +14,11 @@ import (
 )
 
 type Supervisor struct {
-	Dir                 string // the challenge dir (listed in hints)
-	BlockRepeats        bool   // don't run a shell call that nearly repeats an earlier one (qwen_agent --block-repeats)
-	MaxCalls, MaxTokens int    // per task, across attempts; 0 = no cap
-	Blocked             int    // near-duplicates refused this attempt (they don't use up the step budget)
+	Dir                 string   // the challenge dir (listed in hints)
+	BlockRepeats        bool     // don't run a shell call that nearly repeats an earlier one (qwen_agent --block-repeats)
+	MaxCalls, MaxTokens int      // per task, across attempts; 0 = no cap
+	Blocked             int      // near-duplicates refused this attempt (they don't use up the step budget)
+	Lessons             []string // learned lesson names in ~/.osm/lessons (one discovery nudge per job)
 
 	calls, tokens int
 	done          []string // normalized shell commands this attempt
@@ -25,6 +26,7 @@ type Supervisor struct {
 	repeats       int
 	outs          []string
 	seen          map[string]string // fetch/read key -> first output, for the same-target nudge
+	hinted        bool              // the learned-lessons discovery nudge fired this job
 }
 
 // NewAttempt resets the per-attempt guards; the caps keep counting.
@@ -37,6 +39,7 @@ func (s *Supervisor) NewAttempt() {
 func (s *Supervisor) NewJob() {
 	s.NewAttempt()
 	s.calls, s.tokens = 0, 0
+	s.hinted = false
 }
 
 func (s *Supervisor) Spend(tokens int) { s.tokens += tokens }
@@ -135,6 +138,11 @@ func (s *Supervisor) Before(name, args string) string {
 func (s *Supervisor) After(name, args, out string) (string, bool) {
 	if name == "run_shell" && strings.Contains(out, "No such file") {
 		out += fmt.Sprintf("\n(files in the working directory %s: %s)", s.Dir, s.files())
+	}
+	if !s.hinted && len(s.Lessons) > 0 && (name == "run_shell" || name == "http_request") {
+		s.hinted = true
+		out += "\n(learned lessons in this folder: " + strings.Join(s.Lessons, ", ") +
+			" — load one when the signs match: it is a past run's verified steps, and the load tool lists them)"
 	}
 	var a any
 	json.Unmarshal([]byte(args), &a)

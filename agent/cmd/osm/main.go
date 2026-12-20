@@ -35,6 +35,7 @@ import (
 	"osm/internal/evidence"
 	"osm/internal/lessons"
 	"osm/internal/loop"
+	"osm/internal/mcp"
 	"osm/internal/model"
 	"osm/internal/scope"
 	"osm/internal/supervisor"
@@ -325,9 +326,12 @@ func run() int {
 		return fail("%v", err)
 	}
 	defer os.RemoveAll(spill)
-	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: *jailHome, Hide: hide, Show: shown(home, hide), Env: jailEnv(home), Spill: spill, Net: *url != "", Timeout: *timeout},
-		Scope: sc}
-	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens}
+	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: *jailHome, Hide: hide, Show: append(shown(home, hide),
+		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: *url != "", Timeout: *timeout},
+		Scope: sc, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"),
+			Memory: filepath.Join(home, ".osm", "memory", "notes.md"), MCP: map[string]mcp.Server{}}}
+	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens,
+		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons"))}
 	status := st.Status
 	wallSeconds := 0.0 // seconds in eng.Run; 0 when the run was already solved
 	if status != "solved" {
