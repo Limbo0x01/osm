@@ -1,8 +1,10 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"osm/internal/mcp"
 	"slices"
 	"strings"
 )
@@ -11,8 +13,12 @@ import (
 // starts with none of their schemas: the model asks for a group with load, so the first job's prompt stays small.
 // nil (one-shot) offers only the trained tools.
 type Extra struct {
-	Skills string // folder of playbooks, <name>/SKILL.md
-	Memory string // notes file
+	Skills string                // folder of playbooks, <name>/SKILL.md
+	Memory string                // notes file
+	MCP    map[string]mcp.Server // config.json's servers; none starts before a load asks for its tools
+
+	conns    map[string]*mcp.Conn
+	mcpTools map[string]mcpTool // by model name, mcp__SERVER__TOOL
 }
 
 // group: tools loaded together; blurb is what the load description says about them.
@@ -79,7 +85,11 @@ func (t *Tools) loadSchema() string {
 	if len(sk) > 0 {
 		lead = "Load more tools or a playbook into this conversation."
 	}
-	desc, _ := json.Marshal(lead + " Tools: " + strings.Join(parts, ", ") + "." + playbookList(sk))
+	mcpPart := ""
+	if len(t.Extra.MCP) > 0 {
+		mcpPart = ` MCP tools of your servers (` + strings.Join(sortedNames(t.Extra.MCP), ", ") + `): "mcp" plus words, e.g. "mcp decompile", loads those whose name or description holds every word; "mcp" alone lists them.`
+	}
+	desc, _ := json.Marshal(lead + " Tools: " + strings.Join(parts, ", ") + "." + mcpPart + playbookList(sk))
 	return `{"type": "function", "function": {"name": "load", "description": ` + string(desc) +
 		`, "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}}`
 }
@@ -88,13 +98,20 @@ func (t *Tools) loadSchema() string {
 func (t *Tools) extraSchemas() []string {
 	out := []string{t.loadSchema()}
 	for _, n := range t.loaded {
-		out = append(out, schemas[n])
+		if s, ok := schemas[n]; ok {
+			out = append(out, s)
+		} else {
+			out = append(out, t.Extra.mcpSchema(n))
+		}
 	}
 	return out
 }
 
-func (t *Tools) load(name string) Result {
+func (t *Tools) load(ctx context.Context, name string) Result {
 	name = strings.TrimSpace(name)
+	if w := strings.Fields(name); len(w) > 0 && w[0] == "mcp" && len(t.Extra.MCP) > 0 {
+		return t.loadMCP(ctx, name, w[1:])
+	}
 	for _, g := range groups {
 		if g.name == name {
 			for _, n := range g.tools {

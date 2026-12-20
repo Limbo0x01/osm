@@ -1074,3 +1074,21 @@ func TestHooksAddedWhileOpenApplyAfterNew(t *testing.T) {
 		t.Fatal("a hook added to config.json while osm runs must apply to the next conversation")
 	}
 }
+
+func TestMCPAddSavesTheServer(t *testing.T) {
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/mcp\r")
+	r.waitFor(t, "no MCP servers")
+	r.typeKeys("/mcp add ida uv run --project ~/ida idalib-mcp --stdio\r")
+	r.typeKeys("/mcp add burp http://127.0.0.1:9876/mcp\r")
+	r.typeKeys("/mcp add bad.name x\r")
+	r.waitFor(t, "names are letters")
+	r.typeKeys("/mcp\r")
+	r.waitFor(t, "not connected")
+	r.exit(t)
+	cfg, err := config.Load(r.cfgPath)
+	if err != nil || cfg.MCP["burp"].URL != "http://127.0.0.1:9876/mcp" || strings.Join(cfg.MCP["ida"].Command, " ") != "uv run --project "+filepath.Join(r.opts.Home, "ida")+" idalib-mcp --stdio" || len(cfg.MCP) != 2 {
+		t.Fatalf("saved %+v %v", cfg.MCP, err)
+	}
+}

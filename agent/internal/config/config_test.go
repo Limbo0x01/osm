@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"osm/internal/hooks"
+	"osm/internal/mcp"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -225,5 +226,17 @@ func TestConfigKeepsHooks(t *testing.T) {
 	}
 	if back, err := Load(path); err != nil || !reflect.DeepEqual(back.Hooks, c.Hooks) {
 		t.Fatalf("hooks %+v %v", back.Hooks, err)
+	}
+}
+
+func TestConfigKeepsMCP(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	c := Default()
+	c.MCP = map[string]mcp.Server{"burp": {URL: "http://127.0.0.1:9876/mcp"}, "ida": {Command: []string{"uv", "run", "idalib-mcp", "--stdio"}}}
+	if err := c.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if back, err := Load(path); err != nil || !reflect.DeepEqual(back.MCP, c.MCP) {
+		t.Fatalf("mcp %+v %v", back.MCP, err)
 	}
 }

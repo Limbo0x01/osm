@@ -210,6 +210,9 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 		return ""
 	}
 	num := func(k string) int { f, _ := a[k].(float64); return int(f) }
+	if t.Extra != nil && strings.HasPrefix(name, "mcp__") {
+		return t.callMCP(ctx, name, a, args)
+	}
 	if t.Extra != nil && groupOf(name) != "" {
 		if msg := t.NotLoaded(name); msg != "" {
 			return Result{Out: msg, Input: args}
@@ -241,7 +244,7 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 	switch name {
 	case "load":
 		if t.Extra != nil {
-			return t.load(str("name"))
+			return t.load(ctx, str("name"))
 		}
 	case "run_shell":
 		c := str("command")
@@ -310,6 +313,10 @@ var readOnlyCmds = map[string][]string{
 // whatever these rules can't read asks.
 // shortcut: no shell parser; quotes aren't understood, so a ; or | inside quotes splits and the call asks.
 func (t *Tools) ReadOnly(tool, input string) bool {
+	if t.Extra != nil && strings.HasPrefix(tool, "mcp__") {
+		m, ok := t.Extra.mcpTools[tool]
+		return ok && m.tool.Annotations.ReadOnlyHint
+	}
 	switch tool {
 	case "read", "grep", "glob":
 		return true

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"osm/internal/mcp"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -59,6 +60,7 @@ var commands = []term.Item{
 	{Label: "/checkpoint", Detail: "save a copy of the work folder"},
 	{Label: "/undo", Detail: "[list | N]  put the work folder back as at a checkpoint"},
 	{Label: "/hooks", Detail: "your scripts that check or log tool calls (config.json)"},
+	{Label: "/mcp", Detail: "[add name url|command]  MCP servers (Burp, IDA, ...)"},
 	{Label: "/help", Detail: "list the commands"},
 	{Label: "/exit", Detail: "quit"},
 }
@@ -85,6 +87,7 @@ var examples = map[string]string{
 	"/checkpoint": "e.g. before letting the agent patch the exploit: /checkpoint",
 	"/undo":       "e.g. the agent broke the working script: /undo puts the folder back",
 	"/hooks":      "e.g. log every request the agent sends: an after hook on http_request",
+	"/mcp":        "e.g. /mcp add burp http://127.0.0.1:9876/mcp, then ask about Burp's history",
 	"/help":       "e.g. /help plan shows one command",
 	"/exit":       "e.g. /exit or Ctrl-D; the conversation stays for /resume",
 }
@@ -149,7 +152,8 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	c := &chat{o: o, cfg: cfg, scr: term.NewScreen(out, o.Color), keys: make(chan term.Key, 64),
 		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, think: true, steps: 10,
 		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"),
-			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md")}}
+			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md"), MCP: cfg.MCP}}
+	defer c.extra.Close() // the MCP servers osm started
 	c.scr.Width = o.Width
 	done := make(chan struct{})
 	defer close(done)
@@ -393,6 +397,8 @@ func (c *chat) command(text string) bool {
 		}
 	case "/undo":
 		c.undo(arg)
+	case "/mcp":
+		c.mcp(arg)
 	case "/hooks":
 		n := 0
 		for _, when := range []string{"before", "after"} {
@@ -491,6 +497,52 @@ func (c *chat) command(text string) bool {
 		c.say(term.Red, "unknown command "+name+"; /help lists them")
 	}
 	return true
+}
+
+var serverName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// mcp lists the MCP servers, or saves one: a URL (streamable HTTP) or a command (stdio), run outside the jail.
+func (c *chat) mcp(arg string) {
+	f := strings.Fields(arg)
+	if len(f) == 0 {
+		s := c.extra.Servers()
+		if len(s) == 0 {
+			c.say(term.Dim, "no MCP servers: /mcp add burp http://127.0.0.1:9876/mcp, or /mcp add ida uv run idalib-mcp --stdio. "+
+				"Nothing starts until a job loads their tools.")
+		}
+		for _, x := range s {
+			state := "not connected"
+			if x.Connected {
+				state = fmt.Sprintf("connected, %d tools", x.Tools)
+			}
+			c.say(term.Plain, fmt.Sprintf("  %-10s %-44s %s", x.Name, x.Where, state))
+		}
+		return
+	}
+	if f[0] != "add" || len(f) < 3 {
+		c.say(term.Red, "usage: /mcp [add name url|command...]")
+		return
+	}
+	if !serverName.MatchString(f[1]) {
+		c.say(term.Red, "names are letters, digits, _ and -: the agent calls the tools mcp__"+"NAME__TOOL")
+		return
+	}
+	s := mcp.Server{URL: f[2]}
+	if !strings.HasPrefix(f[2], "http") {
+		s = mcp.Server{Command: f[2:]}
+		for i, a := range s.Command { // no shell runs it, so expand ~ here
+			if rest, ok := strings.CutPrefix(a, "~/"); ok {
+				s.Command[i] = filepath.Join(c.o.Home, rest)
+			}
+		}
+	}
+	c.extra.AddServer(f[1], s)
+	c.cfg.MCP = c.extra.MCP
+	if err := c.cfg.Save(c.o.CfgPath); err != nil {
+		c.say(term.Red, err.Error())
+		return
+	}
+	c.say(term.Dim, "saved "+f[1]+": the agent loads its tools when a job needs them")
 }
 
 // jobs lists the background jobs, or stops one.
