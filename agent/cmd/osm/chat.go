@@ -1628,14 +1628,18 @@ func (c *chat) dragTo(y int) {
 // dragEnd: release leaves the highlight as it is; copying is the right button's job.
 func (c *chat) dragEnd() {}
 
-// rightClick copies the current selection (OSC 52 + tmux buffer); with no selection
-// it highlights and copies the line under the cursor.
+// rightClick copies the current selection (OSC 52 + tmux + system clipboard); with
+// no selection it highlights and copies the line under the cursor.
 func (c *chat) rightClick(y int) {
 	if _, _, ok := c.scr.Selection(); !ok {
 		idx := c.histIdx(y)
 		c.scr.SetSelection(idx, idx)
 	}
-	c.scr.Yank()
+	if text := c.scr.Yank(); text != "" {
+		n := strings.Count(text, "\n")
+		first, _, _ := strings.Cut(strings.TrimRight(text, "\n"), "\n")
+		c.say(term.Dim, fmt.Sprintf("copied %d line%s: %s", n, map[int]string{1: "", 2: "s"}[min(n, 2)], term.Cut(first, max(1, c.o.Width()-12))))
+	}
 }
 
 // render shows the engine's progress. Everything from the model or a tool goes through Style (cleaned).

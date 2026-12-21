@@ -101,8 +101,10 @@ func (s *Screen) Selection() (lo, hi int, ok bool) {
 	return s.lo, s.hi, s.lo >= 0 && s.hi >= s.lo
 }
 
-// Yank copies the selection to the clipboard: OSC 52 for the terminal, and tmux's buffer
-// when inside tmux (Shift+V pastes it). Returns the plain text; no selection = "".
+// Yank copies the selection everywhere it can land: OSC 52 for the terminal, tmux's
+// buffer when inside tmux (Shift+V pastes it), and the system clipboard via the first
+// tool found (wl-copy/xclip/xsel/pbcopy/clip.exe) so Ctrl+Shift+V works even when the
+// outer terminal has no OSC 52. Returns the plain text; no selection = "".
 func (s *Screen) Yank() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -111,11 +113,31 @@ func (s *Screen) Yank() string {
 		return ""
 	}
 	if os.Getenv("TMUX") != "" { // best effort; the OSC 52 above already went out
-		cmd := exec.Command("tmux", "load-buffer", "-")
-		cmd.Stdin = strings.NewReader(text)
-		_ = cmd.Run()
+		if _, err := exec.LookPath("tmux"); err == nil {
+			cmd := exec.Command("tmux", "load-buffer", "-")
+			cmd.Stdin = strings.NewReader(text)
+			_ = cmd.Run()
+		}
 	}
+	copySystem(text)
 	return text
+}
+
+// copySystem feeds text to the first clipboard tool on PATH (best effort).
+func copySystem(text string) {
+	for _, c := range [][]string{
+		{"wl-copy"}, {"xclip", "-selection", "clipboard"}, {"xsel", "--clipboard", "--input"},
+		{"pbcopy"}, {"clip.exe"},
+	} {
+		if _, err := exec.LookPath(c[0]); err != nil {
+			continue
+		}
+		cmd := exec.Command(c[0], c[1:]...)
+		cmd.Stdin = strings.NewReader(text)
+		if err := cmd.Run(); err == nil {
+			return
+		}
+	}
 }
 
 // YankOSC writes the selection as OSC 52 only (no subprocess): the live-copy path for

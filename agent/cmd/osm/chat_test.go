@@ -536,6 +536,9 @@ func TestLeftSelectsRightCopies(t *testing.T) {
 	if got := osc52Payloads(t, buf.String()); len(got) != 2 || got[1] != "three\n" {
 		t.Fatalf("bare right click yank: %q", got)
 	}
+	if !strings.Contains(buf.String(), "copied 1 line: three") || !strings.Contains(buf.String(), "copied 3 lines: two") {
+		t.Fatalf("hint lines missing:\n%s", buf.String())
+	}
 	// header left click toggles, right click copies (no toggle)
 	v := &toolView{tool: "run_shell", input: "ls", out: []string{"a", "b", "c", "d", "e", "f"}}
 	c.views = []toolView{*v}

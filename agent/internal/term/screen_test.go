@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -119,6 +120,31 @@ func TestReplayWhileScrolledNoDuplicates(t *testing.T) {
 	}
 	if len(seen) != 9 { // 8 lines + banner's wrapped second row
 		t.Fatalf("final screen rows: %v", seen)
+	}
+}
+
+func TestCopySystemUsesFirstToolOnPath(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "got.txt")
+	// a fake wl-copy: stdin -> file
+	if err := os.WriteFile(filepath.Join(dir, "wl-copy"),
+		[]byte("#!/bin/sh\ncat > "+out+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	var buf bytes.Buffer
+	s := NewScreen(&buf, false)
+	s.Print("alpha", "beta")
+	s.SetSelection(0, 1)
+	if got := s.Yank(); got != "alpha\nbeta\n" {
+		t.Fatalf("yank: %q", got)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil || string(b) != "alpha\nbeta\n" {
+		t.Fatalf("wl-copy got %q err %v", b, err)
+	}
+	if !strings.Contains(buf.String(), "\x1b]52;c;") { // OSC 52 still went out too
+		t.Fatal("OSC 52 missing from Yank")
 	}
 }
 
