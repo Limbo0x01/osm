@@ -264,3 +264,14 @@ Go standard library only, no dependencies.
 | `agent/internal/lessons` | learning: masks secrets in a run, drafts a lesson, merges it with one of the same kind |
 | `agent/skills` · `agent/lessons` | the bundled playbooks (with their licenses) · the bundled lessons |
 | `ctf/` | evaluation scripts (the challenge sets aren't included) |
+
+## Contributing
+
+Bug reports, playbooks, research and code are welcome: start with [CONTRIBUTING.md](CONTRIBUTING.md) (setup, house
+rules, PR workflow, areas, roles). Please follow the [code of conduct](CODE_OF_CONDUCT.md), and report
+vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](../LICENSE). The bundled playbooks keep their sources' MIT notices in
+[`agent/skills/LICENSES`](../agent/skills/LICENSES).

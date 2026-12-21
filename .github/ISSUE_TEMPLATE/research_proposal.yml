@@ -1,0 +1,52 @@
+name: Research proposal
+description: An experiment or evaluation (benchmarks, models, learning, new playbooks)
+labels: [research]
+body:
+  - type: markdown
+    attributes:
+      value: Research runs only against targets you are allowed to test, such as local challenges, your own labs or public practice platforms. Never use live competitions or other people's systems.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question or hypothesis
+      placeholder: "Do learned lessons cut the steps to a flag on unseen web challenges?"
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: Method
+      description: What you'll run, with which models and settings. Existing tools include `ctf/go_eval.py` and `ctf/lessons_eval.py`.
+    validations:
+      required: true
+  - type: textarea
+    id: measure
+    attributes:
+      label: How you'll measure it
+      description: The metric, the baseline you compare against, and how many runs or seeds.
+    validations:
+      required: true
+  - type: textarea
+    id: targets
+    attributes:
+      label: Targets and data
+      description: Where the challenges or data come from, and why you're allowed to use them.
+    validations:
+      required: true
+  - type: textarea
+    id: cost
+    attributes:
+      label: Resources
+      description: GPU hours, API cost, time.
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would change in osm
+      description: The decision this result would drive (a default, a feature, a playbook, a model choice).
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Rules
+      options:
+        - label: Only targets I'm allowed to test, and no flags from a running competition.
+          required: true

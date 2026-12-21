@@ -1,0 +1,71 @@
+name: Bug report
+description: Something in osm doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Is it a security problem** (a way out of the sandbox, a leaked key, a false proof)? Don't open an issue: use the [security policy](https://github.com/Limbo0x01/osm/security/policy).
+        Remove API keys, real hosts and target data from everything you paste.
+  - type: input
+    id: version
+    attributes:
+      label: osm version
+      description: The output of `osm -version`.
+      placeholder: osm v0.2.36
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Agent loop
+        - Sandbox and tools
+        - Scope and proof
+        - Terminal UI and CLI
+        - Models and providers
+        - Run state, audit, hooks
+        - MCP
+        - Learning (lessons)
+        - Playbooks (skills)
+        - Evaluation and research
+        - Setup, build, docs
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Model, OS and terminal
+      placeholder: "local llama-server (Qwen3-8B) · Ubuntu 24.04 · GNOME Terminal 140 columns"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Against a local target if you can (for example `python3 -m http.server`).
+      placeholder: |
+        1. osm in an empty folder, mode ask
+        2. type: ...
+        3. see: ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: /doctor output and logs
+      description: The output of `/doctor`, and the relevant lines from `~/.osm/runs/<time>/audit.jsonl`, with secrets removed.
+      render: text
+  - type: checkboxes
+    id: clean
+    attributes:
+      label: Before you send
+      options:
+        - label: I removed keys, real hosts and target data from this report.
+          required: true

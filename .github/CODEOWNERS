@@ -1,0 +1,34 @@
+# Who reviews what. The last matching line wins. Owners need write access to the repo. When a Maintainer joins,
+# add their @handle (or a team like @org/osm-sandbox) next to the areas they own.
+
+*                                @Limbo0x01
+
+# Agent loop
+/agent/internal/loop/            @Limbo0x01
+/agent/internal/supervisor/      @Limbo0x01
+# Terminal UI and CLI
+/agent/cmd/osm/                  @Limbo0x01
+/agent/internal/term/            @Limbo0x01
+# Models and providers
+/agent/internal/config/          @Limbo0x01
+/agent/internal/model/           @Limbo0x01
+# Run state, audit, hooks · MCP
+/agent/internal/blackboard/      @Limbo0x01
+/agent/internal/audit/           @Limbo0x01
+/agent/internal/hooks/           @Limbo0x01
+/agent/internal/mcp/             @Limbo0x01
+# Playbooks, lessons, evaluation and research
+/agent/skills/                   @Limbo0x01
+/agent/lessons/                  @Limbo0x01
+/ctf/                            @Limbo0x01
+/docs/                           @Limbo0x01
+
+# Safety-critical: a Maintainer must review
+/agent/internal/tools/           @Limbo0x01
+/agent/internal/scope/           @Limbo0x01
+/agent/internal/evidence/        @Limbo0x01
+/agent/internal/lessons/         @Limbo0x01
+/agent/setup.sh                  @Limbo0x01
+
+# Repo infrastructure, policies and CI
+/.github/                        @Limbo0x01
