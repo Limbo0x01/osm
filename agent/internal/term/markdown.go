@@ -11,6 +11,7 @@ var (
 	bulletRE = regexp.MustCompile(`^(\s*)[-*+]\s+(.*)$`)
 	numRE    = regexp.MustCompile(`^(\s*\d+[.)])\s+(.*)$`)
 	ruleRE   = regexp.MustCompile(`^(-{3,}|\*{3,}|_{3,})$`)
+	sepRE    = regexp.MustCompile(`^:?-+:?$`) // a table's header rule cell: ---, :--, --:
 )
 
 type cell struct {
@@ -19,14 +20,16 @@ type cell struct {
 }
 
 // Markdown renders a model's answer for the terminal: **bold**, `code`, # headings, - bullets, > quotes, ```
-// blocks (colored by their language tag, see Highlighter) and --- rules, word-wrapped to width. Every piece
-// goes through Style, so it is cleaned.
+// blocks (colored by their language tag, see Highlighter), | tables | (drawn as boxes) and --- rules,
+// word-wrapped to width. Every piece goes through Style, so it is cleaned.
 // shortcut: no italics (underscores in identifiers), nested lists only by their indent, tables as written.
 func (s *Screen) Markdown(text string, width int) []string {
 	var out []string
 	code := false
 	var hl *Highlighter // the open block's language; nil: unknown or none
-	for _, l := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+	ls := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	for i := 0; i < len(ls); i++ {
+		l := ls[i]
 		t := strings.TrimSpace(l)
 		switch {
 		case strings.HasPrefix(t, "```"):
@@ -41,7 +44,12 @@ func (s *Screen) Markdown(text string, width int) []string {
 		case ruleRE.MatchString(t):
 			out = append(out, s.Style(Dim, strings.Repeat("─", min(width, 40))))
 		case strings.HasPrefix(t, "|"):
-			out = append(out, s.join(inline(l, Plain)))
+			j := i
+			for j < len(ls) && strings.HasPrefix(strings.TrimSpace(ls[j]), "|") {
+				j++
+			}
+			out = append(out, s.table(ls[i:j], width)...)
+			i = j - 1
 		case headRE.MatchString(t):
 			out = append(out, s.wrap("", inline(headRE.FindStringSubmatch(t)[1], Bold), width)...)
 		case bulletRE.MatchString(l):
@@ -160,4 +168,101 @@ func (s *Screen) join(cs []cell) string {
 		i = j
 	}
 	return b.String()
+}
+
+// table draws markdown table rows as a box, each column as wide as its widest cell, the header (the rows above
+// the |---| rule) bold. Too wide for the screen, the rows are shown as written.
+func (s *Screen) table(rows []string, width int) []string {
+	var grid [][][]cell
+	head := 0
+	for _, r := range rows {
+		parts := strings.Split(strings.Trim(strings.TrimSpace(r), "|"), "|")
+		if rule := len(parts) > 0 && head == 0 && len(grid) > 0; rule {
+			for _, p := range parts {
+				rule = rule && sepRE.MatchString(strings.TrimSpace(p))
+			}
+			if rule {
+				head = len(grid)
+				continue
+			}
+		}
+		var row [][]cell
+		for _, p := range parts {
+			row = append(row, inline(strings.TrimSpace(p), Plain))
+		}
+		grid = append(grid, row)
+	}
+	var widths []int
+	for _, row := range grid {
+		for c, cs := range row {
+			if c == len(widths) {
+				widths = append(widths, 0)
+			}
+			widths[c] = max(widths[c], cellsWidth(cs))
+		}
+	}
+	total := 1
+	for _, w := range widths {
+		total += w + 3
+	}
+	if total > width || len(widths) == 0 {
+		var out []string
+		for _, r := range rows {
+			out = append(out, s.join(inline(r, Plain)))
+		}
+		return out
+	}
+	rule := func(l, m, r string) string {
+		parts := make([]string, len(widths))
+		for c, w := range widths {
+			parts[c] = strings.Repeat("─", w+2)
+		}
+		return s.Style(Dim, l+strings.Join(parts, m)+r)
+	}
+	out := []string{rule("┌", "┬", "┐")}
+	for k, row := range grid {
+		if k == head && head > 0 {
+			out = append(out, rule("├", "┼", "┤"))
+		}
+		line := s.Style(Dim, "│")
+		for c, w := range widths {
+			var cs []cell
+			if c < len(row) {
+				cs = row[c]
+			}
+			if k < head { // the header: bold, keeping code cells cyan
+				for i := range cs {
+					if cs[i].st == Plain {
+						cs[i].st = Bold
+					}
+				}
+			}
+			line += " " + s.join(cs) + strings.Repeat(" ", w-cellsWidth(cs)) + " " + s.Style(Dim, "│")
+		}
+		out = append(out, line)
+	}
+	return append(out, rule("└", "┴", "┘"))
+}
+
+func cellsWidth(cs []cell) int {
+	n := 0
+	for _, c := range cs {
+		n += RuneWidth(c.r)
+	}
+	return n
+}
+
+// TableEnd: where a table still being written starts at the end of text (len(text) if it doesn't end in one).
+// A streamed reply holds the table back until it is complete: its column widths depend on its last row.
+func TableEnd(text string) int {
+	lines := strings.Split(text, "\n")
+	k := len(lines)
+	for k > 0 && strings.HasPrefix(strings.TrimSpace(lines[k-1]), "|") {
+		k--
+	}
+	at := 0 // where line k starts
+	for _, l := range lines[:k] {
+		at += len(l) + 1
+	}
+	return min(at, len(text))
 }

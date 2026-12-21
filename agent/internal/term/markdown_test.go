@@ -47,3 +47,32 @@ func TestMarkdownCodeBlocksByLanguage(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// A table is drawn as a box sized to its cells, header bold; too wide, it stays as written. A table at the end of
+// a streamed text is held back until it is complete.
+func TestMarkdownTables(t *testing.T) {
+	s := NewScreen(nil, false)
+	got := strings.Join(s.Markdown("Ports:\n| port | service |\n|---|:--|\n| 22 | ssh |\n| 8080 | `http-alt` |\ndone", 80), "\n")
+	want := "Ports:\n" +
+		"┌──────┬──────────┐\n" +
+		"│ port │ service  │\n" +
+		"├──────┼──────────┤\n" +
+		"│ 22   │ ssh      │\n" +
+		"│ 8080 │ http-alt │\n" +
+		"└──────┴──────────┘\n" +
+		"done"
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if got := s.Markdown("| a | b |\n| 1 | 2 |", 8); got[0] != "| a | b |" { // 13 wide on an 8-column screen
+		t.Fatalf("too wide: %q", got)
+	}
+	for _, c := range []struct {
+		text string
+		want int
+	}{{"intro\n| a |\n| 1 |", 6}, {"| a |\n| 1 |", 0}, {"intro\n| a |\nafter", 17}, {"no table", 8}} {
+		if got := TableEnd(c.text); got != c.want {
+			t.Errorf("TableEnd(%q) = %d, want %d", c.text, got, c.want)
+		}
+	}
+}

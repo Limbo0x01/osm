@@ -33,6 +33,8 @@ const (
 	CtrlU
 	CtrlW
 	CtrlF // search the conversation
+	MsgUp // Alt+Up or Ctrl+Up: to your previous message
+	MsgDn // Alt+Down or Ctrl+Down: to your next message
 	Paste
 	Newline  // Alt+Enter: a line break inside the input
 	Resize   // the window changed size: nothing to apply, only a redraw
@@ -171,8 +173,14 @@ func escape(b []byte) (n int, k Key, ok bool) {
 func csi(params string, final byte) Key {
 	switch final {
 	case 'A':
+		if params == "1;3" || params == "1;5" { // Alt / Ctrl held
+			return Key{Code: MsgUp}
+		}
 		return Key{Code: Up}
 	case 'B':
+		if params == "1;3" || params == "1;5" {
+			return Key{Code: MsgDn}
+		}
 		return Key{Code: Down}
 	case 'C':
 		return Key{Code: Right}

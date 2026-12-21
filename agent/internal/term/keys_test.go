@@ -93,3 +93,12 @@ func TestAltEnterIsNewline(t *testing.T) {
 		t.Fatalf("%+v", k)
 	}
 }
+
+func TestAltArrowsJumpBetweenMessages(t *testing.T) {
+	var d Decoder
+	for in, want := range map[string]Code{"\x1b[1;3A": MsgUp, "\x1b[1;5A": MsgUp, "\x1b[1;3B": MsgDn, "\x1b[1;5B": MsgDn, "\x1b[A": Up, "\x1b[1;2A": Up} {
+		if ks := d.Feed([]byte(in)); len(ks) != 1 || ks[0].Code != want {
+			t.Errorf("%q: %+v, want %v", in, ks, want)
+		}
+	}
+}

@@ -172,7 +172,8 @@ func (s *Screen) Follow() {
 
 // Splice replaces hist[start:start+oldLen] with lines (expand or collapse a tool view in place) and returns the
 // new span length. The window keeps its top row, so the line clicked stays under the mouse; if the view starts
-// above the window, the window moves up to it. The selection is dropped: the lines under it moved.
+// above the window, the window moves up to it. The selection is dropped: the lines under it moved. Lines that
+// take the same rows as before are replaced where they are: no scrolling, the selection kept.
 func (s *Screen) Splice(start, oldLen int, lines []string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -195,8 +196,15 @@ func (s *Screen) Splice(start, oldLen int, lines []string) int {
 	}
 	topRow := min(at, max(0, total-win-min(s.off, max(0, total-win))))
 	counts := make([]int, len(lines))
+	same := len(lines) == oldLen // a restyle (a mark moved, a question answered): the same rows, nothing scrolls
 	for i, l := range lines {
 		counts[i] = rowCount(l, w)
+		same = same && counts[i] == s.cnt[start+i]
+	}
+	if same {
+		copy(s.hist[start:], lines)
+		s.render()
+		return len(lines)
 	}
 	s.hist = append(append(append([]string(nil), s.hist[:start]...), lines...), s.hist[start+oldLen:]...)
 	s.cnt = append(append(append([]int(nil), s.cnt[:start]...), counts...), s.cnt[start+oldLen:]...)
@@ -606,7 +614,37 @@ func (s *Screen) Reveal(i int) {
 	if row >= top && row+s.cnt[i] <= top+shown {
 		return
 	}
-	top = max(0, row-win/3)
-	s.off = min(max(0, total-shown-top), max(0, total-win))
+	s.toRow(row-win/3, total, win)
+}
+
+// ScrollTo puts history line i on the window's first row (or as close as the history allows).
+func (s *Screen) ScrollTo(i int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	w, h := s.dims()
+	s.recount(w)
+	total, row := 0, 0
+	for k, n := range s.cnt {
+		if k == i {
+			row = total
+		}
+		total += n
+	}
+	s.toRow(row, total, max(1, h-len(s.block)))
+}
+
+// toRow scrolls so display row r is the window's first. Caller holds s.mu.
+func (s *Screen) toRow(r, total, win int) {
+	s.off = min(max(0, total-min(win, total)-max(0, r)), max(0, total-win))
 	s.render()
+}
+
+// TopLine: the history line at the window's first row (-1: empty).
+func (s *Screen) TopLine() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.rows) == 0 {
+		return -1
+	}
+	return s.rows[0].line
 }

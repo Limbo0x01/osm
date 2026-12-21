@@ -1621,3 +1621,68 @@ func TestSelectedViewArrowIsMarked(t *testing.T) {
 		t.Fatal("Ctrl+B should move the mark to the older view")
 	}
 }
+
+// Alt+Up / Alt+Down go from message to message (your "> " lines), and past the last back to the live tail;
+// expanding a view above a message keeps its jump target right.
+func TestJumpBetweenMessages(t *testing.T) {
+	c, _ := uiChat(t)
+	say := func(s string) { c.line.Set(s); c.submit() }
+	say("first")
+	c.addView(toolView{tool: "run_shell", cmd: []string{"seq 1 30"}, out: lines(30)}, 80)
+	c.scr.Print(lines(20)...)
+	say("second")
+	c.scr.Print(lines(30)...)
+	top := func() string {
+		p, _ := c.scr.At(1, 1)
+		hits := c.scr.Find("> ")
+		for _, h := range hits {
+			if h.Line == p.Line {
+				return []string{"first", "second"}[slices.Index(hits, h)]
+			}
+		}
+		return fmt.Sprint(p.Line)
+	}
+	c.jump(-1)
+	if got := top(); got != "second" {
+		t.Fatalf("Alt+Up from the tail: top is %s", got)
+	}
+	c.toggleView(0) // the view above "second" grows: its line moves
+	c.jump(-1)
+	if got := top(); got != "first" {
+		t.Fatalf("Alt+Up again: top is %s", got)
+	}
+	c.jump(1)
+	if got := top(); got != "second" {
+		t.Fatalf("Alt+Down: top is %s", got)
+	}
+	c.jump(1)
+	if c.scr.Offset() != 0 {
+		t.Fatal("Alt+Down past the last message should return to the live tail")
+	}
+}
+
+// A streamed table arrives in pieces but is drawn once, as a box, after its last row.
+func TestStreamedTableDrawnOnce(t *testing.T) {
+	r := newChat(t, "", reply("Open ports:\n| port | service |\n|---|---|\n| 22 | ssh |\n| 8080 | http-alt |\nThat's all.", ""))
+	r.fake.sse = true
+	r.start()
+	r.typeKeys("list the ports\r")
+	r.waitFor(t, "That's all.")
+	r.exit(t)
+	out := r.transcript()
+	if strings.Count(out, "┌──────┬──────────┐") != 1 || !strings.Contains(out, "│ 8080 │ http-alt │") || strings.Contains(out, "| 22 |") {
+		t.Fatalf("table:\n%s", out)
+	}
+}
+
+// A new view moves the Ctrl+O mark off an older view that is far above the window: that restyle must not
+// scroll the window away from the live tail (it did in v0.2.27).
+func TestMarkMoveKeepsTheTail(t *testing.T) {
+	c, _ := uiChat(t)
+	c.addView(toolView{tool: "run_shell", cmd: []string{"one"}, out: lines(3)}, 80)
+	c.scr.Print(lines(60)...)
+	c.addView(toolView{tool: "run_shell", cmd: []string{"two"}, out: lines(3)}, 80)
+	if c.scr.Offset() != 0 || c.views[0].mark || !c.views[1].mark {
+		t.Fatalf("offset %d after a new view (marks %v %v)", c.scr.Offset(), c.views[0].mark, c.views[1].mark)
+	}
+}

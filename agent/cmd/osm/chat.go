@@ -161,6 +161,7 @@ type chat struct {
 	dragging bool
 	notice   string // the last copy's note, on the status line until the next key
 	askLine  int    // the pending question's button line in the history (its buttons take clicks)
+	turns    []int  // your messages' lines in the history, for Alt+Up / Alt+Down (under vmu, like views)
 }
 
 // toolView: one tool event, kept whole for expansion. start/span locate its lines in the
@@ -311,6 +312,10 @@ func (c *chat) prompt() (text string, ok bool) {
 			c.find()
 			c.drawPrompt()
 			continue
+		case term.MsgUp, term.MsgDn:
+			c.jump(map[bool]int{true: -1, false: 1}[k.Code == term.MsgUp])
+			c.drawPrompt()
+			continue
 		case term.CtrlO:
 			c.toggleView(c.sel)
 			c.drawPrompt()
@@ -372,12 +377,14 @@ func (c *chat) prompt() (text string, ok bool) {
 func (c *chat) submit() (string, bool) {
 	text := c.line.Text()
 	c.line.Set("")
-	c.scr.Follow()                                   // a new message: back to the live tail
+	c.scr.Follow() // a new message: back to the live tail
+	echo := c.scr.Style(term.Bold, "> "+text)
 	if cmd, ok := strings.CutPrefix(text, "!"); ok { // your own shell command, colored like the agent's
-		c.scr.Print(c.scr.Style(term.Bold, "> !") + c.scr.Code(term.NewHighlighter("sh"), cmd, 0))
-	} else {
-		c.scr.Print(c.scr.Style(term.Bold, "> "+text))
+		echo = c.scr.Style(term.Bold, "> !") + c.scr.Code(term.NewHighlighter("sh"), cmd, 0)
 	}
+	c.vmu.Lock() // turns move with the views' splices, which happen under vmu
+	c.turns = append(c.turns, c.scr.Print(echo))
+	c.vmu.Unlock()
 	return text, true
 }
 
@@ -865,7 +872,8 @@ func (c *chat) help(name string) {
 		c.say(term.Dim, "  !cmd      run cmd in your shell; its output joins the conversation\n"+
 			"  the agent can hand a sub-task to a helper with its own context, e.g. \"have a helper enumerate the subdomains\"\n"+
 			"  Alt+Enter or \\ then Enter: new line · Esc or Ctrl-C stops a job · Up/Down: history\n"+
-			"  Ctrl+F: search the conversation · click ▸ to open a tool's output · drag to select, right click copies")
+			"  Ctrl+F: search the conversation · Alt+Up/Down: your previous/next message\n"+
+			"  click ▸ to open a tool's output, right click ▸ copies all of it · drag to select, right click copies")
 	}
 }
 
@@ -1248,6 +1256,8 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 				c.dragTo(k.X, k.Y)
 			case k.Code == term.DragEnd:
 				c.dragging = false
+			case k.Code == term.MsgUp || k.Code == term.MsgDn:
+				c.jump(map[bool]int{true: -1, false: 1}[k.Code == term.MsgUp])
 			case k.Code == term.WheelUp, k.Code == term.WheelDn, k.Code == term.PageUp, k.Code == term.PageDn:
 				c.scroll(k.Code)
 			case k.Code == term.Enter:
@@ -1793,6 +1803,31 @@ func (c *chat) redrawView(i int) {
 			c.views[j].start += v.span - old
 		}
 	}
+	for j := range c.turns {
+		if c.turns[j] > v.start {
+			c.turns[j] += v.span - old
+		}
+	}
+}
+
+// jump scrolls to your previous (dir -1) or next (dir 1) message, from the window's top line; past the last
+// one it returns to the live tail.
+func (c *chat) jump(dir int) {
+	top := c.scr.TopLine()
+	c.vmu.Lock()
+	to := -1
+	for _, t := range c.turns {
+		if dir < 0 && t < top || dir > 0 && t > top && to < 0 {
+			to = t
+		}
+	}
+	c.vmu.Unlock()
+	switch {
+	case to >= 0:
+		c.scr.ScrollTo(to)
+	case dir > 0:
+		c.scr.Follow()
+	}
 }
 
 // toggleView opens or closes view i in place. Ctrl+O on the selected one; a click on its header or last line.
@@ -2004,7 +2039,8 @@ func (c *chat) stream(think bool, text string) {
 	}
 	c.reply += text
 	if i := strings.LastIndexByte(c.reply, '\n'); i >= 0 {
-		c.showReply(c.reply[:i])
+		done := c.reply[:i]
+		c.showReply(done[:term.TableEnd(done)]) // a table shows once complete: its widths depend on its last row
 	}
 }
 
