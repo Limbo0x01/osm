@@ -24,9 +24,10 @@ const (
 	Yellow
 	Magenta
 	Blue
+	Marked // a reversed cyan cell: the tool view Ctrl+O acts on
 )
 
-var sgr = map[Style]string{Dim: "2", Bold: "1", Green: "32", Red: "31", Cyan: "36", Yellow: "33", Magenta: "35", Blue: "94"}
+var sgr = map[Style]string{Dim: "2", Bold: "1", Green: "32", Red: "31", Cyan: "36", Yellow: "33", Magenta: "35", Blue: "94", Marked: "7;36"}
 
 // Pos is a point in the history: a line, and a rune offset into its text without escapes.
 type Pos struct{ Line, Col int }
@@ -490,7 +491,19 @@ func (s *Screen) Yank() YankResult {
 		}
 		parts = append(parts, string(rs[a:max(a, b)]))
 	}
-	r := YankResult{Text: strings.Join(parts, "\n"), OSC: true}
+	return s.copy(strings.Join(parts, "\n"))
+}
+
+// Copy puts text on the clipboards the way Yank does (a whole tool view, not only what is on screen).
+func (s *Screen) Copy(text string) YankResult {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.copy(text)
+}
+
+// copy: OSC 52, tmux's buffer and the first clipboard tool on PATH. Caller holds s.mu.
+func (s *Screen) copy(text string) YankResult {
+	r := YankResult{Text: text, OSC: true}
 	io.WriteString(s.w, "\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(r.Text))+"\x1b\\")
 	if os.Getenv("TMUX") != "" {
 		cmd := exec.Command("tmux", "load-buffer", "-")

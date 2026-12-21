@@ -160,6 +160,7 @@ type chat struct {
 	anchor   term.Pos   // where the left button went down (a drag selects from here)
 	dragging bool
 	notice   string // the last copy's note, on the status line until the next key
+	askLine  int    // the pending question's button line in the history (its buttons take clicks)
 }
 
 // toolView: one tool event, kept whole for expansion. start/span locate its lines in the
@@ -177,6 +178,7 @@ type toolView struct {
 	cmd         []string     // run_shell's command, whole: shown as "$ command", colored like a shell prompt
 	lang        string       // the output's language when known (a file's extension, json): colored, not gray
 	res         tools.Result // how it went: run_shell's header shows ✓ or ✗ exit N, and the time it took
+	mark        bool         // the selected view (Ctrl+O toggles it): its arrow is drawn reversed
 }
 
 func runChat(in io.Reader, out io.Writer, o chatOpts) int {
@@ -1226,12 +1228,11 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 				c.decide(false)
 				cancel()
 			case c.answer != nil && k.Code == term.Rune && strings.ContainsRune("yna", k.Rune):
-				if k.Rune == 'a' {
-					c.mode = "yolo"
-					c.say(term.Dim, "mode: yolo (/mode changes it)")
-				}
-				c.decide(k.Rune != 'n')
-			case c.answer != nil: // other keys don't reach the input line while a call waits
+				c.answerWith(k.Rune)
+			case c.answer != nil && k.Code == term.Click && c.buttonAt(k.X, k.Y) != 0:
+				c.answerWith(c.buttonAt(k.X, k.Y))
+			case c.answer != nil && !isMouse(k.Code):
+				// other keys don't reach the input line while a call waits (clicks, copies and scrolling do)
 			case k.Code == term.CtrlO:
 				c.toggleView(c.sel)
 			case k.Code == term.CtrlB:
@@ -1298,7 +1299,8 @@ func (c *chat) allow(ctx context.Context, tool, input string) bool {
 			lines = append(lines, "    "+c.scr.Code(sh, l, 0))
 		}
 	}
-	c.scr.Print(append(lines, c.scr.Style(term.Dim, "  run it? y: yes · n: no · a: yes, and stop asking"))...)
+	at := c.scr.Print(append(lines, c.buttons(""))...)
+	c.askLine = at + len(lines) // set before the question reaches the key loop (the channel orders it)
 	ans := make(chan bool, 1)
 	select {
 	case c.asks <- ans:
@@ -1319,6 +1321,66 @@ func (c *chat) decide(yes bool) {
 		c.answer <- yes
 		c.answer = nil
 	}
+}
+
+// isMouse: clicks, drags, the wheel and PageUp/PageDown, which work while a question waits.
+func isMouse(k term.Code) bool {
+	return slices.Contains([]term.Code{term.Click, term.RClick, term.DragMove, term.DragEnd, term.WheelUp, term.WheelDn,
+		term.PageUp, term.PageDn}, k)
+}
+
+// askButtons: the answers, as clickable buttons, and their keys.
+var askButtons = []struct {
+	key         rune
+	label, done string
+	st          term.Style
+}{
+	{'y', "[ run ]", "✓ ran", term.Green}, {'n', "[ skip ]", "✗ skipped", term.Red},
+	{'a', "[ always ]", "✓ ran · and stop asking (mode yolo)", term.Yellow},
+}
+
+// buttons is the question's last line: "[ run ]  [ skip ]  [ always ]  y / n / a", or once answered, what
+// was chosen.
+func (c *chat) buttons(chosen string) string {
+	if chosen != "" {
+		return "  " + c.scr.Style(term.Dim, chosen)
+	}
+	var b strings.Builder
+	b.WriteString("  ")
+	for _, bt := range askButtons {
+		b.WriteString(c.scr.Style(bt.st, bt.label) + "  ")
+	}
+	return b.String() + c.scr.Style(term.Dim, "y / n / a")
+}
+
+// answerWith applies y, n or a (a key or a button): the call runs or not, the buttons become the choice.
+func (c *chat) answerWith(key rune) {
+	for _, bt := range askButtons {
+		if bt.key != key || c.answer == nil {
+			continue
+		}
+		c.scr.Splice(c.askLine, 1, []string{c.buttons(bt.done)})
+		if key == 'a' {
+			c.mode = "yolo"
+		}
+		c.decide(key != 'n')
+	}
+}
+
+// buttonAt: the answer key of the button under a click on the question's line, 0 if none.
+func (c *chat) buttonAt(x, y int) rune {
+	p, ok := c.scr.At(x, y)
+	if !ok || p.Line != c.askLine {
+		return 0
+	}
+	col := 2
+	for _, bt := range askButtons {
+		if n := len([]rune(bt.label)); p.Col >= col && p.Col < col+n {
+			return bt.key
+		}
+		col += len([]rune(bt.label)) + 2
+	}
+	return 0
 }
 
 // shell runs what the user typed after "!" in their own shell, in the current folder (theirs, so not jailed),
@@ -1645,8 +1707,9 @@ const (
 func (c *chat) viewLines(v *toolView, w int) []string {
 	s, in := c.scr, v.in
 	glyph := map[bool]string{true: "▾", false: "▸"}[v.open]
+	arrow := map[bool]term.Style{true: term.Marked, false: term.Cyan}[v.mark]
 	// the arrow is the only button (blue): a click anywhere else selects text
-	lines := []string{in + s.Style(term.Cyan, glyph) + s.Style(term.Bold, " "+v.tool) + "  " + s.Style(term.Plain, term.Cut(v.input, w-len(v.tool)-4))}
+	lines := []string{in + s.Style(arrow, glyph) + s.Style(term.Bold, " "+v.tool) + "  " + s.Style(term.Plain, term.Cut(v.input, w-len(v.tool)-4))}
 	if v.cmd != nil { // "$ command": the rest of a long one shows open
 		sh := term.NewHighlighter("sh")
 		more, mark, st := "", "", term.Green
@@ -1660,7 +1723,7 @@ func (c *chat) viewLines(v *toolView, w int) []string {
 			}
 		}
 		room := w - 4 - term.StrWidth(more) - term.StrWidth(mark)
-		lines[0] = in + s.Style(term.Cyan, glyph) + s.Style(term.Dim, " $") + " " + s.Code(sh, v.cmd[0], room) + s.Style(term.Dim, more) + s.Style(st, mark)
+		lines[0] = in + s.Style(arrow, glyph) + s.Style(term.Dim, " $") + " " + s.Code(sh, v.cmd[0], room) + s.Style(term.Dim, more) + s.Style(st, mark)
 		for _, l := range v.cmd[1:] {
 			if v.open {
 				lines = append(lines, in+"    "+s.Code(sh, l, w-4))
@@ -1700,10 +1763,23 @@ func (c *chat) viewLines(v *toolView, w int) []string {
 func (c *chat) addView(v toolView, w int) {
 	c.vmu.Lock()
 	defer c.vmu.Unlock()
+	v.mark = true
 	lines := c.viewLines(&v, w)
 	v.start, v.span = c.scr.Print(lines...), len(lines)
 	c.views = append(c.views, v)
-	c.sel = len(c.views) - 1
+	c.selectView(len(c.views) - 1)
+}
+
+// selectView makes view i the one Ctrl+O acts on, moving the reversed arrow there. Caller holds c.vmu.
+func (c *chat) selectView(i int) {
+	if c.sel == i {
+		return
+	}
+	if old := c.sel; old >= 0 && old < len(c.views) {
+		c.views[old].mark = false
+		c.redrawView(old)
+	}
+	c.sel, c.views[i].mark = i, true
 }
 
 // redrawView re-renders view i in place and moves the views under it by the change in its length.
@@ -1726,7 +1802,7 @@ func (c *chat) toggleView(i int) {
 	if i < 0 || i >= len(c.views) {
 		return
 	}
-	c.sel = i
+	c.selectView(i)
 	c.views[i].open = !c.views[i].open
 	c.redrawView(i)
 }
@@ -1738,7 +1814,7 @@ func (c *chat) navView(dir int) {
 	if len(c.views) == 0 {
 		return
 	}
-	c.sel = min(max(c.sel+dir, 0), len(c.views)-1)
+	c.selectView(min(max(c.sel+dir, 0), len(c.views)-1))
 	c.views[c.sel].open = false // nav previews collapsed; Ctrl+O opens it
 	c.redrawView(c.sel)
 }
@@ -1752,20 +1828,40 @@ func (c *chat) clickView(x, y int) {
 	if !ok {
 		return
 	}
-	c.vmu.Lock()
-	hit := -1
-	for i, v := range c.views {
-		arrow := len([]rune(v.in)) // the arrow's rune in the header; the bottom ▴ is two further in
-		if p.Line == v.start && p.Col == arrow || v.more && p.Line == v.start+v.span-1 && p.Col == arrow+2 {
-			hit = i
-		}
-	}
-	c.vmu.Unlock()
-	if hit >= 0 {
+	if hit := c.arrowAt(p); hit >= 0 {
 		c.toggleView(hit)
 		return
 	}
 	c.anchor, c.dragging = p, true
+}
+
+// arrowAt: the view whose arrow (▸/▾ on its header, ▴ on its last line when open) is at p, -1 if none.
+func (c *chat) arrowAt(p term.Pos) int {
+	c.vmu.Lock()
+	defer c.vmu.Unlock()
+	for i, v := range c.views {
+		arrow := len([]rune(v.in)) // the arrow's rune in the header; the bottom ▴ is two further in
+		if p.Line == v.start && p.Col == arrow || v.more && p.Line == v.start+v.span-1 && p.Col == arrow+2 {
+			return i
+		}
+	}
+	return -1
+}
+
+// blockText: a whole tool view as text, whatever is shown of it: the command, then all of its output (line
+// numbers left out of a read or a write).
+func blockText(v toolView) string {
+	var b []string
+	if v.cmd != nil {
+		b = append(b, "$ "+strings.Join(v.cmd, "\n"))
+	}
+	for _, l := range v.out {
+		if _, code, ok := strings.Cut(l, "\t"); ok && (v.tool == "read" || v.tool == "write") {
+			l = code
+		}
+		b = append(b, l)
+	}
+	return strings.Join(b, "\n")
 }
 
 // dragTo extends the selection to the cell under the mouse (left button held); past the window's top or bottom
@@ -1799,6 +1895,15 @@ func (c *chat) status() string {
 // rightClick copies what is highlighted; with nothing highlighted, the line under the mouse. Where the copy
 // landed shows on the status line; it is in ~/.osm/clipboard.txt too, for when no clipboard takes it.
 func (c *chat) rightClick(x, y int) {
+	if p, ok := c.scr.At(x, y); ok { // on an arrow: the whole block, all of its output, not only what shows
+		if i := c.arrowAt(p); i >= 0 {
+			c.vmu.Lock()
+			text := blockText(c.views[i])
+			c.vmu.Unlock()
+			c.copied(c.scr.Copy(text), "the whole block, ")
+			return
+		}
+	}
 	if _, _, ok := c.scr.Selection(); !ok {
 		p, ok := c.scr.At(x, y)
 		if !ok {
@@ -1806,7 +1911,11 @@ func (c *chat) rightClick(x, y int) {
 		}
 		c.scr.SelectLine(p.Line)
 	}
-	r := c.scr.Yank()
+	c.copied(c.scr.Yank(), "")
+}
+
+// copied keeps a copy for /clip and ~/.osm/clipboard.txt and says on the status line where it went.
+func (c *chat) copied(r term.YankResult, what string) {
 	if r.Text == "" {
 		return
 	}
@@ -1816,12 +1925,11 @@ func (c *chat) rightClick(x, y int) {
 	if r.Sys != "" || r.Tmux != "" {
 		where = strings.Trim(r.Sys+" + "+r.Tmux, " +")
 	}
-	n := strings.Count(r.Text, "\n") + 1
-	what := fmt.Sprintf("%d chars", len([]rune(r.Text)))
-	if n > 1 {
-		what = fmt.Sprintf("%d lines", n)
+	size := fmt.Sprintf("%d chars", len([]rune(r.Text)))
+	if n := strings.Count(r.Text, "\n") + 1; n > 1 {
+		size = nLines(n)
 	}
-	c.notice = "✓ copied " + what + " to " + where
+	c.notice = "✓ copied " + what + size + " to " + where
 }
 
 // clip prints the last right-click copy (or the file on disk), for when the

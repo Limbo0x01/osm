@@ -1070,7 +1070,7 @@ func TestModesAskBeforeRunning(t *testing.T) {
 	r.typeKeys("/mode ask\r")
 	r.waitFor(t, "mode: ask")
 	r.typeKeys("write a file\r")
-	r.waitFor(t, "run it?")
+	r.waitFor(t, "[ run ]  [ skip ]  [ always ]")
 	r.typeKeys("n")
 	r.waitFor(t, "declined-ok")
 	if _, err := os.Stat(filepath.Join(r.opts.Cwd, "made.txt")); err == nil || !strings.Contains(r.fake.sent(t, 1), "not run: the user declined") {
@@ -1080,12 +1080,12 @@ func TestModesAskBeforeRunning(t *testing.T) {
 	r.waitFor(t, "mode: auto")
 	r.typeKeys("read then write\r")
 	r.waitFor(t, "echo y > made2.txt") // the read ran without a question; the write asks
-	r.waitFor(t, "run it?")
+	r.waitFor(t, "[ run ]  [ skip ]  [ always ]")
 	r.typeKeys("y")
 	r.waitFor(t, "all-ok")
 	r.exit(t)
-	if n := strings.Count(r.transcript(), "run it?"); n != 2 {
-		t.Fatalf("asked %d times, want 2 (the read-only cat runs freely)", n)
+	if out := r.transcript(); strings.Count(out, "✗ skipped") != 1 || strings.Count(out, "✓ ran") != 1 || strings.Contains(out, "[ run ]") {
+		t.Fatalf("want one skipped and one ran question, each answered (the read-only cat runs freely):\n%s", out)
 	}
 	if _, err := os.Stat(filepath.Join(r.opts.Cwd, "made2.txt")); err != nil {
 		t.Fatal("an approved command didn't run")
@@ -1109,7 +1109,7 @@ func TestParallelCallsAskOneAtATime(t *testing.T) {
 	r.typeKeys("/mode ask\r")
 	r.waitFor(t, "mode: ask")
 	r.typeKeys("make two files\r")
-	r.waitFor(t, "run it?")
+	r.waitFor(t, "[ run ]  [ skip ]  [ always ]")
 	r.typeKeys("y")
 	exists := func(n string) bool { _, err := os.Stat(filepath.Join(r.opts.Cwd, n)); return err == nil }
 	for end := time.Now().Add(10 * time.Second); !exists("one.txt") && !exists("two.txt"); time.Sleep(20 * time.Millisecond) {
@@ -1564,5 +1564,60 @@ func TestEditAndWriteShowTheChange(t *testing.T) {
 	}
 	if !strings.Contains(r.fake.sent(t, 3), "edited s.py") || strings.Contains(r.fake.sent(t, 3), "print(os.name)\\n+") {
 		t.Fatal("the model must get only the short result")
+	}
+}
+
+// The question's buttons take clicks: [ run ] runs, [ skip ] doesn't, [ always ] runs and turns asking off;
+// the button line then says what was chosen. Right click on an arrow copies the whole block.
+func TestAskButtonsAndBlockCopy(t *testing.T) {
+	c, _ := uiChat(t)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "xclip"), []byte("#!/bin/sh\ncat > "+filepath.Join(dir, "clip")+"\n"), 0o755)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	for _, tc := range []struct {
+		x    int
+		yes  bool
+		mode string
+		done string
+	}{{3, true, "ask", "✓ ran"}, {13, false, "ask", "✗ skipped"}, {22, true, "yolo", "✓ ran · and stop asking"}} {
+		c.mode = "ask"
+		ans := make(chan bool, 1)
+		c.answer, c.askLine = ans, c.scr.Print(c.buttons(""))
+		y := c.scr.ContentRows() // the button line is the last row
+		if c.buttonAt(1, y) != 0 {
+			t.Fatal("the indent is a button")
+		}
+		c.answerWith(c.buttonAt(tc.x, y))
+		if got := <-ans; got != tc.yes || c.mode != tc.mode || c.answer != nil {
+			t.Fatalf("click at %d: yes %v mode %s", tc.x, got, c.mode)
+		}
+		if hits := c.scr.Find(tc.done); len(hits) == 0 || hits[len(hits)-1] != (term.Pos{Line: c.askLine, Col: 2}) {
+			t.Fatalf("answered line doesn't say %q: %v", tc.done, hits)
+		}
+	}
+	c.addView(toolView{tool: "run_shell", cmd: []string{"seq 1 9"}, out: lines(9)}, 80)
+	c.rightClick(1, c.scr.ContentRows()-6) // the header's arrow (header, 5 lines, "+4 lines" are the last 7 rows)
+	if b, _ := os.ReadFile(filepath.Join(dir, "clip")); string(b) != "$ seq 1 9\n1\n2\n3\n4\n5\n6\n7\n8\n9" || !strings.Contains(c.notice, "the whole block, 10 lines") {
+		t.Fatalf("block copy %q, notice %q", b, c.notice)
+	}
+}
+
+// The view Ctrl+O acts on has its arrow reversed; a newer view, or Ctrl+B, moves the mark.
+func TestSelectedViewArrowIsMarked(t *testing.T) {
+	c, _ := uiChat(t)
+	var buf bytes.Buffer
+	c.scr = term.NewScreen(&buf, true)
+	c.scr.Width, c.scr.Height = c.o.Width, func() int { return 24 }
+	c.addView(toolView{tool: "run_shell", cmd: []string{"one"}, out: lines(2)}, 80)
+	c.addView(toolView{tool: "run_shell", cmd: []string{"two"}, out: lines(2)}, 80)
+	marked := func(i int) bool {
+		return strings.HasPrefix(c.viewLines(&c.views[i], 80)[0], "\x1b[7;36m▸")
+	}
+	if marked(0) || !marked(1) || !c.views[1].mark || c.views[0].mark {
+		t.Fatal("the newest view should carry the mark, only it")
+	}
+	c.navView(-1)
+	if !marked(0) || marked(1) || c.sel != 0 {
+		t.Fatal("Ctrl+B should move the mark to the older view")
 	}
 }
