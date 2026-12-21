@@ -2,12 +2,127 @@ package term
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"strings"
 	"syscall"
 	"testing"
+	"unicode/utf8"
 	"unsafe"
 )
+
+// simTerm is a minimal terminal: 24 rows (Height(1) fallback), 80 cols, \r \n \x1b[J
+// \x1b[nA \x1b[nC, SGR ignored, pending-wrap like a real terminal (wrap on next printable,
+// \n cancels). It catches the replay duplication bugs: replays must land on the window's
+// top in display rows, or every Print while scrolled leaves a permanent copy of the
+// first (wrapped) line behind.
+func simTerm(t *testing.T, out string) []string {
+	t.Helper()
+	const W, H = 80, 24
+	grid := make([]string, H)
+	r, c := 0, 0
+	flush := func() {
+		for r >= H {
+			grid = append(grid[1:], "")
+		}
+	}
+	for i := 0; i < len(out); {
+		switch {
+		case out[i] == '\r':
+			c = 0
+			i++
+		case out[i] == '\n':
+			r++ // \n cancels a pending wrap: no extra blank row
+			flush()
+			c = 0
+			i++
+		case out[i] == 0x1b && i+1 < len(out) && out[i+1] == '[':
+			j := i + 2
+			for j < len(out) && (out[j] < 0x40 || out[j] > 0x7e) {
+				j++
+			}
+			if j >= len(out) {
+				t.Fatalf("dangling CSI in %q", out)
+			}
+			params, final := out[i+2:j], out[j]
+			n := 0
+			fmt.Sscanf(params, "%d", &n)
+			switch final {
+			case 'J': // clear cursor to end of screen
+				if n == 0 {
+					grid[r] = grid[r][:max(0, min(c, len(grid[r])))]
+					for k := r + 1; k < len(grid); k++ {
+						grid[k] = ""
+					}
+				}
+			case 'A':
+				r = max(0, r-n)
+			case 'C':
+				c += n
+			}
+			i = j + 1
+		case out[i] == 0x1b:
+			i++ // lone ESC: nothing to do
+		default:
+			ru, n := utf8.DecodeRuneInString(out[i:])
+			if c == W { // pending wrap: next printable starts the next row
+				r++
+				flush()
+				c = 0
+			}
+			if r < len(grid) {
+				row := []rune(grid[r])
+				for len(row) <= c {
+					row = append(row, ' ')
+				}
+				row[c] = ru
+				grid[r] = string(row)
+				c++
+			}
+			i += n
+		}
+	}
+	return grid
+}
+
+func firstRow(s string) string { return string([]rune(s)[:80]) }
+
+func TestReplayWhileScrolledNoDuplicates(t *testing.T) {
+	const banner = "OSM v0.2.15 · local/muse-glimmer-1.5 · scratch folder (cd into a challenge to work there) · /help for commands"
+	var buf bytes.Buffer
+	s := NewScreen(&buf, false)
+	s.Print(banner)            // hist 1, wraps to 2 display rows at 80 cols
+	s.Bottom([]string{"> ", "hint"}, 2)
+	s.Scroll(9) // off clamps to 1
+	s.Print("cmd")             // replay, end=1: window [banner]
+	s.Print("1", "2", "3")     // more lines while scrolled: window grows
+	s.Print("hint-line")       // end=5: window [banner cmd 1 2 3]
+	s.Scroll(3)                // up: window shrinks to [banner cmd] (old top must not linger)
+	s.Scroll(3)                // up again: window empty, block alone
+	grid := simTerm(t, buf.String())
+	if grid[0] != "> " || grid[1] != "hint" || grid[2] != "" || grid[5] != "" { // empty window: block at top, all blank
+		t.Fatalf("scrolled-to-top grid:\n%q", grid[:8])
+	}
+	s.Scroll(-99) // back to live tail
+	grid = simTerm(t, buf.String())
+	seen := map[string]int{}
+	for _, row := range grid {
+		if row != "" {
+			seen[row]++
+		}
+	}
+	for _, want := range []string{"cmd", "1", "2", "3", "hint-line", "> ", "hint"} {
+		if seen[want] != 1 {
+			t.Fatalf("final screen: %q x%d (want 1):\n%q", want, seen[want], grid)
+		}
+	}
+	if n := seen[firstRow(banner)]; n != 1 { // banner first row, once
+		t.Fatalf("banner first row x%d (want 1):\n%q", n, grid)
+	}
+	if len(seen) != 9 { // 8 lines + banner's wrapped second row
+		t.Fatalf("final screen rows: %v", seen)
+	}
+}
 
 func TestScrollReplaysHistory(t *testing.T) {
 	var buf bytes.Buffer
@@ -21,7 +136,7 @@ func TestScrollReplaysHistory(t *testing.T) {
 	if s.Offset() != 2 {
 		t.Fatalf("off after up: %d", s.Offset())
 	}
-	if !strings.Contains(buf.String(), "\r\x1b[Jl1\nl2\n>") { // replay: home, window l1..l2, block
+	if !strings.Contains(buf.String(), "\x1b[23A\r\x1b[Jl1\nl2\n>") { // replay: up win rows, window, block
 		t.Fatalf("replay up:\n%q", buf.String())
 	}
 	s.Scroll(-99) // clamp at the live tail

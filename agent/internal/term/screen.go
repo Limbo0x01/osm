@@ -173,13 +173,20 @@ func (s *Screen) Bottom(lines []string, col int) {
 
 // home moves to the block's start and clears it (and everything under it).
 // shortcut: assumes the terminal rewraps on resize, as VTE, kitty, iTerm and Windows Terminal do.
-func (s *Screen) home(b *strings.Builder) {
+func (s *Screen) home(b *strings.Builder) { s.top(b, 0) }
+
+// top moves up n rows from the block start (the window's top, for replay), then clears
+// from there to the end of the screen. The window sits exactly n rows above the block.
+func (s *Screen) top(b *strings.Builder, n int) {
 	if s.Width != nil {
 		w := s.Width()
 		if w > 0 && w < s.drawW && s.col >= w {
 			fmt.Fprintf(b, "\x1b[%dA", s.col/w)
 		}
 		s.drawW = w
+	}
+	if n > 0 {
+		fmt.Fprintf(b, "\x1b[%dA", n)
 	}
 	b.WriteString("\r\x1b[J")
 }
@@ -214,10 +221,25 @@ func (s *Screen) Raw(b []byte) {
 	io.WriteString(s.w, string(b))
 }
 
-// replay redraws the visible window from hist: the last Height-block rows ending at
-// len(hist)-off, then the block. Called from Print (when scrolled) and Scroll.
+// dispRows: terminal rows one styled hist line takes at width w (SGR-stripped,
+// wrapped). Hist lines are not terminal rows: the banner wraps, long tool output wraps.
+func dispRows(l string, w int) int {
+	if w < 1 {
+		w = 80
+	}
+	return max(1, (StrWidth(stripANSI([]string{l})[0])+w-1)/w)
+}
+
+// replay redraws the visible window from hist: the last Height-block terminal rows
+// ending at len(hist)-off, then the block. Called from Print (when scrolled) and Scroll.
+// It positions at the window's top (its display rows above the block) and clears from
+// there: starting at the block start would leave the old window's top lines untouched
+// and every replay would add a permanent duplicate of the first line.
 func (s *Screen) replay(b *strings.Builder) {
-	s.home(b)
+	w := 80
+	if s.Width != nil && s.Width() > 0 {
+		w = s.Width()
+	}
 	win := Height(1) - len(s.block)
 	if win < 1 {
 		win = 1
@@ -226,7 +248,17 @@ func (s *Screen) replay(b *strings.Builder) {
 	if end < 0 {
 		end = 0
 	}
-	start := max(0, end-win)
+	start, rows := end, 0 // walk back from end while the window's display rows fit
+	for start > 0 {
+		h := dispRows(s.hist[start-1], w)
+		if rows+h > win && start < end {
+			break
+		}
+		rows += h
+		start--
+	}
+	s.top(b, max(rows, win)) // clear from the tallest possible old window top: scrolling
+	// up shrinks the window, and the old top lines sit above the new window's top
 	for i, l := range s.hist[start:end] {
 		if s.lo >= 0 && start+i >= s.lo && start+i <= s.hi {
 			l = highlight(l)
