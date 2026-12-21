@@ -304,3 +304,35 @@ func (w funcWriter) Write(p []byte) (int, error) { w.f(p); return len(p), nil }
 func (w funcWriter) Close() error                { return w.c.Close() }
 
 func writerFunc(f func([]byte), c io.Closer) io.WriteCloser { return funcWriter{f, c} }
+
+// Every playbook and lesson shipped in the repo (agent/skills, agent/lessons; setup.sh installs them) loads: a
+// valid folder name and a one-line description the agent can pick it by.
+func TestBundledPlaybooksLoad(t *testing.T) {
+	for dir, least := range map[string]int{"../../skills": 80, "../../lessons": 2} {
+		sk := Skills(dir)
+		if len(sk) < least {
+			t.Fatalf("%s: %d playbooks, want at least %d", dir, len(sk), least)
+		}
+		for _, s := range sk {
+			if len(s.Desc) < 20 || strings.HasPrefix(s.Desc, ">") || strings.HasPrefix(s.Desc, "|") || strings.HasPrefix(s.Desc, "#") {
+				t.Errorf("%s/%s: description %q", dir, s.Name, s.Desc)
+			}
+		}
+	}
+}
+
+// A long playbook loads its first 4000 chars and says where the rest is (the folder is readable in the box);
+// the list cuts each description to 120 chars.
+func TestLongPlaybookSaysWhereTheRestIs(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "big"), 0o755)
+	os.WriteFile(filepath.Join(dir, "big", "SKILL.md"), []byte("---\ndescription: "+strings.Repeat("d", 200)+"\n---\n"+strings.Repeat("x", 9000)), 0o644)
+	x := &Tools{Extra: &Extra{Skills: dir, Lessons: t.TempDir()}}
+	out, ok := x.playbook("big")
+	if !ok || !strings.Contains(out, "(the first 4000 of 9") || !strings.Contains(out, filepath.Join(dir, "big", "SKILL.md")+" for the rest)") {
+		t.Fatalf("long playbook: %.200s … %s", out, out[len(out)-120:])
+	}
+	if l, _ := x.playbook("playbooks"); l != "big: "+strings.Repeat("d", 119)+"…" {
+		t.Fatalf("list: %q", l)
+	}
+}

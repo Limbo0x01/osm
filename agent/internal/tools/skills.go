@@ -77,12 +77,12 @@ func (t *Tools) playbook(name string) (string, bool) {
 	if name == "playbooks" {
 		var l []string
 		for _, s := range sk {
-			l = append(l, s.Name+": "+s.Desc)
+			l = append(l, s.Name+": "+short(s.Desc))
 		}
 		if len(ls) > 0 {
 			l = append(l, "# learned lessons:")
 			for _, s := range ls {
-				l = append(l, "* "+s.Name+": "+s.Desc)
+				l = append(l, "* "+s.Name+": "+short(s.Desc))
 			}
 		}
 		if len(l) == 0 {
@@ -97,10 +97,23 @@ func (t *Tools) playbook(name string) (string, bool) {
 				return "(cannot read playbook " + name + ": " + cause(err).Error() + ")", true
 			}
 			text := []rune(strings.ToValidUTF8(string(b), "\uFFFD"))
-			return fmt.Sprintf("playbook %s (its folder, read-only in the box: %s):\n%s", name, s.Dir, string(text[:min(len(text), 4000)])), true
+			out := fmt.Sprintf("playbook %s (its folder, read-only in the box: %s):\n%s", name, s.Dir, string(text[:min(len(text), 4000)]))
+			if len(text) > 4000 { // long playbooks: the start here, the rest on request
+				out += fmt.Sprintf("\n… (the first 4000 of %d chars; read %s for the rest)", len(text), filepath.Join(s.Dir, "SKILL.md"))
+			}
+			return out, true
 		}
 	}
 	return "", false
+}
+
+// short: a description cut for the playbook list (90 of them are sent at once): 120 chars keep the topic and
+// the start of its "use when".
+func short(d string) string {
+	if r := []rune(d); len(r) > 120 {
+		return string(r[:119]) + "…"
+	}
+	return d
 }
 
 // lessonList: the learned lessons for load's description, or "" when there are none.

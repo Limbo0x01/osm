@@ -1,0 +1,32 @@
+# Playbooks
+
+The playbooks osm ships with. `setup.sh` copies each folder to `~/.osm/skills/` and never overwrites one you
+already have, so your edits survive updates. The agent sees their names. When a bug or challenge fits one, it
+loads that playbook: the first 4000 characters, plus where to read the rest and any extra files in its folder.
+
+| Kind | Playbooks |
+|---|---|
+| Web and API bugs | account-takeover, api-key-leaks, brute-force-rate-limit, business-logic-errors, clickjacking, client-side-path-traversal, command-injection, cors-misconfiguration, crlf-injection, cross-site-request-forgery, css-injection, csv-injection, directory-traversal, dns-rebinding, dom-clobbering, external-variable-modification, file-inclusion, file-upload, google-web-toolkit, graphql, headless-browser, hidden-parameters, idor, insecure-deserialization, insecure-management-interface, insecure-randomness, insecure-source-code-management, java-rmi, jwt, latex-injection, ldap-injection, mass-assignment, nosql-injection, oauth, open-redirect, orm-leak, parameter-pollution, prototype-pollution, race-condition, rce, regular-expression, request-smuggling, reverse-proxy-misconfigurations, saml-injection, server-side-include-injection, sql-injection, ssrf, ssti, tabnabbing, type-juggling, virtual-hosts, web-cache-deception, web-sockets, xpath-injection, xs-leak, xslt-injection, xss, xxe, zip-slip |
+| Method | bug-identification, fast-checking, encoding-transformations, waf-bypass, fuzzing, cve-exploits, dependency-confusion, denial-of-service |
+| AI targets | ai-pentest, prompt-injection |
+| Recon | osint-methodology, osint-tools |
+| Exploits and red team | exploit-development, shellcode, kernel-mitigations, edr-evasion, initial-access |
+| CTF | solve-challenge, ctf-web, ctf-crypto, ctf-pwn, ctf-reverse, ctf-forensics, ctf-misc, ctf-osint, ctf-malware, ctf-ai-ml, ctf-writeup |
+
+## Write your own
+
+A playbook is a folder with a `SKILL.md`. Give it a `description:` front matter line (or make the first line
+say what it's for), then the steps. Put it in `~/.osm/skills/<name>/`, and `/skills` lists it.
+`idor/SKILL.md` is a short one to copy.
+
+Lessons are different: osm writes them itself after a proven win (see `../lessons/`).
+
+## Sources and licenses
+
+- `ctf-*`, `solve-challenge`: from [ljagiello/ctf-skills](https://github.com/ljagiello/ctf-skills), MIT,
+  © 2026 Lukasz Jagiello. See `LICENSES/ctf-skills.txt`.
+- The web, method, AI, recon and exploit playbooks were written from
+  [PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings) (MIT, © 2019 Swissky, see
+  `LICENSES/PayloadsAllTheThings.txt`) and the public references each one links. A few payloads in `ssti` credit
+  HackTricks.
+- `idor`: written for osm.

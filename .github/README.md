@@ -37,7 +37,12 @@ AUTO · anthropic/claude-sonnet-5-5 · ctx ▰▰▱▱▱▱▱▱ 23% · scope
 - **A terminal UI built for this.** Command output streams live. Click ▸ to open or close any output. Edits show
   as colored diffs and code is highlighted. Ctrl+F searches the whole session, right-click copies, and wide
   terminals get a side panel with the agent's tasks, findings and files.
-- **Memory between sessions**: playbooks you write (skills), lessons the agent learns from its own wins, and notes.
+- **Playbooks for 87 bug and CTF classes** ship with it (SQLi, SSRF, IDOR, JWT, request smuggling, pwn, crypto…,
+  see [`agent/skills`](../agent/skills)). The agent loads the one that fits.
+- **It learns from its own wins.** After a proven flag or a finished report it offers to save how it got there as a
+  lesson: secrets and hosts are masked first, and the next run loads it when the signs match. Two lessons ship in
+  [`agent/lessons`](../agent/lessons); how it works: [`agent/docs/lessons.md`](../agent/docs/lessons.md).
+- **Memory between sessions**: your own playbooks, the lessons, and notes.
 - **Plugs into your tools** through MCP: Burp, IDA and others.
 
 ## Requirements
@@ -59,7 +64,7 @@ cd osm/agent
 
 `setup.sh` installs bubblewrap and prlimit if they're missing. On Ubuntu 24.04 and later it also adds the AppArmor
 rule bubblewrap needs there; this affects only bubblewrap. Then it builds osm, links it as `~/.local/bin/osm` and
-copies the example playbook to `~/.osm/skills`. It asks for sudo only for the system-wide parts, and it is safe to run again.
+copies the bundled playbooks to `~/.osm/skills` and lessons to `~/.osm/lessons`, never over one you already have. It asks for sudo only for the system-wide parts, and it is safe to run again.
 
 <details>
 <summary>Or by hand</summary>
@@ -68,6 +73,7 @@ copies the example playbook to `~/.osm/skills`. It asks for sudo only for the sy
 sudo apt install bubblewrap util-linux        # or dnf / pacman
 cd osm/agent && ./build.sh                    # builds ./osm
 ln -s "$PWD/osm" ~/.local/bin/osm
+mkdir -p ~/.osm && cp -rn skills lessons ~/.osm/   # playbooks + lessons, yours kept
 osm -version
 ```
 
@@ -75,7 +81,7 @@ On Ubuntu 24.04+, if `bwrap --ro-bind / / true` fails with "Operation not permit
 adds `/etc/apparmor.d/bwrap`.
 </details>
 
-To update: `git pull && ./build.sh` in `osm/agent`. Restart any osm that's already open to get the new version.
+To update: `git pull && ./setup.sh` in `osm/agent` (it also adds new playbooks, keeping your edits). Restart any osm that's already open to get the new version.
 
 ## Pick a model
 
@@ -213,8 +219,8 @@ It prints one JSON line with the result. Exit code 0 means a flag was proven, 1 
 |---|---|
 | `~/.osm/config.json` | providers, keys (or `{env:NAME}` references), model, scope, MCP servers, hooks (mode 0600) |
 | `~/.osm/runs/` | one folder per conversation: audit log, state, conversation (for `/resume`) |
-| `~/.osm/skills/<name>/SKILL.md` | your playbooks; the agent loads one when the bug fits (example: `agent/docs/skills/idor`) |
-| `~/.osm/lessons/` | lessons the agent wrote after proven wins (`/lessons`) |
+| `~/.osm/skills/<name>/SKILL.md` | playbooks: the bundled ones plus yours; the agent loads one when the bug fits (how to write one: `agent/skills/README.md`) |
+| `~/.osm/lessons/` | lessons the agent wrote after proven wins; `/lessons` lists them, `/lessons forget <name>` deletes a wrong one |
 | `~/.osm/memory/notes.md` | notes kept across sessions (`/memory`) |
 | `~/.osm/clipboard.txt` | your last copy |
 
@@ -251,4 +257,6 @@ Go standard library only, no dependencies.
 | `agent/internal/scope` · `evidence` | what may be touched · what counts as proof |
 | `agent/internal/config` · `model` | providers and models · the OpenAI-compatible client |
 | `agent/internal/supervisor` · `audit` · `hooks` | budgets and loop guards · the audit log · your hook scripts |
+| `agent/internal/lessons` | learning: masks secrets in a run, drafts a lesson, merges it with one of the same kind |
+| `agent/skills` · `agent/lessons` | the bundled playbooks (with their licenses) · the bundled lessons |
 | `ctf/` | evaluation scripts (the challenge sets aren't included) |

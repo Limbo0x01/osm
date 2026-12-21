@@ -36,14 +36,17 @@ EOF
 	bwrap --ro-bind / / --unshare-net true || { echo "bwrap still can't run: see Troubleshooting in the README"; exit 1; }
 fi
 
-# 3. build, link onto PATH, copy the example playbooks (never over yours)
+# 3. build, link onto PATH, copy the bundled playbooks and learned lessons (never over yours)
 ./build.sh
-mkdir -p "$HOME/.local/bin" "$HOME/.osm/skills"
+mkdir -p "$HOME/.local/bin" "$HOME/.osm/skills" "$HOME/.osm/lessons"
 ln -sf "$PWD/osm" "$HOME/.local/bin/osm"
-for d in docs/skills/*/; do
-	n=$(basename "$d")
-	[ -e "$HOME/.osm/skills/$n" ] || cp -r "$d" "$HOME/.osm/skills/$n"
+for k in skills lessons; do
+	for d in "$k"/*/; do
+		n=$(basename "$d")
+		[ -e "$HOME/.osm/$k/$n" ] || cp -r "$d" "$HOME/.osm/$k/$n"
+	done
 done
+echo "playbooks: $(ls "$HOME/.osm/skills" | wc -l | tr -d ' ') in ~/.osm/skills, lessons: $(ls "$HOME/.osm/lessons" | wc -l | tr -d ' ') in ~/.osm/lessons"
 case ":$PATH:" in
 *":$HOME/.local/bin:"*) ;;
 *) echo "~/.local/bin is not on your PATH: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc (or ~/.zshrc)" ;;

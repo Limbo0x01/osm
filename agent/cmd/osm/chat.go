@@ -600,7 +600,7 @@ func (c *chat) command(text string) bool {
 	case "/skills": // human-written playbooks only; learned lessons have their own /lessons
 		sk := tools.Skills(c.extra.Skills)
 		if len(sk) == 0 {
-			c.say(term.Dim, "no playbooks yet: put one in ~/.osm/skills/<name>/SKILL.md (first line: what it's for); docs/skills/idor/SKILL.md is one to copy")
+			c.say(term.Dim, "no playbooks yet: put one in ~/.osm/skills/<name>/SKILL.md (first line: what it's for); agent/setup.sh installs the bundled ones")
 		}
 		for _, s := range sk {
 			c.say(term.Plain, fmt.Sprintf("  %-16s %s", s.Name, s.Desc))
