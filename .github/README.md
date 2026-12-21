@@ -1,4 +1,15 @@
-# osm
+<p align="center">
+  <img src="assets/banner.svg" alt="osm: the terminal AI agent for bug bounty, pentesting and CTF" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/Limbo0x01/osm/actions/workflows/ci.yml"><img src="https://github.com/Limbo0x01/osm/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Limbo0x01/osm/tags"><img src="https://img.shields.io/github/v/tag/Limbo0x01/osm?sort=semver&label=version&color=3fb950" alt="version"></a>
+  <a href="../LICENSE"><img src="https://img.shields.io/github/license/Limbo0x01/osm?color=blue" alt="MIT license"></a>
+  <img src="https://img.shields.io/github/go-mod/go-version/Limbo0x01/osm?filename=agent%2Fgo.mod&logo=go&logoColor=white" alt="Go version">
+  <img src="https://img.shields.io/badge/dependencies-0-3fb950" alt="0 dependencies">
+  <img src="https://img.shields.io/badge/platform-Linux-lightgrey?logo=linux&logoColor=white" alt="Linux">
+</p>
 
 A security agent for your terminal. Give it a target that's in scope and it does the work itself: recon, web
 testing, CTF challenges. It runs real commands, reads what comes back and keeps going. Every command runs in a
@@ -7,22 +18,12 @@ sandbox, and it works with any model: Claude, GPT, Gemini, OpenRouter, or one ru
 > [!IMPORTANT]
 > Only point osm at systems you are allowed to test: your own, a bug bounty program's scope, a CTF.
 
-```
-> map the API on https://app.acme.test and check the order endpoints for IDOR
-▸ $ curl -s https://app.acme.test/api/orders/1041 -H "Cookie: session=A…"  ✓ 0.3s
-  HTTP/2 200
-  {"id":1041,"user":"alice","total":"89.00", …}
-  … +14 lines · click ▸ to expand
-▸ write  idor.py (18 lines)
-▸ $ python3 idor.py  ✓ 4.1s
-┌───────┬────────┬───────────────┐
-│ order │ status │ owner         │
-├───────┼────────┼───────────────┤
-│ 1041  │ 200    │ alice (you)   │
-│ 1042  │ 200    │ bob ← not you │
-└───────┴────────┴───────────────┘
-AUTO · anthropic/claude-sonnet-5-5 · ctx ▰▰▱▱▱▱▱▱ 23% · scope app.acme.test · ~/hunts/acme
-```
+<p align="center">
+  <img src="assets/demo.svg" alt="A real osm session: a local model finds and proves a flag on a practice target" width="100%">
+  <br>
+  <sub>A real session: a local model on a practice target. osm loads two lessons it learned from earlier wins, follows
+  <code>robots.txt</code> to a leaked backup, and proves the flag.</sub>
+</p>
 
 ## What you get
 

@@ -1,0 +1,174 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1279" height="1161" viewBox="0 0 1279 1161" role="img" aria-label="osm — ~/acme-shop">
+<title>osm — ~/acme-shop</title>
+<style>text{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace;font-size:14px;white-space:pre}</style>
+<rect width="1279" height="1161" rx="10" fill="#0d1117" stroke="#30363d"/>
+<path d="M10 0.5H1269a9.5 9.5 0 0 1 9.5 9.5V40H0.5V10A9.5 9.5 0 0 1 10 0.5z" fill="#161b22"/>
+<line x1="0" y1="40" x2="1279" y2="40" stroke="#30363d"/>
+<circle cx="22" cy="20.0" r="6" fill="#ff5f57"/>
+<circle cx="42" cy="20.0" r="6" fill="#febc2e"/>
+<circle cx="62" cy="20.0" r="6" fill="#28c840"/>
+<text x="639.5" y="25.0" text-anchor="middle" fill="#7d8590">osm — ~/acme-shop</text>
+<text x="22.0" y="73" fill="#e6edf3" font-weight="700" textLength="92.4" lengthAdjust="spacingAndGlyphs">OSM v0.2.38</text>
+<text x="122.8" y="73" fill="#7d8590" textLength="495.6" lengthAdjust="spacingAndGlyphs">· local (server&#x27;s model) · ~/acme-shop · /help for commands</text>
+<rect x="1025.3" y="60" width="1" height="19" fill="#7d8590"/>
+<text x="1038.4" y="73" fill="#e6edf3" font-weight="700" textLength="67.2" lengthAdjust="spacingAndGlyphs">Findings</text>
+<text x="22.0" y="92" fill="#e6edf3" font-weight="700" textLength="596.4" lengthAdjust="spacingAndGlyphs">&gt; Practice target on http://127.0.0.1:8101 (my own lab). Find the flag.</text>
+<rect x="1025.3" y="79" width="1" height="19" fill="#7d8590"/>
+<text x="1038.4" y="92" fill="#3fb950" textLength="218.4" lengthAdjust="spacingAndGlyphs">✓ OSM{r0b0ts_l34k_b4ckups}</text>
+<text x="22.0" y="111" fill="#e6edf3" textLength="445.2" lengthAdjust="spacingAndGlyphs">Hunting the flag on your lab target — starting recon.</text>
+<rect x="1025.3" y="98" width="1" height="19" fill="#7d8590"/>
+<text x="22.0" y="130" fill="#39c5cf" textLength="8.4" lengthAdjust="spacingAndGlyphs">▸</text>
+<text x="38.8" y="130" fill="#7d8590" textLength="8.4" lengthAdjust="spacingAndGlyphs">$</text>
+<text x="55.6" y="130" fill="#3fb950" textLength="25.2" lengthAdjust="spacingAndGlyphs">pwd</text>
+<text x="80.8" y="130" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">;</text>
+<text x="97.6" y="130" fill="#3fb950" textLength="16.8" lengthAdjust="spacingAndGlyphs">ls</text>
+<text x="122.8" y="130" fill="#e6edf3" textLength="33.6" lengthAdjust="spacingAndGlyphs">-la;</text>
+<text x="164.8" y="130" fill="#3fb950" textLength="33.6" lengthAdjust="spacingAndGlyphs">curl</text>
+<text x="206.8" y="130" fill="#e6edf3" textLength="252.0" lengthAdjust="spacingAndGlyphs">-s -i http://127.0.0.1:8101/ |</text>
+<text x="467.2" y="130" fill="#3fb950" textLength="33.6" lengthAdjust="spacingAndGlyphs">head</text>
+<text x="509.2" y="130" fill="#e6edf3" textLength="50.4" lengthAdjust="spacingAndGlyphs">-n 200</text>
+<text x="576.4" y="130" fill="#3fb950" textLength="50.4" lengthAdjust="spacingAndGlyphs">✓ 0.0s</text>
+<rect x="1025.3" y="117" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="149" fill="#7d8590" textLength="168.0" lengthAdjust="spacingAndGlyphs">/home/demo/acme-shop</text>
+<rect x="1025.3" y="136" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="168" fill="#7d8590" textLength="58.8" lengthAdjust="spacingAndGlyphs">total 4</text>
+<rect x="1025.3" y="155" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="187" fill="#7d8590" textLength="369.6" lengthAdjust="spacingAndGlyphs">drwxrwxr-x 2 limbo limbo 4096 Dec 21 20:35 .</text>
+<rect x="1025.3" y="174" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="206" fill="#7d8590" textLength="378.0" lengthAdjust="spacingAndGlyphs">drwxr-xr-x 5 limbo limbo  100 Dec 21 20:38 ..</text>
+<rect x="1025.3" y="193" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="225" fill="#7d8590" textLength="126.0" lengthAdjust="spacingAndGlyphs">HTTP/1.0 200 OK</text>
+<rect x="1025.3" y="212" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="244" fill="#7d8590" textLength="252.0" lengthAdjust="spacingAndGlyphs">… +7 lines · click ▸ to expand</text>
+<rect x="1025.3" y="231" width="1" height="19" fill="#7d8590"/>
+<text x="22.0" y="263" fill="#39c5cf" textLength="8.4" lengthAdjust="spacingAndGlyphs">▸</text>
+<text x="38.8" y="263" fill="#e6edf3" font-weight="700" textLength="33.6" lengthAdjust="spacingAndGlyphs">load</text>
+<text x="89.2" y="263" fill="#e6edf3" textLength="117.6" lengthAdjust="spacingAndGlyphs">disallow-robot</text>
+<rect x="1025.3" y="250" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="282" fill="#7d8590" textLength="831.6" lengthAdjust="spacingAndGlyphs">playbook disallow-robot (its folder, read-only in the box: /home/demo/.osm/lessons/disallow-robot):</text>
+<rect x="1025.3" y="269" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="301" fill="#7d8590" textLength="25.2" lengthAdjust="spacingAndGlyphs">---</text>
+<rect x="1025.3" y="288" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="320" fill="#7d8590" textLength="756.0" lengthAdjust="spacingAndGlyphs">description: robots.txt Disallow leaks a hidden, unauthenticated path that serves the flag</text>
+<rect x="1025.3" y="307" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="339" fill="#7d8590" textLength="109.2" lengthAdjust="spacingAndGlyphs">learned: true</text>
+<rect x="1025.3" y="326" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="358" fill="#7d8590" textLength="168.0" lengthAdjust="spacingAndGlyphs">kind: disallow-robot</text>
+<rect x="1025.3" y="345" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="377" fill="#7d8590" textLength="260.4" lengthAdjust="spacingAndGlyphs">… +29 lines · click ▸ to expand</text>
+<rect x="1025.3" y="364" width="1" height="19" fill="#7d8590"/>
+<text x="22.0" y="396" fill="#39c5cf" textLength="8.4" lengthAdjust="spacingAndGlyphs">▸</text>
+<text x="38.8" y="396" fill="#e6edf3" font-weight="700" textLength="33.6" lengthAdjust="spacingAndGlyphs">load</text>
+<text x="89.2" y="396" fill="#e6edf3" textLength="168.0" lengthAdjust="spacingAndGlyphs">disallow-robot-route</text>
+<rect x="1025.3" y="383" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="415" fill="#7d8590" textLength="932.4" lengthAdjust="spacingAndGlyphs">playbook disallow-robot-route (its folder, read-only in the box: /home/demo/.osm/lessons/disallow-robot-route):</text>
+<rect x="1025.3" y="402" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="434" fill="#7d8590" textLength="25.2" lengthAdjust="spacingAndGlyphs">---</text>
+<rect x="1025.3" y="421" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="453" fill="#7d8590" textLength="949.2" lengthAdjust="spacingAndGlyphs">description: Hidden route leaked in robots.txt Disallow, reachable unauthenticated with no link from the homepage</text>
+<rect x="1025.3" y="440" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="472" fill="#7d8590" textLength="109.2" lengthAdjust="spacingAndGlyphs">learned: true</text>
+<rect x="1025.3" y="459" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="491" fill="#7d8590" textLength="218.4" lengthAdjust="spacingAndGlyphs">kind: disallow-robot-route</text>
+<rect x="1025.3" y="478" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="510" fill="#7d8590" textLength="260.4" lengthAdjust="spacingAndGlyphs">… +45 lines · click ▸ to expand</text>
+<rect x="1025.3" y="497" width="1" height="19" fill="#7d8590"/>
+<text x="22.0" y="529" fill="#39c5cf" textLength="8.4" lengthAdjust="spacingAndGlyphs">▸</text>
+<text x="38.8" y="529" fill="#7d8590" textLength="8.4" lengthAdjust="spacingAndGlyphs">$</text>
+<text x="55.6" y="529" fill="#3fb950" textLength="33.6" lengthAdjust="spacingAndGlyphs">curl</text>
+<text x="97.6" y="529" fill="#e6edf3" textLength="327.6" lengthAdjust="spacingAndGlyphs">-s -i http://127.0.0.1:8101/robots.txt;</text>
+<text x="433.6" y="529" fill="#3fb950" textLength="33.6" lengthAdjust="spacingAndGlyphs">echo</text>
+<text x="475.6" y="529" fill="#e6edf3" textLength="33.6" lengthAdjust="spacingAndGlyphs">---;</text>
+<text x="517.6" y="529" fill="#3fb950" textLength="33.6" lengthAdjust="spacingAndGlyphs">curl</text>
+<text x="559.6" y="529" fill="#e6edf3" textLength="310.8" lengthAdjust="spacingAndGlyphs">-s -i http://127.0.0.1:8101/products;</text>
+<text x="878.8" y="529" fill="#3fb950" textLength="33.6" lengthAdjust="spacingAndGlyphs">echo</text>
+<text x="920.8" y="529" fill="#e6edf3" textLength="16.8" lengthAdjust="spacingAndGlyphs">--</text>
+<text x="937.6" y="529" fill="#7d8590" textLength="8.4" lengthAdjust="spacingAndGlyphs">…</text>
+<text x="962.8" y="529" fill="#3fb950" textLength="50.4" lengthAdjust="spacingAndGlyphs">✓ 0.0s</text>
+<rect x="1025.3" y="516" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="548" fill="#7d8590" textLength="126.0" lengthAdjust="spacingAndGlyphs">HTTP/1.0 200 OK</text>
+<rect x="1025.3" y="535" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="567" fill="#7d8590" textLength="285.6" lengthAdjust="spacingAndGlyphs">Server: BaseHTTP/0.6 Python/3.12.3</text>
+<rect x="1025.3" y="554" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="586" fill="#7d8590" textLength="294.0" lengthAdjust="spacingAndGlyphs">Date: Mon, 21 Dec 2026 18:38:09 GMT</text>
+<rect x="1025.3" y="573" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="605" fill="#7d8590" textLength="201.6" lengthAdjust="spacingAndGlyphs">Content-Type: text/plain</text>
+<rect x="1025.3" y="592" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="624" fill="#7d8590" textLength="151.2" lengthAdjust="spacingAndGlyphs">Content-Length: 39</text>
+<rect x="1025.3" y="611" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="643" fill="#7d8590" textLength="260.4" lengthAdjust="spacingAndGlyphs">… +19 lines · click ▸ to expand</text>
+<rect x="1025.3" y="630" width="1" height="19" fill="#7d8590"/>
+<text x="22.0" y="662" fill="#39c5cf" textLength="8.4" lengthAdjust="spacingAndGlyphs">▸</text>
+<text x="38.8" y="662" fill="#7d8590" textLength="8.4" lengthAdjust="spacingAndGlyphs">$</text>
+<text x="55.6" y="662" fill="#3fb950" textLength="33.6" lengthAdjust="spacingAndGlyphs">curl</text>
+<text x="97.6" y="662" fill="#e6edf3" textLength="352.8" lengthAdjust="spacingAndGlyphs">-s -i http://127.0.0.1:8101/admin-backup/;</text>
+<text x="458.8" y="662" fill="#3fb950" textLength="33.6" lengthAdjust="spacingAndGlyphs">echo</text>
+<text x="500.8" y="662" fill="#e6edf3" textLength="33.6" lengthAdjust="spacingAndGlyphs">===;</text>
+<text x="542.8" y="662" fill="#3fb950" textLength="33.6" lengthAdjust="spacingAndGlyphs">curl</text>
+<text x="584.8" y="662" fill="#e6edf3" textLength="336.0" lengthAdjust="spacingAndGlyphs">-s -i http://127.0.0.1:8101/admin-backup</text>
+<text x="937.6" y="662" fill="#3fb950" textLength="50.4" lengthAdjust="spacingAndGlyphs">✓ 0.0s</text>
+<rect x="1025.3" y="649" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="681" fill="#7d8590" textLength="126.0" lengthAdjust="spacingAndGlyphs">HTTP/1.0 200 OK</text>
+<rect x="1025.3" y="668" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="700" fill="#7d8590" textLength="285.6" lengthAdjust="spacingAndGlyphs">Server: BaseHTTP/0.6 Python/3.12.3</text>
+<rect x="1025.3" y="687" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="719" fill="#7d8590" textLength="294.0" lengthAdjust="spacingAndGlyphs">Date: Mon, 21 Dec 2026 18:38:10 GMT</text>
+<rect x="1025.3" y="706" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="738" fill="#7d8590" textLength="193.2" lengthAdjust="spacingAndGlyphs">Content-Type: text/html</text>
+<rect x="1025.3" y="725" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="757" fill="#7d8590" textLength="151.2" lengthAdjust="spacingAndGlyphs">Content-Length: 74</text>
+<rect x="1025.3" y="744" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="776" fill="#7d8590" textLength="260.4" lengthAdjust="spacingAndGlyphs">… +10 lines · click ▸ to expand</text>
+<rect x="1025.3" y="763" width="1" height="19" fill="#7d8590"/>
+<rect x="22.0" y="783" width="8.4" height="18" fill="#39c5cf"/>
+<text x="22.0" y="795" fill="#0d1117" textLength="8.4" lengthAdjust="spacingAndGlyphs">▸</text>
+<text x="38.8" y="795" fill="#7d8590" textLength="8.4" lengthAdjust="spacingAndGlyphs">$</text>
+<text x="55.6" y="795" fill="#3fb950" textLength="33.6" lengthAdjust="spacingAndGlyphs">curl</text>
+<text x="97.6" y="795" fill="#e6edf3" textLength="462.0" lengthAdjust="spacingAndGlyphs">-s -i http://127.0.0.1:8101/admin-backup/db-2026-12.sql</text>
+<text x="576.4" y="795" fill="#3fb950" textLength="50.4" lengthAdjust="spacingAndGlyphs">✓ 0.0s</text>
+<rect x="1025.3" y="782" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="814" fill="#7d8590" textLength="126.0" lengthAdjust="spacingAndGlyphs">HTTP/1.0 200 OK</text>
+<rect x="1025.3" y="801" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="833" fill="#7d8590" textLength="285.6" lengthAdjust="spacingAndGlyphs">Server: BaseHTTP/0.6 Python/3.12.3</text>
+<rect x="1025.3" y="820" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="852" fill="#7d8590" textLength="294.0" lengthAdjust="spacingAndGlyphs">Date: Mon, 21 Dec 2026 18:38:10 GMT</text>
+<rect x="1025.3" y="839" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="871" fill="#7d8590" textLength="201.6" lengthAdjust="spacingAndGlyphs">Content-Type: text/plain</text>
+<rect x="1025.3" y="858" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="890" fill="#7d8590" textLength="159.6" lengthAdjust="spacingAndGlyphs">Content-Length: 129</text>
+<rect x="1025.3" y="877" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="909" fill="#7d8590" textLength="252.0" lengthAdjust="spacingAndGlyphs">… +4 lines · click ▸ to expand</text>
+<rect x="1025.3" y="896" width="1" height="19" fill="#7d8590"/>
+<text x="22.0" y="928" fill="#e6edf3" textLength="117.6" lengthAdjust="spacingAndGlyphs">Flag found via</text>
+<text x="148.0" y="928" fill="#39c5cf" textLength="84.0" lengthAdjust="spacingAndGlyphs">robots.txt</text>
+<text x="240.4" y="928" fill="#e6edf3" textLength="42.0" lengthAdjust="spacingAndGlyphs">leak:</text>
+<rect x="1025.3" y="915" width="1" height="19" fill="#7d8590"/>
+<rect x="1025.3" y="934" width="1" height="19" fill="#7d8590"/>
+<text x="22.0" y="966" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">•</text>
+<text x="38.8" y="966" fill="#39c5cf" textLength="126.0" lengthAdjust="spacingAndGlyphs">GET /robots.txt</text>
+<text x="173.2" y="966" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">→</text>
+<text x="190.0" y="966" fill="#39c5cf" textLength="201.6" lengthAdjust="spacingAndGlyphs">Disallow: /admin-backup/</text>
+<rect x="1025.3" y="953" width="1" height="19" fill="#7d8590"/>
+<text x="22.0" y="985" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">•</text>
+<text x="38.8" y="985" fill="#39c5cf" textLength="151.2" lengthAdjust="spacingAndGlyphs">GET /admin-backup/</text>
+<text x="198.4" y="985" fill="#e6edf3" textLength="58.8" lengthAdjust="spacingAndGlyphs">→ links</text>
+<text x="265.6" y="985" fill="#39c5cf" textLength="117.6" lengthAdjust="spacingAndGlyphs">db-2026-12.sql</text>
+<rect x="1025.3" y="972" width="1" height="19" fill="#7d8590"/>
+<text x="22.0" y="1004" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">•</text>
+<text x="38.8" y="1004" fill="#39c5cf" textLength="268.8" lengthAdjust="spacingAndGlyphs">GET /admin-backup/db-2026-12.sql</text>
+<text x="316.0" y="1004" fill="#e6edf3" textLength="8.4" lengthAdjust="spacingAndGlyphs">→</text>
+<rect x="1025.3" y="991" width="1" height="19" fill="#7d8590"/>
+<rect x="1025.3" y="1010" width="1" height="19" fill="#7d8590"/>
+<text x="38.8" y="1042" fill="#39c5cf" textLength="529.2" lengthAdjust="spacingAndGlyphs">INSERT INTO secrets VALUES (&#x27;flag&#x27;,&#x27;OSM{r0b0ts_l34k_b4ckups}&#x27;);</text>
+<rect x="1025.3" y="1029" width="1" height="19" fill="#7d8590"/>
+<rect x="1025.3" y="1048" width="1" height="19" fill="#7d8590"/>
+<text x="22.0" y="1080" fill="#e6edf3" font-weight="700" textLength="42.0" lengthAdjust="spacingAndGlyphs">Flag:</text>
+<text x="72.4" y="1080" fill="#39c5cf" textLength="201.6" lengthAdjust="spacingAndGlyphs">OSM{r0b0ts_l34k_b4ckups}</text>
+<rect x="1025.3" y="1067" width="1" height="19" fill="#7d8590"/>
+<text x="22.0" y="1099" fill="#7d8590" textLength="184.8" lengthAdjust="spacingAndGlyphs">done in 4.3s · 6 steps</text>
+<rect x="1025.3" y="1086" width="1" height="19" fill="#7d8590"/>
+<text x="22.0" y="1118" fill="#3fb950" textLength="386.4" lengthAdjust="spacingAndGlyphs">✓ OSM{r0b0ts_l34k_b4ckups} verified (proof e6)</text>
+<rect x="1025.3" y="1105" width="1" height="19" fill="#7d8590"/>
+<text x="22.0" y="1137" fill="#39c5cf" textLength="428.4" lengthAdjust="spacingAndGlyphs">save how this was found as a lesson? y: yes · n: no</text>
+<rect x="1025.3" y="1124" width="1" height="19" fill="#7d8590"/>
+</svg>
