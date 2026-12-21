@@ -602,8 +602,12 @@ func (c *chat) command(text string) bool {
 		if len(sk) == 0 {
 			c.say(term.Dim, "no playbooks yet: put one in ~/.osm/skills/<name>/SKILL.md (first line: what it's for); agent/setup.sh installs the bundled ones")
 		}
+		nw := 0
 		for _, s := range sk {
-			c.say(term.Plain, fmt.Sprintf("  %-16s %s", s.Name, s.Desc))
+			nw = min(max(nw, len(s.Name)), 24)
+		}
+		for _, s := range sk { // one line each: with 87 bundled, wrapped descriptions bury the names
+			c.say(term.Plain, term.Cut(fmt.Sprintf("  %-*s %s", nw, s.Name, s.Desc), c.o.Width()))
 		}
 	case "/lessons":
 		if name, ok := strings.CutPrefix(arg, "forget "); ok && strings.TrimSpace(name) != "" {

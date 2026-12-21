@@ -46,7 +46,7 @@ for k in skills lessons; do
 		[ -e "$HOME/.osm/$k/$n" ] || cp -r "$d" "$HOME/.osm/$k/$n"
 	done
 done
-echo "playbooks: $(ls "$HOME/.osm/skills" | wc -l | tr -d ' ') in ~/.osm/skills, lessons: $(ls "$HOME/.osm/lessons" | wc -l | tr -d ' ') in ~/.osm/lessons"
+echo "playbooks: $(ls "$HOME"/.osm/skills/*/SKILL.md | wc -l | tr -d ' ') in ~/.osm/skills, lessons: $(ls "$HOME"/.osm/lessons/*/SKILL.md | wc -l | tr -d ' ') in ~/.osm/lessons"
 case ":$PATH:" in
 *":$HOME/.local/bin:"*) ;;
 *) echo "~/.local/bin is not on your PATH: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc (or ~/.zshrc)" ;;

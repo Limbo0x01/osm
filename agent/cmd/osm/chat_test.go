@@ -1866,3 +1866,20 @@ func TestNoModelServerSaysWhatToDo(t *testing.T) {
 	r.waitFor(t, "start the model server, /models to pick another, or /connect a provider")
 	r.exit(t)
 }
+
+// /skills with the bundled playbooks: one line each, names aligned, long descriptions cut to the width.
+func TestSkillsListIsOneLineEach(t *testing.T) {
+	r := newChat(t, "")
+	bundled, _ := filepath.Abs("../../skills")
+	os.MkdirAll(filepath.Join(r.opts.Home, ".osm"), 0o700)
+	if err := os.Symlink(bundled, filepath.Join(r.opts.Home, ".osm", "skills")); err != nil {
+		t.Fatal(err)
+	}
+	r.start()
+	r.typeKeys("/skills\r")
+	r.waitFor(t, "  zip-slip ")
+	want := term.Cut("  solve-challenge          Solves CTF challenges by performing first-pass triage, identifying the dominant", 100)
+	if tr := r.transcript(); !strings.Contains(tr, want) || strings.Contains(tr, "Do not use it when") {
+		t.Fatalf("want the line cut to 100 columns, %q:\n%.3000s", want, tr)
+	}
+}
