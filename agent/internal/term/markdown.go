@@ -19,18 +19,25 @@ type cell struct {
 }
 
 // Markdown renders a model's answer for the terminal: **bold**, `code`, # headings, - bullets, > quotes, ```
-// blocks and --- rules, word-wrapped to width. Every piece goes through Style, so it is cleaned.
+// blocks (colored by their language tag, see Highlighter) and --- rules, word-wrapped to width. Every piece
+// goes through Style, so it is cleaned.
 // shortcut: no italics (underscores in identifiers), nested lists only by their indent, tables as written.
 func (s *Screen) Markdown(text string, width int) []string {
 	var out []string
 	code := false
+	var hl *Highlighter // the open block's language; nil: unknown or none
 	for _, l := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
 		t := strings.TrimSpace(l)
 		switch {
 		case strings.HasPrefix(t, "```"):
-			code = !code
+			code, hl = !code, nil
+			if tag := strings.Fields(strings.TrimLeft(t, "`")); code && len(tag) > 0 {
+				hl = NewHighlighter(tag[0])
+			}
+		case code && hl != nil:
+			out = append(out, "  "+s.Code(hl, l, 0)) // as written, not wrapped: commands stay copyable
 		case code:
-			out = append(out, s.Style(Cyan, "  "+l)) // as written, not wrapped: commands stay copyable
+			out = append(out, s.Style(Cyan, "  "+l))
 		case ruleRE.MatchString(t):
 			out = append(out, s.Style(Dim, strings.Repeat("─", min(width, 40))))
 		case strings.HasPrefix(t, "|"):

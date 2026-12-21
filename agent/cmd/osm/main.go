@@ -111,7 +111,8 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 	}()
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
-	go func() { <-sig; cleanup(); os.Exit(2) }()
+	// a signal skips the chat's own exit, which leaves the full screen and prints the conversation: leave it here
+	go func() { <-sig; os.Stdout.WriteString("\x1b[?1049l"); cleanup(); os.Exit(2) }()
 	os.Stdout.WriteString("\x1b[?2004h")                       // bracketed paste: a pasted multi-line text arrives as one input
 	os.Stdout.WriteString("\x1b[?1000h\x1b[?1002h\x1b[?1006h") // mouse reporting (SGR + motion): clicks expand, drags select
 	cwd, _ := os.Getwd()
@@ -131,16 +132,18 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 }
 
 // hidden: what the jail must not see. Your home: keys (~/.ssh, ~/.aws, ~/.gnupg), app configs, browser profiles,
-// ~/.osm (API keys, past solves a known flag could be read back from). Other disks. The session's sockets: an
-// ssh-agent there signs with your keys even with the network cut.
+// ~/.osm (API keys, past solves a known flag could be read back from). Other disks. All of /run: its sockets
+// (docker.sock and libvirt-sock are root on the host for their groups, the session's ssh-agent signs with your
+// keys) work with the network cut, and a read-only bind doesn't stop connect().
 func hidden(home string) []string {
-	return []string{home, "/media", "/mnt", "/run/media", fmt.Sprintf("/run/user/%d", os.Getuid())}
+	return []string{home, "/media", "/mnt", "/run"}
 }
 
-// shown: what stays readable inside the hidden trees: pip --user packages (pwntools) and the $PATH folders
-// (~/.local/bin holds the trained helpers bf and xorbrute), so installed tools keep working.
+// shown: what stays readable inside the hidden trees: the resolver config (/etc/resolv.conf links into /run),
+// pip --user packages (pwntools) and the $PATH folders (~/.local/bin holds the trained helpers bf and xorbrute),
+// so DNS and installed tools keep working.
 func shown(home string, hide []string) []string {
-	out := []string{filepath.Join(home, ".local", "lib")}
+	out := []string{"/run/systemd/resolve", filepath.Join(home, ".local", "lib")}
 	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
 		for _, h := range hide {
 			if strings.HasPrefix(p, h+"/") && !slices.Contains(out, p) {

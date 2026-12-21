@@ -138,7 +138,8 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 		k, v, _ := strings.Cut(kv, "=")
 		jail = append(jail, "--setenv", k, v)
 	}
-	jail = append(jail, "--chdir", b.Dir, "--unshare-pid", "--die-with-parent")
+	// --new-session: no controlling terminal, so a command can't open /dev/tty to read your keys or write escapes
+	jail = append(jail, "--chdir", b.Dir, "--unshare-pid", "--die-with-parent", "--new-session")
 	if !b.Net {
 		jail = append(jail, "--unshare-net")
 	}

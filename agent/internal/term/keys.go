@@ -197,7 +197,7 @@ func csi(params string, final byte) Key {
 				if b&3 == 0 { // left button press
 					return Key{Code: Click, X: x, Y: y}
 				}
-				if b&3 == 1 { // right button press: copy
+				if b&3 == 2 && b&32 == 0 { // right button press, not motion with it held (1 is the middle one): copy
 					return Key{Code: RClick, X: x, Y: y}
 				}
 			} else if b&3 == 0 { // left button release

@@ -124,15 +124,16 @@ type chat struct {
 	run  string      // its run folder ("" until the first job)
 	from string      // the saved conversation it was resumed from, if any
 
-	stopKey string         // what stopped the last job: Esc, Ctrl-C or the input ending
-	mode    string         // /mode: yolo, auto, ask or plan
-	before  string         // the mode plan mode returns to
-	asks    chan chan bool // a job's call waiting for the user's answer (job goroutine -> wait)
-	answer  chan bool      // the pending call's answer channel, nil when none
-	eng     *loop.Engine   // nil until the conversation's first job
-	extra   *tools.Extra   // the loadable tools, one per session
-	net     bool           // the jail shares the network: the conversation named an in-scope URL
-	effort  string         // off|low|medium|high|xhigh
+	stopKey  string         // what stopped the last job: Esc, Ctrl-C or the input ending
+	mode     string         // /mode: yolo, auto, ask or plan
+	before   string         // the mode plan mode returns to
+	asks     chan chan bool // a job's call waiting for the user's answer (job goroutine -> wait)
+	askMu    sync.Mutex     // one call asks at a time (a parallel batch asks from several goroutines)
+	answer   chan bool      // the pending call's answer channel, nil when none
+	eng      *loop.Engine   // nil until the conversation's first job
+	extra    *tools.Extra   // the loadable tools, one per session
+	net      bool           // the jail shares the network: the conversation named an in-scope URL
+	effort   string         // off|low|medium|high|xhigh
 	steps    int
 	btws     []btwEntry // side questions, in memory only: answers never join c.msgs
 	lastYank term.YankResult
@@ -152,13 +153,17 @@ type chat struct {
 	tps        float64    // last reply's generation speed
 	win        int        // the current model's context window, 0 = unknown
 
-	views []toolView // the last tool events, expandable (Ctrl+O / Ctrl+B / Ctrl+N / click)
-	sel   int        // index into views; -1 = none yet
+	vmu      sync.Mutex // views: the job's goroutine adds them while clicks toggle them
+	views    []toolView // the conversation's tool events, expandable (Ctrl+O / Ctrl+B / Ctrl+N / click)
+	sel      int        // index into views; -1 = none yet
+	anchor   term.Pos   // where the left button went down (a drag selects from here)
+	dragging bool
+	notice   string // the last copy's note, on the status line until the next key
 }
 
 // toolView: one tool event, kept whole for expansion. start/span locate its lines in the
 // screen's history, so a toggle splices the block in place (no duplicate copies) and a
-// mouse click maps back to the header by index.
+// mouse click maps back to the header or the "more" line by index.
 type toolView struct {
 	start, span int
 	n           int
@@ -167,6 +172,9 @@ type toolView struct {
 	input       string
 	out         []string
 	open        bool
+	more        bool     // its last line is the "+N lines" / "collapse" line, which a click toggles
+	cmd         []string // run_shell's command, whole: shown as "$ command", colored like a shell prompt
+	lang        string   // the output's language when known (a file's extension, json): colored, not gray
 }
 
 func runChat(in io.Reader, out io.Writer, o chatOpts) int {
@@ -181,6 +189,8 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md"), MCP: cfg.MCP}}
 	defer c.extra.Close() // the MCP servers osm started
 	c.scr.Width = o.Width
+	c.scr.Open()        // the alternate screen: osm owns every row, clicks map exactly
+	defer c.scr.Close() // back to the normal screen, with the conversation printed there
 	done := make(chan struct{})
 	defer close(done)
 	go c.read(in, done)
@@ -289,6 +299,9 @@ func (c *chat) prompt() (text string, ok bool) {
 			continue
 		}
 		armed = false
+		if k.Code != term.RClick && k.Code != term.DragMove && k.Code != term.DragEnd {
+			c.notice = "" // the copy note lasts until the next key or click
+		}
 		switch k.Code { // tool-view navigation: not text keys, never reach the input line
 		case term.CtrlO:
 			c.toggleView(c.sel)
@@ -303,27 +316,23 @@ func (c *chat) prompt() (text string, ok bool) {
 			c.drawPrompt()
 			continue
 		case term.Click:
-			c.clickView(k.Y)
+			c.clickView(k.X, k.Y)
 			c.drawPrompt()
 			continue
 		case term.RClick:
-			c.rightClick(k.Y)
+			c.rightClick(k.X, k.Y)
 			c.drawPrompt()
 			continue
 		case term.DragMove:
-			c.dragTo(k.Y)
+			c.dragTo(k.X, k.Y)
 			continue
 		case term.DragEnd:
-			c.dragEnd()
+			c.dragging = false
 			continue
-		case term.WheelUp:
-			c.scr.Scroll(3)
-		case term.WheelDn:
-			c.scr.Scroll(-3)
-		case term.PageUp:
-			c.scr.Scroll(10)
-		case term.PageDn:
-			c.scr.Scroll(-10)
+		case term.WheelUp, term.WheelDn, term.PageUp, term.PageDn:
+			c.scroll(k.Code)
+			c.drawPrompt()
+			continue
 		}
 		if sel := c.suggestion(); sel != nil {
 			switch k.Code {
@@ -355,7 +364,12 @@ func (c *chat) prompt() (text string, ok bool) {
 func (c *chat) submit() (string, bool) {
 	text := c.line.Text()
 	c.line.Set("")
-	c.scr.Print(c.scr.Style(term.Bold, "> "+text))
+	c.scr.Follow()                                   // a new message: back to the live tail
+	if cmd, ok := strings.CutPrefix(text, "!"); ok { // your own shell command, colored like the agent's
+		c.scr.Print(c.scr.Style(term.Bold, "> !") + c.scr.Code(term.NewHighlighter("sh"), cmd, 0))
+	} else {
+		c.scr.Print(c.scr.Style(term.Bold, "> "+text))
+	}
 	return text, true
 }
 
@@ -400,6 +414,7 @@ func (c *chat) drawPrompt() {
 	}
 	hint += " · " + c.dirName() // last: the longest part, cut first on a narrow terminal
 	c.mu.Unlock()
+	hint = c.status() + hint
 	lines = append(lines, c.scr.Style(term.Dim, term.Cut(hint, w)))
 	c.scr.Bottom(lines, cur)
 }
@@ -1110,7 +1125,7 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 			s += fmt.Sprintf(" · step %d", c.step)
 		}
 		c.mu.Unlock()
-		lines := []string{c.scr.Style(term.Dim, term.Cut(s+" · Esc stops", c.o.Width()))}
+		lines := []string{c.scr.Style(term.Dim, term.Cut(c.status()+s+" · Esc stops", c.o.Width()))}
 		if c.line.Text() != "" {
 			v, _ := c.line.View(c.o.Width() - 10)
 			lines = append(lines, v+c.scr.Style(term.Dim, map[bool]string{true: "  (queued)", false: ""}[c.queued]))
@@ -1146,21 +1161,16 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 			case k.Code == term.CtrlN:
 				c.navView(1)
 			case k.Code == term.Click:
-				c.clickView(k.Y)
+				c.notice = ""
+				c.clickView(k.X, k.Y)
 			case k.Code == term.RClick:
-				c.rightClick(k.Y)
+				c.rightClick(k.X, k.Y)
 			case k.Code == term.DragMove:
-				c.dragTo(k.Y)
+				c.dragTo(k.X, k.Y)
 			case k.Code == term.DragEnd:
-				c.dragEnd()
-			case k.Code == term.WheelUp:
-				c.scr.Scroll(3)
-			case k.Code == term.WheelDn:
-				c.scr.Scroll(-3)
-			case k.Code == term.PageUp:
-				c.scr.Scroll(10)
-			case k.Code == term.PageDn:
-				c.scr.Scroll(-10)
+				c.dragging = false
+			case k.Code == term.WheelUp, k.Code == term.WheelDn, k.Code == term.PageUp, k.Code == term.PageDn:
+				c.scroll(k.Code)
 			case k.Code == term.Enter:
 				c.queued = strings.TrimSpace(c.line.Text()) != ""
 			case !c.queued:
@@ -1177,19 +1187,35 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 }
 
 // allow is the question before a jailed call runs (the jail's Ask), by /mode. It waits for the key loop's answer.
+// One question at a time: a parallel batch calls it from several goroutines, and the key loop holds one answer.
 func (c *chat) allow(ctx context.Context, tool, input string) bool {
+	c.askMu.Lock()
+	defer c.askMu.Unlock()
 	if c.mode == "yolo" || c.mode == "plan" || c.mode == "auto" && c.eng.Tools.ReadOnly(tool, input) { // plan: the tools let only reads through
 		return true
 	}
+	// whole, never cut: it's what the user approves. A command shows as "? $ command", colored like its view.
 	lines := []string{c.scr.Style(term.Cyan, "? "+tool)}
-	for _, l := range strings.Split(term.Clean(input), "\n") { // whole, never cut: it's what the user approves
-		lines = append(lines, "  "+l)
+	for _, l := range strings.Split(input, "\n") {
+		lines = append(lines, "  "+c.scr.Style(term.Plain, l))
+	}
+	if tool == "run_shell" {
+		sh, cmd := term.NewHighlighter("sh"), strings.Split(input, "\n")
+		lines = []string{c.scr.Style(term.Cyan, "? $") + " " + c.scr.Code(sh, cmd[0], 0)}
+		for _, l := range cmd[1:] {
+			lines = append(lines, "    "+c.scr.Code(sh, l, 0))
+		}
 	}
 	c.scr.Print(append(lines, c.scr.Style(term.Dim, "  run it? y: yes · n: no · a: yes, and stop asking"))...)
 	ans := make(chan bool, 1)
 	select {
 	case c.asks <- ans:
-		return <-ans
+	case <-ctx.Done():
+		return false
+	}
+	select {
+	case ok := <-ans:
+		return ok
 	case <-ctx.Done():
 		return false
 	}
@@ -1522,129 +1548,163 @@ const (
 	viewMaxLines  = 120 // lines shown expanded; the rest lives in state.json / the spill file
 )
 
-// printView draws one tool event: collapsed = header + first 5 lines + a count of the rest;
-// open = up to viewMaxLines. First draw appends to history; re-draws splice into the same
-// span, so expanding and hiding never duplicate the block.
-func (c *chat) printView(v *toolView, in string, w int) {
-	s := c.scr
-	glyph := "▸"
-	if v.open {
-		glyph = "▾"
-	}
+// viewLines renders one tool event: collapsed = header + first 5 lines + "+N lines"; open = up to viewMaxLines
+// and a "collapse" line. A click on the header or that last line toggles it.
+func (c *chat) viewLines(v *toolView, w int) []string {
+	s, in := c.scr, v.in
+	glyph := map[bool]string{true: "▾", false: "▸"}[v.open]
 	lines := []string{in + s.Style(term.Cyan, glyph+" "+v.tool) + "  " + s.Style(term.Plain, term.Cut(v.input, w-len(v.tool)-4))}
-	n := viewHeadLines
-	if v.open {
-		n = viewMaxLines
-	}
-	n = min(n, len(v.out))
-	for _, l := range v.out[:n] {
-		lines = append(lines, in+s.Style(term.Dim, "  "+term.Cut(l, w-2)))
-	}
-	if len(v.out) > n {
-		hint := fmt.Sprintf("  … (%d more lines)", len(v.out)-n)
-		if !v.open {
-			hint += "  ·  Ctrl+O / click the header to expand"
+	if v.cmd != nil { // "$ command": the rest of a long one shows open
+		sh := term.NewHighlighter("sh")
+		more := ""
+		if len(v.cmd) > 1 && !v.open {
+			more = fmt.Sprintf("  (+%d lines)", len(v.cmd)-1)
 		}
-		lines = append(lines, in+s.Style(term.Dim, hint))
+		lines[0] = in + s.Style(term.Cyan, glyph+" $") + " " + s.Code(sh, v.cmd[0], w-4-len(more)) + s.Style(term.Dim, more)
+		for _, l := range v.cmd[1:] {
+			if v.open {
+				lines = append(lines, in+"    "+s.Code(sh, l, w-4))
+			} else {
+				sh.Line(l) // keep the coloring state; nothing shown
+			}
+		}
 	}
-	if v.span > 0 {
-		v.span = s.Splice(v.start, v.span, lines)
-		return
+	n := min(map[bool]int{true: viewMaxLines, false: viewHeadLines}[v.open], len(v.out))
+	code := term.NewHighlighter(v.lang)
+	for _, l := range v.out[:n] {
+		num, text, numbered := strings.Cut(l, "\t")
+		switch {
+		case code == nil:
+			lines = append(lines, in+s.Style(term.Dim, "  "+term.Cut(l, w-2)))
+		case v.tool == "read" && numbered: // "12<tab>code": the number gray, the code colored
+			lines = append(lines, in+"  "+s.Style(term.Dim, num+"\t")+s.Code(code, text, w-10))
+		default:
+			lines = append(lines, in+"  "+s.Code(code, l, w-2))
+		}
 	}
-	v.start = s.HistLen()
-	s.Print(lines...)
-	v.span = len(lines)
+	v.more = true
+	switch {
+	case !v.open && len(v.out) > n:
+		lines = append(lines, in+s.Style(term.Cyan, fmt.Sprintf("  … +%d lines", len(v.out)-n))+s.Style(term.Dim, " · click to expand"))
+	case v.open && len(v.out) > n:
+		lines = append(lines, in+s.Style(term.Dim, fmt.Sprintf("  … +%d lines in the run's state.json", len(v.out)-n))+
+			s.Style(term.Cyan, " · ▴ click to collapse"))
+	case v.open && (len(v.out) > viewHeadLines || len(v.cmd) > 1):
+		lines = append(lines, in+s.Style(term.Cyan, "  ▴ click to collapse"))
+	default:
+		v.more = false
+	}
+	return lines
 }
 
-// toggleView flips the selected view and re-prints it in place. Ctrl+O; click on a header does the same.
+// addView prints a new tool event and makes it the selected view (job goroutine).
+func (c *chat) addView(v toolView, w int) {
+	c.vmu.Lock()
+	defer c.vmu.Unlock()
+	lines := c.viewLines(&v, w)
+	v.start, v.span = c.scr.Print(lines...), len(lines)
+	c.views = append(c.views, v)
+	c.sel = len(c.views) - 1
+}
+
+// redrawView re-renders view i in place and moves the views under it by the change in its length.
+// Caller holds c.vmu.
+func (c *chat) redrawView(i int) {
+	v := &c.views[i]
+	old := v.span
+	v.span = c.scr.Splice(v.start, v.span, c.viewLines(v, c.o.Width()-len(v.in)))
+	for j := range c.views {
+		if c.views[j].start > v.start {
+			c.views[j].start += v.span - old
+		}
+	}
+}
+
+// toggleView opens or closes view i in place. Ctrl+O on the selected one; a click on its header or last line.
 func (c *chat) toggleView(i int) {
+	c.vmu.Lock()
+	defer c.vmu.Unlock()
 	if i < 0 || i >= len(c.views) {
 		return
 	}
 	c.sel = i
 	c.views[i].open = !c.views[i].open
-	c.printView(&c.views[i], c.views[i].in, c.o.Width())
+	c.redrawView(i)
 }
 
-// navView moves the selection (Ctrl+B prev, Ctrl+N next) and re-prints the selected view.
+// navView moves the selection (Ctrl+B prev, Ctrl+N next) and re-prints the selected view collapsed.
 func (c *chat) navView(dir int) {
+	c.vmu.Lock()
+	defer c.vmu.Unlock()
 	if len(c.views) == 0 {
 		return
 	}
 	c.sel = min(max(c.sel+dir, 0), len(c.views)-1)
 	c.views[c.sel].open = false // nav previews collapsed; Ctrl+O opens it
-	c.printView(&c.views[c.sel], c.views[c.sel].in, c.o.Width())
+	c.redrawView(c.sel)
 }
 
-// histIdx maps a 1-based terminal row y to a 0-based index into the screen's history,
-// in display rows (replay's layout): the window starts on terminal row 1 and wrapped
-// lines take 2+ rows, so line count is not row count. Returns 0 when history is empty.
-func (c *chat) histIdx(y int) int {
-	lines := c.scr.HistLines()
-	if len(lines) == 0 {
-		return 0
-	}
-	w := c.o.Width()
-	win := term.Height(1) - c.scr.BlockRows()
-	if win < 1 {
-		win = 1
-	}
-	total := 0
-	for _, l := range lines {
-		total += term.DispRows(l, w)
-	}
-	topRow := max(0, total-win-c.scr.Offset()) // display row the window starts on
-	row, start := 0, 0
-	for i, l := range lines { // first line whose display rows reach topRow
-		row += term.DispRows(l, w)
-		if row > topRow {
-			start = i
-			break
-		}
-	}
-	row = 0
-	for i := start; i < len(lines); i++ { // walk the window down to row y
-		row += term.DispRows(lines[i], w)
-		if row >= y {
-			return i
-		}
-	}
-	return len(lines) - 1
-}
-
-// clickView: a header click toggles its view; any other left click starts a
-// selection (highlight only: the right button copies).
-func (c *chat) clickView(y int) {
-	idx := c.histIdx(y)
-	for i := range c.views {
-		if c.views[i].start == idx {
-			c.toggleView(i)
-			return
-		}
-	}
-	c.scr.SetSelection(idx, idx)
-}
-
-// dragTo extends the selection to row y (left button held, 1002 motion), highlight
-// only; the right button copies whatever is highlighted.
-func (c *chat) dragTo(y int) {
-	lo, _, ok := c.scr.Selection()
+// clickView: a click on a view's header or its "+N lines"/"collapse" line toggles it; anywhere else the left
+// button starts a selection (dragging highlights, the right button copies).
+func (c *chat) clickView(x, y int) {
+	p, ok := c.scr.At(x, y)
+	c.scr.ClearSelection()
+	c.dragging = false
 	if !ok {
 		return
 	}
-	c.scr.SetSelection(lo, c.histIdx(y))
+	c.vmu.Lock()
+	hit := -1
+	for i, v := range c.views {
+		if p.Line == v.start || v.more && p.Line == v.start+v.span-1 {
+			hit = i
+		}
+	}
+	c.vmu.Unlock()
+	if hit >= 0 {
+		c.toggleView(hit)
+		return
+	}
+	c.anchor, c.dragging = p, true
 }
 
-// dragEnd: release leaves the highlight as it is; copying is the right button's job.
-func (c *chat) dragEnd() {}
+// dragTo extends the selection to the cell under the mouse (left button held); past the window's top or bottom
+// it stops at the first or last row.
+func (c *chat) dragTo(x, y int) {
+	if !c.dragging {
+		return
+	}
+	y = min(max(y, 1), c.scr.ContentRows())
+	if p, ok := c.scr.At(x, y); ok {
+		c.scr.Select(c.anchor, p)
+	}
+}
 
-// rightClick copies the current selection (OSC 52 + tmux + system clipboard); with
-// no selection it highlights and copies the line under the cursor. The result lands
-// in ~/.osm/clipboard.txt too, so the string is on disk even when no clipboard works.
-func (c *chat) rightClick(y int) {
+// scroll moves the window: the wheel 3 rows a notch, PageUp/PageDown 10.
+func (c *chat) scroll(k term.Code) {
+	c.scr.Scroll(map[term.Code]int{term.WheelUp: 3, term.WheelDn: -3, term.PageUp: 10, term.PageDn: -10}[k])
+}
+
+// status: what goes in front of the hint line: the last copy's note, or that the window is scrolled up.
+func (c *chat) status() string {
+	switch {
+	case c.notice != "":
+		return c.notice + " · "
+	case c.scr.Offset() > 0:
+		return "↑ scrolled up (wheel / PageDown to follow) · "
+	}
+	return ""
+}
+
+// rightClick copies what is highlighted; with nothing highlighted, the line under the mouse. Where the copy
+// landed shows on the status line; it is in ~/.osm/clipboard.txt too, for when no clipboard takes it.
+func (c *chat) rightClick(x, y int) {
 	if _, _, ok := c.scr.Selection(); !ok {
-		idx := c.histIdx(y)
-		c.scr.SetSelection(idx, idx)
+		p, ok := c.scr.At(x, y)
+		if !ok {
+			return
+		}
+		c.scr.SelectLine(p.Line)
 	}
 	r := c.scr.Yank()
 	if r.Text == "" {
@@ -1652,17 +1712,16 @@ func (c *chat) rightClick(y int) {
 	}
 	c.lastYank = r
 	_ = os.WriteFile(filepath.Join(c.o.Home, ".osm", "clipboard.txt"), []byte(r.Text), 0o600)
-	n := strings.Count(r.Text, "\n")
-	first, _, _ := strings.Cut(strings.TrimRight(r.Text, "\n"), "\n")
-	where := []string{"osc52"}
-	if r.Tmux != "" {
-		where = append(where, "tmux")
+	where := "terminal (OSC 52)"
+	if r.Sys != "" || r.Tmux != "" {
+		where = strings.Trim(r.Sys+" + "+r.Tmux, " +")
 	}
-	if r.Sys != "" {
-		where = append(where, r.Sys)
+	n := strings.Count(r.Text, "\n") + 1
+	what := fmt.Sprintf("%d chars", len([]rune(r.Text)))
+	if n > 1 {
+		what = fmt.Sprintf("%d lines", n)
 	}
-	c.say(term.Dim, fmt.Sprintf("copied %d line%s [%s]: %s", n, map[int]string{1: "", 2: "s"}[min(n, 2)],
-		strings.Join(where, " + "), term.Cut(first, max(1, c.o.Width()-20))))
+	c.notice = "✓ copied " + what + " to " + where
 }
 
 // clip prints the last right-click copy (or the file on disk), for when the
@@ -1696,16 +1755,12 @@ func (c *chat) render(ev loop.Event) {
 	case "tool":
 		in := map[bool]string{true: "  ", false: ""}[ev.Sub] // a delegate's helper, indented
 		w -= len(in)
-		v := &toolView{in: in, tool: ev.Tool, input: toolInput(ev.Tool, ev.Args),
+		v := toolView{in: in, tool: ev.Tool, input: toolInput(ev.Tool, ev.Args),
 			out: strings.Split(strings.TrimRight(ev.Out, "\n"), "\n")}
 		v.n = len(v.out)
 		v.open = ev.Tool == "tasks" // the list is for the user: all of it
-		c.views = append(c.views, *v)
-		if len(c.views) > 12 {
-			c.views = c.views[len(c.views)-12:]
-		}
-		c.sel = len(c.views) - 1
-		c.printView(&c.views[c.sel], in, w)
+		v.cmd, v.lang = shellCmd(ev.Tool, ev.Args), outLang(ev.Tool, ev.Args, ev.Out)
+		c.addView(v, w)
 	case "answer":
 		if !c.streamed && !ev.Sub { // a helper's report shows under its delegate line
 			s.Print(s.Markdown(ev.Text, w)...)
@@ -1765,6 +1820,35 @@ func (c *chat) endReply() {
 }
 
 // toolInput: what the call does, in a reader's words (the command, METHOD URL), not raw JSON.
+// shellCmd: run_shell's command, line by line; nil for other tools.
+func shellCmd(tool, args string) []string {
+	var a struct{ Command string }
+	if tool != "run_shell" || json.Unmarshal([]byte(args), &a) != nil || strings.TrimSpace(a.Command) == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSpace(a.Command), "\n")
+}
+
+// outLang: the language of a tool's output when osm can tell: a file read (or cat/head/tail/sed of one) by its
+// extension, or JSON. "" leaves it gray.
+func outLang(tool, args, out string) string {
+	var a struct{ Path, Command string }
+	json.Unmarshal([]byte(args), &a)
+	f := strings.Fields(a.Command)
+	switch {
+	case tool == "read":
+		return filepath.Ext(a.Path)
+	case tool == "run_shell" && len(f) > 1 && slices.Contains([]string{"cat", "head", "tail", "sed"}, f[0]) &&
+		!strings.ContainsAny(a.Command, "|;&<>$`\n") && term.NewHighlighter(filepath.Ext(f[len(f)-1])) != nil:
+		return filepath.Ext(f[len(f)-1])
+	}
+	t := strings.TrimSpace(out)
+	if strings.HasPrefix(t, `{"`) || strings.HasPrefix(t, "[{") || strings.HasPrefix(t, "[") && json.Valid([]byte(t)) {
+		return "json"
+	}
+	return ""
+}
+
 func toolInput(tool, args string) string {
 	var a map[string]any
 	json.Unmarshal([]byte(args), &a)

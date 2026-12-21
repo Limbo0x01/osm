@@ -1,8 +1,15 @@
 # Clipboard: left click selects, right click copies
 
-Status: **known issue, parked 2026-12-21 (v0.2.20).** Highlight works, copy lands in
+Status: **reworked 2026-12-21 (after v0.2.22), needs a check on the user's GNOME Terminal.**
+The chat is full-screen now (alternate screen), so mouse rows map exactly. A drag highlights
+characters (not whole lines). A right click copies them; with nothing highlighted, it copies the
+line under the mouse. The status line says where the copy went (`✓ copied 14 chars to xclip`),
+and the text is also in `~/.osm/clipboard.txt`. Root cause found on the way: the decoder took SGR
+button 1 (middle) as the right button; right is 2, so a real right click never copied. The
+sections below are the old notes (`histIdx`/`replay` no longer exist).
+
+Old status: known issue, parked 2026-12-21 (v0.2.20). Highlight works, copy lands in
 tmux/pty tests, but on the user's real terminal the string still doesn't come out.
-This doc is the plan for when it gets picked up — no code in this round.
 
 ## What works today (v0.2.20)
 

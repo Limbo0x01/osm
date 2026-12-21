@@ -37,3 +37,13 @@ func TestMarkdownWrapsAtWords(t *testing.T) {
 		}
 	}
 }
+
+// A fenced block with a known language tag is colored; an untagged one keeps the one code color.
+func TestMarkdownCodeBlocksByLanguage(t *testing.T) {
+	s := NewScreen(nil, true)
+	got := s.Markdown("```bash\ncurl -s 'http://t/' # go\n```\n```python\nimport os\n```\n```\nraw log\n```", 80)
+	if len(got) != 3 || got[0] != "  \x1b[32mcurl\x1b[0m -s \x1b[33m'http://t/'\x1b[0m \x1b[2m# go\x1b[0m" ||
+		got[1] != "  \x1b[35mimport\x1b[0m os" || got[2] != "\x1b[36m  raw log\x1b[0m" {
+		t.Fatalf("%q", got)
+	}
+}

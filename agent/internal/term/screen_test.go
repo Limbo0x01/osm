@@ -12,114 +12,233 @@ import (
 	"unsafe"
 )
 
-// simTerm is a minimal terminal: 24 rows (Height(1) fallback), 80 cols, \r \n \x1b[J
-// \x1b[nA \x1b[nC, SGR ignored, pending-wrap like a real terminal (wrap on next printable,
-// \n cancels). It catches the replay duplication bugs: replays must land on the window's
-// top in display rows, or every Print while scrolled leaves a permanent copy of the
-// first (wrapped) line behind.
-func simTerm(t *testing.T, out string) []string {
+// simTerm is a minimal terminal for the full-screen redraws: CUP (\x1b[r;cH), EL 2 (\x1b[2K), ED 0 (\x1b[J),
+// pending wrap, SGR and private modes ignored, OSC skipped. A newline that would scroll the screen fails the
+// test: the full screen must never scroll (that is what leaked copies into the terminal's scrollback).
+func simTerm(t *testing.T, out string, W, H int) []string {
 	t.Helper()
-	const W, H = 80, 24
-	grid := make([]string, H)
+	grid := make([][]rune, H)
 	r, c := 0, 0
-	flush := func() {
-		for r >= H {
-			r--
-			grid = append(grid[1:], "")
+	put := func(ru rune) {
+		if c == W { // pending wrap
+			r, c = r+1, 0
+			if r >= H {
+				t.Fatalf("the screen scrolled (wrap past the last row)")
+			}
 		}
+		for len(grid[r]) <= c {
+			grid[r] = append(grid[r], ' ')
+		}
+		grid[r][c] = ru
+		c++
 	}
 	for i := 0; i < len(out); {
 		switch {
 		case out[i] == '\r':
-			c = 0
-			i++
+			c, i = 0, i+1
 		case out[i] == '\n':
-			r++ // \n cancels a pending wrap: no extra blank row
-			flush()
-			c = 0
-			i++
-		case out[i] == 0x1b && i+1 < len(out) && out[i+1] == '[':
+			if r++; r >= H {
+				t.Fatalf("the screen scrolled (newline on the last row)")
+			}
+			c, i = 0, i+1
+		case strings.HasPrefix(out[i:], "\x1b]"): // OSC: to its ST
+			j := strings.Index(out[i:], "\x1b\\")
+			if j < 0 {
+				t.Fatalf("unterminated OSC")
+			}
+			i += j + 2
+		case strings.HasPrefix(out[i:], "\x1b["):
 			j := i + 2
 			for j < len(out) && (out[j] < 0x40 || out[j] > 0x7e) {
 				j++
 			}
-			if j >= len(out) {
-				t.Fatalf("dangling CSI in %q", out)
-			}
 			params, final := out[i+2:j], out[j]
-			n := 0
-			fmt.Sscanf(params, "%d", &n)
-			switch final {
-			case 'J': // clear cursor to end of screen
-				if n == 0 {
-					grid[r] = grid[r][:max(0, min(c, len(grid[r])))]
-					for k := r + 1; k < len(grid); k++ {
-						grid[k] = ""
-					}
-				}
-			case 'A':
-				r = max(0, r-n)
-			case 'C':
-				c += n
-			}
 			i = j + 1
-		case out[i] == 0x1b:
-			i++ // lone ESC: nothing to do
+			if strings.HasPrefix(params, "?") {
+				continue
+			}
+			switch final {
+			case 'H':
+				row, col := 1, 1
+				fmt.Sscanf(params, "%d;%d", &row, &col)
+				r, c = min(row, H)-1, min(col, W)-1
+			case 'K':
+				if params == "2" {
+					grid[r] = nil
+				} else {
+					grid[r] = grid[r][:min(c, len(grid[r]))]
+				}
+			case 'J':
+				grid[r] = grid[r][:min(c, len(grid[r]))]
+				for k := r + 1; k < H; k++ {
+					grid[k] = nil
+				}
+			}
 		default:
 			ru, n := utf8.DecodeRuneInString(out[i:])
-			if c == W { // pending wrap: next printable starts the next row
-				r++
-				flush()
-				c = 0
-			}
-			if r < len(grid) {
-				row := []rune(grid[r])
-				for len(row) <= c {
-					row = append(row, ' ')
-				}
-				row[c] = ru
-				grid[r] = string(row)
-				c++
-			}
+			put(ru)
 			i += n
 		}
 	}
-	return grid
+	rows := make([]string, H)
+	for k, g := range grid {
+		rows[k] = strings.TrimRight(string(g), " ")
+	}
+	return rows
 }
 
-func firstRow(s string) string { return string([]rune(s)[:80]) }
+func sized(buf *bytes.Buffer, w, h int) *Screen {
+	s := NewScreen(buf, false)
+	s.Width, s.Height = func() int { return w }, func() int { return h }
+	return s
+}
 
-func TestReplayWhileScrolledNoDuplicates(t *testing.T) {
-	const banner = "OSM v0.2.15 · local/muse-glimmer-1.5 · scratch folder (cd into a challenge to work there) · /help for commands"
+func lines(prefix string, n int) []string {
+	var out []string
+	for i := 1; i <= n; i++ {
+		out = append(out, fmt.Sprintf("%s%d", prefix, i))
+	}
+	return out
+}
+
+// A short history: the block follows it, like a plain prompt.
+func TestShortHistoryBlockFollows(t *testing.T) {
 	var buf bytes.Buffer
-	s := NewScreen(&buf, false)
-	s.Print(banner)            // hist 1, wraps to 2 display rows at 80 cols
+	s := sized(&buf, 40, 10)
+	s.Print("one", "two", "three")
 	s.Bottom([]string{"> ", "hint"}, 2)
-	s.Scroll(9) // off clamps to total rows (2), topRow stays 0
-	s.Print("cmd")             // replay while scrolled
-	s.Print("1", "2", "3")     // more lines while scrolled
-	s.Print("hint-line")
-	grid := simTerm(t, buf.String()) // short history: all lines, block pinned at the bottom
-	if grid[0] != firstRow(banner) || grid[2] != "cmd" || grid[7] != "> " {
-		t.Fatalf("scrolled grid:\n%q", grid[:9])
+	g := simTerm(t, buf.String(), 40, 10)
+	if g[0] != "one" || g[2] != "three" || g[3] != ">" || g[4] != "hint" || g[5] != "" {
+		t.Fatalf("grid:\n%q", g)
 	}
-	s.Scroll(-99) // back to live tail
-	seen := map[string]int{}
-	for _, row := range grid {
-		if row != "" {
-			seen[row]++
+	if !strings.HasSuffix(buf.String(), "\x1b[4;3H\x1b[?2026l") { // cursor on the input line, after "> "
+		t.Fatalf("cursor: %q", buf.String()[max(0, len(buf.String())-20):])
+	}
+}
+
+// A tall history: the block sits on the bottom rows, the wheel moves the window, new output while scrolled up
+// doesn't move it, and the live tail comes back exactly.
+func TestTallHistoryScrollsWithoutMoving(t *testing.T) {
+	var buf bytes.Buffer
+	s := sized(&buf, 40, 10) // block 2 -> window 8
+	s.Print(lines("l", 20)...)
+	s.Bottom([]string{"> ", "hint"}, 2)
+	home := simTerm(t, buf.String(), 40, 10)
+	if home[0] != "l13" || home[7] != "l20" || home[8] != ">" || home[9] != "hint" {
+		t.Fatalf("home:\n%q", home)
+	}
+	s.Scroll(3)
+	if g := simTerm(t, buf.String(), 40, 10); g[0] != "l10" || g[7] != "l17" || g[8] != ">" {
+		t.Fatalf("up 3:\n%q", g)
+	}
+	s.Print("new1", "new2") // scrolled up: the view stays put
+	if g := simTerm(t, buf.String(), 40, 10); g[0] != "l10" || g[7] != "l17" {
+		t.Fatalf("printing moved the scrolled view:\n%q", g)
+	}
+	s.Scroll(99) // clamps at the top
+	if g := simTerm(t, buf.String(), 40, 10); g[0] != "l1" || s.Offset() != 14 {
+		t.Fatalf("top (off %d):\n%q", s.Offset(), g)
+	}
+	s.Follow()
+	if g := simTerm(t, buf.String(), 40, 10); g[0] != "l15" || g[7] != "new2" || s.Offset() != 0 {
+		t.Fatalf("live tail:\n%q", g)
+	}
+}
+
+// Wrapped rows and tabs map back to the right rune.
+func TestCellsMapToRunes(t *testing.T) {
+	var buf bytes.Buffer
+	s := sized(&buf, 10, 10)
+	s.Print("abcdefghijKLM", "x\tyz")
+	g := simTerm(t, buf.String(), 10, 10)
+	if g[0] != "abcdefghij" || g[1] != "KLM" || g[2] != "x       yz" {
+		t.Fatalf("grid:\n%q", g)
+	}
+	for _, c := range []struct{ x, y, line, col int }{{1, 1, 0, 0}, {10, 1, 0, 9}, {1, 2, 0, 10}, {3, 2, 0, 12}, {7, 2, 0, 13},
+		{1, 3, 1, 0}, {4, 3, 1, 1}, {9, 3, 1, 2}, {10, 3, 1, 3}} {
+		if p, ok := s.At(c.x, c.y); !ok || p != (Pos{c.line, c.col}) {
+			t.Errorf("At(%d,%d) = %v %v, want {%d %d}", c.x, c.y, p, ok, c.line, c.col)
 		}
 	}
-	for _, want := range []string{"cmd", "1", "2", "3", "hint-line", "> ", "hint"} {
-		if seen[want] != 1 {
-			t.Fatalf("final screen: %q x%d (want 1):\n%q", want, seen[want], grid)
+	if _, ok := s.At(1, 4); ok {
+		t.Error("a row under the history maps to a line")
+	}
+}
+
+// A drag highlights characters, not whole lines; the copy is exactly what was highlighted.
+func TestSelectionIsCharacters(t *testing.T) {
+	var buf bytes.Buffer
+	s := sized(&buf, 40, 10)
+	s.color = true
+	s.Print("hello world", "\x1b[36mcyan text\x1b[0m", "tail")
+	s.Select(Pos{1, 3}, Pos{0, 6}) // either order
+	if !strings.Contains(buf.String(), "\x1b[7mworld") || !strings.Contains(buf.String(), "\x1b[36m\x1b[7mcyan\x1b[27m text") {
+		t.Fatalf("highlight:\n%q", buf.String())
+	}
+	if lo, hi, ok := s.Selection(); !ok || lo != (Pos{0, 6}) || hi != (Pos{1, 4}) {
+		t.Fatalf("selection %v %v %v", lo, hi, ok)
+	}
+	t.Setenv("PATH", t.TempDir()) // no clipboard tool: the real clipboard is not touched
+	if r := s.Yank(); r.Text != "world\ncyan" {
+		t.Fatalf("yank: %+v", r)
+	}
+	s.Select(Pos{2, 1}, Pos{2, 1}) // a click without a drag: nothing selected
+	if _, _, ok := s.Selection(); ok {
+		t.Fatal("a click selected something")
+	}
+	s.SelectLine(2)
+	if r := s.Yank(); r.Text != "tail" {
+		t.Fatalf("line yank: %+v", r)
+	}
+}
+
+// Expanding a view keeps the clicked line on its row; collapsing brings the window back.
+func TestSpliceKeepsTheClickedRow(t *testing.T) {
+	var buf bytes.Buffer
+	s := sized(&buf, 40, 12) // block 2 -> window 10
+	s.Print(lines("a", 6)...)
+	hdr := s.Print("header", "x1", "more")
+	s.Print(lines("b", 4)...)
+	s.Bottom([]string{"> ", "hint"}, 2)
+	rowOf := func(line int) int {
+		for y := 1; y <= s.ContentRows(); y++ {
+			if p, ok := s.At(1, y); ok && p.Line == line {
+				return y
+			}
 		}
+		return -1
 	}
-	if n := seen[firstRow(banner)]; n != 1 { // banner first row, once
-		t.Fatalf("banner first row x%d (want 1):\n%q", n, grid)
+	before := rowOf(hdr)
+	n := s.Splice(hdr, 3, append([]string{"header"}, lines("x", 12)...))
+	if n != 13 || rowOf(hdr) != before {
+		t.Fatalf("expanded: span %d, header row %d want %d", n, rowOf(hdr), before)
 	}
-	if len(seen) != 9 { // 8 lines + banner's wrapped second row
-		t.Fatalf("final screen rows: %v", seen)
+	s.Splice(hdr, n, []string{"header", "x1", "more"})
+	if rowOf(hdr) != before || s.Offset() != 0 {
+		t.Fatalf("collapsed: header row %d want %d, off %d", rowOf(hdr), before, s.Offset())
+	}
+	g := simTerm(t, buf.String(), 40, 12)
+	if g[0] != "a4" || g[9] != "b4" || g[10] != ">" {
+		t.Fatalf("collapsed grid:\n%q", g)
+	}
+}
+
+// The spinner redraws only the block; the full screen opens and closes, and the history is printed on close.
+func TestBlockRedrawAndClose(t *testing.T) {
+	var buf bytes.Buffer
+	s := sized(&buf, 40, 10)
+	s.Open()
+	s.Print("hello")
+	s.Bottom([]string{"spin 1"}, 0)
+	buf.Reset()
+	s.Bottom([]string{"spin 2"}, 0)
+	if strings.Contains(buf.String(), "hello") || !strings.Contains(buf.String(), "spin 2") {
+		t.Fatalf("block redraw: %q", buf.String())
+	}
+	buf.Reset()
+	s.Close()
+	if got := buf.String(); got != "\x1b[?1049lhello\x1b[0m\n" {
+		t.Fatalf("close: %q", got)
 	}
 }
 
@@ -135,87 +254,16 @@ func TestCopySystemUsesFirstToolOnPath(t *testing.T) {
 	var buf bytes.Buffer
 	s := NewScreen(&buf, false)
 	s.Print("alpha", "beta")
-	s.SetSelection(0, 1)
-	if r := s.Yank(); r.Text != "alpha\nbeta\n" || r.Sys != "wl-copy" || !r.OSC {
+	s.Select(Pos{0, 0}, Pos{1, 3})
+	if r := s.Yank(); r.Text != "alpha\nbeta" || r.Sys != "wl-copy" || !r.OSC {
 		t.Fatalf("yank: %+v", r)
 	}
 	b, err := os.ReadFile(out)
-	if err != nil || string(b) != "alpha\nbeta\n" {
+	if err != nil || string(b) != "alpha\nbeta" {
 		t.Fatalf("wl-copy got %q err %v", b, err)
 	}
 	if !strings.Contains(buf.String(), "\x1b]52;c;") { // OSC 52 still went out too
 		t.Fatal("OSC 52 missing from Yank")
-	}
-}
-
-func TestScrollReplaysHistory(t *testing.T) {
-	var buf bytes.Buffer
-	s := NewScreen(&buf, true)
-	s.Print("l1", "l2", "l3", "l4")
-	s.Bottom([]string{"> "}, 2)
-	if s.HistLen() != 4 || s.Offset() != 0 {
-		t.Fatalf("hist %d off %d", s.HistLen(), s.Offset())
-	}
-	s.Scroll(2)
-	if s.Offset() != 2 {
-		t.Fatalf("off after up: %d", s.Offset())
-	}
-	if !strings.Contains(buf.String(), "\x1b[23A\r\x1b[Jl1\nl2\nl3\nl4\n>") { // short history: all lines, block below
-		t.Fatalf("replay up:\n%q", buf.String())
-	}
-	s.Scroll(-99) // clamp at the live tail
-	if s.Offset() != 0 {
-		t.Fatalf("off after down: %d", s.Offset())
-	}
-	s.Scroll(99) // clamp at the top of history (4 display rows)
-	if s.Offset() != 4 {
-		t.Fatalf("off at top: %d", s.Offset())
-	}
-}
-
-// The window slides over a tall history: up moves the top, down restores it exactly.
-func TestWindowSlidesAndRestores(t *testing.T) {
-	var buf bytes.Buffer
-	s := NewScreen(&buf, false) // Height(1) fallback 24, block 2 -> win 22
-	s.Print("l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "l10", "l11", "l12",
-		"l13", "l14", "l15", "l16", "l17", "l18", "l19", "l20", "l21", "l22", "l23", "l24", "l25", "l26", "l27", "l28", "l29", "l30")
-	s.Bottom([]string{"> ", "hint"}, 2)
-	home := simTerm(t, buf.String())
-	if home[0] != "l9" || home[21] != "l30" || home[22] != "> " { // last 22 rows, block at win+1
-		t.Fatalf("home:\n%q", home[:24])
-	}
-	s.Scroll(3)
-	up := simTerm(t, buf.String())
-	if up[0] != "l6" || up[21] != "l27" || up[22] != "> " { // window moved up 3, block pinned
-		t.Fatalf("up 3:\n%q", up[:24])
-	}
-	s.Scroll(3)
-	up6 := simTerm(t, buf.String())
-	if up6[0] != "l3" || up6[21] != "l24" {
-		t.Fatalf("up 6:\n%q", up6[:24])
-	}
-	s.Scroll(-6) // back down: identical to home
-	down := simTerm(t, buf.String())
-	for i := range home {
-		if down[i] != home[i] {
-			t.Fatalf("row %d: down %q home %q\n%q", i, down[i], home[i], down[:24])
-		}
-	}
-}
-
-func TestScreenPrintKeepsBlockBelow(t *testing.T) {
-	var b bytes.Buffer
-	s := NewScreen(&b, false)
-	s.Bottom([]string{"> "}, 2)
-	b.Reset()
-	s.Print("hi")
-	if got := b.String(); got != "\r\x1b[Jhi\n> \r\x1b[2C" {
-		t.Fatalf("got %q", got)
-	}
-	b.Reset()
-	s.Bottom([]string{"> a", "hint"}, 3)
-	if got := b.String(); got != "\r\x1b[J> a\nhint\x1b[1A\r\x1b[3C" {
-		t.Fatalf("two-line block: %q", got)
 	}
 }
 
@@ -289,23 +337,4 @@ func termios(t *testing.T, fd int) syscall.Termios {
 		t.Fatal(e)
 	}
 	return tio
-}
-
-func TestNarrowedTerminalRedrawsFromTheWrappedStart(t *testing.T) {
-	var b strings.Builder
-	w := 80
-	s := NewScreen(&b, false)
-	s.Width = func() int { return w }
-	s.Bottom([]string{"> " + strings.Repeat("x", 60), "hint"}, 62)
-	w = 40 // the 62-column input line now wraps: the cursor sits one row below its start
-	b.Reset()
-	s.Bottom([]string{"> " + strings.Repeat("x", 30), "hint"}, 32)
-	if !strings.HasPrefix(b.String(), "\x1b[1A\r\x1b[J") {
-		t.Fatalf("redraw after narrowing: %q", b.String())
-	}
-	b.Reset()
-	s.Bottom([]string{"> x", "hint"}, 3) // same width: no move
-	if !strings.HasPrefix(b.String(), "\r\x1b[J") {
-		t.Fatalf("%q", b.String())
-	}
 }

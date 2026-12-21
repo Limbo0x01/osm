@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -10,7 +11,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -147,14 +150,29 @@ func (r *chatRig) typeKeys(chunks ...string) {
 	}
 }
 
+// ansiRE: the escape sequences of the full-screen redraws (CSI, OSC 52).
+var ansiRE = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x1b]*\x1b\\`)
+
+// screen: everything drawn so far as plain text (redraws repeat lines; wrapped rows join back up).
+func (r *chatRig) screen() string { return ansiRE.ReplaceAllString(r.out.String(), "") }
+
+// transcript: the history osm printed on the normal screen at exit, each line once.
+func (r *chatRig) transcript() string {
+	out := r.out.String()
+	if i := strings.LastIndex(out, "\x1b[?1049l"); i >= 0 {
+		out = out[i:]
+	}
+	return ansiRE.ReplaceAllString(out, "")
+}
+
 func (r *chatRig) waitFor(t *testing.T, s string) {
 	t.Helper()
 	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		if strings.Contains(r.out.String(), s) {
+		if strings.Contains(r.screen(), s) {
 			return
 		}
 	}
-	t.Fatalf("never saw %q in:\n%s", s, r.out.String())
+	t.Fatalf("never saw %q in:\n%s", s, r.screen())
 }
 
 func (r *chatRig) exit(t *testing.T) int {
@@ -165,7 +183,7 @@ func (r *chatRig) exit(t *testing.T) int {
 		r.keys.Close()
 		return c
 	case <-time.After(10 * time.Second):
-		t.Fatalf("chat did not exit:\n%s", r.out.String())
+		t.Fatalf("chat did not exit:\n%s", r.screen())
 	}
 	return -1
 }
@@ -197,8 +215,8 @@ func TestJobSolvesAndShowsVerdict(t *testing.T) {
 	r.typeKeys("n") // decline the lesson offer
 	r.waitFor(t, "lesson? y: yes · n: no n")
 	r.exit(t)
-	if !strings.Contains(r.out.String(), "▸ run_shell  base64 -d cipher.txt") {
-		t.Fatalf("tool call not shown:\n%s", r.out.String())
+	if !strings.Contains(r.screen(), "▸ $ base64 -d cipher.txt") {
+		t.Fatalf("tool call not shown:\n%s", r.screen())
 	}
 	if m, _ := filepath.Glob(filepath.Join(r.opts.Home, ".osm", "runs", "*", "audit.jsonl")); len(m) != 1 {
 		t.Fatalf("audit logs: %v", m)
@@ -237,7 +255,7 @@ func TestConnectKeepsTheKeyHidden(t *testing.T) {
 	if !strings.Contains(string(b), `"apiKey": "sekret"`) || !strings.Contains(string(b), `"lab"`) || !strings.Contains(string(b), `"apiKey": "sekret2"`) {
 		t.Fatalf("config: %s", b)
 	}
-	if strings.Contains(r.out.String(), "sekret") {
+	if strings.Contains(r.screen(), "sekret") {
 		t.Fatal("the API key was echoed")
 	}
 }
@@ -267,7 +285,7 @@ func TestOutputIsCleaned(t *testing.T) {
 	r.typeKeys("hi\r")
 	r.waitFor(t, "done ?]52;c;aGk=? here")
 	r.exit(t)
-	if strings.Contains(r.out.String(), "\x1b]") {
+	if strings.Contains(r.screen(), "\x1b]") {
 		t.Fatal("an escape sequence from the model reached the terminal")
 	}
 }
@@ -379,7 +397,7 @@ func TestAnswerIsRenderedAsMarkdown(t *testing.T) {
 	r.typeKeys("what is here\r")
 	r.waitFor(t, "The file is cipher.txt")
 	r.exit(t)
-	if strings.Contains(r.out.String(), "## Result") {
+	if strings.Contains(r.screen(), "## Result") {
 		t.Fatal("heading marks shown raw")
 	}
 }
@@ -395,11 +413,11 @@ func TestChatStreamsTheAnswerOnce(t *testing.T) {
 	r.waitFor(t, "the second line")
 	r.waitFor(t, "ctx 120/")
 	r.exit(t)
-	out := r.out.String()
+	out := r.transcript()
 	if n := strings.Count(out, "first line"); n != 1 {
 		t.Fatalf("answer printed %d times:\n%s", n, out)
 	}
-	if !strings.Contains(out, "▸ run_shell") || !strings.Contains(out, "T1NNe2luX3RoZV9ib3h9") {
+	if !strings.Contains(out, "▸ $ cat cipher.txt") || !strings.Contains(out, "T1NNe2luX3RoZV9ib3h9") {
 		t.Fatalf("streamed tool call not run:\n%s", out)
 	}
 }
@@ -411,72 +429,121 @@ func TestToolViewExpandToggle(t *testing.T) {
 	r := newChat(t, "", reply("", "seq 1 10"), reply("done", ""))
 	r.start()
 	r.typeKeys("list ten\r")
-	r.waitFor(t, "… (5 more lines)") // collapsed: header + first 5
-	if strings.Contains(r.out.String(), "\n10\n") {
-		t.Fatal("line 10 must not show collapsed")
-	}
-	r.typeKeys("\x0f") // Ctrl+O: expand the last view
-	r.waitFor(t, "▾ run_shell")
-	r.waitFor(t, "10")
+	r.waitFor(t, "… +5 lines · click to expand") // collapsed: header + first 5
+	r.typeKeys("\x0f")                           // Ctrl+O: expand the last view
+	r.waitFor(t, "▾ $ seq 1 10")
+	r.waitFor(t, "▴ click to collapse")
 	r.typeKeys("\x0f") // collapse again
-	r.waitFor(t, "… (5 more lines)")
+	for end := time.Now().Add(5 * time.Second); strings.Count(r.screen(), "… +5 lines") < 2; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("never collapsed again")
+		}
+	}
 	r.typeKeys("\r") // a plain Enter still submits (not swallowed by the view keys)
 	r.waitFor(t, "done")
 	r.exit(t)
-	if n := strings.Count(r.out.String(), "▾ run_shell"); n != 1 {
-		t.Fatalf("expanded header printed %d times (want 1: in-place, no duplicates)", n)
-	}
-	if n := strings.Count(r.out.String(), "▸ run_shell"); n < 2 { // initial + collapsed re-draw
-		t.Fatalf("collapsed header printed %d times", n)
+	out := r.transcript() // in place: one copy of the view, collapsed
+	if strings.Count(out, "▸ $ seq 1 10") != 1 || strings.Contains(out, "▾") || strings.Contains(out, "\n  10\n") {
+		t.Fatalf("transcript:\n%s", out)
 	}
 }
 
-func TestHistIdxWrappedLines(t *testing.T) { // a 100-char line at width 80 takes 2 rows
+// uiChat: a chat with only a screen (80x24), for the click and copy handlers.
+func uiChat(t *testing.T) (*chat, *bytes.Buffer) {
+	t.Helper()
 	var buf bytes.Buffer
-	c := &chat{scr: term.NewScreen(&buf, false), o: chatOpts{Width: func() int { return 80 }}}
-	c.scr.Print(strings.Repeat("x", 100), "two", "three")
-	for y, want := range map[int]int{1: 0, 2: 0, 3: 1, 4: 2} {
-		if got := c.histIdx(y); got != want {
-			t.Fatalf("row %d: idx %d want %d", y, got, want)
-		}
+	c := &chat{scr: term.NewScreen(&buf, false), o: chatOpts{Home: t.TempDir(), Width: func() int { return 80 }}}
+	c.scr.Width, c.scr.Height = c.o.Width, func() int { return 24 }
+	os.MkdirAll(filepath.Join(c.o.Home, ".osm"), 0o700)
+	return c, &buf
+}
+
+// A click on "+N lines" expands the view in place; a click on its "collapse" line, or the header, hides it.
+func TestClickMoreExpandsAndCollapses(t *testing.T) {
+	c, _ := uiChat(t)
+	c.scr.Print("banner")                                                         // row 1
+	c.addView(toolView{tool: "run_shell", input: "seq 1 10", out: lines(10)}, 80) // rows 2..8: header, 5 lines, "+5 lines"
+	if v := c.views[0]; v.start != 1 || v.span != 7 || !v.more {
+		t.Fatalf("collapsed: %+v", v)
+	}
+	c.clickView(5, 8) // the "+5 lines" row
+	if v := c.views[0]; !v.open || v.span != 12 || c.scr.HistLen() != 13 {
+		t.Fatalf("after clicking more: open %v span %d hist %d", v.open, v.span, c.scr.HistLen())
+	}
+	c.clickView(5, 13) // the "collapse" row: banner + header + 10 lines + it
+	if v := c.views[0]; v.open || v.span != 7 || c.scr.HistLen() != 8 {
+		t.Fatalf("after clicking collapse: open %v span %d hist %d", v.open, v.span, c.scr.HistLen())
+	}
+	c.clickView(1, 2) // the header toggles too
+	if !c.views[0].open {
+		t.Fatal("header click didn't expand")
+	}
+	if _, _, ok := c.scr.Selection(); ok {
+		t.Fatal("a toggle click left a selection")
 	}
 }
 
-func TestHistIdxShortHistory(t *testing.T) { // history shorter than the viewport: idx 0 is row 1
-	var buf bytes.Buffer
-	c := &chat{scr: term.NewScreen(&buf, false), o: chatOpts{Width: func() int { return 80 }}}
-	c.scr.Print("l1", "l2", "l3", "l4")
-	for y, want := range map[int]int{1: 0, 2: 1, 4: 3} {
-		if got := c.histIdx(y); got != want {
-			t.Fatalf("row %d: idx %d want %d", y, got, want)
-		}
+// Expanding one view moves the views under it; a click on a lower header still hits that view, and the
+// history isn't corrupted (it used to splice at the stale index).
+func TestViewsBelowFollowAnExpand(t *testing.T) {
+	c, _ := uiChat(t)
+	c.addView(toolView{tool: "run_shell", input: "first", out: lines(8)}, 80)  // hist 0..6
+	c.addView(toolView{tool: "run_shell", input: "second", out: lines(8)}, 80) // hist 7..13
+	c.toggleView(0)
+	if c.views[1].start != 7+(10-7) {
+		t.Fatalf("second view start %d after the first grew by 3", c.views[1].start)
+	}
+	c.toggleView(1)
+	c.toggleView(0)
+	c.toggleView(1)
+	if c.views[0].start != 0 || c.views[1].start != 7 || c.scr.HistLen() != 14 {
+		t.Fatalf("after toggling back: starts %d %d hist %d", c.views[0].start, c.views[1].start, c.scr.HistLen())
 	}
 }
 
-func TestClickViewMapsViewportRows(t *testing.T) {
-	var buf bytes.Buffer
-	c := &chat{scr: term.NewScreen(&buf, false), o: chatOpts{Width: func() int { return 80 }}}
-	c.scr.Print("banner") // hist idx 0
-	v := &toolView{tool: "run_shell", input: "ls", out: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}}
-	c.views = []toolView{*v}
-	c.printView(&c.views[0], "", 80) // header at hist idx 1, 7 lines: header + 5 + hint
-	c.scr.Print("▸ http_request  GET /")
-	// height 24, no block, hist 9 < win: header idx 1 is viewport row 2
-	if c.scr.HistLen() != 9 || c.views[0].start != 1 || c.views[0].span != 7 {
-		t.Fatalf("setup: hist %d start %d span %d", c.scr.HistLen(), c.views[0].start, c.views[0].span)
+// Left drag highlights characters; right click copies exactly them, and the status line says where it went.
+// With nothing highlighted, a right click copies the line under the mouse.
+func TestDragHighlightsRightClickCopies(t *testing.T) {
+	c, buf := uiChat(t)
+	dir := t.TempDir()
+	got := filepath.Join(dir, "clip")
+	os.WriteFile(filepath.Join(dir, "xclip"), []byte("#!/bin/sh\ncat > "+got+"\n"), 0o755)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH")) // a fake xclip: the real clipboard is not touched
+	c.scr.Print("one two three", "four")
+	c.clickView(5, 1) // press on "t" of "two": no highlight, no copy yet
+	c.dragTo(7, 1)    // drag to its "o"
+	if lo, hi, ok := c.scr.Selection(); !ok || lo != (term.Pos{Line: 0, Col: 4}) || hi != (term.Pos{Line: 0, Col: 7}) {
+		t.Fatalf("drag selection %v %v %v", lo, hi, ok)
 	}
-	c.clickView(2) // expand, in place
-	if !c.views[0].open || c.views[0].span != 11 || c.scr.HistLen() != 13 {
-		t.Fatalf("expanded: open %v span %d hist %d", c.views[0].open, c.views[0].span, c.scr.HistLen())
+	if len(osc52Payloads(t, buf.String())) != 0 {
+		t.Fatal("a drag copied")
 	}
-	c.clickView(2) // hide, in place: start is clamped at 0, header stays on row 2
-	// no duplicate left behind
-	if c.views[0].open || c.views[0].span != 7 || c.scr.HistLen() != 9 {
-		t.Fatalf("hidden: open %v span %d hist %d", c.views[0].open, c.views[0].span, c.scr.HistLen())
+	c.rightClick(40, 2) // anywhere: copies the highlight
+	if b, _ := os.ReadFile(got); string(b) != "two" || c.notice != "✓ copied 3 chars to xclip" {
+		t.Fatalf("copied %q, notice %q", b, c.notice)
 	}
-	if n := strings.Count(buf.String(), "run_shell  ls"); n < 2 { // initial + one re-draw, never three
-		t.Fatalf("header printed %d times in buffer", n)
+	if b, _ := os.ReadFile(filepath.Join(c.o.Home, ".osm", "clipboard.txt")); string(b) != "two" {
+		t.Fatalf("clipboard.txt %q", b)
 	}
+	c.clickView(1, 2) // a plain click clears the highlight
+	c.rightClick(2, 2)
+	if b, _ := os.ReadFile(got); string(b) != "four" {
+		t.Fatalf("bare right click copied %q", b)
+	}
+	c.clickView(1, 1)
+	c.dragTo(3, 5) // dragged below the history: stops at its last row
+	c.rightClick(1, 1)
+	if b, _ := os.ReadFile(got); string(b) != "one two three\nfou" {
+		t.Fatalf("two-line drag copied %q", b)
+	}
+}
+
+func lines(n int) []string {
+	var out []string
+	for i := 1; i <= n; i++ {
+		out = append(out, strconv.Itoa(i))
+	}
+	return out
 }
 
 // osc52Payloads decodes every OSC 52 clipboard write in the buffer, in order.
@@ -513,69 +580,6 @@ func TestClipShowsLastRightClickCopy(t *testing.T) {
 	r.exit(t)
 	if _, err := os.Stat(filepath.Join(r.opts.Home, ".osm", "clipboard.txt")); err == nil {
 		t.Fatal("clipboard.txt before any copy")
-	}
-}
-
-// Left click/drag only highlight; the right button copies. Headers toggle on left.
-func TestLeftSelectsRightCopies(t *testing.T) {
-	var buf bytes.Buffer
-	c := &chat{scr: term.NewScreen(&buf, false), o: chatOpts{Width: func() int { return 80 }}}
-	c.scr.Print("one", "two", "three", "four")
-	// left click on row 2 (hist idx 1): highlight, NO copy
-	c.clickView(2)
-	lo, hi, ok := c.scr.Selection()
-	if !ok || lo != 1 || hi != 1 {
-		t.Fatalf("click selection: %d,%d %v", lo, hi, ok)
-	}
-	if got := osc52Payloads(t, buf.String()); len(got) != 0 {
-		t.Fatalf("left click must not copy: %q", got)
-	}
-	// drag to row 4: highlight extends, still no copy
-	c.dragTo(4)
-	lo, hi, _ = c.scr.Selection()
-	if lo != 1 || hi != 3 {
-		t.Fatalf("drag selection: %d,%d", lo, hi)
-	}
-	if got := osc52Payloads(t, buf.String()); len(got) != 0 {
-		t.Fatalf("drag must not copy: %q", got)
-	}
-	// right click anywhere: copies the selection
-	c.rightClick(1)
-	if got := osc52Payloads(t, buf.String()); len(got) != 1 || got[0] != "two\nthree\nfour\n" {
-		t.Fatalf("right click yank: %q", got)
-	}
-	// right click with no selection: highlights + copies the line under the cursor
-	c.scr.SetSelection(-1, -1)
-	c.rightClick(3) // row 3 = "three"
-	if got := osc52Payloads(t, buf.String()); len(got) != 2 || got[1] != "three\n" {
-		t.Fatalf("bare right click yank: %q", got)
-	}
-	if !strings.Contains(buf.String(), "copied 1 line [") || !strings.Contains(buf.String(), ": three") ||
-		!strings.Contains(buf.String(), "copied 3 lines [") || !strings.Contains(buf.String(), ": two") {
-		t.Fatalf("hint lines missing:\n%s", buf.String())
-	}
-	// header left click toggles, right click copies (no toggle)
-	v := &toolView{tool: "run_shell", input: "ls", out: []string{"a", "b", "c", "d", "e", "f"}}
-	c.views = []toolView{*v}
-	c.printView(&c.views[0], "", 80)
-	n := len(osc52Payloads(t, buf.String()))
-	c.clickView(c.views[0].start + 1) // header is hist idx start, row start+1
-	if len(osc52Payloads(t, buf.String())) != n {
-		t.Fatal("header click yanked: want toggle only")
-	}
-}
-
-// Drag-select: press, move, release -> highlight in the replay, plain text on yank.
-func TestSelectionHighlightAndYank(t *testing.T) {
-	var buf bytes.Buffer
-	s := term.NewScreen(&buf, false)
-	s.Print("plain", "\x1b[36mcyan\x1b[0m", "tail")
-	s.SetSelection(1, 2)
-	if !strings.Contains(buf.String(), "\x1b[7m\x1b[36mcyan\x1b[0m\x1b[7m\x1b[0m") {
-		t.Fatalf("highlighted replay:\n%q", buf.String())
-	}
-	if r := s.Yank(); r.Text != "cyan\ntail\n" {
-		t.Fatalf("yank: %+v", r)
 	}
 }
 
@@ -620,8 +624,8 @@ func TestVerdictShownOncePerFlag(t *testing.T) {
 	r.typeKeys("hash it\r")
 	r.waitFor(t, "Its sha256")
 	r.exit(t)
-	if n := strings.Count(r.out.String(), "verified"); n != 1 {
-		t.Fatalf("verdict shown %d times:\n%s", n, r.out.String())
+	if n := strings.Count(r.transcript(), "verified"); n != 1 {
+		t.Fatalf("verdict shown %d times:\n%s", n, r.transcript())
 	}
 }
 
@@ -742,8 +746,8 @@ func TestResumeBringsBackAConversation(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	r3.typeKeys("\x1b")
 	r3.exit(t)
-	if n := strings.Count(r3.out.String(), "remember the word banana"); n != 1 {
-		t.Fatalf("listed %d times:\n%s", n, r3.out.String())
+	if n := strings.Count(r3.screen(), "remember the word banana"); n != 1 {
+		t.Fatalf("listed %d times:\n%s", n, r3.screen())
 	}
 }
 
@@ -791,9 +795,9 @@ func TestResizeRedraws(t *testing.T) {
 	r.opts.Resize = resize
 	r.start()
 	r.waitFor(t, "ctx 0 tokens")
-	n := strings.Count(r.out.String(), "ctx 0 tokens")
+	n := strings.Count(r.screen(), "ctx 0 tokens")
 	resize <- struct{}{}
-	for end := time.Now().Add(5 * time.Second); strings.Count(r.out.String(), "ctx 0 tokens") == n; time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(5 * time.Second); strings.Count(r.screen(), "ctx 0 tokens") == n; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("no redraw after a resize")
 		}
@@ -955,14 +959,37 @@ func TestRunFoldersAreUnique(t *testing.T) {
 
 func TestJailHidesHomeButKeepsItsTools(t *testing.T) {
 	hide := hidden("/home/u")
-	for _, want := range []string{"/home/u", "/media", "/mnt", fmt.Sprintf("/run/user/%d", os.Getuid())} {
+	for _, want := range []string{"/home/u", "/media", "/mnt", "/run"} {
 		if !slices.Contains(hide, want) {
 			t.Fatalf("%s not hidden: %v", want, hide)
 		}
 	}
 	t.Setenv("PATH", "/home/u/.local/bin:/usr/bin:/media/x/bin:/home/us/bin")
-	if got := shown("/home/u", hide); !slices.Equal(got, []string{"/home/u/.local/lib", "/home/u/.local/bin", "/media/x/bin"}) {
+	if got := shown("/home/u", hide); !slices.Equal(got, []string{"/run/systemd/resolve", "/home/u/.local/lib", "/home/u/.local/bin", "/media/x/bin"}) {
 		t.Fatalf("tool folders shown in the jail: %v", got)
+	}
+}
+
+// The jail's real hide list: no socket under /run (docker.sock = root for the docker group), no controlling
+// terminal (/dev/tty would read your keys), and the resolver config still readable for DNS.
+func TestJailCutsHostSocketsAndTerminal(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	home := t.TempDir()
+	hide := hidden(home)
+	box := tools.Box{Dir: t.TempDir(), Home: t.TempDir(), Hide: hide, Show: shown(home, hide), Timeout: 10 * time.Second}
+	out := box.Run(context.Background(), "bash", "-c",
+		"ls -A /run; echo ---; (: > /dev/tty) 2>/dev/null && echo tty-open || echo no-tty; cat /etc/resolv.conf >/dev/null 2>&1 && echo resolv-ok")
+	runList, rest, _ := strings.Cut(out, "---")
+	if f := strings.Fields(runList); len(f) > 1 || len(f) == 1 && f[0] != "systemd" {
+		t.Fatalf("/run in the jail shows more than the resolver: %q", runList)
+	}
+	if !strings.Contains(rest, "no-tty") {
+		t.Fatalf("the jail can open /dev/tty: %q", out)
+	}
+	if _, err := os.ReadFile("/etc/resolv.conf"); err == nil && !strings.Contains(rest, "resolv-ok") {
+		t.Fatalf("DNS config hidden from the jail: %q", out)
 	}
 }
 
@@ -1015,7 +1042,7 @@ func TestOSMmdJoinsTheSystemMessage(t *testing.T) {
 	if !strings.Contains(s, "Always answer in French.") || strings.Contains(s, "evil.example") {
 		t.Fatalf("system message: %s", s)
 	}
-	if !strings.Contains(r.out.String(), "loaded OSM.md") {
+	if !strings.Contains(r.screen(), "loaded OSM.md") {
 		t.Fatal("the user isn't told OSM.md was loaded")
 	}
 }
@@ -1044,11 +1071,45 @@ func TestModesAskBeforeRunning(t *testing.T) {
 	r.typeKeys("y")
 	r.waitFor(t, "all-ok")
 	r.exit(t)
-	if strings.Count(r.out.String(), "run it?") != 2 {
-		t.Fatalf("asked %d times, want 2 (the read-only cat runs freely)", strings.Count(r.out.String(), "run it?"))
+	if n := strings.Count(r.transcript(), "run it?"); n != 2 {
+		t.Fatalf("asked %d times, want 2 (the read-only cat runs freely)", n)
 	}
 	if _, err := os.Stat(filepath.Join(r.opts.Cwd, "made2.txt")); err != nil {
 		t.Fatal("an approved command didn't run")
+	}
+}
+
+// Two calls in one reply run as a parallel batch; in ask mode each gets its own question, one at a time
+// (they used to race for the one pending answer and hang the job past Esc).
+func TestParallelCallsAskOneAtATime(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	call := func(id, cmd string) map[string]any {
+		a, _ := json.Marshal(map[string]string{"command": cmd})
+		return map[string]any{"id": id, "type": "function", "function": map[string]any{"name": "run_shell", "arguments": string(a)}}
+	}
+	two, _ := json.Marshal(map[string]any{"role": "assistant", "content": "",
+		"tool_calls": []any{call("a", "echo 1 > one.txt"), call("b", "echo 2 > two.txt")}})
+	r := newChat(t, "", string(two), reply("both-ok", ""))
+	r.start()
+	r.typeKeys("/mode ask\r")
+	r.waitFor(t, "mode: ask")
+	r.typeKeys("make two files\r")
+	r.waitFor(t, "run it?")
+	r.typeKeys("y")
+	exists := func(n string) bool { _, err := os.Stat(filepath.Join(r.opts.Cwd, n)); return err == nil }
+	for end := time.Now().Add(10 * time.Second); !exists("one.txt") && !exists("two.txt"); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the first approved call never ran")
+		}
+	}
+	time.Sleep(100 * time.Millisecond) // the second question is up
+	r.typeKeys("y")
+	r.waitFor(t, "both-ok")
+	r.exit(t)
+	if !exists("one.txt") || !exists("two.txt") {
+		t.Fatal("an approved call didn't run")
 	}
 }
 
@@ -1065,8 +1126,8 @@ func TestChatDelegatesAndIndentsTheHelper(t *testing.T) {
 	r.waitFor(t, "main-done")
 	r.exit(t)
 	tools, _ := json.Marshal(r.fake.bodies[0]["tools"])
-	out := r.out.String()
-	if !strings.Contains(string(tools), `"delegate"`) || !strings.Contains(out, "  ▸ run_shell  cat cipher.txt") ||
+	out := r.screen()
+	if !strings.Contains(string(tools), `"delegate"`) || !strings.Contains(out, "  ▸ $ cat cipher.txt") ||
 		!strings.Contains(out, "▸ delegate  read cipher.txt") {
 		t.Fatalf("tools %s\nscreen: %s", tools, out)
 	}
@@ -1081,8 +1142,8 @@ func TestPlainChatAnswersAreNotFlagClaims(t *testing.T) {
 	r.start()
 	r.typeKeys("make the heading red\r")
 	r.waitFor(t, "body{color:red} there")
-	if len(r.fake.bodies) != 2 || strings.Contains(r.out.String(), "not verified") {
-		t.Fatalf("a CSS answer was questioned as a flag (%d requests): %s", len(r.fake.bodies), r.out.String())
+	if len(r.fake.bodies) != 2 || strings.Contains(r.screen(), "not verified") {
+		t.Fatalf("a CSS answer was questioned as a flag (%d requests): %s", len(r.fake.bodies), r.screen())
 	}
 	r.typeKeys("now find the flag\r") // from here the conversation is about flags: answers are checked
 	r.waitFor(t, "flag{guessed_it} not verified")
@@ -1120,7 +1181,7 @@ func TestModelServerErrorsSayItOnce(t *testing.T) {
 		r.typeKeys("hi\r")
 		r.waitFor(t, want)
 		r.exit(t)
-		if out := r.out.String(); strings.Count(out, "model server:") != 1 {
+		if out := r.transcript(); strings.Count(out, "model server:") != 1 {
 			t.Fatalf("want \"model server:\" once: %s", out)
 		}
 	}
@@ -1171,7 +1232,7 @@ func TestHelpShowsAnExampleForEveryCommand(t *testing.T) {
 	r.waitFor(t, "> /help mode")
 	time.Sleep(200 * time.Millisecond)
 	r.exit(t)
-	out := r.out.String()
+	out := r.transcript()
 	for _, it := range commands {
 		if ex := examples[it.Label]; ex == "" || !strings.Contains(out, ex) || len(ex) > 80 {
 			t.Errorf("%s: example %q missing from /help or over 80 chars", it.Label, ex)
@@ -1205,8 +1266,8 @@ func TestChatLoadsFileToolsOnDemand(t *testing.T) {
 	if !strings.Contains(string(first), `"load"`) || strings.Contains(string(first), `"read"`) || !strings.Contains(string(second), `"read"`) {
 		t.Fatalf("tools before %s\nafter %s", first, second)
 	}
-	if !strings.Contains(r.fake.sent(t, 2), "T1NNe2luX3RoZV9ib3h9") || !strings.Contains(r.out.String(), "▸ read  cipher.txt") {
-		t.Fatalf("read result not sent or not shown:\n%s", r.out.String())
+	if !strings.Contains(r.fake.sent(t, 2), "T1NNe2luX3RoZV9ib3h9") || !strings.Contains(r.screen(), "▸ read  cipher.txt") {
+		t.Fatalf("read result not sent or not shown:\n%s", r.screen())
 	}
 }
 
@@ -1224,7 +1285,7 @@ func TestTasksShowWhole(t *testing.T) {
 	r.waitFor(t, "> /tasks")
 	time.Sleep(200 * time.Millisecond)
 	r.exit(t)
-	if out := r.out.String(); strings.Count(out, "☐ step7") != 2 || strings.Count(out, "☐ step1") != 2 {
+	if out := r.transcript(); strings.Count(out, "☐ step7") != 2 || strings.Count(out, "☐ step1") != 2 {
 		t.Fatalf("want every task on screen, then again for /tasks:\n%s", out)
 	}
 }
@@ -1339,4 +1400,50 @@ func TestMCPAddSavesTheServer(t *testing.T) {
 	if err != nil || cfg.MCP["burp"].URL != "http://127.0.0.1:9876/mcp" || strings.Join(cfg.MCP["ida"].Command, " ") != "uv run --project "+filepath.Join(r.opts.Home, "ida")+" idalib-mcp --stdio" || len(cfg.MCP) != 2 {
 		t.Fatalf("saved %+v %v", cfg.MCP, err)
 	}
+}
+
+// run_shell shows as "$ command": a long one is cut to its first line closed and shown whole open.
+func TestShellViewShowsTheCommand(t *testing.T) {
+	c, _ := uiChat(t)
+	v := toolView{tool: "run_shell", cmd: []string{"cat > a.py <<'EOF'", "print(1)", "EOF"}, out: []string{"(exit code 0, no output)"}}
+	if got := plainLines(c.viewLines(&v, 80)); strings.Join(got, "\n") != "▸ $ cat > a.py <<'EOF'  (+2 lines)\n  (exit code 0, no output)" {
+		t.Fatalf("closed:\n%s", strings.Join(got, "\n"))
+	}
+	v.open = true
+	if got := plainLines(c.viewLines(&v, 80)); strings.Join(got, "\n") != "▾ $ cat > a.py <<'EOF'\n    print(1)\n    EOF\n  (exit code 0, no output)\n  ▴ click to collapse" || !v.more {
+		t.Fatalf("open:\n%s", strings.Join(got, "\n"))
+	}
+	c.scr = term.NewScreen(&bytes.Buffer{}, true) // colored: the command like zsh, a read file by its language
+	if got := c.viewLines(&v, 80)[0]; !strings.Contains(got, "\x1b[32mcat\x1b[0m") {
+		t.Fatalf("command not colored: %q", got)
+	}
+	r := toolView{tool: "read", input: "x.py", lang: ".py", out: []string{"1\timport os"}}
+	if got := c.viewLines(&r, 80)[1]; !strings.Contains(got, "\x1b[2m1\t\x1b[0m\x1b[35mimport\x1b[0m os") {
+		t.Fatalf("read not colored: %q", got)
+	}
+}
+
+func TestOutLangOnlyWhenKnown(t *testing.T) {
+	for _, c := range []struct{ tool, args, out, want string }{
+		{"read", `{"path":"src/app.go"}`, "1\tpackage main", ".go"},
+		{"run_shell", `{"command":"cat src/app.py"}`, "import os", ".py"},
+		{"run_shell", `{"command":"head -n 5 a.js"}`, "let x", ".js"},
+		{"run_shell", `{"command":"cat a.py | grep x"}`, "x", ""}, // a pipeline's output is anything
+		{"run_shell", `{"command":"cat notes.txt"}`, "hi", ""},
+		{"run_shell", `{"command":"curl -s http://t/api"}`, `{"id": 1}`, "json"},
+		{"run_shell", `{"command":"ls"}`, "[+] found", ""},
+		{"http_request", `{"url":"http://t/"}`, `[1, 2]`, "json"},
+	} {
+		if got := outLang(c.tool, c.args, c.out); got != c.want {
+			t.Errorf("%s %s: %q, want %q", c.tool, c.args, got, c.want)
+		}
+	}
+}
+
+func plainLines(ls []string) []string {
+	out := make([]string, len(ls))
+	for i, l := range ls {
+		out[i] = ansiRE.ReplaceAllString(l, "")
+	}
+	return out
 }
