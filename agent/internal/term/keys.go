@@ -34,13 +34,14 @@ const (
 	Paste
 	Newline  // Alt+Enter: a line break inside the input
 	Resize   // the window changed size: nothing to apply, only a redraw
-	Click    // mouse press (SGR 1006): X, Y are 1-based terminal columns/rows
+	Click    // left button press (SGR 1006): X, Y are 1-based terminal columns/rows
 	WheelUp  // mouse wheel up: scroll the scrollback (3 lines a notch)
 	WheelDn  // mouse wheel down
 	PageUp   // Page Up: scroll the scrollback 10 lines
 	PageDn   // Page Down
 	DragMove // left button held, mouse moved (1002 motion): extend the selection to X, Y
-	DragEnd  // left button released (final 'm'): yank the selection
+	DragEnd  // left button released (final 'm'): selection stays highlighted
+	RClick   // right button press: copy the selection (or the line under the cursor)
 )
 
 // Key is one key press; Rune for Code Rune, Text for a bracketed paste (newlines normalized to "\n"),
@@ -191,6 +192,9 @@ func csi(params string, final byte) Key {
 				}
 				if b&3 == 0 { // left button press
 					return Key{Code: Click, X: x, Y: y}
+				}
+				if b&3 == 1 { // right button press: copy
+					return Key{Code: RClick, X: x, Y: y}
 				}
 			} else if b&3 == 0 { // left button release
 				return Key{Code: DragEnd, X: x, Y: y}

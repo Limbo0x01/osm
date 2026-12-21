@@ -47,6 +47,12 @@ func TestDecoderKeys(t *testing.T) {
 	if ks := d.Feed([]byte("\x1b[<35;5;3M")); len(ks) != 0 { // hover motion (no button held): ignored
 		t.Fatalf("hover motion: %+v", ks)
 	}
+	if ks := d.Feed([]byte("\x1b[<1;5;3M")); len(ks) != 1 || ks[0].Code != RClick || ks[0].X != 5 || ks[0].Y != 3 {
+		t.Fatalf("right click: %+v", ks)
+	}
+	if ks := d.Feed([]byte("\x1b[<1;5;3m")); len(ks) != 0 { // right release: ignored
+		t.Fatalf("right release: %+v", ks)
+	}
 	if ks := d.Feed([]byte("\x1b[<64;5;3M")); len(ks) != 1 || ks[0].Code != WheelUp {
 		t.Fatalf("wheel up: %+v", ks)
 	}

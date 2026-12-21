@@ -300,6 +300,10 @@ func (c *chat) prompt() (text string, ok bool) {
 			c.clickView(k.Y)
 			c.drawPrompt()
 			continue
+		case term.RClick:
+			c.rightClick(k.Y)
+			c.drawPrompt()
+			continue
 		case term.DragMove:
 			c.dragTo(k.Y)
 			continue
@@ -1133,6 +1137,8 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 				c.navView(1)
 			case k.Code == term.Click:
 				c.clickView(k.Y)
+			case k.Code == term.RClick:
+				c.rightClick(k.Y)
 			case k.Code == term.DragMove:
 				c.dragTo(k.Y)
 			case k.Code == term.DragEnd:
@@ -1597,7 +1603,8 @@ func (c *chat) histIdx(y int) int {
 	return end - 1
 }
 
-// clickView: a header click toggles its view; any other click starts a selection.
+// clickView: a header click toggles its view; any other left click starts a
+// selection (highlight only: the right button copies).
 func (c *chat) clickView(y int) {
 	idx := c.histIdx(y)
 	for i := range c.views {
@@ -1607,22 +1614,30 @@ func (c *chat) clickView(y int) {
 		}
 	}
 	c.scr.SetSelection(idx, idx)
-	c.scr.Yank() // one click: highlight the line and copy it, no release needed
 }
 
-// dragTo extends the selection to row y (left button held, 1002 motion) and copies it
-// live (OSC 52), so the clipboard tracks the drag; dragEnd lands it in tmux too.
+// dragTo extends the selection to row y (left button held, 1002 motion), highlight
+// only; the right button copies whatever is highlighted.
 func (c *chat) dragTo(y int) {
 	lo, _, ok := c.scr.Selection()
 	if !ok {
 		return
 	}
 	c.scr.SetSelection(lo, c.histIdx(y))
-	c.scr.YankOSC()
 }
 
-// dragEnd yanks the selection (OSC 52 + tmux load-buffer) and keeps it highlighted.
-func (c *chat) dragEnd() { c.scr.Yank() }
+// dragEnd: release leaves the highlight as it is; copying is the right button's job.
+func (c *chat) dragEnd() {}
+
+// rightClick copies the current selection (OSC 52 + tmux buffer); with no selection
+// it highlights and copies the line under the cursor.
+func (c *chat) rightClick(y int) {
+	if _, _, ok := c.scr.Selection(); !ok {
+		idx := c.histIdx(y)
+		c.scr.SetSelection(idx, idx)
+	}
+	c.scr.Yank()
+}
 
 // render shows the engine's progress. Everything from the model or a tool goes through Style (cleaned).
 func (c *chat) render(ev loop.Event) {

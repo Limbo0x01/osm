@@ -502,31 +502,41 @@ func osc52Payloads(t *testing.T, out string) []string {
 	}
 }
 
-// One click highlights the line and copies it; drag moves copy live; headers toggle only.
-func TestClickAndDragCopyLive(t *testing.T) {
+// Left click/drag only highlight; the right button copies. Headers toggle on left.
+func TestLeftSelectsRightCopies(t *testing.T) {
 	var buf bytes.Buffer
 	c := &chat{scr: term.NewScreen(&buf, false), o: chatOpts{Width: func() int { return 80 }}}
 	c.scr.Print("one", "two", "three", "four")
-	// one click on row 2 (hist idx 1): highlight + copy, no release
+	// left click on row 2 (hist idx 1): highlight, NO copy
 	c.clickView(2)
 	lo, hi, ok := c.scr.Selection()
 	if !ok || lo != 1 || hi != 1 {
 		t.Fatalf("click selection: %d,%d %v", lo, hi, ok)
 	}
-	if got := osc52Payloads(t, buf.String()); len(got) != 1 || got[0] != "two\n" {
-		t.Fatalf("click yank: %q", got)
+	if got := osc52Payloads(t, buf.String()); len(got) != 0 {
+		t.Fatalf("left click must not copy: %q", got)
 	}
-	// drag to row 4: highlight extends and the clipboard follows
+	// drag to row 4: highlight extends, still no copy
 	c.dragTo(4)
 	lo, hi, _ = c.scr.Selection()
 	if lo != 1 || hi != 3 {
 		t.Fatalf("drag selection: %d,%d", lo, hi)
 	}
-	if got := osc52Payloads(t, buf.String()); len(got) != 2 || got[1] != "two\nthree\nfour\n" {
-		t.Fatalf("drag yank: %q", got)
+	if got := osc52Payloads(t, buf.String()); len(got) != 0 {
+		t.Fatalf("drag must not copy: %q", got)
 	}
-	// header click toggles, never yanks
-	before := buf.Len()
+	// right click anywhere: copies the selection
+	c.rightClick(1)
+	if got := osc52Payloads(t, buf.String()); len(got) != 1 || got[0] != "two\nthree\nfour\n" {
+		t.Fatalf("right click yank: %q", got)
+	}
+	// right click with no selection: highlights + copies the line under the cursor
+	c.scr.SetSelection(-1, -1)
+	c.rightClick(3) // row 3 = "three"
+	if got := osc52Payloads(t, buf.String()); len(got) != 2 || got[1] != "three\n" {
+		t.Fatalf("bare right click yank: %q", got)
+	}
+	// header left click toggles, right click copies (no toggle)
 	v := &toolView{tool: "run_shell", input: "ls", out: []string{"a", "b", "c", "d", "e", "f"}}
 	c.views = []toolView{*v}
 	c.printView(&c.views[0], "", 80)
@@ -535,7 +545,6 @@ func TestClickAndDragCopyLive(t *testing.T) {
 	if len(osc52Payloads(t, buf.String())) != n {
 		t.Fatal("header click yanked: want toggle only")
 	}
-	_ = before
 }
 
 // Drag-select: press, move, release -> highlight in the replay, plain text on yank.
