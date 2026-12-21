@@ -364,3 +364,21 @@ func TestFindAndReveal(t *testing.T) {
 		t.Fatalf("line 15 should sit a third down:\n%q", g)
 	}
 }
+
+// Open asks for the background; Light then writes every color in the light palette, lines printed before too.
+func TestLightPalette(t *testing.T) {
+	var buf bytes.Buffer
+	s := sized(&buf, 40, 10)
+	s.color = true
+	s.Open()
+	if !strings.Contains(buf.String(), "\x1b]11;?\x1b\\") {
+		t.Fatal("Open didn't ask for the background")
+	}
+	s.Print(s.Style(Yellow, "str") + s.Style(Red, "err"))
+	buf.Reset()
+	s.Light()
+	s.Close()
+	if out := buf.String(); strings.Contains(out, "\x1b[33m") || strings.Count(out, "\x1b[38;5;130mstr") != 2 || strings.Count(out, "\x1b[31merr") != 2 {
+		t.Fatalf("redraw and transcript should be light, red kept: %q", out)
+	}
+}

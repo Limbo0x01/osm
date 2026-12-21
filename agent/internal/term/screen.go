@@ -44,6 +44,7 @@ type Screen struct {
 	mu    sync.Mutex
 	w     io.Writer
 	color bool
+	pal   *strings.Replacer // the light palette once the terminal says its background is light
 	block []string
 	col   int
 	hist  []string // every line printed, styled as written
@@ -69,6 +70,30 @@ func (s *Screen) Open() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	io.WriteString(s.w, "\x1b[?1049h\x1b[H\x1b[2J")
+	if s.color {
+		io.WriteString(s.w, "\x1b]11;?\x1b\\") // what's the background? The answer comes as a key: LightBg
+	}
+}
+
+// lightPal: darker colors for a light background, where the usual palettes' green, yellow, cyan and bright blue
+// are pale (Tango's yellow is 2:1 on white; these are 4:1 or more on white, GNOME light and Solarized light).
+var lightPal = strings.NewReplacer("\x1b[32m", "\x1b[38;5;28m", "\x1b[33m", "\x1b[38;5;130m",
+	"\x1b[36m", "\x1b[38;5;30m", "\x1b[94m", "\x1b[34m")
+
+// Light switches to the light palette and redraws; lines printed before change too, as they are written out.
+func (s *Screen) Light() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pal = lightPal
+	s.render()
+}
+
+// out writes to the terminal, in the light palette when it is on. Caller holds s.mu.
+func (s *Screen) out(t string) {
+	if s.pal != nil {
+		t = s.pal.Replace(t)
+	}
+	io.WriteString(s.w, t)
 }
 
 func (s *Screen) Close() {
@@ -79,7 +104,7 @@ func (s *Screen) Close() {
 	for _, l := range s.hist {
 		b.WriteString(l + "\x1b[0m\n")
 	}
-	io.WriteString(s.w, b.String())
+	s.out(b.String())
 }
 
 func (s *Screen) dims() (w, h int) {
@@ -149,7 +174,7 @@ func (s *Screen) Bottom(lines []string, col int) {
 	}
 	var b strings.Builder
 	s.drawBlock(&b, s.size[1])
-	io.WriteString(s.w, b.String())
+	s.out(b.String())
 }
 
 // Scroll moves the window up (positive) or down by display rows, clamped to the history.
@@ -286,7 +311,7 @@ func (s *Screen) render() {
 	s.top, s.size = len(s.rows)+1, [2]int{w, h}
 	s.drawBlock(&b, h)
 	b.WriteString("\x1b[?2026l")
-	io.WriteString(s.w, b.String())
+	s.out(b.String())
 }
 
 // drawBlock draws the block from row s.top, clears what is under it, and parks the cursor on its first line.

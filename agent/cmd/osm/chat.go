@@ -261,6 +261,10 @@ func (c *chat) read(in io.Reader, done <-chan struct{}) {
 	for {
 		n, err := in.Read(buf)
 		for _, k := range d.Feed(buf[:n]) {
+			if k.Code == term.LightBg { // the terminal's answer to the screen's background query
+				c.scr.Light()
+				continue
+			}
 			select {
 			case c.keys <- k:
 			case <-done:

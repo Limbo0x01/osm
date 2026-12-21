@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -32,9 +33,10 @@ const (
 	CtrlO // toggle the selected tool view open/closed
 	CtrlU
 	CtrlW
-	CtrlF // search the conversation
-	MsgUp // Alt+Up or Ctrl+Up: to your previous message
-	MsgDn // Alt+Down or Ctrl+Down: to your next message
+	CtrlF   // search the conversation
+	MsgUp   // Alt+Up or Ctrl+Up: to your previous message
+	MsgDn   // Alt+Down or Ctrl+Down: to your next message
+	LightBg // the terminal answered Open's query: its background is light (Screen.Light)
 	Paste
 	Newline  // Alt+Enter: a line break inside the input
 	Resize   // the window changed size: nothing to apply, only a redraw
@@ -163,11 +165,47 @@ func escape(b []byte) (n int, k Key, ok bool) {
 			}
 		}
 		return 0, Key{}, false
+	case ']': // OSC: the answer to Open's background query, ESC ] 11;rgb:R/G/B then BEL or ESC \
+		const ans = "]11;"
+		if k := min(len(b)-1, len(ans)); string(b[1:1+k]) != ans[:k] {
+			break // not an answer: Alt+], so Esc and then the key
+		}
+		for j := 1 + len(ans); j < len(b); j++ {
+			switch {
+			case b[j] == 0x07:
+				return j + 1, bgKey(string(b[1+len(ans) : j])), true
+			case b[j] == 0x1b && j+1 < len(b) && b[j+1] == '\\':
+				return j + 2, bgKey(string(b[1+len(ans) : j])), true
+			case b[j] == 0x1b && j+1 < len(b), j > 64: // another sequence, or too long: not an answer
+				return 1, Key{Code: Esc}, true
+			}
+		}
+		return 0, Key{}, false
 	}
 	if b[1] == '\r' {
 		return 2, Key{Code: Newline}, true
 	}
 	return 1, Key{Code: Esc}, true // ESC then a plain key (Alt+key): Esc, and the key follows
+}
+
+// bgKey: LightBg when the color the terminal answered (rgb:RRRR/GGGG/BBBB, 1 to 4 hex digits each) is light.
+func bgKey(p string) Key {
+	parts := strings.Split(strings.TrimPrefix(p, "rgb:"), "/")
+	if !strings.HasPrefix(p, "rgb:") || len(parts) != 3 {
+		return Key{Code: -1}
+	}
+	lum := 0.0
+	for i, h := range parts {
+		v, err := strconv.ParseUint(h, 16, 16)
+		if err != nil {
+			return Key{Code: -1}
+		}
+		lum += []float64{0.299, 0.587, 0.114}[i] * float64(v) / float64(uint64(1)<<(4*len(h))-1)
+	}
+	if lum > 0.5 {
+		return Key{Code: LightBg}
+	}
+	return Key{Code: -1}
 }
 
 func csi(params string, final byte) Key {

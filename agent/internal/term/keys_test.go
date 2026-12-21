@@ -2,6 +2,7 @@ package term
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -99,6 +100,34 @@ func TestAltArrowsJumpBetweenMessages(t *testing.T) {
 	for in, want := range map[string]Code{"\x1b[1;3A": MsgUp, "\x1b[1;5A": MsgUp, "\x1b[1;3B": MsgDn, "\x1b[1;5B": MsgDn, "\x1b[A": Up, "\x1b[1;2A": Up} {
 		if ks := d.Feed([]byte(in)); len(ks) != 1 || ks[0].Code != want {
 			t.Errorf("%q: %+v, want %v", in, ks, want)
+		}
+	}
+}
+
+// The terminal's answer to the background query is a key only when the background is light; Alt+] is unchanged.
+func TestBackgroundAnswer(t *testing.T) {
+	codes := func(reads ...string) (out []Code) {
+		var d Decoder
+		for _, r := range reads {
+			for _, k := range d.Feed([]byte(r)) {
+				out = append(out, k.Code)
+			}
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		reads []string
+		want  []Code
+	}{
+		"light, ST":            {[]string{"\x1b]11;rgb:ffff/ffff/ffff\x1b\\"}, []Code{LightBg}},
+		"light, BEL, 2 digits": {[]string{"\x1b]11;rgb:fd/f6/e3\x07"}, []Code{LightBg}},
+		"split over reads":     {[]string{"\x1b]11;rgb:fa", "fa/fafa/fafa\x1b", "\\a"}, []Code{LightBg, Rune}},
+		"dark: nothing":        {[]string{"\x1b]11;rgb:1717/1414/2121\x1b\\x"}, []Code{Rune}},
+		"Alt+] then a key":     {[]string{"\x1b]", "a"}, []Code{Esc, Rune, Rune}},
+		"not a color: nothing": {[]string{"\x1b]11;rgba:ffff/ffff/ffff/ffff\x07"}, nil},
+	} {
+		if got := codes(c.reads...); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
 }
