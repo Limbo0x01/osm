@@ -162,6 +162,7 @@ type chat struct {
 	notice   string // the last copy's note, on the status line until the next key
 	askLine  int    // the pending question's button line in the history (its buttons take clicks)
 	turns    []int  // your messages' lines in the history, for Alt+Up / Alt+Down (under vmu, like views)
+	side     sidePanel
 }
 
 // toolView: one tool event, kept whole for expansion. start/span locate its lines in the
@@ -192,8 +193,10 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10, asked: map[string]bool{},
 		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"), Lessons: filepath.Join(o.Home, ".osm", "lessons"),
 			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md"), MCP: cfg.MCP}}
-	defer c.extra.Close() // the MCP servers osm started
-	c.scr.Width = o.Width
+	defer c.extra.Close()             // the MCP servers osm started
+	c.o.Width = contentWidth(o.Width) // on a wide terminal, the side panel takes the right of it
+	c.scr.Width, c.scr.Full = c.o.Width, o.Width
+	c.scr.SetSide(c.sideLines())
 	c.scr.Open()        // the alternate screen: osm owns every row, clicks map exactly
 	defer c.scr.Close() // back to the normal screen, with the conversation printed there
 	done := make(chan struct{})
@@ -1135,6 +1138,8 @@ func (c *chat) endConversation() {
 		os.RemoveAll(c.eng.Tools.Box.Spill)
 	}
 	c.eng, c.msgs, c.net, c.verdicts, c.asked, c.run, c.from = nil, nil, false, nil, map[string]bool{}, "", ""
+	c.side = sidePanel{}
+	c.scr.SetSide(c.sideLines())
 	c.mu.Lock()
 	c.used, c.tps = 0, 0
 	c.mu.Unlock()
@@ -2007,10 +2012,12 @@ func (c *chat) render(ev loop.Event) {
 		v.n = len(v.out)
 		v.open = ev.Tool == "tasks" // the list is for the user: all of it
 		v.cmd, v.lang, v.res = shellCmd(ev.Tool, ev.Args), outLang(ev.Tool, ev.Args, ev.Out), ev.Result
-		if in, lines, lang, ok := fileView(ev.Tool, ev.Args, ev.Out); ok {
+		in, lines, lang, ok := fileView(ev.Tool, ev.Args, ev.Out)
+		if ok {
 			v.input, v.out, v.lang = in, lines, lang
 		}
 		c.addView(v, w)
+		c.sideEvent(ev, ok)
 	case "answer":
 		if !c.streamed && !ev.Sub { // a helper's report shows under its delegate line
 			s.Print(s.Markdown(ev.Text, w)...)
@@ -2023,6 +2030,7 @@ func (c *chat) render(ev loop.Event) {
 			c.verdicts = map[string]bool{}
 		}
 		c.verdicts[ev.Verdict.Claim] = ev.Verdict.OK
+		c.sideEvent(ev, false)
 		if v := ev.Verdict; v.OK {
 			s.Print(s.Style(term.Green, fmt.Sprintf("✓ %s verified (proof %s)", v.Claim, v.ExecID)))
 		} else {

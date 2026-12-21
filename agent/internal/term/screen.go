@@ -45,6 +45,7 @@ type Screen struct {
 	w     io.Writer
 	color bool
 	pal   *strings.Replacer // the light palette once the terminal says its background is light
+	side  []string          // the side panel's lines (SetSide)
 	block []string
 	col   int
 	hist  []string // every line printed, styled as written
@@ -58,6 +59,7 @@ type Screen struct {
 	size  [2]int   // width and height at the last full redraw
 	// Width and Height are the terminal's size now; nil = asked of stdout.
 	Width, Height func() int
+	Full          func() int // the terminal's width, when wider than Width: the side panel's room (SetSide)
 }
 
 func NewScreen(w io.Writer, color bool) *Screen {
@@ -79,6 +81,14 @@ func (s *Screen) Open() {
 // are pale (Tango's yellow is 2:1 on white; these are 4:1 or more on white, GNOME light and Solarized light).
 var lightPal = strings.NewReplacer("\x1b[32m", "\x1b[38;5;28m", "\x1b[33m", "\x1b[38;5;130m",
 	"\x1b[36m", "\x1b[38;5;30m", "\x1b[94m", "\x1b[34m")
+
+// SetSide sets the side panel's lines, shown from the next frame on when Full leaves room right of Width: a dim
+// rule, a space, then each line, which must fit in the rest (Full - Width - 3 columns).
+func (s *Screen) SetSide(lines []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.side = lines
+}
 
 // Light switches to the light palette and redraws; lines printed before change too, as they are written out.
 func (s *Screen) Light() {
@@ -322,6 +332,15 @@ func (s *Screen) drawBlock(b *strings.Builder, h int) {
 	if r := s.top + len(s.block); r <= h {
 		fmt.Fprintf(b, "\x1b[%d;1H\x1b[J", r)
 	}
+	if w := s.size[0]; s.Full != nil && s.Full() > w+2 { // the side panel, on every row, right of a blank column
+		for r := 1; r <= h; r++ {
+			l := ""
+			if r <= len(s.side) {
+				l = s.side[r-1]
+			}
+			fmt.Fprintf(b, "\x1b[%d;%dH\x1b[K%s %s\x1b[0m", r, w+2, s.Style(Dim, "│"), l)
+		}
+	}
 	fmt.Fprintf(b, "\x1b[%d;%dH", s.top, s.col+1)
 }
 
@@ -403,7 +422,7 @@ func plain(l string) []rune { return []rune(stripANSI([]string{l})[0]) }
 func (s *Screen) At(x, y int) (Pos, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if y < 1 || y > len(s.rows) {
+	if y < 1 || y > len(s.rows) || x > s.size[0] { // off the history's rows, or on the side panel
 		return Pos{}, false
 	}
 	ref := s.rows[y-1]

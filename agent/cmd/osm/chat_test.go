@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"osm/internal/evidence"
+	"osm/internal/loop"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1684,5 +1686,41 @@ func TestMarkMoveKeepsTheTail(t *testing.T) {
 	c.addView(toolView{tool: "run_shell", cmd: []string{"two"}, out: lines(3)}, 80)
 	if c.scr.Offset() != 0 || c.views[0].mark || !c.views[1].mark {
 		t.Fatalf("offset %d after a new view (marks %v %v)", c.scr.Offset(), c.views[0].mark, c.views[1].mark)
+	}
+}
+
+// The side panel follows the job's events: the tasks call's list, verdicts (latest per claim), files written
+// or edited (relative to the folder, a failed edit left out). The width is split only on a wide terminal.
+func TestSidePanelFollowsEvents(t *testing.T) {
+	c, _ := uiChat(t)
+	c.o.Cwd = "/work"
+	if got := plainLines(c.sideLines()); !strings.HasPrefix(got[0], "The agent's task list") {
+		t.Fatalf("empty panel: %q", got)
+	}
+	tool := func(name, args, out string) {
+		c.render(loop.Event{Kind: "tool", Tool: name, Args: args, Out: out, Result: tools.Result{Out: out}})
+	}
+	tool("tasks", `{"items":[{"text":"recon","done":true},{"text":"exploit the upload form","done":false}]}`, "☑ recon\n☐ exploit the upload form")
+	tool("tasks", `{"items":[{"text":"never set"}]}`, `(not loaded: load "tasks" first)`)
+	c.render(loop.Event{Kind: "tool", Tool: "tasks", Sub: true, Args: `{"items":[{"text":"a helper's own"}]}`})
+	tool("tasks", `{"bad":1}`, "tasks needs {...}") // a failed call keeps the list
+	tool("write", `{"path":"/work/poc.py","content":"x\n"}`, "wrote /work/poc.py")
+	tool("edit", `{"path":"/work/nope.py","old":"a","new":"b"}`, "edit: old text not found")
+	tool("edit", `{"path":"/work/poc.py","old":"x","new":"y"}`, "edited /work/poc.py")
+	tool("write", `{"path":"/tmp/a/very/long/folder/name/that/goes/on/report.md","content":"r"}`, "wrote it")
+	for _, v := range []evidence.Verdict{{Claim: "flag{a}", OK: false, Reason: "no proof"}, {Claim: "IDOR on /api/u", OK: true}, {Claim: "flag{a}", OK: true}} {
+		c.render(loop.Event{Kind: "verdict", Verdict: v})
+	}
+	want := []string{"Tasks 1/2", "☑ recon", "☐ exploit the upload form", "", "Findings", "✓ IDOR on /api/u", "✓ flag{a}", "", "Files", "poc.py", "…name/that/goes/on/report.md"}
+	if got := plainLines(c.sideLines()); !slices.Equal(got, want) {
+		t.Fatalf("panel:\n%q\nwant\n%q", got, want)
+	}
+	w := 150
+	cw := contentWidth(func() int { return w })
+	if cw() != 150-sideW {
+		t.Fatalf("wide: %d", cw())
+	}
+	if w = 120; cw() != 120 {
+		t.Fatalf("narrow: %d", cw())
 	}
 }

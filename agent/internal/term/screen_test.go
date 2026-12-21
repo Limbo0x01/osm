@@ -382,3 +382,33 @@ func TestLightPalette(t *testing.T) {
 		t.Fatalf("redraw and transcript should be light, red kept: %q", out)
 	}
 }
+
+// With Full wider than Width, the side panel shows right of the history on every row; clicks there aren't the
+// history's. Full no wider: no panel.
+func TestSidePanel(t *testing.T) {
+	var buf bytes.Buffer
+	s := sized(&buf, 40, 6)
+	full := 60
+	s.Full = func() int { return full }
+	s.SetSide([]string{"Tasks 1/2", "☐ exploit"})
+	s.Print(strings.Repeat("x", 45))
+	s.Bottom([]string{"> "}, 2)
+	g := simTerm(t, buf.String(), 60, 6)
+	for r, want := range []string{"│ Tasks 1/2", "│ ☐ exploit", "│", "│", "│", "│"} {
+		if got := strings.TrimRight(string([]rune(g[r])[min(41, len([]rune(g[r]))):]), " "); got != want {
+			t.Errorf("row %d: %q, want %q (%q)", r+1, got, want, g[r])
+		}
+	}
+	if []rune(g[0])[39] != 'x' || []rune(g[0])[40] != ' ' || !strings.HasPrefix(g[1], "xxxxx ") {
+		t.Errorf("the history should wrap at 40: %q / %q", g[0], g[1])
+	}
+	if _, ok := s.At(45, 1); ok {
+		t.Error("a click on the panel hit the history")
+	}
+	buf.Reset()
+	full = 40
+	s.Print("y")
+	if strings.Contains(buf.String(), "│") {
+		t.Error("no room: the panel should be gone")
+	}
+}
