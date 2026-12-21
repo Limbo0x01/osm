@@ -2,14 +2,17 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"osm/internal/config"
 	"osm/internal/term"
 	"osm/internal/tools"
 )
@@ -17,7 +20,8 @@ import (
 // aliases: other agents' names for osm's commands (Claude Code, opencode), so the habit works here too.
 var aliases = map[string]string{"/model": "/models", "/reset": "/clear", "/usage": "/cost", "/todos": "/tasks",
 	"/config": "/status", "/permissions": "/mode", "/rewind": "/undo", "/bashes": "/jobs", "/sessions": "/resume",
-	"/quit": "/exit", "/q": "/exit"}
+	"/quit": "/exit", "/q": "/exit", "/target": "/scope", "/effort": "/think", "/stats": "/cost", "/version": "/status",
+	"/flags": "/findings"}
 
 // alsoNamed: the aliases of a command, for /help.
 func alsoNamed(name string) []string {
@@ -155,4 +159,100 @@ func (c *chat) copyAnswer() {
 		}
 	}
 	c.say(term.Dim, "no answer yet")
+}
+
+// retry sends your last message again. If it reached the model, the conversation goes back to before it (what
+// its commands did on the target stays done).
+func (c *chat) retry() {
+	if c.again.msg == "" {
+		c.say(term.Dim, "nothing to retry yet")
+		return
+	}
+	for i := len(c.msgs) - 1; i >= 0 && c.again.sent != ""; i-- {
+		if m := c.msgs[i]; m.Role == "user" && m.Content == c.again.sent {
+			c.msgs = c.msgs[:i]
+			break
+		}
+	}
+	c.say(term.Dim, "retrying: "+c.again.msg)
+	c.job(c.again.msg)
+}
+
+// findings: what the agent proved (with the proof's exec id) or couldn't (why), and the files it wrote.
+func (c *chat) findings() {
+	if len(c.side.found) == 0 && len(c.side.files) == 0 {
+		c.say(term.Dim, "nothing yet: a claim the agent proves from a command's output shows here with ✓, one it can't with ✗")
+		return
+	}
+	for _, v := range c.side.found {
+		if v.OK {
+			c.say(term.Green, fmt.Sprintf("  ✓ %s  (proof %s)", v.Claim, v.ExecID))
+		} else {
+			c.say(term.Red, fmt.Sprintf("  ✗ %s: %s", v.Claim, v.Reason))
+		}
+	}
+	if len(c.side.files) > 0 {
+		c.say(term.Plain, "  files: "+strings.Join(c.side.files, ", "))
+	}
+}
+
+// pentestTools: the programs /doctor looks for on PATH (commands in the jail see the host's).
+var pentestTools = []string{"curl", "nmap", "ffuf", "gobuster", "sqlmap", "nuclei", "httpx", "subfinder", "nc", "jq",
+	"python3", "git"}
+
+// doctor checks what jobs need: the model answers, its key, the jail, no kill switch left behind, a clipboard,
+// the usual tools. ✓ fine, ✗ broken, ! works with less.
+func (c *chat) doctor() {
+	line := func(mark, what, msg string) {
+		st := map[string]term.Style{"✓": term.Green, "✗": term.Red, "!": term.Yellow}[mark]
+		c.say(st, fmt.Sprintf("  %s %-9s %s", mark, what, msg))
+	}
+	ctx := context.Background()
+	if prov, id, p, _, err := c.cfg.Current(); err != nil {
+		line("✗", "model", err.Error()+" (/models)")
+	} else {
+		if _, err := p.Key(); err != nil {
+			line("✗", "key", err.Error()+" (/connect "+prov+")")
+		}
+		ids, up := config.Serves(ctx, p)
+		switch {
+		case !up:
+			line("✗", "model", p.Options.BaseURL+" doesn't answer: is the server running? (/models)")
+		case id != "" && !slices.Contains(ids, id):
+			line("✗", "model", fmt.Sprintf("%s answers but doesn't serve %s (/models)", p.Options.BaseURL, id))
+		default:
+			line("✓", "model", c.modelName()+" at "+p.Options.BaseURL)
+		}
+		if up && config.HostTools(ctx, p, nil) {
+			line("!", "server", "started with llama-server's --tools: jobs naming a URL are refused (restart it without --tools)")
+		}
+	}
+	if tools.JailWorks() {
+		line("✓", "jail", "bubblewrap and prlimit: commands run jailed")
+	} else {
+		line("✗", "jail", "bubblewrap or prlimit not usable: install both (Ubuntu 24.04 also needs the AppArmor profile from ctf/install_tools.sh)")
+	}
+	if _, err := os.Stat(c.o.Kill); err == nil {
+		line("✗", "kill", c.o.Kill+" exists: every job stops at once (delete it)")
+	} else {
+		line("✓", "kill", "no kill switch file")
+	}
+	if t := term.ClipboardTool(); t != "" {
+		line("✓", "clipboard", t)
+	} else {
+		line("!", "clipboard", "no wl-copy, xclip or xsel: copies go by OSC 52 and ~/.osm/clipboard.txt only")
+	}
+	var have, miss []string
+	for _, t := range pentestTools {
+		if _, err := exec.LookPath(t); err == nil {
+			have = append(have, t)
+		} else {
+			miss = append(miss, t)
+		}
+	}
+	if len(miss) == 0 {
+		line("✓", "tools", strings.Join(have, " "))
+	} else {
+		line("!", "tools", "missing "+strings.Join(miss, " ")+" · have "+cmp.Or(strings.Join(have, " "), "none"))
+	}
 }

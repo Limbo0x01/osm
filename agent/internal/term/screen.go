@@ -576,12 +576,23 @@ func (s *Screen) copy(text string) YankResult {
 	return r
 }
 
+// clipTools: the system clipboard's tools, in the order copies try them.
+var clipTools = [][]string{{"wl-copy"}, {"xclip", "-selection", "clipboard"}, {"xsel", "--clipboard", "--input"},
+	{"pbcopy"}, {"clip.exe"}}
+
+// ClipboardTool: the first clipboard tool on PATH, the one copies use; "" if none.
+func ClipboardTool() string {
+	for _, c := range clipTools {
+		if _, err := exec.LookPath(c[0]); err == nil {
+			return c[0]
+		}
+	}
+	return ""
+}
+
 // copySystem feeds text to the first clipboard tool on PATH; returns its name or "".
 func copySystem(text string) string {
-	for _, c := range [][]string{
-		{"wl-copy"}, {"xclip", "-selection", "clipboard"}, {"xsel", "--clipboard", "--input"},
-		{"pbcopy"}, {"clip.exe"},
-	} {
+	for _, c := range clipTools {
 		if _, err := exec.LookPath(c[0]); err != nil {
 			continue
 		}

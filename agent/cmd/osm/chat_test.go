@@ -1820,3 +1820,36 @@ func TestMultiLineTextIsSeveralLines(t *testing.T) {
 		t.Fatalf("turns %v", c.turns)
 	}
 }
+
+// /retry sends the last message again with the conversation set back to before it (the model never sees the
+// first answer); /doctor finds the model and a kill switch left behind; /findings and the new aliases answer.
+func TestRetryDoctorFindings(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("first answer", ""), reply("second answer", ""))
+	r.start()
+	r.typeKeys("/retry\r")
+	r.waitFor(t, "nothing to retry yet")
+	r.typeKeys("hi there\r")
+	r.waitFor(t, "first answer")
+	r.typeKeys("/retry\r")
+	r.waitFor(t, "second answer")
+	if s := r.fake.sent(t, 1); strings.Count(s, "hi there") != 1 || strings.Contains(s, "first answer") {
+		t.Fatalf("the retry should send the message once, without the first answer: %s", s)
+	}
+	r.typeKeys("/doctor\r")
+	r.waitFor(t, "✓ model")
+	r.waitFor(t, "✓ kill")
+	os.WriteFile(r.opts.Kill, nil, 0o600)
+	r.typeKeys("/doctor\r")
+	r.waitFor(t, "✗ kill")
+	for _, c := range [][2]string{{"/flags\r", "nothing yet: a claim"}, {"/target\r", "scope: 127.0.0.0/8"}, {"/effort\r", "thinking xhigh"}, {"/version\r", "osm      dev"}} {
+		r.typeKeys(c[0])
+		r.waitFor(t, c[1])
+	}
+	r.exit(t)
+	if strings.Contains(r.transcript(), "unknown command") {
+		t.Fatal("an alias was unknown")
+	}
+}

@@ -267,7 +267,15 @@ func serverGet(ctx context.Context, p Provider, hc *http.Client, path string, v 
 	return json.NewDecoder(resp.Body).Decode(v)
 }
 
-// serves: the model ids from GET {baseURL}/models; ok=false if the server is unreachable, slow or refuses.
+// Serves: the model ids a provider lists; ok=false if it is unreachable, slow or refuses (/doctor).
+func Serves(ctx context.Context, p Provider) (ids []string, ok bool) {
+	ms, ok := serves(ctx, http.DefaultClient, p)
+	for _, m := range ms {
+		ids = append(ids, m.ID)
+	}
+	return ids, ok
+}
+
 // serves: the models a provider lists (GET {baseURL}/models), with a name and context window where it gives them.
 func serves(ctx context.Context, hc *http.Client, p Provider) (models []Entry, ok bool) {
 	key, err := p.Key()

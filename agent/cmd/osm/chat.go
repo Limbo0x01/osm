@@ -46,6 +46,7 @@ var commands = []term.Item{
 	{Label: "/new", Detail: "start a fresh conversation"},
 	{Label: "/clear", Detail: "a fresh conversation on an empty screen"},
 	{Label: "/resume", Detail: "continue an earlier conversation"},
+	{Label: "/retry", Detail: "send your last message again (after an error, a stop or a bad answer)"},
 	{Label: "/compact", Detail: "keep what was said, drop tool output and thinking (no tokens)"},
 	{Label: "/ctf", Detail: "[URL] [description]  solve the challenge in this folder, or at URL"},
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
@@ -54,11 +55,13 @@ var commands = []term.Item{
 	{Label: "/mode", Detail: "[yolo|auto|ask|plan]  run every command, ask for those that may change something, ask for all, or only look"},
 	{Label: "/plan", Detail: "<task>  look only: the agent reads and plans, changes nothing until you say yes"},
 	{Label: "/tasks", Detail: "the agent's step list for this conversation"},
+	{Label: "/findings", Detail: "what the agent proved (✓) or couldn't (✗), and the files it wrote"},
 	{Label: "/btw", Detail: "<question>  side question on a snapshot of the conversation: answer inline, main thread untouched"},
 	{Label: "/clip", Detail: "show the last right-click copy (also in ~/.osm/clipboard.txt)"},
 	{Label: "/context", Detail: "what fills the context window, part by part"},
 	{Label: "/status", Detail: "version, model, mode, scope, context, folders, jail, MCP servers"},
 	{Label: "/cost", Detail: "tokens this conversation sent and got back"},
+	{Label: "/doctor", Detail: "check the setup: model server, key, jail, kill switch, clipboard, pentest tools"},
 	{Label: "/copy", Detail: "copy the last answer"},
 	{Label: "/skills", Detail: "human-written playbooks the agent can load (~/.osm/skills)"},
 	{Label: "/lessons", Detail: "[forget NAME]  learned lessons (~/.osm/lessons), the agent's own writes"},
@@ -80,6 +83,9 @@ var examples = map[string]string{
 	"/connect":    "e.g. /connect openrouter, paste the key, then pick a model",
 	"/new":        "e.g. done with one program, starting the next: /new",
 	"/clear":      "e.g. the screen is full of old scans: /clear (/resume brings it back)",
+	"/retry":      "e.g. the model server dropped mid-scan: start it again, then /retry",
+	"/findings":   "e.g. before writing the report: /findings, then /writeup",
+	"/doctor":     "e.g. every job fails at once: /doctor says what is missing",
 	"/status":     "e.g. which model and scope am I on: /status",
 	"/cost":       "e.g. on a paid API after a long hunt: /cost",
 	"/copy":       "e.g. paste the agent's summary into your notes: /copy",
@@ -163,6 +169,7 @@ type chat struct {
 	tps        float64                      // last reply's generation speed
 	win        int                          // the current model's context window, 0 = unknown
 	spent      struct{ calls, in, out int } // this conversation's model calls and tokens, helpers included (/cost)
+	again      struct{ msg, sent string }   // the last job's message, and what reached the model ("" if nothing did) (/retry)
 	live       []*liveRun                   // jailed commands running now, drawn under the history until their view replaces them
 
 	vmu      sync.Mutex // views: the job's goroutine adds them while clicks toggle them
@@ -568,6 +575,12 @@ func (c *chat) command(text string) bool {
 		c.copyAnswer()
 	case "/export":
 		c.export(arg)
+	case "/retry":
+		c.retry()
+	case "/findings":
+		c.findings()
+	case "/doctor":
+		c.doctor()
 	case "/help":
 		c.help(arg)
 	case "/context":
@@ -1188,6 +1201,7 @@ func (c *chat) endConversation() {
 	c.used, c.tps = 0, 0
 	c.spent.calls, c.spent.in, c.spent.out = 0, 0, 0
 	c.mu.Unlock()
+	c.again.msg, c.again.sent = "", ""
 }
 
 // begin makes the conversation's run folder, blackboard, audit log, jail and supervisor (first job only).
@@ -1645,6 +1659,7 @@ func (c *chat) client() (cl *model.Client, p config.Provider, ctx, win int, err 
 }
 
 func (c *chat) job(msg string) {
+	c.again.msg, c.again.sent = msg, ""
 	cl, p, ctxSize, win, err := c.client()
 	if err != nil {
 		c.say(term.Red, err.Error())
@@ -1697,6 +1712,7 @@ func (c *chat) job(msg string) {
 	t0 := time.Now()
 	done := make(chan struct{})
 	var r turnResult
+	c.again.sent = sent
 	go func() {
 		defer close(done)
 		defer func() { // a bug must not leave the terminal raw: report it, keep the session
