@@ -1561,13 +1561,40 @@ func (c *chat) navView(dir int) {
 }
 
 // histIdx maps a 1-based terminal row y to a 0-based index into the screen's history,
-// through the current scroll offset. The window starts at max(0, end-win) (replay's
-// formula): with a short history that is 0, so idx 0 sits on terminal row 1.
+// through the current scroll offset, in display rows (replay's layout): the window
+// starts on terminal row 1 and wrapped lines take 2+ rows, so line count is not row
+// count. Returns 0 when history is empty.
 func (c *chat) histIdx(y int) int {
+	lines := c.scr.HistLines()
+	if len(lines) == 0 {
+		return 0
+	}
+	end := len(lines) - c.scr.Offset()
+	if end < 0 {
+		end = 0
+	}
+	w := c.o.Width()
 	win := term.Height(1) - c.scr.BlockRows()
-	end := c.scr.HistLen() - c.scr.Offset()
-	start := max(0, end-win)
-	return max(0, min(start+y-1, c.scr.HistLen()-1))
+	if win < 1 {
+		win = 1
+	}
+	start, rows := end, 0 // window start: last win display rows ending at end
+	for start > 0 {
+		h := term.DispRows(lines[start-1], w)
+		if rows+h > win && start < end {
+			break
+		}
+		rows += h
+		start--
+	}
+	row := 0
+	for i := start; i < end; i++ {
+		row += term.DispRows(lines[i], w)
+		if row >= y {
+			return i
+		}
+	}
+	return end - 1
 }
 
 // clickView: a header click toggles its view; any other click starts a selection.
@@ -1580,15 +1607,18 @@ func (c *chat) clickView(y int) {
 		}
 	}
 	c.scr.SetSelection(idx, idx)
+	c.scr.Yank() // one click: highlight the line and copy it, no release needed
 }
 
-// dragTo extends the selection to row y (left button held, 1002 motion).
+// dragTo extends the selection to row y (left button held, 1002 motion) and copies it
+// live (OSC 52), so the clipboard tracks the drag; dragEnd lands it in tmux too.
 func (c *chat) dragTo(y int) {
 	lo, _, ok := c.scr.Selection()
 	if !ok {
 		return
 	}
 	c.scr.SetSelection(lo, c.histIdx(y))
+	c.scr.YankOSC()
 }
 
 // dragEnd yanks the selection (OSC 52 + tmux load-buffer) and keeps it highlighted.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -430,6 +431,17 @@ func TestToolViewExpandToggle(t *testing.T) {
 	}
 }
 
+func TestHistIdxWrappedLines(t *testing.T) { // a 100-char line at width 80 takes 2 rows
+	var buf bytes.Buffer
+	c := &chat{scr: term.NewScreen(&buf, false), o: chatOpts{Width: func() int { return 80 }}}
+	c.scr.Print(strings.Repeat("x", 100), "two", "three")
+	for y, want := range map[int]int{1: 0, 2: 0, 3: 1, 4: 2} {
+		if got := c.histIdx(y); got != want {
+			t.Fatalf("row %d: idx %d want %d", y, got, want)
+		}
+	}
+}
+
 func TestHistIdxShortHistory(t *testing.T) { // history shorter than the viewport: idx 0 is row 1
 	var buf bytes.Buffer
 	c := &chat{scr: term.NewScreen(&buf, false), o: chatOpts{Width: func() int { return 80 }}}
@@ -465,6 +477,65 @@ func TestClickViewMapsViewportRows(t *testing.T) {
 	if n := strings.Count(buf.String(), "run_shell  ls"); n < 2 { // initial + one re-draw, never three
 		t.Fatalf("header printed %d times in buffer", n)
 	}
+}
+
+// osc52Payloads decodes every OSC 52 clipboard write in the buffer, in order.
+func osc52Payloads(t *testing.T, out string) []string {
+	t.Helper()
+	var got []string
+	for {
+		i := strings.Index(out, "\x1b]52;c;")
+		if i < 0 {
+			return got
+		}
+		out = out[i+len("\x1b]52;c;"):]
+		j := strings.Index(out, "\x1b\\")
+		if j < 0 {
+			t.Fatal("unterminated OSC 52")
+		}
+		b, err := base64.StdEncoding.DecodeString(out[:j])
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, string(b))
+		out = out[j+2:]
+	}
+}
+
+// One click highlights the line and copies it; drag moves copy live; headers toggle only.
+func TestClickAndDragCopyLive(t *testing.T) {
+	var buf bytes.Buffer
+	c := &chat{scr: term.NewScreen(&buf, false), o: chatOpts{Width: func() int { return 80 }}}
+	c.scr.Print("one", "two", "three", "four")
+	// one click on row 2 (hist idx 1): highlight + copy, no release
+	c.clickView(2)
+	lo, hi, ok := c.scr.Selection()
+	if !ok || lo != 1 || hi != 1 {
+		t.Fatalf("click selection: %d,%d %v", lo, hi, ok)
+	}
+	if got := osc52Payloads(t, buf.String()); len(got) != 1 || got[0] != "two\n" {
+		t.Fatalf("click yank: %q", got)
+	}
+	// drag to row 4: highlight extends and the clipboard follows
+	c.dragTo(4)
+	lo, hi, _ = c.scr.Selection()
+	if lo != 1 || hi != 3 {
+		t.Fatalf("drag selection: %d,%d", lo, hi)
+	}
+	if got := osc52Payloads(t, buf.String()); len(got) != 2 || got[1] != "two\nthree\nfour\n" {
+		t.Fatalf("drag yank: %q", got)
+	}
+	// header click toggles, never yanks
+	before := buf.Len()
+	v := &toolView{tool: "run_shell", input: "ls", out: []string{"a", "b", "c", "d", "e", "f"}}
+	c.views = []toolView{*v}
+	c.printView(&c.views[0], "", 80)
+	n := len(osc52Payloads(t, buf.String()))
+	c.clickView(c.views[0].start + 1) // header is hist idx start, row start+1
+	if len(osc52Payloads(t, buf.String())) != n {
+		t.Fatal("header click yanked: want toggle only")
+	}
+	_ = before
 }
 
 // Drag-select: press, move, release -> highlight in the replay, plain text on yank.

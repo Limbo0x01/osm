@@ -59,6 +59,13 @@ func (s *Screen) BlockRows() int {
 	return len(s.block)
 }
 
+// HistLines is a copy of the history for click/drag row mapping (display rows, not lines).
+func (s *Screen) HistLines() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.hist...)
+}
+
 // HistLen and Offset: the scrollback bookkeeping click handlers need (Offset 0 = live tail).
 func (s *Screen) HistLen() int {
 	s.mu.Lock()
@@ -98,6 +105,29 @@ func (s *Screen) Selection() (lo, hi int, ok bool) {
 func (s *Screen) Yank() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	text := s.yankLocked()
+	if text == "" {
+		return ""
+	}
+	if os.Getenv("TMUX") != "" { // best effort; the OSC 52 above already went out
+		cmd := exec.Command("tmux", "load-buffer", "-")
+		cmd.Stdin = strings.NewReader(text)
+		_ = cmd.Run()
+	}
+	return text
+}
+
+// YankOSC writes the selection as OSC 52 only (no subprocess): the live-copy path for
+// drag motion, where the user moves fast and tmux load-buffer would thrash. Release
+// and single clicks use Yank() for the tmux buffer too.
+func (s *Screen) YankOSC() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.yankLocked()
+}
+
+// yankLocked writes the selection as one OSC 52 sequence. Caller holds s.mu.
+func (s *Screen) yankLocked() string {
 	if s.lo < 0 || s.hi < s.lo || len(s.hist) == 0 {
 		return ""
 	}
@@ -105,11 +135,6 @@ func (s *Screen) Yank() string {
 	hi := max(lo, min(s.hi, len(s.hist)-1))
 	text := strings.Join(stripANSI(s.hist[lo:hi+1]), "\n") + "\n"
 	io.WriteString(s.w, "\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(text))+"\x1b\\")
-	if os.Getenv("TMUX") != "" { // best effort; the OSC 52 above already went out
-		cmd := exec.Command("tmux", "load-buffer", "-")
-		cmd.Stdin = strings.NewReader(text)
-		_ = cmd.Run()
-	}
 	return text
 }
 
@@ -221,9 +246,9 @@ func (s *Screen) Raw(b []byte) {
 	io.WriteString(s.w, string(b))
 }
 
-// dispRows: terminal rows one styled hist line takes at width w (SGR-stripped,
+// DispRows: terminal rows one styled hist line takes at width w (SGR-stripped,
 // wrapped). Hist lines are not terminal rows: the banner wraps, long tool output wraps.
-func dispRows(l string, w int) int {
+func DispRows(l string, w int) int {
 	if w < 1 {
 		w = 80
 	}
@@ -250,7 +275,7 @@ func (s *Screen) replay(b *strings.Builder) {
 	}
 	start, rows := end, 0 // walk back from end while the window's display rows fit
 	for start > 0 {
-		h := dispRows(s.hist[start-1], w)
+		h := DispRows(s.hist[start-1], w)
 		if rows+h > win && start < end {
 			break
 		}
