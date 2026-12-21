@@ -24,9 +24,9 @@ Lessons are different: osm writes them itself after a proven win (see `../lesson
 ## Sources and licenses
 
 - `ctf-*`, `solve-challenge`: from [ljagiello/ctf-skills](https://github.com/ljagiello/ctf-skills), MIT,
-  © 2026 Lukasz Jagiello. See `LICENSES/ctf-skills.txt`.
+  © 2026. See `LICENSES/ctf-skills.txt`.
 - The web, method, AI, recon and exploit playbooks were written from
-  [PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings) (MIT, © 2019 Swissky, see
+  [PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings) (MIT, © 2019, see
   `LICENSES/PayloadsAllTheThings.txt`) and the public references each one links. A few payloads in `ssti` credit
   HackTricks.
 - `idor`: written for osm.

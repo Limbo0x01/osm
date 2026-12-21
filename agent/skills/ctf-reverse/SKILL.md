@@ -6,7 +6,7 @@ compatibility: Requires filesystem-based agent (Claude Code or similar) with bas
 allowed-tools: Bash Read Write Edit Glob Grep Task WebFetch WebSearch
 metadata:
   user-invocable: "false"
-  author: Lukasz Jagiello
+  author: author
 ---
 
 # CTF Reverse Engineering

@@ -1,6 +1,6 @@
 # PayloadsAllTheThings Reference Index
 
-> **Upstream:** [swisskyrepo/PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings) — MIT License, Copyright (c) 2019 Swissky.
+> **Upstream:** [swisskyrepo/PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings) — MIT License, Copyright (c) 2019.
 > Exemplar payloads below are copied with attribution under MIT. Bulk payloads require a clone (see Installation).
 
 **Pinned version:** `3ac2790` (master @ 2026-08-27) — update with `bash scripts/install_ctf_tools.sh pat --verify` or `git -C ~/.ctf-tools/PayloadsAllTheThings rev-parse --short HEAD`.
@@ -283,7 +283,7 @@ Grep "SSTI.*os\.popen" ctf-web/payloads/PayloadsAllTheThings
 
 ## License & attribution
 
-PayloadsAllTheThings is MIT licensed — Copyright (c) 2019 Swissky — https://github.com/swisskyrepo/PayloadsAllTheThings/blob/master/LICENSE.
+PayloadsAllTheThings is MIT licensed — Copyright (c) 2019 — https://github.com/swisskyrepo/PayloadsAllTheThings/blob/master/LICENSE.
 Exemplar payloads in this index are reproduced under MIT with attribution. The PAT repository itself is not redistributed here; users clone it separately.
 Content is for educational and research use; only test on systems you have permission to assess (see PAT `DISCLAIMER.md`).
 

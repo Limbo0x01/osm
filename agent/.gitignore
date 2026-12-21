@@ -1,2 +1,4 @@
 /osm
 /.obsidian/
+__pycache__/
+*.pyc

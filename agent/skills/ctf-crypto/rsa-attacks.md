@@ -171,7 +171,7 @@ def boneh_durfee_lattice(N, e, delta=0.28, m=4, t=1):
     # Actual bivariate construction needs 2D monomials; for CTF copy RsaCtfTool's lattice.
     # See advanced-math.md for the hg_matrix lattice definition to copy inline:
     #   git clone https://github.com/RsaCtfTool/RsaCtfTool && python RsaCtfTool.py --attack boneh_durfee --n N --e e
-    raise NotImplementedError("Full bivariate LLL needs RsaCtfTool or jvdsn boneh_durfee clone for large X")
+    raise NotImplementedError("Full bivariate LLL needs RsaCtfTool or author boneh_durfee clone for large X")
     # When lattice succeeds, LLL.reduction then Poly roots give k,d, then p+q = (e*d-1)//k - N -1
 
 # Primary lattice path (explicit X, beta, monic):
@@ -250,7 +250,7 @@ def partial_d_recover(N, e, known, t, lsb=True):
         # B = IntegerMatrix.from_matrix(rows); LLL.reduction(B); roots = hg_small_roots(...)
         # if roots: return known + 2^t*roots[0]
         pass
-    # Production: use RsaCtfTool PartialInteger pattern or jvdsn partial_d
+    # Production: use RsaCtfTool PartialInteger pattern or author partial_d
     #   RsaCtfTool --attack partial_d --n N --e e --partial_d known --msb/--lsb
 
 # Efficient variant for e=65537 (FNP): lattice dim 35 recovers 11 unknown bits per 1056-known block

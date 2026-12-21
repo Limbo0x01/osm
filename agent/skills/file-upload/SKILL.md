@@ -165,7 +165,7 @@ File upload vulnerabilities can manifest in various upload functionality pattern
      PDF + PHP code
      SVG + JavaScript for XSS
      ```
-   - see [@dan_crowley's talk](http://goo.gl/pquXC2) and [@angealbertini research](https://github.com/abzcoding/Notes/blob/master/pentest/corkami.com)
+   - see [the author's talk](http://goo.gl/pquXC2) and [@angealbertini research](https://github.com/abzcoding/Notes/blob/master/pentest/corkami.com)
 
 6. **Path and Filename Abuse Testing**:
    - Test path traversal in filename:

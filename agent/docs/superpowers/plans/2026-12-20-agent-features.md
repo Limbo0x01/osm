@@ -702,7 +702,7 @@ Also write:
 - [ ] **Step 4:** Run the full suite. Expected: PASS.
 - [ ] **Step 5:** Commit `chat: MCP servers' tools, found and loaded on demand`.
 - [ ] **Step 6: Batch 4 real-model check (Glimmer)**
-  - In the scratch HOME, `/mcp add ida uv run --project ~/.claude/plugins/cache/mrexodia/ida-pro-mcp/0.1.0 idalib-mcp --stdio`. If idalib doesn't start, say so and use the fake server binary instead.
+  - In the scratch HOME, `/mcp add ida uv run --project ~/.claude/plugins/cache/author/ida-pro-mcp/0.1.0 idalib-mcp --stdio`. If idalib doesn't start, say so and use the fake server binary instead.
   - Ask for `decompile main in ./a.out using the mcp tools`, against a small compiled C file. Expected: `load mcp decompile`, then a call.
   - Burp at `127.0.0.1:9876` only if it is running; do not start it.
   - Report what happened.
