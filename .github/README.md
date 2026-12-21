@@ -28,6 +28,10 @@ AUTO · anthropic/claude-sonnet-5-5 · ctx ▰▰▱▱▱▱▱▱ 23% · scope
 
 - **An agent that acts.** It runs shell commands, sends HTTP requests, reads, writes and edits files, starts long
   scans in the background and hands sub-tasks to a helper with its own context.
+- **A context that stays small.** Every step sends the whole conversation again, and old scan output is most of
+  it. Past half the window (at most 32K tokens), old tool outputs are cut to their first 200 characters and the
+  newest 4 stay whole. It cuts in batches, so the model server's prompt cache keeps working in between. The full
+  output stays in the run folder. If the window still fills, the history is replaced by a summary of the findings.
 - **A sandbox for every command.** Your files are read-only, your home folder is hidden, and only the folder you
   started osm in can be written. Network access is off until you name a URL that is in scope.
 - **A scope.** Commands and requests that name a host outside your scope are blocked before they run.
@@ -155,7 +159,7 @@ targets.
 | `/think [level]`, `/steps [N]` | reasoning effort; tool steps per message |
 | `/tasks`, `/findings` | the agent's task list; the flags it proved (✓) or couldn't (✗) and the files it wrote |
 | `/status`, `/doctor` | where things stand; check the setup (model, key, sandbox, tools) |
-| `/context`, `/cost`, `/compact` | what fills the context, tokens used, shrink the history |
+| `/context`, `/cost`, `/compact` | what fills the context, tokens used, shrink the history now (keeps only what was said) |
 | `/copy`, `/clip`, `/export [file]` | copy the last answer, show the last copy, save the session as markdown |
 | `/writeup [file]` | write a bug report or CTF writeup from the evidence |
 | `/jobs`, `/checkpoint`, `/undo` | background commands; save and restore the work folder |

@@ -11,6 +11,7 @@ import (
 	"io"
 	"osm/internal/hooks"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -90,8 +91,11 @@ type Engine struct {
 var overflowRE = regexp.MustCompile(`(?i)context[ _](size|length|window|limit)|too long|too many tokens`)
 
 const (
-	replyRoom    = 2048 // tokens kept free for the reply (= max new tokens)
-	summaryChars = 4000 // state summary size when it replaces old history
+	replyRoom    = 2048  // tokens kept free for the reply (= max new tokens)
+	summaryChars = 4000  // state summary size when it replaces old history
+	clearAt      = 32000 // tokens: past this (or half the window) old tool output is cleared
+	keepOutputs  = 4     // newest tool outputs always kept whole
+	clearHead    = 200   // chars a cleared output keeps from its start
 )
 
 func (e *Engine) emit(ev Event) {
@@ -196,6 +200,18 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 		}
 		if r := e.Sup.Stop(); r != "" {
 			return msgs, "", r, nil
+		}
+		if est := lastTotal + chars(msgs[since:])/2; est > min(e.Cfg.Ctx/2, clearAt) {
+			need := est // a batch worth the prompt cache it breaks; when the window is nearly full, anything
+			if est > e.Cfg.Ctx-e.reply() {
+				need = 1 // that beats the full compaction below, which breaks the cache too and keeps far less
+			}
+			if c, n := clearOld(msgs, need); n > 0 {
+				lastTotal = max(lastTotal-(chars(msgs[:since])-chars(c[:since]))/4, 0) // ~4 chars/token: the fewest freed
+				msgs = c
+				e.note("[agent] context ~%dk tokens: %d old tool outputs cut to their start, now ~%dk", est/1000, n,
+					(lastTotal+chars(msgs[since:])/2)/1000)
+			}
 		}
 		if lastTotal+chars(msgs[since:])/2 > e.Cfg.Ctx-e.reply() { // ~2 chars/token: conservative for junk output
 			msgs, lastTotal, since = e.compact(msgs, true), 0, 0
@@ -535,6 +551,46 @@ func (e *Engine) compact(msgs []model.Msg, keepLast bool) []model.Msg {
 	}
 	return out
 }
+
+// clearOld returns msgs with old tool output cut to its first clearHead chars, and how many it cut: every output
+// but the newest keepOutputs, except short ones and load/tasks results (/resume rebuilds loaded tools and the task
+// list from those). Every step resends the whole history, so this is most of a long session's tokens; the full
+// output stays in state.json and the audit log. It cuts only when that frees need chars or more: each cut changes
+// the prompt's start, which a server's prompt cache must then process again. msgs itself is left as is.
+func clearOld(msgs []model.Msg, need int) ([]model.Msg, int) {
+	name := map[string]string{}
+	for _, m := range msgs {
+		for _, c := range m.ToolCalls {
+			name[c.ID] = c.Function.Name
+		}
+	}
+	var cut []int
+	freed, seen := 0, 0
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role != "tool" {
+			continue
+		}
+		if seen++; seen <= keepOutputs || len(m.Content) < 4*clearHead || strings.HasSuffix(m.Content, cleared) ||
+			name[m.ToolCallID] == "load" || name[m.ToolCallID] == "tasks" {
+			continue
+		}
+		cut, freed = append(cut, i), freed+len(m.Content)-clearHead
+	}
+	if freed < need {
+		return msgs, 0
+	}
+	out := slices.Clone(msgs)
+	for _, i := range cut {
+		r := []rune(out[i].Content)
+		head := string(r[:min(len(r), clearHead)])
+		out[i].Content = fmt.Sprintf("%s\n[%d more chars%s", head, len(out[i].Content)-len(head), cleared)
+	}
+	return out, len(cut)
+}
+
+// cleared ends a cut output (and marks it as cut).
+const cleared = " cleared to save context: run it again if you need them]"
 
 func chars(msgs []model.Msg) int {
 	n := 0

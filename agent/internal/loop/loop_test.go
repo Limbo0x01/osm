@@ -2,6 +2,7 @@ package loop
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"osm/internal/hooks"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -576,5 +578,85 @@ func TestHookBlocksBeforeTheJail(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(r.run, "audit.jsonl")); !strings.Contains(string(b), `"hook"`) {
 		t.Fatalf("audit %s", b)
+	}
+}
+
+// Past half the window, old tool output is cut to its start and the newest 4 stay whole; the caller's messages
+// are untouched, load/tasks results and short outputs are kept, and a second pass changes nothing.
+func TestOldToolOutputIsCleared(t *testing.T) {
+	r := newRig(t, answer("done"))
+	msgs := []model.Msg{{Role: "user", Content: "scan it"}}
+	call := func(id, name string) model.Msg {
+		tc := model.ToolCall{ID: id, Type: "function"}
+		tc.Function.Name, tc.Function.Arguments = name, `{}`
+		return model.Msg{Role: "assistant", ToolCalls: []model.ToolCall{tc}}
+	}
+	big := strings.Repeat("port 80 open\n", 250) // 3250 chars
+	for i := range 10 {
+		id := fmt.Sprintf("c%d", i)
+		name := map[int]string{0: "load", 1: "tasks"}[i]
+		msgs = append(msgs, call(id, cmp.Or(name, "shell")), model.Msg{Role: "tool", ToolCallID: id, Content: big})
+	}
+	msgs = append(msgs, call("s", "shell"), model.Msg{Role: "tool", ToolCallID: "s", Content: "short"},
+		model.Msg{Role: "user", Content: "go on"})
+	before := slices.Clone(msgs)
+	if _, a, _, err := r.eng.Turn(context.Background(), msgs); err != nil || a != "done" {
+		t.Fatalf("turn: %q %v", a, err)
+	}
+	if !slices.EqualFunc(msgs, before, func(a, b model.Msg) bool { return a.Content == b.Content }) {
+		t.Fatal("the caller's messages were changed")
+	}
+	var got []string
+	for _, m := range r.fake.reqs[0]["messages"].([]any) {
+		if m := m.(map[string]any); m["role"] == "tool" {
+			c := m["content"].(string)
+			got = append(got, map[bool]string{true: "cut", false: fmt.Sprint(len(c))}[strings.HasSuffix(c, cleared)])
+		}
+	}
+	// load, tasks kept; 5 shell outputs cut; the newest 4 (3 big + the short one) whole
+	if want := "3250 3250 cut cut cut cut cut 3250 3250 3250 5"; strings.Join(got, " ") != want {
+		t.Fatalf("tool outputs sent: %v, want %s", got, want)
+	}
+	if !strings.Contains(r.log.String(), "5 old tool outputs cut to their start") {
+		t.Fatalf("no note: %s", r.log.String())
+	}
+	once, _ := clearOld(msgs, 1)
+	if again, n := clearOld(once, 1); n != 0 || again[3].Content != once[3].Content {
+		t.Fatalf("second pass cut %d more", n)
+	}
+	if _, n := clearOld(msgs, 1_000_000); n != 0 {
+		t.Fatal("cut although it frees too little to be worth a cache miss")
+	}
+}
+
+// Between half and full (8192..14336 tokens here), a cut must be worth the cache miss. 3 old outputs behind 4 big
+// new ones free too little, so it waits; 9 old ones are a batch.
+func TestClearingWaitsForABatch(t *testing.T) {
+	for _, c := range []struct {
+		sizes []int
+		want  string
+	}{
+		{[]int{2000, 2000, 2000, 4000, 4000, 4000, 4000}, "no cut"},
+		{[]int{2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000}, "9 old tool outputs cut"},
+	} {
+		r := newRig(t, answer("done"))
+		msgs := []model.Msg{{Role: "user", Content: "scan it"}}
+		for i, n := range c.sizes {
+			tc := model.ToolCall{ID: fmt.Sprint(i), Type: "function"}
+			tc.Function.Name, tc.Function.Arguments = "shell", `{}`
+			msgs = append(msgs, model.Msg{Role: "assistant", ToolCalls: []model.ToolCall{tc}},
+				model.Msg{Role: "tool", ToolCallID: tc.ID, Content: strings.Repeat("x", n)})
+		}
+		if est := chars(msgs) / 2; est <= 16384/2 || est > 16384-replyRoom {
+			t.Fatalf("%v: estimate %d is outside the band this test is about", c.sizes, est)
+		}
+		r.eng.Turn(context.Background(), msgs)
+		got := "no cut"
+		if i := strings.Index(r.log.String(), "old tool outputs cut"); i >= 0 {
+			got = r.log.String()[i-2 : i+len("old tool outputs cut")]
+		}
+		if got != c.want || strings.Contains(r.log.String(), "nearly full") {
+			t.Errorf("%v: %q, want %q\n%s", c.sizes, got, c.want, r.log.String())
+		}
 	}
 }
