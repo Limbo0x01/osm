@@ -1853,3 +1853,16 @@ func TestRetryDoctorFindings(t *testing.T) {
 		t.Fatal("an alias was unknown")
 	}
 }
+
+// A message with no model server running (a fresh install) says what to do next, not only "connection refused".
+func TestNoModelServerSaysWhatToDo(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, `{"provider":{"local":{"options":{"baseURL":"http://127.0.0.1:1/v1"}}}}`)
+	r.start()
+	r.typeKeys("hello\r")
+	r.waitFor(t, "connection refused")
+	r.waitFor(t, "start the model server, /models to pick another, or /connect a provider")
+	r.exit(t)
+}
