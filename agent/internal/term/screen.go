@@ -34,8 +34,9 @@ type Screen struct {
 	col    int
 	rows   int      // lines ever printed above the block (absolute row of the next Print's first line)
 	hist   []string // every line ever printed, styled as written (the scrollback the wheel replays)
-	off    int      // scrollback offset: 0 = live tail, >0 = scrolled that many lines up
-	lo, hi int      // selection in hist indices, inclusive; lo < 0 = none
+	off    int // scrollback offset in display rows: 0 = live tail, >0 = scrolled up
+	winRow int // display rows of the last replay's window (top() clears from here)
+	lo, hi int // selection in hist indices, inclusive; lo < 0 = none
 	// Width, when set, is the terminal's width now. A terminal that got narrower rewraps the block's first line,
 	// leaving the cursor rows below its start; the next redraw moves up to that start first.
 	Width func() int
@@ -255,11 +256,31 @@ func DispRows(l string, w int) int {
 	return max(1, (StrWidth(stripANSI([]string{l})[0])+w-1)/w)
 }
 
-// replay redraws the visible window from hist: the last Height-block terminal rows
-// ending at len(hist)-off, then the block. Called from Print (when scrolled) and Scroll.
-// It positions at the window's top (its display rows above the block) and clears from
-// there: starting at the block start would leave the old window's top lines untouched
-// and every replay would add a permanent duplicate of the first line.
+// windowStart is the first hist line the viewport shows: the line whose display
+// rows contain topRow, topRow = total display rows - win - off (off rows above the
+// live tail, clamped at the top of history). The block is always at row win+1.
+func (s *Screen) windowStart(w, win int) (start, rows int) {
+	total := 0
+	for _, l := range s.hist {
+		total += DispRows(l, w)
+	}
+	topRow := max(0, total-win-s.off)
+	rows = 0
+	for i, l := range s.hist {
+		h := DispRows(l, w)
+		rows += h
+		if rows > topRow {
+			return i, rows
+		}
+	}
+	return len(s.hist), rows
+}
+
+// replay redraws the visible window from hist, then the block. Called from Print
+// (when scrolled) and Scroll. The window is a sliding viewport of win display rows
+// over the history (see windowStart): scrolling only moves it, lines never vanish
+// and come back on the way down. It clears win rows above the block (the old window
+// never exceeds win rows, so its top is always covered) and writes the window.
 func (s *Screen) replay(b *strings.Builder) {
 	w := 80
 	if s.Width != nil && s.Width() > 0 {
@@ -269,37 +290,40 @@ func (s *Screen) replay(b *strings.Builder) {
 	if win < 1 {
 		win = 1
 	}
-	end := len(s.hist) - s.off
-	if end < 0 {
-		end = 0
-	}
-	start, rows := end, 0 // walk back from end while the window's display rows fit
-	for start > 0 {
-		h := DispRows(s.hist[start-1], w)
-		if rows+h > win && start < end {
-			break
-		}
-		rows += h
-		start--
-	}
-	s.top(b, max(rows, win)) // clear from the tallest possible old window top: scrolling
-	// up shrinks the window, and the old top lines sit above the new window's top
-	for i, l := range s.hist[start:end] {
-		if s.lo >= 0 && start+i >= s.lo && start+i <= s.hi {
+	start, _ := s.windowStart(w, win)
+	s.top(b, max(win, s.winRow)) // clear from the previous window's top, overshoot included
+	rows := 0
+	for i := start; i < len(s.hist); i++ {
+		l := s.hist[i]
+		if s.lo >= 0 && i >= s.lo && i <= s.hi {
 			l = highlight(l)
 		}
 		b.WriteString(l + "\n")
+		rows += DispRows(l, w)
+		if rows >= win {
+			break // window full; the rest is below the fold, back when you scroll down
+		}
 	}
+	s.winRow = rows
 	s.draw(b)
 	io.WriteString(s.w, b.String())
 }
 
-// Scroll moves the scrollback offset (positive = up) and replays. The terminal hands
-// wheel events to the app under mouse tracking, so the app scrolls its own history.
+// Scroll moves the scrollback offset (positive = up, in display rows) and replays.
+// The terminal hands wheel events to the app under mouse tracking, so the app
+// scrolls its own history; off clamps at the top of history.
 func (s *Screen) Scroll(lines int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.off = max(0, min(s.off+lines, len(s.hist)))
+	w := 80
+	if s.Width != nil && s.Width() > 0 {
+		w = s.Width()
+	}
+	total := 0
+	for _, l := range s.hist {
+		total += DispRows(l, w)
+	}
+	s.off = max(0, min(s.off+lines, total))
 	s.replay(&strings.Builder{})
 }
 

@@ -1567,40 +1567,39 @@ func (c *chat) navView(dir int) {
 }
 
 // histIdx maps a 1-based terminal row y to a 0-based index into the screen's history,
-// through the current scroll offset, in display rows (replay's layout): the window
-// starts on terminal row 1 and wrapped lines take 2+ rows, so line count is not row
-// count. Returns 0 when history is empty.
+// in display rows (replay's layout): the window starts on terminal row 1 and wrapped
+// lines take 2+ rows, so line count is not row count. Returns 0 when history is empty.
 func (c *chat) histIdx(y int) int {
 	lines := c.scr.HistLines()
 	if len(lines) == 0 {
 		return 0
-	}
-	end := len(lines) - c.scr.Offset()
-	if end < 0 {
-		end = 0
 	}
 	w := c.o.Width()
 	win := term.Height(1) - c.scr.BlockRows()
 	if win < 1 {
 		win = 1
 	}
-	start, rows := end, 0 // window start: last win display rows ending at end
-	for start > 0 {
-		h := term.DispRows(lines[start-1], w)
-		if rows+h > win && start < end {
+	total := 0
+	for _, l := range lines {
+		total += term.DispRows(l, w)
+	}
+	topRow := max(0, total-win-c.scr.Offset()) // display row the window starts on
+	row, start := 0, 0
+	for i, l := range lines { // first line whose display rows reach topRow
+		row += term.DispRows(l, w)
+		if row > topRow {
+			start = i
 			break
 		}
-		rows += h
-		start--
 	}
-	row := 0
-	for i := start; i < end; i++ {
+	row = 0
+	for i := start; i < len(lines); i++ { // walk the window down to row y
 		row += term.DispRows(lines[i], w)
 		if row >= y {
 			return i
 		}
 	}
-	return end - 1
+	return len(lines) - 1
 }
 
 // clickView: a header click toggles its view; any other left click starts a

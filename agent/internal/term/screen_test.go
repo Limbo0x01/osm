@@ -23,6 +23,7 @@ func simTerm(t *testing.T, out string) []string {
 	r, c := 0, 0
 	flush := func() {
 		for r >= H {
+			r--
 			grid = append(grid[1:], "")
 		}
 	}
@@ -93,18 +94,15 @@ func TestReplayWhileScrolledNoDuplicates(t *testing.T) {
 	s := NewScreen(&buf, false)
 	s.Print(banner)            // hist 1, wraps to 2 display rows at 80 cols
 	s.Bottom([]string{"> ", "hint"}, 2)
-	s.Scroll(9) // off clamps to 1
-	s.Print("cmd")             // replay, end=1: window [banner]
-	s.Print("1", "2", "3")     // more lines while scrolled: window grows
-	s.Print("hint-line")       // end=5: window [banner cmd 1 2 3]
-	s.Scroll(3)                // up: window shrinks to [banner cmd] (old top must not linger)
-	s.Scroll(3)                // up again: window empty, block alone
-	grid := simTerm(t, buf.String())
-	if grid[0] != "> " || grid[1] != "hint" || grid[2] != "" || grid[5] != "" { // empty window: block at top, all blank
-		t.Fatalf("scrolled-to-top grid:\n%q", grid[:8])
+	s.Scroll(9) // off clamps to total rows (2), topRow stays 0
+	s.Print("cmd")             // replay while scrolled
+	s.Print("1", "2", "3")     // more lines while scrolled
+	s.Print("hint-line")
+	grid := simTerm(t, buf.String()) // short history: all lines, block pinned at the bottom
+	if grid[0] != firstRow(banner) || grid[2] != "cmd" || grid[7] != "> " {
+		t.Fatalf("scrolled grid:\n%q", grid[:9])
 	}
 	s.Scroll(-99) // back to live tail
-	grid = simTerm(t, buf.String())
 	seen := map[string]int{}
 	for _, row := range grid {
 		if row != "" {
@@ -136,16 +134,46 @@ func TestScrollReplaysHistory(t *testing.T) {
 	if s.Offset() != 2 {
 		t.Fatalf("off after up: %d", s.Offset())
 	}
-	if !strings.Contains(buf.String(), "\x1b[23A\r\x1b[Jl1\nl2\n>") { // replay: up win rows, window, block
+	if !strings.Contains(buf.String(), "\x1b[23A\r\x1b[Jl1\nl2\nl3\nl4\n>") { // short history: all lines, block below
 		t.Fatalf("replay up:\n%q", buf.String())
 	}
 	s.Scroll(-99) // clamp at the live tail
 	if s.Offset() != 0 {
 		t.Fatalf("off after down: %d", s.Offset())
 	}
-	s.Scroll(99) // clamp at the top of history
+	s.Scroll(99) // clamp at the top of history (4 display rows)
 	if s.Offset() != 4 {
 		t.Fatalf("off at top: %d", s.Offset())
+	}
+}
+
+// The window slides over a tall history: up moves the top, down restores it exactly.
+func TestWindowSlidesAndRestores(t *testing.T) {
+	var buf bytes.Buffer
+	s := NewScreen(&buf, false) // Height(1) fallback 24, block 2 -> win 22
+	s.Print("l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "l10", "l11", "l12",
+		"l13", "l14", "l15", "l16", "l17", "l18", "l19", "l20", "l21", "l22", "l23", "l24", "l25", "l26", "l27", "l28", "l29", "l30")
+	s.Bottom([]string{"> ", "hint"}, 2)
+	home := simTerm(t, buf.String())
+	if home[0] != "l9" || home[21] != "l30" || home[22] != "> " { // last 22 rows, block at win+1
+		t.Fatalf("home:\n%q", home[:24])
+	}
+	s.Scroll(3)
+	up := simTerm(t, buf.String())
+	if up[0] != "l6" || up[21] != "l27" || up[22] != "> " { // window moved up 3, block pinned
+		t.Fatalf("up 3:\n%q", up[:24])
+	}
+	s.Scroll(3)
+	up6 := simTerm(t, buf.String())
+	if up6[0] != "l3" || up6[21] != "l24" {
+		t.Fatalf("up 6:\n%q", up6[:24])
+	}
+	s.Scroll(-6) // back down: identical to home
+	down := simTerm(t, buf.String())
+	for i := range home {
+		if down[i] != home[i] {
+			t.Fatalf("row %d: down %q home %q\n%q", i, down[i], home[i], down[:24])
+		}
 	}
 }
 
