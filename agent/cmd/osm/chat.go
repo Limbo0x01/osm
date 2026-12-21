@@ -479,6 +479,11 @@ func (c *chat) modeBadge() piece {
 	return piece{cmp.Or(st, term.Dim), strings.ToUpper(c.mode)}
 }
 
+// nLines: "1 line", "5 lines".
+func nLines(n int) string {
+	return strconv.Itoa(n) + map[bool]string{true: " line", false: " lines"}[n == 1]
+}
+
 // took: 0.3s, 12s, 4m05s.
 func took(d time.Duration) string {
 	switch {
@@ -1272,6 +1277,20 @@ func (c *chat) allow(ctx context.Context, tool, input string) bool {
 	for _, l := range strings.Split(input, "\n") {
 		lines = append(lines, "  "+c.scr.Style(term.Plain, l))
 	}
+	if first, rest, ok := strings.Cut(input, "\n"); ok && (tool == "edit" || tool == "write") {
+		h := term.NewHighlighter("diff")
+		if tool == "write" { // "write path (N lines)" then the content
+			h = term.NewHighlighter(filepath.Ext(strings.Fields(first + " x")[1]))
+		}
+		lines = lines[:2]
+		for _, l := range strings.Split(rest, "\n") {
+			if h == nil {
+				lines = append(lines, "  "+c.scr.Style(term.Plain, l))
+			} else {
+				lines = append(lines, "  "+c.scr.Code(h, l, 0))
+			}
+		}
+	}
 	if tool == "run_shell" {
 		sh, cmd := term.NewHighlighter("sh"), strings.Split(input, "\n")
 		lines = []string{c.scr.Style(term.Cyan, "? $") + " " + c.scr.Code(sh, cmd[0], 0)}
@@ -1632,7 +1651,7 @@ func (c *chat) viewLines(v *toolView, w int) []string {
 		sh := term.NewHighlighter("sh")
 		more, mark, st := "", "", term.Green
 		if len(v.cmd) > 1 && !v.open {
-			more = fmt.Sprintf("  (+%d lines)", len(v.cmd)-1)
+			more = "  (+" + nLines(len(v.cmd)-1) + ")"
 		}
 		if r := v.res; r.Ran {
 			mark = "  ✓ " + took(r.Took)
@@ -1657,7 +1676,7 @@ func (c *chat) viewLines(v *toolView, w int) []string {
 		switch {
 		case code == nil:
 			lines = append(lines, in+s.Style(term.Dim, "  "+term.Cut(l, w-2)))
-		case v.tool == "read" && numbered: // "12<tab>code": the number gray, the code colored
+		case (v.tool == "read" || v.tool == "write") && numbered: // "12<tab>code": the number gray, the code colored
 			lines = append(lines, in+"  "+s.Style(term.Dim, num+"\t")+s.Code(code, text, w-10))
 		default:
 			lines = append(lines, in+"  "+s.Code(code, l, w-2))
@@ -1666,11 +1685,11 @@ func (c *chat) viewLines(v *toolView, w int) []string {
 	v.more = v.open && (len(v.out) > viewHeadLines || len(v.cmd) > 1)
 	switch {
 	case !v.open && len(v.out) > n:
-		lines = append(lines, in+s.Style(term.Dim, fmt.Sprintf("  … +%d lines · click ▸ to expand", len(v.out)-n)))
+		lines = append(lines, in+s.Style(term.Dim, "  … +"+nLines(len(v.out)-n)+" · click ▸ to expand"))
 	case v.more: // a second arrow at the bottom: a long open view collapses without scrolling back up
 		hint := " click the arrow to collapse"
 		if len(v.out) > n {
-			hint += fmt.Sprintf(" · … +%d lines in the run's state.json", len(v.out)-n)
+			hint += " · … +" + nLines(len(v.out)-n) + " in the run's state.json"
 		}
 		lines = append(lines, in+"  "+s.Style(term.Cyan, "▴")+s.Style(term.Dim, hint))
 	}
@@ -1841,6 +1860,9 @@ func (c *chat) render(ev loop.Event) {
 		v.n = len(v.out)
 		v.open = ev.Tool == "tasks" // the list is for the user: all of it
 		v.cmd, v.lang, v.res = shellCmd(ev.Tool, ev.Args), outLang(ev.Tool, ev.Args, ev.Out), ev.Result
+		if in, lines, lang, ok := fileView(ev.Tool, ev.Args, ev.Out); ok {
+			v.input, v.out, v.lang = in, lines, lang
+		}
 		c.addView(v, w)
 	case "answer":
 		if !c.streamed && !ev.Sub { // a helper's report shows under its delegate line
@@ -1919,6 +1941,8 @@ func outLang(tool, args, out string) string {
 	switch {
 	case tool == "read":
 		return filepath.Ext(a.Path)
+	case tool == "run_shell" && (strings.HasPrefix(a.Command, "git diff") || strings.HasPrefix(a.Command, "git show") || strings.HasPrefix(a.Command, "diff ")):
+		return "diff"
 	case tool == "run_shell" && len(f) > 1 && slices.Contains([]string{"cat", "head", "tail", "sed"}, f[0]) &&
 		!strings.ContainsAny(a.Command, "|;&<>$`\n") && term.NewHighlighter(filepath.Ext(f[len(f)-1])) != nil:
 		return filepath.Ext(f[len(f)-1])
@@ -1937,7 +1961,7 @@ func toolInput(tool, args string) string {
 	case tool == "run_shell" && a["command"] != nil:
 		first, rest, more := strings.Cut(strings.TrimSpace(fmt.Sprint(a["command"])), "\n")
 		if more {
-			first += fmt.Sprintf("  (+%d lines)", strings.Count(rest, "\n")+1)
+			first += "  (+" + nLines(strings.Count(rest, "\n")+1) + ")"
 		}
 		return first
 	case tool == "http_request" && a["url"] != nil:

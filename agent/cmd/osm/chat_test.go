@@ -1529,3 +1529,40 @@ func TestHeaderStatusAndStatusLine(t *testing.T) {
 		t.Fatalf("too narrow for the folder: %q", got)
 	}
 }
+
+func TestLineDiffKeepsCommonLines(t *testing.T) {
+	got := strings.Join(lineDiff("a\nb\nc\nd", "a\nB\nc\nd\ne"), "|")
+	if got != "  a|- b|+ B|  c|  d|+ e" {
+		t.Fatalf("diff: %s", got)
+	}
+	if in, lines, lang, ok := fileView("edit", `{"path":"x.py","old":"a\nb","new":"a\nc"}`, "edited x.py"); !ok || in != "x.py  +1 -1" || lang != "diff" || len(lines) != 3 {
+		t.Fatalf("edit view: %q %q %q %v", in, lines, lang, ok)
+	}
+	if in, lines, lang, ok := fileView("write", `{"path":"s.py","content":"import os\nprint(1)\n"}`, "wrote s.py (19 bytes)"); !ok || in != "s.py (2 lines)" || lang != ".py" || lines[1] != "2\tprint(1)" {
+		t.Fatalf("write view: %q %q %q %v", in, lines, lang, ok)
+	}
+	if _, _, _, ok := fileView("edit", `{"path":"x","old":"q","new":"r"}`, "(old text found 0 times: give more context)"); ok {
+		t.Fatal("a failed edit got a diff")
+	}
+}
+
+// An edit shows as a diff and a write as its numbered lines, while the model still gets the short result.
+func TestEditAndWriteShowTheChange(t *testing.T) {
+	r := newChat(t, "", toolCall("load", map[string]any{"name": "files"}),
+		toolCall("write", map[string]any{"path": "s.py", "content": "import os\nprint('hi')\n"}),
+		toolCall("edit", map[string]any{"path": "s.py", "old": "print('hi')", "new": "print('bye')\nprint(os.name)"}),
+		reply("edited-done", ""))
+	r.start()
+	r.typeKeys("write and fix the script\r")
+	r.waitFor(t, "edited-done")
+	r.exit(t)
+	out := r.transcript()
+	for _, want := range []string{"▸ write  s.py (2 lines)", "  1\timport os", "▸ edit  s.py  +2 -1", "  - print('hi')", "  + print('bye')", "  + print(os.name)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(r.fake.sent(t, 3), "edited s.py") || strings.Contains(r.fake.sent(t, 3), "print(os.name)\\n+") {
+		t.Fatal("the model must get only the short result")
+	}
+}

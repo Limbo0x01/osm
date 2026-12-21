@@ -73,6 +73,7 @@ var shellNames = set("sh bash zsh shell console shellsession terminal")
 type Highlighter struct {
 	lang  *lang
 	shell bool
+	diff  bool   // a unified diff: + green, - red, @@ cyan, the rest gray
 	open  string // generic: the closing mark of the comment or string the next line starts in
 
 	// shell state
@@ -94,6 +95,9 @@ func NewHighlighter(name string) *Highlighter {
 	name = strings.ToLower(strings.TrimPrefix(name, "."))
 	if shellNames[name] {
 		return &Highlighter{shell: true, cmd: true}
+	}
+	if name == "diff" || name == "patch" {
+		return &Highlighter{diff: true}
 	}
 	if l := langs[name]; l != nil {
 		return &Highlighter{lang: l}
@@ -122,8 +126,26 @@ func (s *Screen) Code(h *Highlighter, line string, width int) string {
 // Line splits one line into colored runes.
 func (h *Highlighter) Line(line string) []cell {
 	rs := []rune(line)
-	if h.shell {
+	switch {
+	case h.shell:
 		return h.shellLine(rs)
+	case h.diff:
+		st := Dim
+		switch {
+		case strings.HasPrefix(line, "+++"), strings.HasPrefix(line, "---"), strings.HasPrefix(line, "diff "):
+			st = Bold
+		case strings.HasPrefix(line, "+"):
+			st = Green
+		case strings.HasPrefix(line, "-"):
+			st = Red
+		case strings.HasPrefix(line, "@@"):
+			st = Cyan
+		}
+		cs := make([]cell, len(rs))
+		for i, r := range rs {
+			cs[i] = cell{r, st}
+		}
+		return cs
 	}
 	return h.codeLine(rs)
 }

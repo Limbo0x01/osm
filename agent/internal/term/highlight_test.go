@@ -8,7 +8,7 @@ import (
 
 // marks shows a line's colors: g{curl} is green, y{} yellow, c{} cyan, m{} magenta, b{} blue, d{} gray.
 func marks(cs []cell) string {
-	code := map[Style]string{Green: "g", Yellow: "y", Cyan: "c", Magenta: "m", Blue: "b", Dim: "d"}
+	code := map[Style]string{Green: "g", Yellow: "y", Cyan: "c", Magenta: "m", Blue: "b", Dim: "d", Red: "r"}
 	var b strings.Builder
 	for i := 0; i < len(cs); {
 		j := i
@@ -120,4 +120,9 @@ func TestCodeCutsToWidthAndCleans(t *testing.T) {
 	if got := s.Code(NewHighlighter("sh"), "echo \x1b]52;c;eA==\x07x", 0); strings.ContainsAny(got[5:], "\x07") || strings.Contains(got, "\x1b]") {
 		t.Fatalf("escape not cleaned: %q", got)
 	}
+}
+
+func TestDiffColors(t *testing.T) {
+	checkBlock(t, "diff", []string{"--- a/x", "+++ b/x", "@@ -1 +1 @@", "-old", "+new", " same"},
+		[]string{"--- a/x", "+++ b/x", "c{@@ -1 +1 @@}", "r{-old}", "g{+new}", "d{ same}"})
 }

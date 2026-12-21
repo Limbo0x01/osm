@@ -93,7 +93,7 @@ func (c *chat) liveLines(w int) []string {
 		clock := "  ⋯ " + took(time.Since(l.start))
 		head := s.Style(term.Cyan, "▸") + s.Style(term.Bold, " "+l.tool) + " " + s.Style(term.Plain, term.Cut(toolInput(l.tool, l.args), w-len(l.tool)-4-len(clock)))
 		if cmd := shellCmd(l.tool, l.args); cmd != nil {
-			more := map[bool]string{true: fmt.Sprintf("  (+%d lines)", len(cmd)-1), false: ""}[len(cmd) > 1]
+			more := map[bool]string{true: "  (+" + nLines(len(cmd)-1) + ")", false: ""}[len(cmd) > 1]
 			head = s.Style(term.Cyan, "▸") + s.Style(term.Dim, " $") + " " +
 				s.Code(term.NewHighlighter("sh"), cmd[0], w-4-term.StrWidth(more)-term.StrWidth(clock)) + s.Style(term.Dim, more)
 		}
