@@ -54,6 +54,7 @@ var commands = []term.Item{
 	{Label: "/plan", Detail: "<task>  look only: the agent reads and plans, changes nothing until you say yes"},
 	{Label: "/tasks", Detail: "the agent's step list for this conversation"},
 	{Label: "/btw", Detail: "<question>  side question on a snapshot of the conversation: answer inline, main thread untouched"},
+	{Label: "/clip", Detail: "show the last right-click copy (also in ~/.osm/clipboard.txt)"},
 	{Label: "/context", Detail: "what fills the context window, part by part"},
 	{Label: "/skills", Detail: "human-written playbooks the agent can load (~/.osm/skills)"},
 	{Label: "/lessons", Detail: "[forget NAME]  learned lessons (~/.osm/lessons), the agent's own writes"},
@@ -82,6 +83,7 @@ var examples = map[string]string{
 	"/mode":       "e.g. /mode auto on a live target: reads run, changes ask first",
 	"/tasks":      "e.g. see what the agent has left on a long engagement: /tasks",
 	"/btw":        "e.g. mid-hunt: /btw why is robots.txt 200 but /flag 404?",
+	"/clip":       "e.g. paste came up empty: /clip prints the last copy",
 	"/context":    "e.g. replies slow down: /context shows what fills the window",
 	"/skills":     "e.g. /skills lists playbooks; the agent loads one (idor, sqli) when the bug fits",
 	"/lessons":    "e.g. /lessons forget disallow-robot when one goes stale",
@@ -131,8 +133,9 @@ type chat struct {
 	extra   *tools.Extra   // the loadable tools, one per session
 	net     bool           // the jail shares the network: the conversation named an in-scope URL
 	effort  string         // off|low|medium|high|xhigh
-	steps   int
-	btws    []btwEntry // side questions, in memory only: answers never join c.msgs
+	steps    int
+	btws     []btwEntry // side questions, in memory only: answers never join c.msgs
+	lastYank term.YankResult
 
 	window map[string]int // context window per "provider/model": limit.context, else the server's /props
 
@@ -502,6 +505,8 @@ func (c *chat) command(text string) bool {
 		c.writeup(arg)
 	case "/btw":
 		c.btw(arg)
+	case "/clip":
+		c.clip()
 	case "/tasks":
 		if c.eng == nil || c.eng.State.TaskList() == "" {
 			c.say(term.Dim, "no task list yet")
@@ -1634,17 +1639,47 @@ func (c *chat) dragTo(y int) {
 func (c *chat) dragEnd() {}
 
 // rightClick copies the current selection (OSC 52 + tmux + system clipboard); with
-// no selection it highlights and copies the line under the cursor.
+// no selection it highlights and copies the line under the cursor. The result lands
+// in ~/.osm/clipboard.txt too, so the string is on disk even when no clipboard works.
 func (c *chat) rightClick(y int) {
 	if _, _, ok := c.scr.Selection(); !ok {
 		idx := c.histIdx(y)
 		c.scr.SetSelection(idx, idx)
 	}
-	if text := c.scr.Yank(); text != "" {
-		n := strings.Count(text, "\n")
-		first, _, _ := strings.Cut(strings.TrimRight(text, "\n"), "\n")
-		c.say(term.Dim, fmt.Sprintf("copied %d line%s: %s", n, map[int]string{1: "", 2: "s"}[min(n, 2)], term.Cut(first, max(1, c.o.Width()-12))))
+	r := c.scr.Yank()
+	if r.Text == "" {
+		return
 	}
+	c.lastYank = r
+	_ = os.WriteFile(filepath.Join(c.o.Home, ".osm", "clipboard.txt"), []byte(r.Text), 0o600)
+	n := strings.Count(r.Text, "\n")
+	first, _, _ := strings.Cut(strings.TrimRight(r.Text, "\n"), "\n")
+	where := []string{"osc52"}
+	if r.Tmux != "" {
+		where = append(where, "tmux")
+	}
+	if r.Sys != "" {
+		where = append(where, r.Sys)
+	}
+	c.say(term.Dim, fmt.Sprintf("copied %d line%s [%s]: %s", n, map[int]string{1: "", 2: "s"}[min(n, 2)],
+		strings.Join(where, " + "), term.Cut(first, max(1, c.o.Width()-20))))
+}
+
+// clip prints the last right-click copy (or the file on disk), for when the
+// clipboard paths all misbehave.
+func (c *chat) clip() {
+	if c.lastYank.Text != "" {
+		c.say(term.Dim, "last copy ("+strings.Join([]string{"osc52", c.lastYank.Tmux, c.lastYank.Sys}, " + ")+"):")
+		c.scr.Print(strings.Split(strings.TrimRight(c.lastYank.Text, "\n"), "\n")...)
+		return
+	}
+	b, err := os.ReadFile(filepath.Join(c.o.Home, ".osm", "clipboard.txt"))
+	if err != nil {
+		c.say(term.Dim, "nothing copied yet: left-drag to highlight, right click to copy")
+		return
+	}
+	c.say(term.Dim, "last copy (~/.osm/clipboard.txt):")
+	c.scr.Print(strings.Split(strings.TrimRight(string(b), "\n"), "\n")...)
 }
 
 // render shows the engine's progress. Everything from the model or a tool goes through Style (cleaned).

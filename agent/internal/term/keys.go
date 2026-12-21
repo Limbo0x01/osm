@@ -3,6 +3,7 @@ package term
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"strings"
 	"unicode/utf8"
 )
@@ -110,6 +111,9 @@ func (d *Decoder) Feed(chunk []byte) []Key {
 			if k.Code == Paste {
 				d.pasting = true
 			} else if k.Code >= 0 {
+				if os.Getenv("OSM_DEBUG") != "" {
+					fmt.Fprintf(os.Stderr, "key %d x=%d y=%d\n", k.Code, k.X, k.Y)
+				}
 				keys = append(keys, k)
 			}
 			i += n

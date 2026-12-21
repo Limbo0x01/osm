@@ -502,6 +502,20 @@ func osc52Payloads(t *testing.T, out string) []string {
 	}
 }
 
+// /clip after a right click prints the copy again (file fallback included).
+func TestClipShowsLastRightClickCopy(t *testing.T) {
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("!seq 1 3\r")
+	r.waitFor(t, "3")
+	r.typeKeys("/clip\r") // nothing yet
+	r.waitFor(t, "nothing copied yet")
+	r.exit(t)
+	if _, err := os.Stat(filepath.Join(r.opts.Home, ".osm", "clipboard.txt")); err == nil {
+		t.Fatal("clipboard.txt before any copy")
+	}
+}
+
 // Left click/drag only highlight; the right button copies. Headers toggle on left.
 func TestLeftSelectsRightCopies(t *testing.T) {
 	var buf bytes.Buffer
@@ -536,7 +550,8 @@ func TestLeftSelectsRightCopies(t *testing.T) {
 	if got := osc52Payloads(t, buf.String()); len(got) != 2 || got[1] != "three\n" {
 		t.Fatalf("bare right click yank: %q", got)
 	}
-	if !strings.Contains(buf.String(), "copied 1 line: three") || !strings.Contains(buf.String(), "copied 3 lines: two") {
+	if !strings.Contains(buf.String(), "copied 1 line [") || !strings.Contains(buf.String(), ": three") ||
+		!strings.Contains(buf.String(), "copied 3 lines [") || !strings.Contains(buf.String(), ": two") {
 		t.Fatalf("hint lines missing:\n%s", buf.String())
 	}
 	// header left click toggles, right click copies (no toggle)
@@ -559,8 +574,8 @@ func TestSelectionHighlightAndYank(t *testing.T) {
 	if !strings.Contains(buf.String(), "\x1b[7m\x1b[36mcyan\x1b[0m\x1b[7m\x1b[0m") {
 		t.Fatalf("highlighted replay:\n%q", buf.String())
 	}
-	if got := s.Yank(); got != "cyan\ntail\n" {
-		t.Fatalf("yank: %q", got)
+	if r := s.Yank(); r.Text != "cyan\ntail\n" {
+		t.Fatalf("yank: %+v", r)
 	}
 }
 

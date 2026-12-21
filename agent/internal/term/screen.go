@@ -101,30 +101,42 @@ func (s *Screen) Selection() (lo, hi int, ok bool) {
 	return s.lo, s.hi, s.lo >= 0 && s.hi >= s.lo
 }
 
+// YankResult: where the copy actually landed, so the hint can say it instead of
+// the user guessing. OSC52 always goes out; the rest are best effort.
+type YankResult struct {
+	Text string
+	OSC  bool   // the sequence went out (terminal may or may not take it)
+	Tmux string // "tmux" when load-buffer worked, "" when not in tmux or it failed
+	Sys  string // the clipboard tool that took it (xclip, wl-copy, ...), "" when none
+}
+
 // Yank copies the selection everywhere it can land: OSC 52 for the terminal, tmux's
 // buffer when inside tmux (Shift+V pastes it), and the system clipboard via the first
 // tool found (wl-copy/xclip/xsel/pbcopy/clip.exe) so Ctrl+Shift+V works even when the
-// outer terminal has no OSC 52. Returns the plain text; no selection = "".
-func (s *Screen) Yank() string {
+// outer terminal has no OSC 52. Returns the result; no selection = empty Text.
+func (s *Screen) Yank() YankResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	text := s.yankLocked()
-	if text == "" {
-		return ""
+	r := YankResult{OSC: true}
+	r.Text = s.yankLocked()
+	if r.Text == "" {
+		return r
 	}
 	if os.Getenv("TMUX") != "" { // best effort; the OSC 52 above already went out
 		if _, err := exec.LookPath("tmux"); err == nil {
 			cmd := exec.Command("tmux", "load-buffer", "-")
-			cmd.Stdin = strings.NewReader(text)
-			_ = cmd.Run()
+			cmd.Stdin = strings.NewReader(r.Text)
+			if err := cmd.Run(); err == nil {
+				r.Tmux = "tmux"
+			}
 		}
 	}
-	copySystem(text)
-	return text
+	r.Sys = copySystem(r.Text)
+	return r
 }
 
-// copySystem feeds text to the first clipboard tool on PATH (best effort).
-func copySystem(text string) {
+// copySystem feeds text to the first clipboard tool on PATH; returns its name or "".
+func copySystem(text string) string {
 	for _, c := range [][]string{
 		{"wl-copy"}, {"xclip", "-selection", "clipboard"}, {"xsel", "--clipboard", "--input"},
 		{"pbcopy"}, {"clip.exe"},
@@ -135,9 +147,10 @@ func copySystem(text string) {
 		cmd := exec.Command(c[0], c[1:]...)
 		cmd.Stdin = strings.NewReader(text)
 		if err := cmd.Run(); err == nil {
-			return
+			return c[0]
 		}
 	}
+	return ""
 }
 
 // YankOSC writes the selection as OSC 52 only (no subprocess): the live-copy path for

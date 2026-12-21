@@ -136,8 +136,8 @@ func TestCopySystemUsesFirstToolOnPath(t *testing.T) {
 	s := NewScreen(&buf, false)
 	s.Print("alpha", "beta")
 	s.SetSelection(0, 1)
-	if got := s.Yank(); got != "alpha\nbeta\n" {
-		t.Fatalf("yank: %q", got)
+	if r := s.Yank(); r.Text != "alpha\nbeta\n" || r.Sys != "wl-copy" || !r.OSC {
+		t.Fatalf("yank: %+v", r)
 	}
 	b, err := os.ReadFile(out)
 	if err != nil || string(b) != "alpha\nbeta\n" {
