@@ -25,15 +25,16 @@ import (
 )
 
 type Config struct {
-	Named       bool        // the task names the flag format, so the model's wrapper is kept
-	MaxSteps    int         // model turns with tool calls per attempt (push-backs and refused repeats don't count)
-	Attempts    int         // fresh attempts when one ends without an accepted flag
-	Ctx         int         // the model server's context window, in tokens
-	Effort      string      // off|low|medium|high|xhigh; "" = high
-	Reply       int         // tokens allowed per reply; 0 = 2048, what the 1.7B was trained with
-	Log         func(Event) // progress for people; nil = quiet
-	Delegate    bool        // offer the delegate tool: a helper with its own context runs a sub-task (the chat)
-	NoFlagCheck bool        // not a flag job (a chat message about something else): no push-back, only found flags reported
+	Named       bool                              // the task names the flag format, so the model's wrapper is kept
+	MaxSteps    int                               // model turns with tool calls per attempt (push-backs and refused repeats don't count)
+	Attempts    int                               // fresh attempts when one ends without an accepted flag
+	Ctx         int                               // the model server's context window, in tokens
+	Effort      string                            // off|low|medium|high|xhigh; "" = high
+	Reply       int                               // tokens allowed per reply; 0 = 2048, what the 1.7B was trained with
+	Log         func(Event)                       // progress for people; nil = quiet
+	Live        func(c tools.Call) io.WriteCloser // a jailed command's output while it runs (closed when it ends); nil = none
+	Delegate    bool                              // offer the delegate tool: a helper with its own context runs a sub-task (the chat)
+	NoFlagCheck bool                              // not a flag job (a chat message about something else): no push-back, only found flags reported
 }
 
 // Event is one piece of progress. Kind: step (a model reply: Step, Prompt, Gen tokens, TPS), tool (Tool, Args as the model
@@ -44,6 +45,7 @@ type Event struct {
 	Step, Prompt, Gen int
 	TPS               float64
 	Tool, Args, Out   string
+	Result            tools.Result // tool: how the call went (Ran, Exit, Took)
 	Text              string
 	Verdict           evidence.Verdict
 	Sub               bool // from a delegate's helper
@@ -397,6 +399,9 @@ func (e *Engine) prepCall(ctx context.Context, c tools.Call) (out string, run bo
 // runExec is the stateless middle: the tool itself plus the after hooks. No blackboard, audit or
 // supervisor state, so it is safe to run concurrently.
 func (e *Engine) runExec(ctx context.Context, c tools.Call) (r tools.Result, out string) {
+	if live := e.Cfg.Live; live != nil {
+		ctx = tools.WithLive(ctx, func() io.WriteCloser { return live(c) })
+	}
 	r = e.exec(ctx, c)
 	out = r.Out
 	if c.Name != "load" {
@@ -418,7 +423,7 @@ func (e *Engine) recordCall(c tools.Call, r tools.Result, out string) string {
 		e.Audit.Write("exec", map[string]any{"id": x.ID, "tool": c.Name, "input": r.Input, "sha256": x.SHA256, "ran": r.Ran})
 	}
 	out, _ = e.Sup.After(c.Name, c.Args, out)
-	e.emit(Event{Kind: "tool", Tool: c.Name, Args: c.Args, Out: out})
+	e.emit(Event{Kind: "tool", Tool: c.Name, Args: c.Args, Out: out, Result: r})
 	return out
 }
 

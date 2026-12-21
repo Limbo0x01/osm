@@ -245,3 +245,62 @@ func TestHTTPToolOnlyWithNetwork(t *testing.T) {
 		t.Fatalf("a web job must get the trained tools byte for byte: %s", web)
 	}
 }
+
+// liveBuf records what Box.Run streams, and when it was opened and closed.
+type liveBuf struct {
+	b              strings.Builder
+	opened, closed bool
+}
+
+func (l *liveBuf) Close() error { l.closed = true; return nil }
+
+// A command's output streams to the live writer as it comes (the first line before the command ends), the
+// writer is closed at the end, and the exit code and run time come back with the result.
+func TestRunStreamsLiveAndReportsExit(t *testing.T) {
+	tl := newTools(t, false)
+	lb := &liveBuf{}
+	firstSeen := make(chan string, 1)
+	ctx := WithLive(context.Background(), func() io.WriteCloser {
+		lb.opened = true
+		return writerFunc(func(p []byte) {
+			lb.b.Write(p)
+			select {
+			case firstSeen <- lb.b.String():
+			default:
+			}
+		}, lb)
+	})
+	done := make(chan Result, 1)
+	go func() {
+		b, _ := json.Marshal(map[string]string{"command": "echo first; sleep 0.5; echo second; exit 3"})
+		done <- tl.Call(ctx, "run_shell", string(b))
+	}()
+	select {
+	case got := <-firstSeen:
+		if !strings.Contains(got, "first") || strings.Contains(got, "second") {
+			t.Fatalf("first live write: %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no live output while the command ran")
+	}
+	r := <-done
+	if !lb.opened || !lb.closed || lb.b.String() != "first\nsecond\n" || r.Out != "first\nsecond" {
+		t.Fatalf("opened %v closed %v live %q out %q", lb.opened, lb.closed, lb.b.String(), r.Out)
+	}
+	if !r.Ran || r.Exit != 3 || r.Took < 400*time.Millisecond {
+		t.Fatalf("ran %v exit %d took %v", r.Ran, r.Exit, r.Took)
+	}
+	if r := call(tl, "run_shell", map[string]string{"command": "true"}); r.Exit != 0 || !r.Ran { // no live writer: still fine
+		t.Fatalf("plain run: %+v", r)
+	}
+}
+
+type funcWriter struct {
+	f func([]byte)
+	c io.Closer
+}
+
+func (w funcWriter) Write(p []byte) (int, error) { w.f(p); return len(p), nil }
+func (w funcWriter) Close() error                { return w.c.Close() }
+
+func writerFunc(f func([]byte), c io.Closer) io.WriteCloser { return funcWriter{f, c} }

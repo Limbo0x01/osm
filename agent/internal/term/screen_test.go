@@ -338,3 +338,29 @@ func termios(t *testing.T, fd int) syscall.Termios {
 	}
 	return tio
 }
+
+// Find matches any case, rune columns; Reveal brings a line far up into view and leaves a visible one alone.
+func TestFindAndReveal(t *testing.T) {
+	var buf bytes.Buffer
+	s := sized(&buf, 40, 10) // block 2 -> window 8
+	s.Print(append([]string{"Token: \x1b[33mABC\x1b[0m and token"}, lines("l", 30)...)...)
+	s.Bottom([]string{"> ", "hint"}, 2)
+	if got := s.Find("TOKEN"); len(got) != 2 || got[0] != (Pos{0, 0}) || got[1] != (Pos{0, 15}) {
+		t.Fatalf("find: %v", got)
+	}
+	if got := s.Find("abc"); len(got) != 1 || got[0] != (Pos{0, 7}) {
+		t.Fatalf("find through colors: %v", got)
+	}
+	s.Reveal(28) // on screen already: no move
+	if s.Offset() != 0 {
+		t.Fatalf("revealing a visible line scrolled: %d", s.Offset())
+	}
+	s.Reveal(0)
+	if p, ok := s.At(1, 1); !ok || p.Line != 0 {
+		t.Fatalf("line 0 not at the top after Reveal: %v %v (off %d)", p, ok, s.Offset())
+	}
+	s.Reveal(15)
+	if g := simTerm(t, buf.String(), 40, 10); g[2] != "l15" {
+		t.Fatalf("line 15 should sit a third down:\n%q", g)
+	}
+}

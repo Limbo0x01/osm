@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -93,26 +94,44 @@ func (c *Capped) Write(p []byte) (int, error) {
 // String is what was kept, as valid UTF-8.
 func (c *Capped) String() string { return strings.ToValidUTF8(string(c.b), "\uFFFD") }
 
-// Run executes argv in the jail and returns its combined output the way ctf/env.py formats it.
-func (b Box) Run(ctx context.Context, argv ...string) string {
+type liveKey struct{}
+
+// WithLive makes Box.Run stream a command's output while it runs (the chat's live view): start opens a writer
+// when the process starts (after any approval), gets the output as it comes, and is closed when it ends. The
+// call's context carries it, so parallel calls each get their own. The writer must not fail.
+func WithLive(ctx context.Context, start func() io.WriteCloser) context.Context {
+	return context.WithValue(ctx, liveKey{}, start)
+}
+
+// Run executes argv in the jail and returns its combined output the way ctf/env.py formats it, and its exit
+// code (-1: killed, or it didn't start).
+func (b Box) Run(ctx context.Context, argv ...string) (string, int) {
 	ctx, cancel := context.WithTimeout(ctx, b.Timeout)
 	defer cancel()
 	cmd := b.command(ctx, argv...)
 	var out Capped
 	cmd.Stdout, cmd.Stderr = &out, &out
+	if start, _ := ctx.Value(liveKey{}).(func() io.WriteCloser); start != nil {
+		if w := start(); w != nil {
+			defer w.Close()
+			both := io.MultiWriter(&out, w) // one writer for both: exec then copies them through one pipe, in order
+			cmd.Stdout, cmd.Stderr = both, both
+		}
+	}
 	err := cmd.Run()
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) && ctx.Err() == nil {
-		return "tool error: " + err.Error()
+		return "tool error: " + err.Error(), -1
 	}
+	code := cmd.ProcessState.ExitCode()
 	s := b.Limit(strings.TrimSpace(strings.ToValidUTF8(string(out.b), "\uFFFD")), out.lost)
 	if ctx.Err() == context.DeadlineExceeded {
-		return strings.TrimSpace(s + fmt.Sprintf("\n(command timed out after %ds and was killed)", int(b.Timeout.Seconds())))
+		return strings.TrimSpace(s + fmt.Sprintf("\n(command timed out after %ds and was killed)", int(b.Timeout.Seconds()))), code
 	}
 	if s == "" {
-		return fmt.Sprintf("(exit code %d, no output)", cmd.ProcessState.ExitCode())
+		return fmt.Sprintf("(exit code %d, no output)", code), code
 	}
-	return s
+	return s, code
 }
 
 // command: argv in the jail, in its own process group, which ctx's end kills whole.
@@ -190,9 +209,12 @@ type Tools struct {
 }
 
 // Result of one call. Ran: it executed against the target, so its output is evidence. Input: what the model sent.
+// Exit and Took: a jailed command's exit code and run time (after any approval), for the screen.
 type Result struct {
 	Out, Input, Blocked string
 	Ran                 bool
+	Exit                int
+	Took                time.Duration
 }
 
 // Call runs one tool call; args is the JSON object string from the model. Failures are output, not errors.
@@ -297,7 +319,9 @@ func (t *Tools) run(ctx context.Context, name, in string, argv ...string) Result
 	if r, ok := t.allowed(ctx, name, in); !ok {
 		return r
 	}
-	return Result{Out: t.Box.Run(ctx, argv...), Input: in, Ran: true}
+	start := time.Now()
+	out, code := t.Box.Run(ctx, argv...)
+	return Result{Out: out, Input: in, Ran: true, Exit: code, Took: time.Since(start)}
 }
 
 // readOnlyCmds: commands that only read, each with the flags that would make it write or run something else.

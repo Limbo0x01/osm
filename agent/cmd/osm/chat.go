@@ -152,6 +152,7 @@ type chat struct {
 	step, used int        // current step; tokens in the context (last reply's prompt + generated)
 	tps        float64    // last reply's generation speed
 	win        int        // the current model's context window, 0 = unknown
+	live       []*liveRun // jailed commands running now, drawn under the history until their view replaces them
 
 	vmu      sync.Mutex // views: the job's goroutine adds them while clicks toggle them
 	views    []toolView // the conversation's tool events, expandable (Ctrl+O / Ctrl+B / Ctrl+N / click)
@@ -172,9 +173,10 @@ type toolView struct {
 	input       string
 	out         []string
 	open        bool
-	more        bool     // its last line starts with the ▴ that collapses it (open and longer than the closed view)
-	cmd         []string // run_shell's command, whole: shown as "$ command", colored like a shell prompt
-	lang        string   // the output's language when known (a file's extension, json): colored, not gray
+	more        bool         // its last line starts with the ▴ that collapses it (open and longer than the closed view)
+	cmd         []string     // run_shell's command, whole: shown as "$ command", colored like a shell prompt
+	lang        string       // the output's language when known (a file's extension, json): colored, not gray
+	res         tools.Result // how it went: run_shell's header shows ✓ or ✗ exit N, and the time it took
 }
 
 func runChat(in io.Reader, out io.Writer, o chatOpts) int {
@@ -303,6 +305,10 @@ func (c *chat) prompt() (text string, ok bool) {
 			c.notice = "" // the copy note lasts until the next key or click
 		}
 		switch k.Code { // tool-view navigation: not text keys, never reach the input line
+		case term.CtrlF:
+			c.find()
+			c.drawPrompt()
+			continue
 		case term.CtrlO:
 			c.toggleView(c.sel)
 			c.drawPrompt()
@@ -405,18 +411,83 @@ func (c *chat) drawPrompt() {
 		}
 	}
 	c.mu.Lock()
-	hint := c.modelName() + " · ctx " + kilo(c.used) + " tokens"
-	if c.win > 0 {
-		hint = fmt.Sprintf("%s · ctx %s/%s · %s left", c.modelName(), kilo(c.used), kilo(c.win), kilo(max(0, c.win-c.used)))
-	}
-	if c.tps > 0 {
-		hint += fmt.Sprintf(" · %.0f t/s", c.tps)
-	}
-	hint += " · " + c.dirName() // last: the longest part, cut first on a narrow terminal
+	used, win, tps := c.used, c.win, c.tps
 	c.mu.Unlock()
-	hint = c.status() + hint
-	lines = append(lines, c.scr.Style(term.Dim, term.Cut(hint, w)))
+	ps := []piece{c.modeBadge(), {term.Dim, c.modelName()}}
+	if win > 0 { // ctx ▰▰▰▱▱▱▱▱ 38% 12.3k/32k: green, yellow from 60%, red from 85%
+		pct := min(100, used*100/win)
+		bar := strings.Repeat("▰", (pct+6)/13) + strings.Repeat("▱", 8-(pct+6)/13)
+		st := map[bool]term.Style{true: term.Green, false: term.Yellow}[pct < 60]
+		if pct >= 85 {
+			st = term.Red
+		}
+		ps = append(ps, piece{st, fmt.Sprintf("ctx %s %d%%", bar, pct)}, piece{term.Dim, kilo(used) + "/" + kilo(win)})
+	} else {
+		ps = append(ps, piece{term.Dim, "ctx " + kilo(used) + " tokens"})
+	}
+	if tps > 0 {
+		ps = append(ps, piece{term.Dim, fmt.Sprintf("%.0f t/s", tps)})
+	}
+	if sc := strings.Fields(strings.ReplaceAll(c.cfg.Scope, ",", " ")); len(sc) > 0 {
+		ps = append(ps, piece{term.Dim, "scope " + sc[0] + map[bool]string{true: fmt.Sprintf(" +%d", len(sc)-1), false: ""}[len(sc) > 1]})
+	}
+	ps = append(ps, piece{term.Dim, c.dirName()}) // last: the longest part, cut first on a narrow terminal
+	lines = append(lines, c.pieces(w, ps...))
 	c.scr.Bottom(lines, cur)
+}
+
+// piece: one part of a status line, in its own color.
+type piece struct {
+	st term.Style
+	s  string
+}
+
+// pieces joins a status line with " · ", after the copy note or scroll marker; too wide, the last parts are cut
+// (then dropped) first.
+func (c *chat) pieces(w int, ps ...piece) string {
+	if st := strings.TrimSuffix(c.status(), " · "); st != "" {
+		ps = append([]piece{{term.Dim, st}}, ps...)
+	}
+	width := func(ps []piece) int {
+		n := 0
+		for _, p := range ps {
+			n += term.StrWidth(p.s) + 3
+		}
+		return n - 3
+	}
+	for len(ps) > 1 && width(ps) > w {
+		last := &ps[len(ps)-1]
+		if room := w - (width(ps) - term.StrWidth(last.s)); room >= 12 {
+			last.s = term.Cut(last.s, room)
+			break
+		}
+		ps = ps[:len(ps)-1]
+	}
+	var b strings.Builder
+	for i, p := range ps {
+		if i > 0 {
+			b.WriteString(c.scr.Style(term.Dim, " · "))
+		}
+		b.WriteString(c.scr.Style(p.st, term.Cut(p.s, w)))
+	}
+	return b.String()
+}
+
+// modeBadge: the /mode, loud when commands run without asking.
+func (c *chat) modeBadge() piece {
+	st := map[string]term.Style{"yolo": term.Red, "auto": term.Yellow, "ask": term.Green, "plan": term.Cyan}[c.mode]
+	return piece{cmp.Or(st, term.Dim), strings.ToUpper(c.mode)}
+}
+
+// took: 0.3s, 12s, 4m05s.
+func took(d time.Duration) string {
+	switch {
+	case d < 10*time.Second:
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
 }
 
 // kilo: 950 -> "950", 1640 -> "1.6k" (the hint shows real tokens, not a percent of a window osm may not know).
@@ -786,7 +857,8 @@ func (c *chat) help(name string) {
 	case name == "":
 		c.say(term.Dim, "  !cmd      run cmd in your shell; its output joins the conversation\n"+
 			"  the agent can hand a sub-task to a helper with its own context, e.g. \"have a helper enumerate the subdomains\"\n"+
-			"  Alt+Enter or \\ then Enter: new line · Esc or Ctrl-C stops a job · Up/Down: history")
+			"  Alt+Enter or \\ then Enter: new line · Esc or Ctrl-C stops a job · Up/Down: history\n"+
+			"  Ctrl+F: search the conversation · click ▸ to open a tool's output · drag to select, right click copies")
 	}
 }
 
@@ -1082,7 +1154,7 @@ func (c *chat) begin(task string) error {
 		Audit: al,
 		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000, Lessons: lessonNames(c.extra.Lessons)},
 		Hooks: c.cfg.Hooks,
-		Cfg:   loop.Config{Attempts: 1, Log: c.render, Delegate: true},
+		Cfg:   loop.Config{Attempts: 1, Log: c.render, Delegate: true, Live: c.startLive},
 	}
 	if _, err := c.checkpoint(); err != nil {
 		c.say(term.Dim, "no automatic checkpoint: "+err.Error())
@@ -1124,8 +1196,9 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 		if c.step > 0 {
 			s += fmt.Sprintf(" · step %d", c.step)
 		}
+		lines := c.liveLines(c.o.Width())
 		c.mu.Unlock()
-		lines := []string{c.scr.Style(term.Dim, term.Cut(c.status()+s+" · Esc stops", c.o.Width()))}
+		lines = append(lines, c.pieces(c.o.Width(), c.modeBadge(), piece{term.Dim, s + " · Esc stops"}))
 		if c.line.Text() != "" {
 			v, _ := c.line.View(c.o.Width() - 10)
 			lines = append(lines, v+c.scr.Style(term.Dim, map[bool]string{true: "  (queued)", false: ""}[c.queued]))
@@ -1557,11 +1630,18 @@ func (c *chat) viewLines(v *toolView, w int) []string {
 	lines := []string{in + s.Style(term.Cyan, glyph) + s.Style(term.Bold, " "+v.tool) + "  " + s.Style(term.Plain, term.Cut(v.input, w-len(v.tool)-4))}
 	if v.cmd != nil { // "$ command": the rest of a long one shows open
 		sh := term.NewHighlighter("sh")
-		more := ""
+		more, mark, st := "", "", term.Green
 		if len(v.cmd) > 1 && !v.open {
 			more = fmt.Sprintf("  (+%d lines)", len(v.cmd)-1)
 		}
-		lines[0] = in + s.Style(term.Cyan, glyph) + s.Style(term.Dim, " $") + " " + s.Code(sh, v.cmd[0], w-4-len(more)) + s.Style(term.Dim, more)
+		if r := v.res; r.Ran {
+			mark = "  ✓ " + took(r.Took)
+			if r.Exit != 0 {
+				mark, st = map[bool]string{true: "  ✗ killed", false: fmt.Sprintf("  ✗ exit %d", r.Exit)}[r.Exit < 0]+" · "+took(r.Took), term.Red
+			}
+		}
+		room := w - 4 - term.StrWidth(more) - term.StrWidth(mark)
+		lines[0] = in + s.Style(term.Cyan, glyph) + s.Style(term.Dim, " $") + " " + s.Code(sh, v.cmd[0], room) + s.Style(term.Dim, more) + s.Style(st, mark)
 		for _, l := range v.cmd[1:] {
 			if v.open {
 				lines = append(lines, in+"    "+s.Code(sh, l, w-4))
@@ -1760,7 +1840,7 @@ func (c *chat) render(ev loop.Event) {
 			out: strings.Split(strings.TrimRight(ev.Out, "\n"), "\n")}
 		v.n = len(v.out)
 		v.open = ev.Tool == "tasks" // the list is for the user: all of it
-		v.cmd, v.lang = shellCmd(ev.Tool, ev.Args), outLang(ev.Tool, ev.Args, ev.Out)
+		v.cmd, v.lang, v.res = shellCmd(ev.Tool, ev.Args), outLang(ev.Tool, ev.Args, ev.Out), ev.Result
 		c.addView(v, w)
 	case "answer":
 		if !c.streamed && !ev.Sub { // a helper's report shows under its delegate line

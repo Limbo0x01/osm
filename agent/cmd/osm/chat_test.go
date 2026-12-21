@@ -329,7 +329,8 @@ func TestHintShowsContextLeftAndSpeed(t *testing.T) {
 	r := newChat(t, "", reply("hello", ""))
 	r.start()
 	r.typeKeys("hi\r")
-	r.waitFor(t, "ctx 120/100.0k · 99.9k left · 42 t/s") // the fake: 100 prompt + 20 generated, n_ctx 100000, 42 t/s
+	r.waitFor(t, "ctx ▱▱▱▱▱▱▱▱ 0% · 120/100.0k · 42 t/s") // the fake: 100 prompt + 20 generated, n_ctx 100000, 42 t/s
+	r.waitFor(t, "YOLO · ")                               // the mode badge leads the line
 	r.exit(t)
 }
 
@@ -411,7 +412,7 @@ func TestChatStreamsTheAnswerOnce(t *testing.T) {
 	r.start()
 	r.typeKeys("decode cipher.txt\r")
 	r.waitFor(t, "the second line")
-	r.waitFor(t, "ctx 120/")
+	r.waitFor(t, " 120/")
 	r.exit(t)
 	out := r.transcript()
 	if n := strings.Count(out, "first line"); n != 1 {
@@ -991,7 +992,7 @@ func TestJailCutsHostSocketsAndTerminal(t *testing.T) {
 	home := t.TempDir()
 	hide := hidden(home)
 	box := tools.Box{Dir: t.TempDir(), Home: t.TempDir(), Hide: hide, Show: shown(home, hide), Timeout: 10 * time.Second}
-	out := box.Run(context.Background(), "bash", "-c",
+	out, _ := box.Run(context.Background(), "bash", "-c",
 		"ls -A /run; echo ---; (: > /dev/tty) 2>/dev/null && echo tty-open || echo no-tty; cat /etc/resolv.conf >/dev/null 2>&1 && echo resolv-ok")
 	runList, rest, _ := strings.Cut(out, "---")
 	if f := strings.Fields(runList); len(f) > 1 || len(f) == 1 && f[0] != "systemd" {
@@ -1458,4 +1459,73 @@ func plainLines(ls []string) []string {
 		out[i] = ansiRE.ReplaceAllString(l, "")
 	}
 	return out
+}
+
+// Ctrl+F: the newest match first, Enter goes older; a match hidden in a closed view opens that view.
+func TestFindGoesThroughMatchesAndOpensViews(t *testing.T) {
+	c, _ := uiChat(t)
+	c.keys = make(chan term.Key, 64)
+	c.scr.Print("the secret is near")                                                            // line 0
+	c.addView(toolView{tool: "run_shell", input: "seq", out: append(lines(8), "SECRET=42")}, 80) // 1..7, the match hidden
+	c.scr.Print("no secret here")                                                                // line 8
+	for _, r := range "secret" {
+		c.keys <- term.Key{Code: term.Rune, Rune: r}
+	}
+	c.keys <- term.Key{Code: term.Esc}
+	c.find()
+	if lo, _, ok := c.scr.Selection(); !ok || lo != (term.Pos{Line: 8, Col: 3}) || c.views[0].open {
+		t.Fatalf("newest match: %v %v, view open %v", lo, ok, c.views[0].open)
+	}
+	for _, r := range "secret" {
+		c.keys <- term.Key{Code: term.Rune, Rune: r}
+	}
+	c.keys <- term.Key{Code: term.Enter} // older: the one inside the closed view
+	c.keys <- term.Key{Code: term.Esc}
+	c.find()
+	v := c.views[0]
+	if lo, hi, ok := c.scr.Selection(); !v.open || !ok || lo != (term.Pos{Line: v.start + 9, Col: 2}) || hi.Col != 8 { // "  SECRET=42": hi is one past
+		t.Fatalf("hidden match: view open %v, selection %v %v %v", v.open, lo, hi, ok)
+	}
+}
+
+// A running command shows live under the history: its header, a clock, and its output so far.
+func TestLiveRunShowsWhileRunning(t *testing.T) {
+	c, _ := uiChat(t)
+	w := c.startLive(tools.Call{Name: "run_shell", Args: `{"command":"nmap -p- t"}`})
+	if c.startLive(tools.Call{Name: "read", Args: `{}`}) != nil {
+		t.Fatal("a read got a live view")
+	}
+	io.WriteString(w, "Starting Nmap\nscan 10%\rscan 55%")
+	got := plainLines(c.liveLines(80))
+	if len(got) != 3 || !strings.HasPrefix(got[0], "▸ $ nmap -p- t  ⋯ 0.0s") || got[1] != "  Starting Nmap" || got[2] != "  scan 55%" {
+		t.Fatalf("live:\n%s", strings.Join(got, "\n"))
+	}
+	w.Close()
+	if len(c.live) != 0 {
+		t.Fatal("a finished run stayed live")
+	}
+}
+
+// The header says how a command ended; the status line leads with the mode and cuts the folder first.
+func TestHeaderStatusAndStatusLine(t *testing.T) {
+	c, _ := uiChat(t)
+	v := toolView{tool: "run_shell", cmd: []string{"false"}, out: []string{"(exit code 1, no output)"}, res: tools.Result{Ran: true, Exit: 1, Took: 1500 * time.Millisecond}}
+	if got := plainLines(c.viewLines(&v, 80))[0]; got != "▸ $ false  ✗ exit 1 · 1.5s" {
+		t.Fatalf("failed header: %q", got)
+	}
+	v.res.Exit = 0
+	if got := plainLines(c.viewLines(&v, 80))[0]; got != "▸ $ false  ✓ 1.5s" {
+		t.Fatalf("ok header: %q", got)
+	}
+	c.mode = "yolo"
+	ps := []piece{c.modeBadge(), {term.Dim, "model/x"}, {term.Dim, "~/work/a/long/folder/name"}}
+	if got := plainLines([]string{c.pieces(80, ps...)})[0]; got != "YOLO · model/x · ~/work/a/long/folder/name" {
+		t.Fatalf("wide: %q", got)
+	}
+	if got := plainLines([]string{c.pieces(30, ps...)})[0]; got != "YOLO · model/x · ~/work/a/lo…" {
+		t.Fatalf("narrow: %q", got)
+	}
+	if got := plainLines([]string{c.pieces(20, ps...)})[0]; got != "YOLO · model/x" {
+		t.Fatalf("too narrow for the folder: %q", got)
+	}
 }

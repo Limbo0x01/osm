@@ -542,3 +542,58 @@ func stripANSI(lines []string) []string {
 	}
 	return out
 }
+
+// Find returns where q occurs in the history (any case), in order: the line, and the rune column it starts at.
+func (s *Screen) Find(q string) []Pos {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return find(s.hist, q, 0)
+}
+
+// find: q's matches in lines, numbered from first.
+func find(lines []string, q string, first int) []Pos {
+	qs := []rune(strings.ToLower(q))
+	var out []Pos
+	if len(qs) == 0 {
+		return nil
+	}
+	for i, l := range lines {
+		rs := []rune(strings.ToLower(string(plain(l))))
+		for c := 0; c+len(qs) <= len(rs); c++ {
+			if string(rs[c:c+len(qs)]) == string(qs) {
+				out = append(out, Pos{first + i, c})
+				c += len(qs) - 1
+			}
+		}
+	}
+	return out
+}
+
+// FindIn reports whether q occurs in any of lines (any case): the chat's hidden tool-view text.
+func FindIn(lines []string, q string) bool { return len(find(lines, q, 0)) > 0 }
+
+// Reveal scrolls so history line i is on screen: unchanged if it already is, else a third of the way down.
+func (s *Screen) Reveal(i int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	w, h := s.dims()
+	s.recount(w)
+	if i < 0 || i >= len(s.cnt) {
+		return
+	}
+	win, total, row := max(1, h-len(s.block)), 0, 0
+	for k, n := range s.cnt {
+		if k == i {
+			row = total
+		}
+		total += n
+	}
+	shown := min(win, total)
+	top := total - shown - min(s.off, max(0, total-win))
+	if row >= top && row+s.cnt[i] <= top+shown {
+		return
+	}
+	top = max(0, row-win/3)
+	s.off = min(max(0, total-shown-top), max(0, total-win))
+	s.render()
+}
