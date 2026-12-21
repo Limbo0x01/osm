@@ -44,6 +44,7 @@ var commands = []term.Item{
 	{Label: "/models", Detail: "pick the model"},
 	{Label: "/connect", Detail: "[provider]  add a provider: pick a known one (only its key is asked) or any server"},
 	{Label: "/new", Detail: "start a fresh conversation"},
+	{Label: "/clear", Detail: "a fresh conversation on an empty screen"},
 	{Label: "/resume", Detail: "continue an earlier conversation"},
 	{Label: "/compact", Detail: "keep what was said, drop tool output and thinking (no tokens)"},
 	{Label: "/ctf", Detail: "[URL] [description]  solve the challenge in this folder, or at URL"},
@@ -56,10 +57,14 @@ var commands = []term.Item{
 	{Label: "/btw", Detail: "<question>  side question on a snapshot of the conversation: answer inline, main thread untouched"},
 	{Label: "/clip", Detail: "show the last right-click copy (also in ~/.osm/clipboard.txt)"},
 	{Label: "/context", Detail: "what fills the context window, part by part"},
+	{Label: "/status", Detail: "version, model, mode, scope, context, folders, jail, MCP servers"},
+	{Label: "/cost", Detail: "tokens this conversation sent and got back"},
+	{Label: "/copy", Detail: "copy the last answer"},
 	{Label: "/skills", Detail: "human-written playbooks the agent can load (~/.osm/skills)"},
 	{Label: "/lessons", Detail: "[forget NAME]  learned lessons (~/.osm/lessons), the agent's own writes"},
 	{Label: "/memory", Detail: "[add text | forget N]  notes kept across sessions (~/.osm/memory)"},
 	{Label: "/writeup", Detail: "[file]  write a bug report or CTF writeup from the evidence"},
+	{Label: "/export", Detail: "[file]  save the conversation as markdown, tool output whole"},
 	{Label: "/jobs", Detail: "[stop N]  commands running in the background"},
 	{Label: "/checkpoint", Detail: "save a copy of the work folder"},
 	{Label: "/undo", Detail: "[list | N]  put the work folder back as at a checkpoint"},
@@ -74,6 +79,11 @@ var examples = map[string]string{
 	"/models":     "e.g. a hard target needs a bigger model: /models, pick it, Enter",
 	"/connect":    "e.g. /connect openrouter, paste the key, then pick a model",
 	"/new":        "e.g. done with one program, starting the next: /new",
+	"/clear":      "e.g. the screen is full of old scans: /clear (/resume brings it back)",
+	"/status":     "e.g. which model and scope am I on: /status",
+	"/cost":       "e.g. on a paid API after a long hunt: /cost",
+	"/copy":       "e.g. paste the agent's summary into your notes: /copy",
+	"/export":     "e.g. keep the whole session with the report: /export h1-1234.md",
 	"/resume":     "e.g. continue yesterday's recon on the same program: /resume",
 	"/compact":    "e.g. the context is nearly full after long scans: /compact, then go on",
 	"/ctf":        "e.g. /ctf http://127.0.0.1:8080 login page, flag in the admin panel",
@@ -147,12 +157,13 @@ type chat struct {
 	asked    map[string]bool // finding -> lesson offer already made (one prompt per find)
 	queued   bool            // Enter was pressed during a job: the input line is sent when the job ends
 
-	mu         sync.Mutex // step, used, tps and phase are written by the job's goroutine
-	phase      string     // "thinking" or "writing" while a reply streams, else ""
-	step, used int        // current step; tokens in the context (last reply's prompt + generated)
-	tps        float64    // last reply's generation speed
-	win        int        // the current model's context window, 0 = unknown
-	live       []*liveRun // jailed commands running now, drawn under the history until their view replaces them
+	mu         sync.Mutex                   // step, used, tps and phase are written by the job's goroutine
+	phase      string                       // "thinking" or "writing" while a reply streams, else ""
+	step, used int                          // current step; tokens in the context (last reply's prompt + generated)
+	tps        float64                      // last reply's generation speed
+	win        int                          // the current model's context window, 0 = unknown
+	spent      struct{ calls, in, out int } // this conversation's model calls and tokens, helpers included (/cost)
+	live       []*liveRun                   // jailed commands running now, drawn under the history until their view replaces them
 
 	vmu      sync.Mutex // views: the job's goroutine adds them while clicks toggle them
 	views    []toolView // the conversation's tool events, expandable (Ctrl+O / Ctrl+B / Ctrl+N / click)
@@ -384,19 +395,29 @@ func (c *chat) prompt() (text string, ok bool) {
 func (c *chat) submit() (string, bool) {
 	text := c.line.Text()
 	c.line.Set("")
-	c.scr.Follow() // a new message: back to the live tail
-	echo := c.scr.Style(term.Bold, "> "+text)
-	if cmd, ok := strings.CutPrefix(text, "!"); ok { // your own shell command, colored like the agent's
-		echo = c.scr.Style(term.Bold, "> !") + c.scr.Code(term.NewHighlighter("sh"), cmd, 0)
+	c.scr.Follow()                           // a new message: back to the live tail
+	body, sh := strings.CutPrefix(text, "!") // your own shell command, colored like the agent's
+	h := term.NewHighlighter("sh")
+	var echo []string
+	for i, l := range strings.Split(body, "\n") { // a line each: Alt+Enter makes messages of several
+		p := "  "
+		if i == 0 {
+			p = "> " + map[bool]string{true: "!"}[sh]
+		}
+		if sh {
+			echo = append(echo, c.scr.Style(term.Bold, p)+c.scr.Code(h, l, 0))
+		} else {
+			echo = append(echo, c.scr.Style(term.Bold, p+l))
+		}
 	}
 	c.vmu.Lock() // turns move with the views' splices, which happen under vmu
-	c.turns = append(c.turns, c.scr.Print(echo))
+	c.turns = append(c.turns, c.scr.Print(echo...))
 	c.vmu.Unlock()
 	return text, true
 }
 
 func isCommand(s string) bool {
-	if s == "/quit" {
+	if _, ok := aliases[s]; ok {
 		return true
 	}
 	for _, it := range commands {
@@ -519,16 +540,34 @@ func kilo(n int) string {
 	return strconv.FormatFloat(float64(n)/1000, 'f', 1, 64) + "k"
 }
 
-func (c *chat) say(st term.Style, s string) { c.scr.Print(c.scr.Style(st, s)) }
+// say prints a message, a history line per line of it: a newline inside a line would reach the terminal raw.
+func (c *chat) say(st term.Style, s string) {
+	var ls []string
+	for _, l := range strings.Split(s, "\n") {
+		ls = append(ls, c.scr.Style(st, l))
+	}
+	c.scr.Print(ls...)
+}
 
 // command runs one slash command; false = quit. A first word with a "/" inside (/tmp/chal/x ...) is a path, so
 // such a message is a job, not an unknown command.
 func (c *chat) command(text string) bool {
 	name, arg, _ := strings.Cut(text, " ")
 	arg = strings.TrimSpace(arg)
+	name = cmp.Or(aliases[name], name)
 	switch name {
-	case "/exit", "/quit":
+	case "/exit":
 		return false
+	case "/clear":
+		c.clear()
+	case "/status":
+		c.showStatus()
+	case "/cost":
+		c.cost()
+	case "/copy":
+		c.copyAnswer()
+	case "/export":
+		c.export(arg)
 	case "/help":
 		c.help(arg)
 	case "/context":
@@ -864,11 +903,16 @@ func (c *chat) help(name string) {
 	if name != "" && !strings.HasPrefix(name, "/") {
 		name = "/" + name
 	}
+	name = cmp.Or(aliases[name], name)
 	shown := false
 	for _, it := range commands {
 		if name == "" || it.Label == name {
-			c.say(term.Plain, fmt.Sprintf("  %-9s %s", it.Label, it.Detail))
-			c.say(term.Dim, "            "+examples[it.Label])
+			also := ""
+			if a := alsoNamed(it.Label); a != nil {
+				also = "  (also " + strings.Join(a, ", ") + ")"
+			}
+			c.say(term.Plain, fmt.Sprintf("  %-11s %s", it.Label, it.Detail+also))
+			c.say(term.Dim, "              "+examples[it.Label])
 			shown = true
 		}
 	}
@@ -876,7 +920,7 @@ func (c *chat) help(name string) {
 	case !shown:
 		c.say(term.Red, "unknown command "+name+"; /help lists them")
 	case name == "":
-		c.say(term.Dim, "  !cmd      run cmd in your shell; its output joins the conversation\n"+
+		c.say(term.Dim, "  !cmd        run cmd in your shell; its output joins the conversation\n"+
 			"  the agent can hand a sub-task to a helper with its own context, e.g. \"have a helper enumerate the subdomains\"\n"+
 			"  Alt+Enter or \\ then Enter: new line · Esc or Ctrl-C stops a job · Up/Down: history\n"+
 			"  Ctrl+F: search the conversation · Alt+Up/Down: your previous/next message\n"+
@@ -1142,6 +1186,7 @@ func (c *chat) endConversation() {
 	c.scr.SetSide(c.sideLines())
 	c.mu.Lock()
 	c.used, c.tps = 0, 0
+	c.spent.calls, c.spent.in, c.spent.out = 0, 0, 0
 	c.mu.Unlock()
 }
 
@@ -2000,6 +2045,7 @@ func (c *chat) render(ev loop.Event) {
 	case "step":
 		c.endReply()
 		c.mu.Lock()
+		c.spent.calls, c.spent.in, c.spent.out = c.spent.calls+1, c.spent.in+ev.Prompt, c.spent.out+ev.Gen
 		if c.step = ev.Step; !ev.Sub { // a helper's context isn't the conversation's
 			c.used, c.tps = ev.Prompt+ev.Gen, ev.TPS
 		}
@@ -2032,12 +2078,12 @@ func (c *chat) render(ev loop.Event) {
 		c.verdicts[ev.Verdict.Claim] = ev.Verdict.OK
 		c.sideEvent(ev, false)
 		if v := ev.Verdict; v.OK {
-			s.Print(s.Style(term.Green, fmt.Sprintf("✓ %s verified (proof %s)", v.Claim, v.ExecID)))
+			c.say(term.Green, fmt.Sprintf("✓ %s verified (proof %s)", v.Claim, v.ExecID))
 		} else {
-			s.Print(s.Style(term.Red, fmt.Sprintf("✗ %s not verified: %s", v.Claim, v.Reason)))
+			c.say(term.Red, fmt.Sprintf("✗ %s not verified: %s", v.Claim, v.Reason))
 		}
 	case "note":
-		s.Print(s.Style(term.Dim, ev.Text))
+		c.say(term.Dim, ev.Text)
 	}
 }
 

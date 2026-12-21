@@ -1724,3 +1724,99 @@ func TestSidePanelFollowsEvents(t *testing.T) {
 		t.Fatalf("narrow: %d", cw())
 	}
 }
+
+// Every command in the menu has an example; every alias names a menu command. Typed through the input line (the
+// menu takes Enter), the session commands and other agents' names all work: none is an unknown command.
+func TestSessionCommandsAndAliases(t *testing.T) {
+	for _, it := range commands {
+		if examples[it.Label] == "" {
+			t.Errorf("%s has no example for /help", it.Label)
+		}
+	}
+	for a, to := range aliases {
+		if !slices.ContainsFunc(commands, func(it term.Item) bool { return it.Label == to }) || !isCommand(a) {
+			t.Errorf("alias %s -> %s isn't a command", a, to)
+		}
+	}
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("Here is **the summary**.", ""))
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "xclip"), []byte("#!/bin/sh\ncat > "+filepath.Join(dir, "clip")+"\n"), 0o755)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	r.start()
+	r.typeKeys("/cost\r")
+	r.waitFor(t, "nothing sent yet")
+	r.typeKeys("hi\r")
+	r.waitFor(t, "the summary")
+	for _, c := range [][2]string{
+		{"/status\r", "context  120 tokens"},
+		{"/config\r", "scope    "},
+		{"/usage\r", "1 model calls · 100 tokens in · 20 out"},
+		{"/copy\r", "copied the last answer, 24 chars"},
+		{"/todos\r", "no task list yet"},
+		{"/export out.md\r", "exported 2 messages to"},
+		{"/export out.md\r", "out.md exists"},
+		{"/help reset\r", "(also /reset)"},
+		{"/clear\r", "cleared: a new conversation"},
+	} {
+		r.typeKeys(c[0])
+		r.waitFor(t, c[1])
+	}
+	r.typeKeys("/q\r")
+	select {
+	case code := <-r.code:
+		r.keys.Close()
+		if code != 0 {
+			t.Fatalf("/q exit code %d", code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("/q didn't quit:\n%s", r.screen())
+	}
+	out := r.transcript()
+	if strings.Contains(out, "unknown command") || strings.Contains(out, "> hi") || strings.Contains(out, "/status") {
+		t.Fatalf("/clear should leave only what came after it; no command unknown:\n%s", out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "clip")); string(b) != "Here is **the summary**." {
+		t.Fatalf("clipboard %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.opts.Cwd, "out.md")); !strings.Contains(string(b), "## user\n\nhi") || !strings.Contains(string(b), "## assistant\n\nHere is **the summary**.") {
+		t.Fatalf("export:\n%s", b)
+	}
+}
+
+// /export: tool calls as name + arguments, tool output whole in a fence longer than any inside it.
+func TestExportFencesToolOutput(t *testing.T) {
+	c, _ := uiChat(t)
+	c.o.Cwd = t.TempDir()
+	call := model.ToolCall{Type: "function"}
+	call.Function.Name, call.Function.Arguments = "run_shell", `{"command":"cat README.md"}`
+	c.msgs = []model.Msg{{Role: "system", Content: "sys"}, {Role: "user", Content: "read it"},
+		{Role: "assistant", ToolCalls: []model.ToolCall{call}}, {Role: "tool", Content: "# Title\n```sh\nmake\n```\n"}}
+	c.export("x.md")
+	b, _ := os.ReadFile(filepath.Join(c.o.Cwd, "x.md"))
+	want := "## user\n\nread it\n\n**run_shell** `{\"command\":\"cat README.md\"}`\n\n````\n# Title\n```sh\nmake\n```\n````\n\n"
+	if string(b) != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", b, want)
+	}
+}
+
+// A message of several lines is several history lines: a newline inside one would reach the terminal raw (rows
+// drawn over each other, or the screen scrolled). Your own messages too (Alt+Enter), "!cmd" ones as well.
+func TestMultiLineTextIsSeveralLines(t *testing.T) {
+	c, _ := uiChat(t)
+	c.say(term.Dim, "☑ map the API\n☐ walk the ids")
+	c.line.Set("first\nsecond")
+	c.submit()
+	c.line.Set("!echo a\necho b")
+	c.submit()
+	for want, line := range map[string]int{"☐ walk the ids": 1, "> first": 2, "  second": 3, "> !echo a": 4, "  echo b": 5} {
+		if hits := c.scr.Find(want); len(hits) != 1 || hits[0] != (term.Pos{Line: line}) {
+			t.Errorf("%q: %v, want line %d", want, hits, line)
+		}
+	}
+	if len(c.turns) != 2 || c.turns[1] != 4 {
+		t.Fatalf("turns %v", c.turns)
+	}
+}

@@ -82,6 +82,14 @@ func (s *Screen) Open() {
 var lightPal = strings.NewReplacer("\x1b[32m", "\x1b[38;5;28m", "\x1b[33m", "\x1b[38;5;130m",
 	"\x1b[36m", "\x1b[38;5;30m", "\x1b[94m", "\x1b[34m")
 
+// Clear empties the history (/clear): the window starts over at the top, following new output.
+func (s *Screen) Clear() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hist, s.cnt, s.off, s.sel = nil, nil, 0, false
+	s.render()
+}
+
 // SetSide sets the side panel's lines, shown from the next frame on when Full leaves room right of Width: a dim
 // rule, a space, then each line, which must fit in the rest (Full - Width - 3 columns).
 func (s *Screen) SetSide(lines []string) {
