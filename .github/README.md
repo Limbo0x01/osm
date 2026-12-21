@@ -50,6 +50,25 @@ sandbox, and it works with any model: Claude, GPT, Gemini, OpenRouter, or one ru
 - **Memory between sessions**: your own playbooks, the lessons, and notes.
 - **Plugs into your tools** through MCP: Burp, IDA and others.
 
+## Lean on tokens
+
+osm keeps what it sends the model small: short instructions and 4 tools, about 1.1K tokens of overhead per request. As a
+session grows, old tool output gets cut. Here is osm against OpenCode on the same task, the same model and
+the same server:
+
+| Median of 3 runs | osm | OpenCode |
+|---|---|---|
+| Solved | 3/3 | 3/3 |
+| Input tokens sent for the task | **24.6K** (2.4× fewer) | 58.3K |
+| Sent with every request before any work (instructions + tools) | **1.1K** | 7.3K |
+| Prompt tokens the server had to process | **5.1K** | 9.0K |
+| Model compute time | **8.3 s** (about ⅓ less) | 12.6 s |
+
+On a paid API, fewer input tokens means a smaller bill. On a local model, a smaller prompt means faster answers.
+The task: an IDOR on a local practice API, with Muse Glimmer 1.5 30B on llama.cpp at medium effort. End-to-end
+time was about the same on a task this short. The method, every run, and the caveats are in
+[`agent/docs/benchmark.md`](../agent/docs/benchmark.md).
+
 ## Requirements
 
 - **Linux.** The sandbox is [bubblewrap](https://github.com/containers/bubblewrap), which is Linux-only.
