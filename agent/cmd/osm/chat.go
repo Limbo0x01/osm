@@ -53,6 +53,7 @@ var commands = []term.Item{
 	{Label: "/mode", Detail: "[yolo|auto|ask|plan]  run every command, ask for those that may change something, ask for all, or only look"},
 	{Label: "/plan", Detail: "<task>  look only: the agent reads and plans, changes nothing until you say yes"},
 	{Label: "/tasks", Detail: "the agent's step list for this conversation"},
+	{Label: "/btw", Detail: "<question>  side question on a snapshot of the conversation: answer inline, main thread untouched"},
 	{Label: "/context", Detail: "what fills the context window, part by part"},
 	{Label: "/skills", Detail: "human-written playbooks the agent can load (~/.osm/skills)"},
 	{Label: "/lessons", Detail: "[forget NAME]  learned lessons (~/.osm/lessons), the agent's own writes"},
@@ -80,6 +81,7 @@ var examples = map[string]string{
 	"/scope":      "e.g. /scope 10.10.11.0/24,app.example.com before testing that program",
 	"/mode":       "e.g. /mode auto on a live target: reads run, changes ask first",
 	"/tasks":      "e.g. see what the agent has left on a long engagement: /tasks",
+	"/btw":        "e.g. mid-hunt: /btw why is robots.txt 200 but /flag 404?",
 	"/context":    "e.g. replies slow down: /context shows what fills the window",
 	"/skills":     "e.g. /skills lists playbooks; the agent loads one (idor, sqli) when the bug fits",
 	"/lessons":    "e.g. /lessons forget disallow-robot when one goes stale",
@@ -130,6 +132,7 @@ type chat struct {
 	net     bool           // the jail shares the network: the conversation named an in-scope URL
 	effort  string         // off|low|medium|high|xhigh
 	steps   int
+	btws    []btwEntry // side questions, in memory only: answers never join c.msgs
 
 	window map[string]int // context window per "provider/model": limit.context, else the server's /props
 
@@ -497,6 +500,8 @@ func (c *chat) command(text string) bool {
 		}
 	case "/writeup":
 		c.writeup(arg)
+	case "/btw":
+		c.btw(arg)
 	case "/tasks":
 		if c.eng == nil || c.eng.State.TaskList() == "" {
 			c.say(term.Dim, "no task list yet")

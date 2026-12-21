@@ -1111,6 +1111,42 @@ func TestModelServerErrorsSayItOnce(t *testing.T) {
 	}
 }
 
+// /btw: one request, no tools, answer inline, and the second /btw's snapshot proves
+// the first question never went back into the main conversation.
+func TestBTWIsAOneShotSideQuestion(t *testing.T) {
+	r := newChat(t, "", reply("robots.txt is the hint, not the target", ""), reply("second answer", ""))
+	r.start()
+	r.typeKeys("/btw why is robots.txt 200?\r")
+	r.waitFor(t, "robots.txt is the hint, not the target")
+	r.typeKeys("/btw second question?\r")
+	r.waitFor(t, "second answer")
+	r.typeKeys("/btw\r") // bare: last answer again, no request
+	r.waitFor(t, "second question?")
+	time.Sleep(200 * time.Millisecond)
+	r.exit(t)
+	if n := r.fake.count(); n != 2 {
+		t.Fatalf("%d model requests, want 2 (bare /btw asks nothing)", n)
+	}
+	last := r.fake.bodies[1]
+	if _, ok := last["tools"]; ok {
+		t.Fatal("btw sent tool schemas: it must be tool-free")
+	}
+	msgs, _ := last["messages"].([]any)
+	if sys := msgs[0].(map[string]any)["content"].(string); !strings.Contains(sys, "by-the-way") {
+		t.Fatalf("system prompt:\n%s", sys)
+	}
+	joined := ""
+	for _, m := range msgs {
+		joined += m.(map[string]any)["content"].(string) + "\n"
+	}
+	if !strings.HasSuffix(strings.TrimSpace(joined), "second question?") {
+		t.Fatalf("last message is not the question:\n%s", joined)
+	}
+	if strings.Contains(joined, "why is robots.txt 200?") || strings.Contains(joined, "robots.txt is the hint") {
+		t.Fatal("first /btw leaked into the second snapshot: side questions must stay out of c.msgs")
+	}
+}
+
 func TestHelpShowsAnExampleForEveryCommand(t *testing.T) {
 	r := newChat(t, "")
 	r.start()
