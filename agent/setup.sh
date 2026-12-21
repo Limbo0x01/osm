@@ -1,0 +1,52 @@
+#!/bin/sh
+# One-time setup on Linux: bubblewrap and prlimit for the command jail (plus, on Ubuntu 24.04 and later, the AppArmor
+# rule bwrap needs), then build osm and link it as ~/.local/bin/osm. Safe to run again; asks for sudo only when
+# something system-wide is missing.
+set -e
+cd "$(dirname "$0")"
+[ "$(uname -s)" = Linux ] || { echo "osm needs Linux: the agent's commands run in a bubblewrap jail"; exit 1; }
+command -v go >/dev/null || { echo "install Go 1.22 or newer first (https://go.dev/dl/), then run this again"; exit 1; }
+
+# 1. bubblewrap (the jail) and prlimit (its memory and file-size limits)
+if ! command -v bwrap >/dev/null || ! command -v prlimit >/dev/null; then
+	echo "installing bubblewrap and util-linux (prlimit)"
+	if command -v apt-get >/dev/null; then sudo apt-get install -y bubblewrap util-linux
+	elif command -v dnf >/dev/null; then sudo dnf install -y bubblewrap util-linux
+	elif command -v pacman >/dev/null; then sudo pacman -S --needed --noconfirm bubblewrap util-linux
+	else echo "install bubblewrap and prlimit (util-linux) with your package manager, then run this again"; exit 1
+	fi
+fi
+
+# 2. Ubuntu 24.04+ blocks unprivileged user namespaces through AppArmor: allow them for bwrap alone
+if ! bwrap --ro-bind / / --unshare-net true 2>/dev/null; then
+	if [ -d /etc/apparmor.d ]; then
+		bw=$(readlink -f "$(command -v bwrap)")
+		echo "bwrap is blocked; adding /etc/apparmor.d/bwrap so $bw (and nothing else) may use user namespaces"
+		sudo tee /etc/apparmor.d/bwrap >/dev/null <<EOF
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap $bw flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+EOF
+		sudo apparmor_parser -r /etc/apparmor.d/bwrap
+	fi
+	bwrap --ro-bind / / --unshare-net true || { echo "bwrap still can't run: see Troubleshooting in the README"; exit 1; }
+fi
+
+# 3. build, link onto PATH, copy the example playbooks (never over yours)
+./build.sh
+mkdir -p "$HOME/.local/bin" "$HOME/.osm/skills"
+ln -sf "$PWD/osm" "$HOME/.local/bin/osm"
+for d in docs/skills/*/; do
+	n=$(basename "$d")
+	[ -e "$HOME/.osm/skills/$n" ] || cp -r "$d" "$HOME/.osm/skills/$n"
+done
+case ":$PATH:" in
+*":$HOME/.local/bin:"*) ;;
+*) echo "~/.local/bin is not on your PATH: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc (or ~/.zshrc)" ;;
+esac
+"$HOME/.local/bin/osm" -version
+echo "ready: cd into a work folder and run osm"

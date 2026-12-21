@@ -66,8 +66,8 @@ type Box struct {
 	Timeout   time.Duration
 }
 
-// JailWorks: bubblewrap with user and network namespaces (Ubuntu 24.04 needs the AppArmor profile from
-// ctf/install_tools.sh) and prlimit are usable.
+// JailWorks: bubblewrap with user and network namespaces (Ubuntu 24.04 needs the AppArmor rule agent/setup.sh
+// adds) and prlimit are usable.
 func JailWorks() bool {
 	if _, err := exec.LookPath("prlimit"); err != nil {
 		return false

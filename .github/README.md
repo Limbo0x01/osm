@@ -1,0 +1,254 @@
+# osm
+
+A security agent for your terminal. Give it a target that's in scope and it does the work itself: recon, web
+testing, CTF challenges. It runs real commands, reads what comes back and keeps going. Every command runs in a
+sandbox, and it works with any model: Claude, GPT, Gemini, OpenRouter, or one running on your own machine.
+
+> [!IMPORTANT]
+> Only point osm at systems you are allowed to test: your own, a bug bounty program's scope, a CTF.
+
+```
+> map the API on https://app.acme.test and check the order endpoints for IDOR
+▸ $ curl -s https://app.acme.test/api/orders/1041 -H "Cookie: session=A…"  ✓ 0.3s
+  HTTP/2 200
+  {"id":1041,"user":"alice","total":"89.00", …}
+  … +14 lines · click ▸ to expand
+▸ write  idor.py (18 lines)
+▸ $ python3 idor.py  ✓ 4.1s
+┌───────┬────────┬───────────────┐
+│ order │ status │ owner         │
+├───────┼────────┼───────────────┤
+│ 1041  │ 200    │ alice (you)   │
+│ 1042  │ 200    │ bob ← not you │
+└───────┴────────┴───────────────┘
+AUTO · anthropic/claude-sonnet-5-5 · ctx ▰▰▱▱▱▱▱▱ 23% · scope app.acme.test · ~/hunts/acme
+```
+
+## What you get
+
+- **An agent that acts.** It runs shell commands, sends HTTP requests, reads, writes and edits files, starts long
+  scans in the background and hands sub-tasks to a helper with its own context.
+- **A sandbox for every command.** Your files are read-only, your home folder is hidden, and only the folder you
+  started osm in can be written. Network access is off until you name a URL that is in scope.
+- **A scope.** Commands and requests that name a host outside your scope are blocked before they run.
+- **You decide what runs.** Four modes: run everything, ask before anything that changes something, ask before
+  every command, or plan only.
+- **Proof, not claims.** A flag counts only when a command's real output contains it: ✓ proven, ✗ not.
+- **A terminal UI built for this.** Command output streams live. Click ▸ to open or close any output. Edits show
+  as colored diffs and code is highlighted. Ctrl+F searches the whole session, right-click copies, and wide
+  terminals get a side panel with the agent's tasks, findings and files.
+- **Memory between sessions**: playbooks you write (skills), lessons the agent learns from its own wins, and notes.
+- **Plugs into your tools** through MCP: Burp, IDA and others.
+
+## Requirements
+
+- **Linux.** The sandbox is [bubblewrap](https://github.com/containers/bubblewrap), which is Linux-only.
+- **Go 1.22 or newer** to build it ([go.dev/dl](https://go.dev/dl/)).
+- **A model that can call tools**: an API key for a hosted model, or a model server on your machine (see below).
+- The tools you want the agent to use (curl, nmap, ffuf, sqlmap, nuclei, python3, …). It uses whatever is
+  installed on your machine.
+- Optional: `wl-copy`, `xclip` or `xsel`, so copies reach your system clipboard.
+
+## Install
+
+```sh
+git clone https://github.com/Limbo0x01/osm.git
+cd osm/agent
+./setup.sh
+```
+
+`setup.sh` installs bubblewrap and prlimit if they're missing. On Ubuntu 24.04 and later it also adds the AppArmor
+rule bubblewrap needs there; this affects only bubblewrap. Then it builds osm, links it as `~/.local/bin/osm` and
+copies the example playbook to `~/.osm/skills`. It asks for sudo only for the system-wide parts, and it is safe to run again.
+
+<details>
+<summary>Or by hand</summary>
+
+```sh
+sudo apt install bubblewrap util-linux        # or dnf / pacman
+cd osm/agent && ./build.sh                    # builds ./osm
+ln -s "$PWD/osm" ~/.local/bin/osm
+osm -version
+```
+
+On Ubuntu 24.04+, if `bwrap --ro-bind / / true` fails with "Operation not permitted", run `./setup.sh` once: it
+adds `/etc/apparmor.d/bwrap`.
+</details>
+
+To update: `git pull && ./build.sh` in `osm/agent`. Restart any osm that's already open to get the new version.
+
+## Pick a model
+
+Start `osm` and connect a provider once. osm saves it in `~/.osm/config.json`:
+
+```
+/connect anthropic      paste your key, or press Enter to use $ANTHROPIC_API_KEY
+/models                 pick the model (it lists what each provider serves)
+```
+
+Known providers: `anthropic`, `openai`, `openrouter`, `gemini`, `deepseek`, `mistral`, `xai`, `groq`,
+`cerebras`, `together`, `fireworks`. For any other OpenAI-compatible API, run `/connect` and choose your own name,
+base URL and key.
+
+**Local models** show up in `/models` by themselves when they are running on their usual port:
+
+| Server | Port |
+|---|---|
+| llama.cpp `llama-server` | 8090, 8001 or 8080 |
+| Ollama | 11434 |
+| LM Studio | 1234 |
+| vLLM | 8000 |
+
+```sh
+llama-server -m model.gguf --jinja -c 32768 --port 8090    # --jinja turns tool calling on
+```
+
+Don't start `llama-server` with `--tools`. That lets anything on your machine run commands through it, so osm
+refuses web jobs while it is on.
+
+The model has to support tool calling. Small local models work for simple tasks; real targets need a strong model.
+
+## Use it
+
+Start osm in the folder you want the agent to work in. That folder is the only place it can write.
+
+```sh
+mkdir -p ~/hunts/acme && cd ~/hunts/acme
+osm
+```
+
+```
+/scope app.acme.test,api.acme.test      what it may touch (default: this machine only)
+/mode auto                              ask me before anything that changes something
+find the login flow on https://app.acme.test and test it for auth bypasses
+```
+
+Type normally to give it a task, and follow up the same way. Press Esc to stop a job. Type `!cmd` to run a
+command yourself; its output joins the conversation. (`!cmd` runs in your own shell, not in the sandbox.)
+
+### Modes
+
+| Mode | What runs without asking |
+|---|---|
+| `yolo` (default) | everything |
+| `auto` | reads; anything that may change something asks first |
+| `ask` | nothing: every command asks |
+| `plan` | nothing changes: the agent looks, then proposes a plan for you to approve |
+
+When osm asks, click `[ run ]`, `[ skip ]` or `[ always ]`, or press y, n or a. Use `auto` or `ask` on live
+targets.
+
+### Commands
+
+| Command | |
+|---|---|
+| `/models`, `/connect [provider]` | pick the model, add a provider |
+| `/new`, `/clear` | fresh conversation (`/clear` also empties the screen); `/resume` brings old ones back |
+| `/resume`, `/retry` | continue an earlier conversation; send your last message again |
+| `/scope [targets]`, `/mode [mode]`, `/plan <task>` | what it may touch, what runs without asking, plan first |
+| `/think [level]`, `/steps [N]` | reasoning effort; tool steps per message |
+| `/tasks`, `/findings` | the agent's task list; the flags it proved (✓) or couldn't (✗) and the files it wrote |
+| `/status`, `/doctor` | where things stand; check the setup (model, key, sandbox, tools) |
+| `/context`, `/cost`, `/compact` | what fills the context, tokens used, shrink the history |
+| `/copy`, `/clip`, `/export [file]` | copy the last answer, show the last copy, save the session as markdown |
+| `/writeup [file]` | write a bug report or CTF writeup from the evidence |
+| `/jobs`, `/checkpoint`, `/undo` | background commands; save and restore the work folder |
+| `/skills`, `/lessons`, `/memory` | playbooks, learned lessons, notes kept across sessions |
+| `/mcp`, `/hooks` | MCP servers (Burp, IDA, …), your own scripts that check or log tool calls |
+| `/btw <question>` | a side question that doesn't touch the main conversation |
+| `/ctf [URL] [description]` | solve the challenge in this folder, or at URL |
+| `/help [command]`, `/exit` | |
+
+Names from other agents work too: `/reset` `/model` `/config` `/usage` `/todos` `/permissions` `/rewind`
+`/sessions` `/target` `/effort` `/version` `/flags` `/q`.
+
+### Keys and mouse
+
+| | |
+|---|---|
+| Enter · Alt+Enter | send · new line |
+| Tab | complete a command |
+| Esc or Ctrl+C | stop the job |
+| ↑ ↓ | your earlier messages |
+| Alt+↑ ↓ | jump between your messages in the conversation |
+| Ctrl+F | search everything, including hidden output |
+| click ▸ · Ctrl+O | open or close a command's output |
+| Ctrl+B · Ctrl+N | previous · next output |
+| drag · right-click | select · copy (right-click ▸ copies the whole output) |
+| wheel · PageUp/PageDown | scroll |
+| Ctrl+D | quit |
+
+### One CTF challenge, no chat
+
+```sh
+osm -dir ~/ctf/babyrev -desc "find the password" -cat rev -fmt 'flag{...}'
+osm -url http://127.0.0.1:8000 -desc "login bypass"
+OSM_API_KEY=sk-... osm -endpoint https://api.openai.com/v1 -model gpt-5 -dir ~/ctf/babyrev -desc "…"
+```
+
+It prints one JSON line with the result. Exit code 0 means a flag was proven, 1 means none, 2 means an error.
+`osm -h` lists every flag.
+
+## Safety: what the agent can and can't touch
+
+- **Files.** Every command runs in bubblewrap: the whole filesystem is read-only, and your home folder, `/media`,
+  `/mnt` and `/run` are hidden (except the folders on your `PATH`, so your tools still work). The agent can write
+  only to the work folder and its own scratch home (`~/.osm_ctf_home`). `/tmp` is private.
+- **Environment.** Commands start with a clean environment, so your API keys aren't in it. They have no terminal
+  to read your keys or write escape codes to, and they can't see your other processes.
+- **Limits.** Each command gets 4 GB of memory, 2 GB per file, and a 60 s timeout (`-timeout`). Long scans go to
+  background jobs instead.
+- **Network.** Off until the conversation names a URL inside your scope; then on for that conversation.
+- **Scope.** A command or request that names a host outside the scope is blocked, and the agent is told why. This
+  check reads the command text, so it guards against mistakes; it is not a firewall. A script can still build an
+  address at runtime, so set your scope and mode with that in mind.
+- **Kill switch.** While `~/.osm/KILL` exists, every job stops at once: `touch ~/.osm/KILL` from any terminal.
+- **Records.** Each conversation keeps a run folder `~/.osm/runs/<time>/` with an audit log of every call
+  (`audit.jsonl`), the agent's state and the conversation.
+- **Not sandboxed:** your own `!cmd` commands, and MCP servers you add. Those run as you.
+
+## Where things live
+
+| Path | |
+|---|---|
+| `~/.osm/config.json` | providers, keys (or `{env:NAME}` references), model, scope, MCP servers, hooks (mode 0600) |
+| `~/.osm/runs/` | one folder per conversation: audit log, state, conversation (for `/resume`) |
+| `~/.osm/skills/<name>/SKILL.md` | your playbooks; the agent loads one when the bug fits (example: `agent/docs/skills/idor`) |
+| `~/.osm/lessons/` | lessons the agent wrote after proven wins (`/lessons`) |
+| `~/.osm/memory/notes.md` | notes kept across sessions (`/memory`) |
+| `~/.osm/clipboard.txt` | your last copy |
+
+## Troubleshooting
+
+Run `/doctor` first. It checks the model server, the key, the sandbox, the kill switch, the clipboard and your tools.
+
+| Problem | Fix |
+|---|---|
+| `the bubblewrap jail is not usable` | run `agent/setup.sh`. On Debian with `kernel.unprivileged_userns_clone=0`: `sudo sysctl kernel.unprivileged_userns_clone=1` |
+| `… doesn't answer` / connection refused | start the model server, or `/models` to pick another |
+| the model answers but never runs anything | it needs tool calling: `llama-server --jinja`, or another model |
+| `not run: the model server … --tools` | restart `llama-server` without `--tools` |
+| every job stops at once | delete `~/.osm/KILL` |
+| a copy doesn't reach the clipboard | install `xclip` or `wl-copy`; `/clip` shows the last copy |
+| a new command says "unknown command" | restart osm after updating |
+
+## Development
+
+```sh
+cd agent
+go vet ./... && go test -race ./...    # sandbox tests need bubblewrap
+./build.sh                             # stamps the version from git tags
+```
+
+Go standard library only, no dependencies.
+
+| Path | |
+|---|---|
+| `agent/cmd/osm` | the CLI and the chat (commands, views, side panel) |
+| `agent/internal/loop` | the agent loop: model calls, tool calls, parallel batches, helpers |
+| `agent/internal/tools` | the sandbox (bubblewrap), the tools, background jobs, skills, MCP |
+| `agent/internal/term` | the terminal UI: screen, keys and mouse, markdown, syntax highlighting |
+| `agent/internal/scope` · `evidence` | what may be touched · what counts as proof |
+| `agent/internal/config` · `model` | providers and models · the OpenAI-compatible client |
+| `agent/internal/supervisor` · `audit` · `hooks` | budgets and loop guards · the audit log · your hook scripts |
+| `ctf/` | evaluation scripts (the challenge sets aren't included) |

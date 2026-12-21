@@ -246,8 +246,8 @@ func run() int {
 	fail := func(f string, a ...any) int { fmt.Fprintf(os.Stderr, "osm: "+f+"\n", a...); return 2 }
 
 	if !tools.JailWorks() {
-		return fail("the bubblewrap jail is not usable (sudo apt install bubblewrap; Ubuntu 24.04 also needs the " +
-			"AppArmor profile from ctf/install_tools.sh). Not running model commands unconfined.")
+		return fail("the bubblewrap jail is not usable: run agent/setup.sh (it installs bubblewrap and prlimit, and adds " +
+			"the AppArmor rule Ubuntu 24.04 needs). Not running model commands unconfined.")
 	}
 	if *dir == "" && *url == "" && *task == "" && *resume == "" {
 		return chatMain(home, *kill, *jailHome, *timeout)

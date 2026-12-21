@@ -230,7 +230,7 @@ func (c *chat) doctor() {
 	if tools.JailWorks() {
 		line("✓", "jail", "bubblewrap and prlimit: commands run jailed")
 	} else {
-		line("✗", "jail", "bubblewrap or prlimit not usable: install both (Ubuntu 24.04 also needs the AppArmor profile from ctf/install_tools.sh)")
+		line("✗", "jail", "bubblewrap or prlimit not usable: run agent/setup.sh")
 	}
 	if _, err := os.Stat(c.o.Kill); err == nil {
 		line("✗", "kill", c.o.Kill+" exists: every job stops at once (delete it)")
