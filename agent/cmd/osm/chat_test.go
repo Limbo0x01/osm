@@ -429,10 +429,10 @@ func TestToolViewExpandToggle(t *testing.T) {
 	r := newChat(t, "", reply("", "seq 1 10"), reply("done", ""))
 	r.start()
 	r.typeKeys("list ten\r")
-	r.waitFor(t, "… +5 lines · click to expand") // collapsed: header + first 5
-	r.typeKeys("\x0f")                           // Ctrl+O: expand the last view
+	r.waitFor(t, "… +5 lines · click ▸ to expand") // collapsed: header + first 5
+	r.typeKeys("\x0f")                             // Ctrl+O: expand the last view
 	r.waitFor(t, "▾ $ seq 1 10")
-	r.waitFor(t, "▴ click to collapse")
+	r.waitFor(t, "▴ click the arrow to collapse")
 	r.typeKeys("\x0f") // collapse again
 	for end := time.Now().Add(5 * time.Second); strings.Count(r.screen(), "… +5 lines") < 2; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
@@ -458,28 +458,40 @@ func uiChat(t *testing.T) (*chat, *bytes.Buffer) {
 	return c, &buf
 }
 
-// A click on "+N lines" expands the view in place; a click on its "collapse" line, or the header, hides it.
-func TestClickMoreExpandsAndCollapses(t *testing.T) {
+// Only the arrows toggle: ▸ on the header opens the view in place, ▾ or the ▴ on its last line closes it.
+// A click or drag anywhere else in the block selects text, header and "+N lines" line included.
+func TestOnlyTheArrowToggles(t *testing.T) {
 	c, _ := uiChat(t)
 	c.scr.Print("banner")                                                         // row 1
 	c.addView(toolView{tool: "run_shell", input: "seq 1 10", out: lines(10)}, 80) // rows 2..8: header, 5 lines, "+5 lines"
-	if v := c.views[0]; v.start != 1 || v.span != 7 || !v.more {
+	if v := c.views[0]; v.start != 1 || v.span != 7 || v.more {
 		t.Fatalf("collapsed: %+v", v)
 	}
-	c.clickView(5, 8) // the "+5 lines" row
-	if v := c.views[0]; !v.open || v.span != 12 || c.scr.HistLen() != 13 {
-		t.Fatalf("after clicking more: open %v span %d hist %d", v.open, v.span, c.scr.HistLen())
+	for _, xy := range [][2]int{{2, 2}, {6, 2}, {5, 8}, {3, 5}} { // header text, its input, "+5 lines", an output line
+		c.clickView(xy[0], xy[1])
+		if c.views[0].open || !c.dragging {
+			t.Fatalf("click at %v toggled (open %v) or didn't start a selection", xy, c.views[0].open)
+		}
 	}
-	c.clickView(5, 13) // the "collapse" row: banner + header + 10 lines + it
-	if v := c.views[0]; v.open || v.span != 7 || c.scr.HistLen() != 8 {
-		t.Fatalf("after clicking collapse: open %v span %d hist %d", v.open, v.span, c.scr.HistLen())
+	c.clickView(3, 2) // header, on the "$"
+	c.dragTo(12, 2)   // drag along it: highlights, doesn't toggle
+	if lo, hi, ok := c.scr.Selection(); !ok || lo != (term.Pos{Line: 1, Col: 2}) || hi != (term.Pos{Line: 1, Col: 12}) || c.views[0].open {
+		t.Fatalf("drag over the header: %v %v %v open %v", lo, hi, ok, c.views[0].open)
 	}
-	c.clickView(1, 2) // the header toggles too
-	if !c.views[0].open {
-		t.Fatal("header click didn't expand")
+	c.clickView(1, 2) // the ▸ itself (column 1)
+	if v := c.views[0]; !v.open || v.span != 12 || !v.more || c.scr.HistLen() != 13 {
+		t.Fatalf("after the arrow: open %v span %d more %v hist %d", v.open, v.span, v.more, c.scr.HistLen())
 	}
 	if _, _, ok := c.scr.Selection(); ok {
 		t.Fatal("a toggle click left a selection")
+	}
+	c.clickView(1, 13) // the last line's text, not its ▴ (column 3)
+	if !c.views[0].open {
+		t.Fatal("the collapse line's text toggled")
+	}
+	c.clickView(3, 13) // its ▴
+	if v := c.views[0]; v.open || v.span != 7 || c.scr.HistLen() != 8 {
+		t.Fatalf("after the bottom arrow: open %v span %d hist %d", v.open, v.span, c.scr.HistLen())
 	}
 }
 
@@ -1410,7 +1422,7 @@ func TestShellViewShowsTheCommand(t *testing.T) {
 		t.Fatalf("closed:\n%s", strings.Join(got, "\n"))
 	}
 	v.open = true
-	if got := plainLines(c.viewLines(&v, 80)); strings.Join(got, "\n") != "▾ $ cat > a.py <<'EOF'\n    print(1)\n    EOF\n  (exit code 0, no output)\n  ▴ click to collapse" || !v.more {
+	if got := plainLines(c.viewLines(&v, 80)); strings.Join(got, "\n") != "▾ $ cat > a.py <<'EOF'\n    print(1)\n    EOF\n  (exit code 0, no output)\n  ▴ click the arrow to collapse" || !v.more {
 		t.Fatalf("open:\n%s", strings.Join(got, "\n"))
 	}
 	c.scr = term.NewScreen(&bytes.Buffer{}, true) // colored: the command like zsh, a read file by its language

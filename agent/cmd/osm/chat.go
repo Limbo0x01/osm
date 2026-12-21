@@ -172,7 +172,7 @@ type toolView struct {
 	input       string
 	out         []string
 	open        bool
-	more        bool     // its last line is the "+N lines" / "collapse" line, which a click toggles
+	more        bool     // its last line starts with the ▴ that collapses it (open and longer than the closed view)
 	cmd         []string // run_shell's command, whole: shown as "$ command", colored like a shell prompt
 	lang        string   // the output's language when known (a file's extension, json): colored, not gray
 }
@@ -1553,14 +1553,15 @@ const (
 func (c *chat) viewLines(v *toolView, w int) []string {
 	s, in := c.scr, v.in
 	glyph := map[bool]string{true: "▾", false: "▸"}[v.open]
-	lines := []string{in + s.Style(term.Cyan, glyph+" "+v.tool) + "  " + s.Style(term.Plain, term.Cut(v.input, w-len(v.tool)-4))}
+	// the arrow is the only button (blue): a click anywhere else selects text
+	lines := []string{in + s.Style(term.Cyan, glyph) + s.Style(term.Bold, " "+v.tool) + "  " + s.Style(term.Plain, term.Cut(v.input, w-len(v.tool)-4))}
 	if v.cmd != nil { // "$ command": the rest of a long one shows open
 		sh := term.NewHighlighter("sh")
 		more := ""
 		if len(v.cmd) > 1 && !v.open {
 			more = fmt.Sprintf("  (+%d lines)", len(v.cmd)-1)
 		}
-		lines[0] = in + s.Style(term.Cyan, glyph+" $") + " " + s.Code(sh, v.cmd[0], w-4-len(more)) + s.Style(term.Dim, more)
+		lines[0] = in + s.Style(term.Cyan, glyph) + s.Style(term.Dim, " $") + " " + s.Code(sh, v.cmd[0], w-4-len(more)) + s.Style(term.Dim, more)
 		for _, l := range v.cmd[1:] {
 			if v.open {
 				lines = append(lines, in+"    "+s.Code(sh, l, w-4))
@@ -1582,17 +1583,16 @@ func (c *chat) viewLines(v *toolView, w int) []string {
 			lines = append(lines, in+"  "+s.Code(code, l, w-2))
 		}
 	}
-	v.more = true
+	v.more = v.open && (len(v.out) > viewHeadLines || len(v.cmd) > 1)
 	switch {
 	case !v.open && len(v.out) > n:
-		lines = append(lines, in+s.Style(term.Cyan, fmt.Sprintf("  … +%d lines", len(v.out)-n))+s.Style(term.Dim, " · click to expand"))
-	case v.open && len(v.out) > n:
-		lines = append(lines, in+s.Style(term.Dim, fmt.Sprintf("  … +%d lines in the run's state.json", len(v.out)-n))+
-			s.Style(term.Cyan, " · ▴ click to collapse"))
-	case v.open && (len(v.out) > viewHeadLines || len(v.cmd) > 1):
-		lines = append(lines, in+s.Style(term.Cyan, "  ▴ click to collapse"))
-	default:
-		v.more = false
+		lines = append(lines, in+s.Style(term.Dim, fmt.Sprintf("  … +%d lines · click ▸ to expand", len(v.out)-n)))
+	case v.more: // a second arrow at the bottom: a long open view collapses without scrolling back up
+		hint := " click the arrow to collapse"
+		if len(v.out) > n {
+			hint += fmt.Sprintf(" · … +%d lines in the run's state.json", len(v.out)-n)
+		}
+		lines = append(lines, in+"  "+s.Style(term.Cyan, "▴")+s.Style(term.Dim, hint))
 	}
 	return lines
 }
@@ -1644,8 +1644,8 @@ func (c *chat) navView(dir int) {
 	c.redrawView(c.sel)
 }
 
-// clickView: a click on a view's header or its "+N lines"/"collapse" line toggles it; anywhere else the left
-// button starts a selection (dragging highlights, the right button copies).
+// clickView: a click on a view's arrow (▸/▾ on its header, ▴ on its last line when open) toggles it; anywhere
+// else the left button starts a selection (dragging highlights, the right button copies).
 func (c *chat) clickView(x, y int) {
 	p, ok := c.scr.At(x, y)
 	c.scr.ClearSelection()
@@ -1656,7 +1656,8 @@ func (c *chat) clickView(x, y int) {
 	c.vmu.Lock()
 	hit := -1
 	for i, v := range c.views {
-		if p.Line == v.start || v.more && p.Line == v.start+v.span-1 {
+		arrow := len([]rune(v.in)) // the arrow's rune in the header; the bottom ▴ is two further in
+		if p.Line == v.start && p.Col == arrow || v.more && p.Line == v.start+v.span-1 && p.Col == arrow+2 {
 			hit = i
 		}
 	}
