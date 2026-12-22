@@ -30,6 +30,7 @@ func TestWhatAHuntLeftOpen(t *testing.T) {
 		asked("alice", "/api/none/1", "404", ""),
 		{Tool: "request_as", Ran: true, Input: "GET http://t.test:80/api/notes/{1-2} as all", Out: "http://t.test:80/api/notes/1  alice 200, bob 403, anonymous 401; alice sees alice's private data\nhttp://t.test:80/api/notes/2  alice 404, bob 404, anonymous 401"},
 		{Tool: "request_as", Ran: true, Input: "GET http://t.test:80/api/pets/{1-1} as all", Out: "http://t.test:80/api/pets/1  alice 200, bob 200, anonymous 401"},
+		{Tool: "request_as", Ran: true, Input: "GET http://t.test:80/api/own/{1-9} as all", Out: "http://t.test:80/api/own/{1-9}  alice 200, bob 200, anonymous 401; " + tools.SameForAll + "; alice sees alice's private data"},
 		{Tool: "prove_access", Ran: true, Input: "GET http://t.test:80/api/bills/5 as alice, bob, anonymous", Out: "NOT PROVEN: alice is refused (HTTP 403): the check works here"},
 		{Tool: "request_as", Ran: false, Input: "GET http://t.test:80/api/blocked/5 as alice"},
 	}

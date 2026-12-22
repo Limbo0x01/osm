@@ -28,7 +28,7 @@ const maxListed = 15 // addresses in a list for the model
 
 var (
 	urlRE        = regexp.MustCompile(`https?://[^\s"'<>\\|;)]+`)
-	sweepRE      = regexp.MustCompile(`(?m)^(https?://\S+)  (\S+ \d{3}(?:, \S+ \d{3})*)(?:;|$)`)
+	sweepRE      = regexp.MustCompile(`(?m)^(https?://\S+)  (\S+ \d{3}(?:, \S+ \d{3})*)(?:; (.*))?$`)
 	provenRE     = regexp.MustCompile(`(?m)^PROVEN: .* at GET (\S+)$`)
 	incompleteRE = regexp.MustCompile(` (400|422|500)$`)
 	statusRE     = regexp.MustCompile(`^HTTP/\S+ (\d{3})`)
@@ -58,7 +58,7 @@ func shapeOf(path, query string) (shape string, ids []string) {
 		}
 		slices.Sort(ks)
 		for i, k := range ks {
-			if isID(q.Get(k)) && !slices.Contains([]string{"limit", "offset", "page", "size", "per_page"}, k) {
+			if isID(q.Get(k)) && !slices.Contains([]string{"limit", "offset", "skip", "page", "size", "per_page"}, k) {
 				ids, ks[i] = append(ids, q.Get(k)), k+"={id}"
 			}
 		}
@@ -124,6 +124,9 @@ func addresses(execs []blackboard.Exec) []*address {
 					who, st, _ := strings.Cut(p, " ")
 					a := add(f[0], m[1], who, st)
 					if m := many[len(many)-1]; a != nil && len(many) >= 5 && !strings.Contains(m[2], " 2") {
+						a.settled = true
+					}
+					if a != nil && len(many) == 1 && strings.HasPrefix(m[3], tools.SameForAll) && !strings.Contains(m[3], "gets the same as") { // everyone gets their own, whatever the id
 						a.settled = true
 					}
 				}

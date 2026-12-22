@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -24,6 +25,9 @@ const (
 	maxProofs = 6     // replayed per call
 	sample    = 1200  // chars shown of each different answer
 )
+
+// SameForAll notes ids that all got one and the same answer: whatever the server does there, it isn't looking up that id.
+const SameForAll = "the same answer for each of these ids"
 
 var (
 	rangeRE  = regexp.MustCompile(`\{(\d{1,15})-(\d{1,15})\}`)
@@ -123,6 +127,15 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 			}
 		}
 	}
+	again := len(urls) > 1
+	for _, u := range urls {
+		for _, n := range names {
+			again = again && t.asked[n+" "+u]
+		}
+	}
+	if again {
+		return refuse("you asked for exactly these as " + strings.Join(names, ", ") + " before and nothing was changed since: the answers are the same. Go on with another address, or finish")
+	}
 	if r, ok := t.allowed(ctx, "request_as", in); !ok {
 		return r
 	}
@@ -142,10 +155,18 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 		}
 	}
 	wg.Wait()
+	for _, u := range urls {
+		for _, n := range names {
+			if t.asked == nil {
+				t.asked = map[string]bool{}
+			}
+			t.asked[n+" "+u] = true
+		}
+	}
 
 	res := Result{Input: in, Ran: true}
 	var lines, samples []string
-	gone, from := "", 0 // ids in a row where nobody got anything: one line
+	last, from := "", 0 // ids in a row where nobody got anything, or all got the same: one line
 	var proofs strings.Builder
 	shown, proved := map[string]bool{}, 0
 	for i, u := range urls {
@@ -190,16 +211,23 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 			}
 		}
 		all := strings.Join(st, ", ")
-		if m := rangeRE.FindStringSubmatchIndex(rawURL); m != nil && !strings.Contains(all, " 2") {
+		if m := rangeRE.FindStringSubmatchIndex(rawURL); m != nil {
 			lo, _ := strconv.Atoi(rawURL[m[2]:m[3]])
-			if all != gone {
-				gone, from = all, lo+i
+			now := all
+			if strings.Contains(all, " 2") {
+				for _, out := range outs[i] {
+					now += "\x00" + bodyOf(out)
+				}
+			}
+			if now != last {
+				last, from = now, lo+i
 			} else {
 				lines = lines[:len(lines)-1]
 				u = fmt.Sprintf("%s{%d-%d}%s", rawURL[:m[0]], from, lo+i, rawURL[m[1]:])
+				if now != all {
+					notes = append([]string{SameForAll}, notes...)
+				}
 			}
-		} else {
-			gone = ""
 		}
 		l := u + "  " + all
 		if len(notes) > 0 {
@@ -218,8 +246,62 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	return res
 }
 
-// scripts lists the API addresses in a page's scripts, each once per agent and fetched once per job; "" = nothing new.
+// spec lists the addresses in an OpenAPI or Swagger description, reads first; "" when out isn't one.
+func spec(out string) string {
+	var d struct {
+		OpenAPI, Swagger, BasePath string
+		Paths                      map[string]map[string]json.RawMessage
+	}
+	if json.Unmarshal([]byte(bodyOf(out)), &d) != nil || d.OpenAPI+d.Swagger == "" || len(d.Paths) == 0 {
+		return ""
+	}
+	var gets, others []string
+	for p, ops := range d.Paths {
+		for m, raw := range ops {
+			var op struct {
+				Parameters []struct {
+					Name, In string
+				}
+			}
+			json.Unmarshal(raw, &op) // "parameters" and "summary" stand beside the methods: skipped below
+			q := ""
+			for _, a := range op.Parameters {
+				if a.In == "query" {
+					q += map[bool]string{true: "?", false: "&"}[q == ""] + a.Name + "="
+				}
+			}
+			switch m = strings.ToUpper(m); m {
+			case "GET":
+				gets = append(gets, strings.TrimSuffix(d.BasePath, "/")+p+q)
+			case "POST", "PUT", "PATCH", "DELETE":
+				others = append(others, m+" "+strings.TrimSuffix(d.BasePath, "/")+p)
+			}
+		}
+	}
+	slices.Sort(gets)
+	slices.Sort(others)
+	list := func(l []string) string {
+		if len(l) > 100 {
+			l = append(l[:100], fmt.Sprintf("… %d more", len(l)-100))
+		}
+		return strings.Join(l, "\n")
+	}
+	return "\n\n[osm] Every address in this API description, so there is no need to parse it.\nGET:\n" + list(gets) + "\nThese change something:\n" + list(others)
+}
+
+// scripts lists the API addresses in an API description or in a page's scripts, each once per agent and fetched once per
+// job; "" = nothing new.
 func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
+	if s := spec(out); s != "" {
+		if t.told[pageURL] {
+			return ""
+		}
+		if t.told == nil {
+			t.told = map[string]bool{}
+		}
+		t.told[pageURL] = true
+		return s
+	}
 	page, err := url.Parse(pageURL)
 	if err != nil || !strings.Contains(strings.ToLower(out[:min(len(out), 4096)]), "text/html") {
 		return ""

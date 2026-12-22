@@ -176,6 +176,7 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 		return r
 	}
 	if method != "GET" && method != "HEAD" {
+		t.asked = nil // it may have changed what they answer
 		t.shared().sentMu.Lock()
 		t.shared().sent = append(t.shared().sent, rawURL+"\n"+body)
 		t.shared().sentMu.Unlock()

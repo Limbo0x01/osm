@@ -33,6 +33,8 @@ func TestSweep(t *testing.T) {
 			fmt.Fprint(w, strings.Repeat("a();", 400000), `p="shop/",q="api/orders/<id>/pdf?part="+n,i="data:image/png;base64,AAz/v8/3pS7/1/2Q==",r="text/plain"`) // past 1 MiB
 		case me == "":
 			http.Error(w, "login", 401)
+		case strings.HasPrefix(r.URL.Path, "/mine/"): // the id is ignored
+			fmt.Fprint(w, me+"@private.test")
 		case strings.HasPrefix(r.URL.Path, "/safe/") && owner != me:
 			http.Error(w, "no", 403)
 		case owner != "":
@@ -75,8 +77,18 @@ func TestSweep(t *testing.T) {
 	if r := call(tl, "prove_access", map[string]string{"owner": "bob", "attacker": "alice", "url": srv.URL + "/orders/4"}); r.Ran || !strings.Contains(r.Out, "already proven") {
 		t.Errorf("proven again: %s", r.Out)
 	}
-	if r := get(tl, "all", "/none/9/{5-8}"); !strings.HasPrefix(r.Out, srv.URL+"/none/9/5  alice 200") {
+	if r := get(tl, "all", "/none/9/{5-8}"); !strings.HasPrefix(r.Out, srv.URL+"/none/9/{5-8}  alice 200, bob 200, anonymous 401; "+SameForAll) {
 		t.Errorf("%s", r.Out)
+	}
+	if r := get(tl, "all", "/mine/{1-20}"); len(r.Also) != 0 || !strings.HasPrefix(r.Out, srv.URL+"/mine/{1-20}  alice 200, bob 200, anonymous 401; "+SameForAll+"; alice sees alice's") {
+		t.Errorf("one answer for every id isn't one line:\n%s", r.Out)
+	}
+	if r := get(tl, "bob", "/mine/{3-9}"); r.Ran || !strings.Contains(r.Out, "you asked for exactly these as bob before") {
+		t.Errorf("asked again: %s", r.Out)
+	}
+	call(tl, "request_as", map[string]string{"account": "bob", "method": "POST", "url": srv.URL + "/x/1", "body": "a=1"})
+	if r := get(tl, "bob", "/mine/{3-9}"); !r.Ran {
+		t.Errorf("not asked again after a change: %s", r.Out)
 	}
 	count := func() int { mu.Lock(); defer mu.Unlock(); return hits }
 	before := count()
@@ -118,5 +130,18 @@ func TestGrepIsFastInTheJail(t *testing.T) {
 	r := call(tl, "run_shell", map[string]string{"command": `head -c 1500000 /dev/zero | tr '\0' 'a' > big; echo é-word >> big; grep -oE '.{0,200}word.{0,200}' big; echo "$LC_ALL."`})
 	if !strings.HasSuffix(strings.TrimSpace(r.Out), "é-word\n.") || time.Since(start) > 8*time.Second {
 		t.Fatalf("%v: %q", time.Since(start), r.Out)
+	}
+}
+
+func TestSpecIsListed(t *testing.T) {
+	doc := `{"openapi":"3.1.0","info":{"title":"x"},"paths":{"/orders/{id}":{"parameters":[{"name":"id","in":"path"}],"get":{"parameters":[{"name":"full","in":"query"},{"name":"lang","in":"query"}]},"delete":{}},"/me":{"summary":"who","get":{}}}}`
+	want := "GET:\n/me\n/orders/{id}?full=&lang=\nThese change something:\nDELETE /orders/{id}"
+	if got := spec("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + doc); !strings.HasSuffix(got, want) {
+		t.Errorf("%q", got)
+	}
+	for _, other := range []string{"", "HTTP/1.1 200 OK\r\n\r\n{\"paths\":{\"/a\":{\"get\":{}}}}", "HTTP/1.1 200 OK\r\n\r\n[1]", "HTTP/1.1 200 OK\r\n\r\n<html>openapi"} {
+		if got := spec(other); got != "" {
+			t.Errorf("%q: %q", other, got)
+		}
 	}
 }

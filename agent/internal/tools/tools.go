@@ -229,6 +229,7 @@ type Tools struct {
 	sentMu sync.Mutex        // request_as GETs run in parallel
 	sent   []string          // requests that may have changed something: what the model posted itself proves nothing
 	read   map[string]string // script URL -> the addresses found in it
+	asked  map[string]bool   // "account URL" of every range this agent asked for since it last changed something
 	told   map[string]bool   // scripts whose addresses this agent has seen (its own, not shared)
 	proved map[string]bool   // owner and URL already proven: not replayed again
 }
