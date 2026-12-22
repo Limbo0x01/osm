@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"osm/internal/caido"
 	"osm/internal/mcp"
 	"slices"
 	"strings"
@@ -18,6 +19,9 @@ type Extra struct {
 	Lessons  string                // folder of learned lessons (agent-written), same shape
 	Memory   string                // notes file
 	Accounts map[string]Account    // the user's test accounts on the target
+	Headers  map[string]string     // the program's rules: headers every request carries,
+	Rate     int                   // and how many requests a second it allows; 0 = no limit
+	Caido    *caido.Client         // the user's Caido; nil = not connected
 	MCP      map[string]mcp.Server // config.json's servers; none starts before a load asks for its tools
 
 	mu       sync.Mutex // the two maps while a job runs: helpers load and call too
@@ -104,7 +108,7 @@ func (t *Tools) loadSchema() string {
 
 // extraSchemas: load, then each loaded tool, in load order (a new load only appends: the start stays the same).
 func (t *Tools) extraSchemas() []string {
-	out := append(t.accountSchemas(), t.loadSchema())
+	out := append(append(t.accountSchemas(), t.caidoSchemas()...), t.loadSchema())
 	for _, n := range t.loaded {
 		if s, ok := schemas[n]; ok {
 			out = append(out, s)

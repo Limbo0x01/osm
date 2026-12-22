@@ -329,5 +329,8 @@ func (t *Tools) proveChange(ctx context.Context, ownerName, attackerName, readUR
 	out += fmt.Sprintf("\n\nas %s, before: %s = %q\nas %s: %s %s with %s = %q -> HTTP %s\nas %s, after: %s = %q",
 		ownerName, path, old, attackerName, method, rawURL, path, value, status(sent), ownerName, path, now)
 	v.Claim, v.Reason = t.maskLogins(v.Claim), t.maskLogins(v.Reason)
+	if v.OK {
+		t.report(ctx, attacker, method, rawURL, fill(body, value, isJSON), v.Claim, t.maskLogins(out))
+	}
 	return Result{Out: t.Box.Limit(t.maskLogins(out), 0), Input: in, Ran: true, Took: time.Since(start), Verdict: &v}
 }

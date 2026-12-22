@@ -23,6 +23,9 @@ type Account struct {
 	Headers map[string]string `json:"headers"`           // its login, e.g. Cookie or Authorization
 	Private []string          `json:"private,omitempty"` // values only this account may see
 	Scope   string            `json:"scope,omitempty"`   // the scope it was added under: its login goes nowhere else
+	Renew   string            `json:"renew,omitempty"`   // the user's command that prints a new login header, for when this one expires
+
+	name string // set by login
 }
 
 const (
@@ -44,14 +47,21 @@ func CheckAccount(name string, a Account) error {
 		return fmt.Errorf("account %s has no login header", name)
 	}
 	for k, v := range a.Headers {
-		if !headerName.MatchString(k) || strings.TrimSpace(v) == "" || strings.ContainsAny(v, "\r\n\x00") {
-			return fmt.Errorf("account %s: bad header %q", name, k)
+		if err := CheckHeader(k, v); err != nil {
+			return fmt.Errorf("account %s: %v", name, err)
 		}
 	}
 	for _, p := range a.Private {
 		if len(p) < minPrivate {
 			return fmt.Errorf("account %s: private value %q is too short (%d characters or more)", name, p, minPrivate)
 		}
+	}
+	return nil
+}
+
+func CheckHeader(name, value string) error {
+	if !headerName.MatchString(name) || strings.TrimSpace(value) == "" || strings.ContainsAny(value, "\r\n\x00") {
+		return fmt.Errorf("bad header %q", name)
 	}
 	return nil
 }
@@ -95,6 +105,7 @@ func (t *Tools) login(name, rawURL string) (Account, error) {
 	if !ok {
 		return a, fmt.Errorf("no account %q (accounts: %s)", name, strings.Join(t.accountNames(), ", "))
 	}
+	a.name = name
 	if a.Scope != "" {
 		sc, err := scope.Parse(a.Scope)
 		if err == nil {
@@ -117,7 +128,19 @@ func (t *Tools) fetch(ctx context.Context, a Account, method, rawURL, body strin
 
 // fetchRaw: the answer as it came, logins and all. Never for the model.
 func (t *Tools) fetchRaw(ctx context.Context, a Account, method, rawURL, body string) (string, int) {
-	argv := []string{"curl", "-q", "-sS", "-g", "-i", "-m", "20", "-X", method}
+	first, n := t.current(a)
+	out, code := t.send(ctx, first, method, rawURL, body)
+	if a.Renew == "" || !loggedOut(out) || !t.renew(ctx, a, n) {
+		return out, code
+	}
+	again, _ := t.current(a)
+	return t.send(ctx, again, method, rawURL, body) // refused for its login, so nothing was done the first time
+}
+
+func (t *Tools) send(ctx context.Context, a Account, method, rawURL, body string) (string, int) {
+	t.pace(ctx)
+	argv := append([]string{"curl", "-q", "-sS", "-g", "-i", "-m", "20"}, t.programHeaders()...)
+	argv = append(argv, "-X", method)
 	if method == "HEAD" {
 		argv = append(argv[:len(argv)-2], "-I")
 	}
@@ -126,8 +149,8 @@ func (t *Tools) fetchRaw(ctx context.Context, a Account, method, rawURL, body st
 	}
 	if body != "" {
 		argv = append(argv, "--data-raw", body)
-		if b := strings.TrimSpace(body); b[:min(len(b), 1)] == "{" || b[:min(len(b), 1)] == "[" {
-			argv = append(argv, "-H", "Content-Type: application/json")
+		if b := bodyType(body); b != formType { // curl's own
+			argv = append(argv, "-H", "Content-Type: "+b)
 		}
 	}
 	box := t.box()
@@ -136,16 +159,39 @@ func (t *Tools) fetchRaw(ctx context.Context, a Account, method, rawURL, body st
 	cmd := box.command(ctx, append(argv, "--url", rawURL)...)
 	var out Capped
 	cmd.Stdout, cmd.Stderr = &out, &out
+	start := time.Now()
 	if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
 		return "tool error: " + err.Error(), -1
 	}
-	return strings.TrimSpace(out.String()), cmd.ProcessState.ExitCode()
+	s := strings.TrimSpace(out.String())
+	t.see(s)
+	t.record(ctx, a, method, rawURL, body, s, time.Since(start))
+	return s, cmd.ProcessState.ExitCode()
+}
+
+func (t *Tools) programHeaders() (argv []string) {
+	if t.Extra != nil {
+		for _, k := range sortedNames(t.Extra.Headers) {
+			argv = append(argv, "-H", k+": "+t.Extra.Headers[k])
+		}
+	}
+	return argv
+}
+
+const formType = "application/x-www-form-urlencoded"
+
+func bodyType(body string) string {
+	if b := strings.TrimSpace(body); strings.HasPrefix(b, "{") || strings.HasPrefix(b, "[") {
+		return "application/json"
+	}
+	return formType
 }
 
 // maskLogins hides every account's header values, and the single cookies and tokens in them, in text the model sees.
 func (t *Tools) maskLogins(s string) string {
-	for _, n := range t.accountNames() {
-		for k, v := range t.Extra.Accounts[n].Headers {
+	for _, h := range t.logins() {
+		n := h[0]
+		for k, v := range map[string]string{h[1]: h[2]} {
 			parts := []string{v}
 			for _, p := range strings.FieldsFunc(v, func(r rune) bool { return r == ';' || r == ' ' }) {
 				_, val, ok := strings.Cut(p, "=")
@@ -342,6 +388,11 @@ func (t *Tools) proveAccess(ctx context.Context, ownerName, attackerName, rawURL
 		t.shared().proved[ownerName+" "+rawURL] = true
 		t.shared().sentMu.Unlock()
 		head = "PROVEN: " + v.Claim
+		who := attacker
+		if seen[2] != "" {
+			who = Account{}
+		}
+		t.report(ctx, who, "GET", rawURL, "", v.Claim, v.Claim+log.String())
 	}
 	return Result{Out: head + log.String(), Input: in, Ran: true, Took: time.Since(start), Verdict: &v}
 }

@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"path"
@@ -20,18 +21,22 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 type Scope struct {
 	nets  []netip.Prefix
 	names map[string]bool
+	wild  []string // ".acme.com" for *.acme.com: every name under it, not acme.com itself
+	not   *Scope   // "!" entries: out, whatever else allows them
 	list  string
 }
 
 var nameRE = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_-]*)(\.[a-z0-9_-]+)*$`)
 
-// Parse reads a comma-separated allowlist of CIDRs, IPs and hostnames, e.g. "127.0.0.0/8,::1,localhost".
+// Parse reads a comma-separated allowlist of CIDRs, IPs, hostnames and *.domains, e.g. "127.0.0.0/8,::1,localhost".
+// An entry with ! in front is excluded: "*.acme.com,!blog.acme.com".
 func Parse(list string) (Scope, error) {
 	s := Scope{names: map[string]bool{}, list: list}
 	for _, e := range strings.Split(list, ",") {
@@ -39,7 +44,19 @@ func Parse(list string) (Scope, error) {
 		if e == "" {
 			continue
 		}
-		if p, err := netip.ParsePrefix(e); err == nil {
+		if out, ok := strings.CutPrefix(e, "!"); ok {
+			n, err := Parse(out)
+			if err != nil || n.not != nil {
+				return s, fmt.Errorf("scope: bad entry %q", e)
+			}
+			if s.not == nil {
+				s.not = &Scope{names: map[string]bool{}}
+			}
+			s.not.nets, s.not.wild = append(s.not.nets, n.nets...), append(s.not.wild, n.wild...)
+			maps.Copy(s.not.names, n.names)
+		} else if d, ok := strings.CutPrefix(e, "*."); ok && nameRE.MatchString(d) && strings.Contains(d, ".") && !isDigits(d[strings.LastIndex(d, ".")+1:]) {
+			s.wild = append(s.wild, "."+d)
+		} else if p, err := netip.ParsePrefix(e); err == nil {
 			s.nets = append(s.nets, p.Masked())
 		} else if a, err := netip.ParseAddr(e); err == nil {
 			s.nets = append(s.nets, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
@@ -49,7 +66,7 @@ func Parse(list string) (Scope, error) {
 			return s, fmt.Errorf("scope: bad entry %q", e)
 		}
 	}
-	if len(s.nets) == 0 && len(s.names) == 0 {
+	if len(s.nets) == 0 && len(s.names) == 0 && len(s.wild) == 0 {
 		return s, errors.New("scope: empty allowlist")
 	}
 	return s, nil
@@ -57,13 +74,114 @@ func Parse(list string) (Scope, error) {
 
 func (s Scope) String() string { return s.list }
 
-// Resolve gives the addresses the scope covers, and /etc/hosts lines for its names, looked up now (5 s at most).
-// A name that doesn't resolve is left out: nothing can reach it.
-func (s Scope) Resolve(ctx context.Context) (nets []netip.Prefix, hosts string) {
+// Wild: it has *.domain entries.
+func (s Scope) Wild() bool { return len(s.wild) > 0 }
+
+// hasName: h (lower case) is an allowed name, or under an allowed domain.
+func (s Scope) hasName(h string) bool {
+	return (s.names[h] || s.under(h)) && (s.not == nil || !s.not.hasName(h))
+}
+
+func (s Scope) under(h string) bool {
+	return slices.ContainsFunc(s.wild, func(d string) bool { return len(h) > len(d) && strings.HasSuffix(h, d) })
+}
+
+func (s Scope) hasAddr(a netip.Addr) bool {
+	in := func(p netip.Prefix) bool { return p.Contains(a) }
+	return slices.ContainsFunc(s.nets, in) && (s.not == nil || !slices.ContainsFunc(s.not.nets, in))
+}
+
+// Excluded: the addresses that are out although a wider entry holds them.
+func (s Scope) Excluded() []netip.Prefix {
+	if s.not == nil {
+		return nil
+	}
+	return s.not.nets
+}
+
+var hostRE = regexp.MustCompile(`(?i)[a-z0-9_](?:[a-z0-9_-]*\.)+[a-z][a-z0-9-]*`)
+
+// NamesIn: the names in text that only a *.domain entry allows. Nothing lists those, so the jail learns them from what
+// is run and what came back.
+func (s Scope) NamesIn(text string) (out []string) {
+	if len(s.wild) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, h := range hostRE.FindAllString(text, -1) {
+		if h = strings.ToLower(h); !seen[h] && !s.names[h] && s.hasName(h) {
+			seen[h], out = true, append(out, h)
+		}
+	}
+	return out
+}
+
+var (
+	foundMu sync.Mutex
+	found   = map[string]lookup{} // names under a *.domain: every command would look them all up again
+)
+
+type lookup struct {
+	at    time.Time
+	addrs []netip.Addr
+}
+
+// inside: an address of this machine or its network. A program's DNS must not lead the agent there.
+func inside(a netip.Addr) bool {
+	return !a.IsGlobalUnicast() || a.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(a)
+}
+
+// lookUp resolves names under a *.domain, up to 20 at a time, remembered for 5 minutes.
+func (s Scope) lookUp(ctx context.Context, names []string) (nets []netip.Prefix, hosts string) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 20)
+	got := make([][]netip.Addr, len(names))
+	for i, n := range names {
+		foundMu.Lock()
+		l, ok := found[n]
+		foundMu.Unlock()
+		if ok && time.Since(l.at) < 5*time.Minute {
+			got[i] = l.addrs
+			continue
+		}
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			as, err := net.DefaultResolver.LookupNetIP(ctx, "ip", n)
+			if err != nil && ctx.Err() != nil {
+				return // no answer yet is not "no such name"
+			}
+			for _, a := range as {
+				got[i] = append(got[i], a.Unmap().WithZone(""))
+			}
+			foundMu.Lock()
+			found[n] = lookup{time.Now(), got[i]}
+			foundMu.Unlock()
+		}()
+	}
+	wg.Wait()
+	for i, n := range names {
+		for _, a := range got[i] {
+			if inside(a) && !s.hasAddr(a) {
+				continue
+			}
+			nets, hosts = append(nets, netip.PrefixFrom(a, a.BitLen())), hosts+a.String()+" "+n+"\n"
+		}
+	}
+	return nets, hosts
+}
+
+// Resolve gives the addresses the scope covers, and /etc/hosts lines for its names, looked up now (5 s at most). seen:
+// names under its *.domain entries to include. A name that doesn't resolve is left out: nothing can reach it.
+func (s Scope) Resolve(ctx context.Context, seen ...string) (nets []netip.Prefix, hosts string) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	nets = slices.Clone(s.nets)
 	for n := range s.names {
+		if !s.hasName(n) { // excluded too
+			continue
+		}
 		as, _ := net.DefaultResolver.LookupNetIP(ctx, "ip", n)
 		for _, a := range as {
 			a = a.Unmap().WithZone("")
@@ -71,7 +189,8 @@ func (s Scope) Resolve(ctx context.Context) (nets []netip.Prefix, hosts string) 
 			hosts += a.String() + " " + n + "\n"
 		}
 	}
-	return nets, hosts
+	more, lines := s.lookUp(ctx, seen)
+	return append(nets, more...), hosts + lines
 }
 
 // Mentions: text names a target in scope: a URL, an address, a network or an allowlisted name.
@@ -96,7 +215,7 @@ func (s Scope) Mentions(text string) bool {
 		} else if strings.Count(h, ":") == 1 {
 			h, _, _ = strings.Cut(h, ":")
 		}
-		if _, err := netip.ParseAddr(h); err == nil || s.names[h] { // not inet_aton's short forms: "1.2" is a version
+		if _, err := netip.ParseAddr(h); err == nil || s.hasName(strings.TrimSuffix(h, ".")) { // not inet_aton's short forms: "1.2" is a version
 			if s.checkHost(h, true) == nil {
 				return true
 			}
@@ -161,14 +280,12 @@ func (s Scope) checkHost(h string, numericIP bool) error {
 		if isDigits(h) && !numericIP && a.As4()[0] == 0 {
 			return nil
 		}
-		for _, p := range s.nets {
-			if p.Contains(a) {
-				return nil
-			}
+		if s.hasAddr(a) {
+			return nil
 		}
 		return fmt.Errorf("%s is not an allowed target", h)
 	}
-	if s.names[h] {
+	if s.hasName(h) {
 		return nil
 	}
 	return fmt.Errorf("%s is not an allowed target", h)
