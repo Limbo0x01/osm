@@ -31,8 +31,9 @@ delete the lesson (below) and the next run writes a better one.
 1. **Redact.** The record (state.json: every Ran tool call, accepted verdicts, blocked calls)
    goes through `internal/lessons.Redact` first. Hosts become `HOST`, IPs `IP`, ports stay,
    JWTs/cookies/`Bearer`/key-shaped strings masked, flag inners become `FLAG{...}`, UUIDs
-   `UUID`, long values `VALUE`. The model never sees a secret, and lessons travel between
-   programs without leaking one.
+   `UUID`, long values `VALUE`; so do passwords, tokens and API keys in JSON, headers and
+   `name: value` lines. The model gets the masked record, and its finished lesson is masked once
+   more before it is saved. It works on patterns, so read a lesson before you share it.
 2. **Draft.** One model request (medium effort, 8192 tokens, temperature 0.2, no tools) turns
    the record into a lesson in the format below. Empty or section-less output retries once
    thinking-off; a reply with no `## Proof` is an error, never a half-saved file.
