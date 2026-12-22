@@ -333,7 +333,7 @@ func run() int {
 		case *task != "":
 		case accounts != nil:
 			*task = huntTask(*url, *desc, accounts)
-			if *allowChanges {
+			if *allowChanges && strings.Contains(*task, "access-control") {
 				*task += " Then look for writes: a PUT, PATCH or POST where one account can change another's data, proven with prove_change on a harmless text field."
 			}
 		case *url != "":
@@ -374,6 +374,9 @@ func run() int {
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback}, AllowChanges: *allowChanges}
 	if *useCaido {
 		tl.Extra.Caido = openCaido(cfg, filepath.Join(home, ".osm", "config.json"))
+	}
+	if how := tl.Offer(context.Background(), st.Task); how != "" && !strings.Contains(st.Task, how) { // -resume has it already
+		st.Task += "\n" + how
 	}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens,
 		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons"))}

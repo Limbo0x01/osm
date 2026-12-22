@@ -386,7 +386,8 @@ func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
 	if err != nil || !strings.Contains(strings.ToLower(out[:min(len(out), 4096)]), "text/html") {
 		return ""
 	}
-	var b strings.Builder
+	var b, code strings.Builder // code: the page and its scripts
+	code.WriteString(out)
 	n := 0
 	for _, m := range scriptRE.FindAllStringSubmatch(out, -1) {
 		src, err := page.Parse(m[1] + m[2] + m[3])
@@ -417,6 +418,7 @@ func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
 		if paths := APIPaths(js); len(paths) > 0 {
 			text = scriptText(src.Path, js, paths)
 		}
+		code.WriteString(js)
 		s.sentMu.Lock()
 		if s.read == nil {
 			s.read = map[string]string{}
@@ -425,10 +427,57 @@ func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
 		s.sentMu.Unlock()
 		b.WriteString(text)
 	}
-	if b.Len() == 0 {
-		return ""
+	places := ""
+	if t.Loaded("prove_xss") {
+		if places = spots(code.String()); places != "" {
+			places = "\n\n[osm] Try these with the proofs:" + places
+		}
 	}
-	return "\n\n[osm] API addresses in this page's scripts, so there is no need to search them:" + b.String()
+	if b.Len() == 0 {
+		return places
+	}
+	return places + "\n\n[osm] API addresses in this page's scripts, so there is no need to search them:" + b.String()
+}
+
+var (
+	readsRE = regexp.MustCompile("([\\w$]*)(\\)?)\\.get\\(\\s*[\"'`]([\\w.-]{1,40})[\"'`]")
+	queryRE = regexp.MustCompile(`([\w$]+)\s*=\s*(?:new\s+URLSearchParams\b|new\s+URL\([^;]{0,80}\)\.searchParams)`)
+	inPlace = regexp.MustCompile(`URLSearchParams\([^;]{0,80}$`)
+	sendsRE = regexp.MustCompile("(?i)fetch\\(\\s*[\"'`]([^\"'`\\s]{2,120})[\"'`][^;]{0,600}?JSON\\.stringify\\(\\s*\\{([^{}]{0,300})\\}")
+	placeRE = regexp.MustCompile(`(?i)\b(\w*(?:url|uri|webhook|callback|endpoint|feed)\w*)["']?\s*:`)
+)
+
+// spots names the places in a page's code worth a proof: address parameters its scripts read, and requests that send an
+// address. "" when there are none.
+// shortcut: only URLSearchParams and fetch with JSON, as most apps write them, and a name means the same in the whole page; add a pattern when a hunt misses one.
+func spots(code string) string {
+	var reads, sends []string
+	names := []string{"searchParams", "urlParams"}
+	for _, m := range queryRE.FindAllStringSubmatch(code, -1) {
+		names = append(names, m[1])
+	}
+	for _, m := range readsRE.FindAllStringSubmatchIndex(code, -1) {
+		who, name := code[m[2]:m[3]], code[m[6]:m[7]]
+		query := slices.Contains(names, who) || m[4] >= 0 && inPlace.MatchString(code[max(0, m[0]-120):m[0]])
+		if query && !slices.Contains(reads, name) && len(reads) < 20 {
+			reads = append(reads, name)
+		}
+	}
+	for _, m := range sendsRE.FindAllStringSubmatch(code, -1) {
+		if f := placeRE.FindStringSubmatch(m[2]); f != nil && len(sends) < 20 {
+			if s := m[1] + " (" + f[1] + ")"; !slices.Contains(sends, s) {
+				sends = append(sends, s)
+			}
+		}
+	}
+	out := ""
+	if len(reads) > 0 {
+		out += "\n- prove_xss: a script here reads these address parameters: " + strings.Join(reads, ", ")
+	}
+	if len(sends) > 0 {
+		out += "\n- prove_callback: these requests send an address, as JSON: " + strings.Join(sends, ", ")
+	}
+	return out
 }
 
 // pieces is a script and those it names, and so on: bundlers split an app into dozens, and the pages' addresses are in

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 
@@ -34,8 +35,27 @@ type Callback struct {
 
 const callbackWait = 6 * time.Second
 
+// tidy: models write a payload into an address as it is.
+var tidy = strings.NewReplacer(" ", "%20", "<", "%3C", ">", "%3E", `"`, "%22", "`", "%60")
+
 func (t *Tools) refuse(in, why string) Result {
 	return Result{Input: in, Out: "(not run: " + why + ")"}
+}
+
+// ProofTalk: the text is about bugs the "proofs" tools prove.
+var ProofTalk = regexp.MustCompile(`(?i)\b(xss|ssrf|xxe|cross-site scripting|server-side request)`)
+
+// Offer has the tools a task is about ready from the first step, and says how a hunt goes with them; "" when it isn't
+// about these. Models don't go looking in load for them.
+func (t *Tools) Offer(ctx context.Context, task string) string {
+	if t.Extra == nil || !t.Box.Net || !ProofTalk.MatchString(task) {
+		return ""
+	}
+	t.load(ctx, "proofs")
+	return "First open every page the app links to, several request_as calls in one reply: osm lists under each what its scripts take " +
+		"from the address or send as one. Try each of those at once with prove_xss or prove_callback, then form fields and stored text " +
+		"that come back in a page, and requests that take an address, a file to import or XML. Trying is quicker than reading source: " +
+		"read it only when a proof fails and you need to know why. Only PROVEN counts."
 }
 
 func number() int64 {
@@ -64,6 +84,7 @@ func (t *Tools) proveCallback(ctx context.Context, name, method, rawURL, body st
 	if method = strings.ToUpper(method); method == "" {
 		method = "GET"
 	}
+	rawURL = tidy.Replace(rawURL)
 	in := method + " " + rawURL + " as " + name
 	if body != "" {
 		in += "\n" + body
@@ -163,6 +184,7 @@ func browser() (string, error) {
 // (reflected), or in a request the attacker sends first (stored). The script multiplies two numbers; only a page that ran
 // it shows the product.
 func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName, method, rawURL, body string) Result {
+	viewURL, rawURL = tidy.Replace(viewURL), tidy.Replace(rawURL)
 	stored := rawURL != ""
 	in := "GET " + viewURL + " as " + victimName + ", in a browser"
 	if method = strings.ToUpper(method); method == "" {
@@ -239,6 +261,9 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 		v.Reason = "the browser ended up at " + where + ": a redirect, or a login that isn't accepted"
 	default:
 		v.Reason = "the page loaded in a browser and the script didn't run" + refused + ". osm doesn't click: one that needs a click is a lead for the user to check by hand"
+		if p := strings.ToLower(viewURL + body); strings.Contains(p, "<script") || strings.Contains(p, "%3cscript") {
+			v.Reason += ". A <script> that another script puts into the page never runs: try <img src=x onerror={{osm}}>"
+		}
 		if left != "" {
 			v.Reason += ". The page then wanted to go to " + left + ": the app may keep its login in the browser's storage, which osm can't fill"
 		}

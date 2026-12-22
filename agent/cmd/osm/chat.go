@@ -1902,6 +1902,9 @@ func (c *chat) job(msg string) {
 	c.net = net
 	e.Tools.Box.Net, e.Tools.Plan = c.net, c.mode == "plan"
 	sent := msg
+	if how := e.Tools.Offer(context.Background(), msg); how != "" {
+		sent += "\n\n" + how
+	}
 	if e.Tools.Plan {
 		sent += "\n\nPlan mode: look with read-only tools, then reply with a numbered plan; change nothing."
 	}

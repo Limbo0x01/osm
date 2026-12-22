@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -137,6 +138,8 @@ func loadAccounts(path, scope string) (map[string]tools.Account, error) {
 	return as, nil
 }
 
+var accessTalk = regexp.MustCompile(`(?i)\b(idor|bola|access|authori[sz]ation|private data)`)
+
 func huntTask(url, desc string, as map[string]tools.Account) string {
 	names := make([]string, 0, len(as))
 	for n := range as {
@@ -146,11 +149,15 @@ func huntTask(url, desc string, as map[string]tools.Account) string {
 	if desc = strings.TrimSpace(desc); desc != "" {
 		desc += "\n"
 	}
-	return fmt.Sprintf("Bug hunt on the web app at %s. You have test accounts on it: %s.\n%s"+
-		"Look for access-control bugs: an account that can read another account's private data. Start with request_as on the "+
-		"start page: osm lists the API addresses in its scripts. Then request every list and every address that takes an id as "+
-		"account all, which shows who can read what and proves each leak; for plain numbers use a range such as {1-20}, and "+
-		"for other ids those seen in earlier answers. Several calls fit in one reply. Only what osm proves is a finding. Send every logged-in request with request_as, and use only these "+
+	access := "Look for access-control bugs: an account that can read another account's private data. Start with request_as on the " +
+		"start page: osm lists the API addresses in its scripts. Then request every list and every address that takes an id as " +
+		"account all, which shows who can read what and proves each leak; for plain numbers use a range such as {1-20}, and " +
+		"for other ids those seen in earlier answers. "
+	if tools.ProofTalk.MatchString(desc) && !accessTalk.MatchString(desc) { // both don't fit in one run
+		access = "Start with request_as on the start page: osm lists the API addresses in its scripts. "
+	}
+	return fmt.Sprintf("Bug hunt on the web app at %s. You have test accounts on it: %s.\n%s"+access+
+		"Several calls fit in one reply. Only what osm proves is a finding. Send every logged-in request with request_as, and use only these "+
 		"accounts: no guessed passwords, no new users. The app may have no bug at all. When nothing is left to test, reply "+
 		"with a short summary.", url, strings.Join(names, ", "), desc)
 }

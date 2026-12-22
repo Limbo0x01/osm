@@ -75,27 +75,30 @@ time was about the same on a task this short. The method, every run, and the cav
 osm hunting by itself on practice apps with known leaks: one user reading another's data. Three hunts per app, at most 40
 steps each, with Muse Glimmer 1.5 30B on one local machine:
 
-| App | Leaks found | v0.2.42 | False reports | Average time |
+| App | Leaks found | v0.2.45 | False reports | Average time |
 |---|---|---|---|---|
-| **Never seen before** | | | | |
-| [vuln-bank](https://github.com/Commando-X/vuln-bank) | **12/18** | 8/18 | 0 | 102 s |
-| [DVWS](https://github.com/snoopysecurity/dvws-node) | **6/9** | 6/9 | 0 | 78 s |
-| [NodeGoat](https://github.com/OWASP/NodeGoat) | **3/6** | 3/6 | 0 | 100 s |
+| **Never used to improve osm** | | | | |
+| [vuln-bank](https://github.com/Commando-X/vuln-bank) | **12/18** | 12/18 | 0 | 98 s |
+| [NodeGoat](https://github.com/OWASP/NodeGoat) | **3/6** | 3/6 | 0 | 93 s |
+| [Damn Vulnerable RESTaurant](https://github.com/theowni/Damn-Vulnerable-RESTaurant-API-Game) | 3/3 | 3/3 | 0 | 83 s |
 | **Known from earlier rounds** | | | | |
-| [crAPI](https://github.com/OWASP/crAPI) | 21/21 | | 0 | 172 s |
-| [Juice Shop](https://github.com/juice-shop/juice-shop) | 12/12 | | 0 | 168 s |
-| [VAmPI](https://github.com/erev0s/VAmPI) | 10/12 | | 0 | 110 s |
-| [Damn Vulnerable RESTaurant](https://github.com/theowni/Damn-Vulnerable-RESTaurant-API-Game) | 3/3 | | 0 | 77 s |
-| An app with no leaks | nothing to find | | 0 | 152 s |
+| [crAPI](https://github.com/OWASP/crAPI) | 21/21 | 20/21 | 0 | 184 s |
+| [Juice Shop](https://github.com/juice-shop/juice-shop) | 12/12 | 12/12 | 0 | 160 s |
+| [VAmPI](https://github.com/erev0s/VAmPI) | 12/12 | 10/12 | 0 | 86 s |
+| [DVWS](https://github.com/snoopysecurity/dvws-node) | 9/9 | 9/9 | 0 | 134 s |
+| An app with no leaks | nothing to find | | 0 | 117 s |
 
-**Expect the first group's numbers on your target:** 21 of 33 leaks, about two in three. The second group is higher because
-osm was improved on most of those apps (not on RESTaurant, which has only one known leak). So a quiet hunt doesn't mean there is no bug.
+**Expect the first group's numbers on your target:** about two leaks in three. The second group is higher because osm was
+improved on those apps. So a quiet hunt doesn't mean there is no bug. The difference to v0.2.45 is within luck.
 - It misses pages nothing links to (`/debug/users`), and pages any user can open but only staff should.
-- Apps that load their code in many small pieces cost it most of its steps: one of three DVWS hunts found nothing.
 - Three hunts per app is a small sample, and the times depend on the machine and the model.
 
 **Proving changes** was measured apart, on small generated apps with v0.2.44: 6 of 6 planted bugs found (3 reads, 3 writes),
 no false report in 12 hunts, and every changed field put back.
+
+**XSS and SSRF** were only tried, not measured: on vuln-bank, whose three bugs of this kind were known while the feature was
+built, four hunts proved 8 of 12, with no false report. Name the bug class in your task: "look for XSS on …". Access bugs and
+XSS in the same hunt share its steps, and XSS then comes too short.
 
 Run it yourself: `python3 agent/bench/bench.py -n 3` (needs Docker and a model server).
 

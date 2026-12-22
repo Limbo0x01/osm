@@ -175,3 +175,38 @@ func TestProveCallback(t *testing.T) {
 		t.Error("ran outside the scope")
 	}
 }
+
+func TestProofsAreOfferedForTheirTasks(t *testing.T) {
+	for task, want := range map[string]bool{"find XSS on http://a.test": true, "test the import for ssrf": true, "find IDOR on http://a.test": false} {
+		tl := newTools(t, true)
+		tl.Extra = &Extra{}
+		if how := tl.Offer(context.Background(), task); how != "" != want || tl.Loaded("prove_xss") != want || strings.Contains(string(tl.Schema()), `"prove_callback"`) != want {
+			t.Errorf("%q: %q", task, how)
+		}
+	}
+}
+
+func TestPlacesForAProofAreListed(t *testing.T) {
+	needNet(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/a.js" {
+			fmt.Fprint(w, "fetch('/import', {method:'POST', headers:h(),\n body: JSON.stringify({ image_url: u })});fetch('/bio',{body:JSON.stringify({bio:b})});q.get('no')")
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<script src=/a.js></script><script>const p = new URLSearchParams(window.location.search); f(p.get('id')); store.get('no'); fetch('/x').get('no'); g(new URLSearchParams(location.search).get("q")); urlParams.get('tab')</script>`)
+	}))
+	defer srv.Close()
+	for _, on := range []bool{true, false} {
+		tl := newTools(t, true)
+		tl.Extra = &Extra{}
+		if on {
+			call(tl, "load", map[string]string{"name": "proofs"})
+		}
+		tl.Extra.Accounts = map[string]Account{"bob": {Headers: map[string]string{"Cookie": "sid=12345678"}}}
+		out := call(tl, "request_as", map[string]string{"account": "bob", "method": "GET", "url": srv.URL + "/"}).Out
+		if strings.Contains(out, "address parameters: id, q, tab\n") != on || strings.Contains(out, "as JSON: /import (image_url)") != on || strings.Contains(out, "/bio (") {
+			t.Errorf("proofs %v: %s", on, out)
+		}
+	}
+}
