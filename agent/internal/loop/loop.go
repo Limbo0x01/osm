@@ -389,7 +389,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 func (e *Engine) hunted(execs []blackboard.Exec) bool {
 	n := 0
 	for _, x := range execs {
-		if x.Ran && (x.Tool == "request_as" || x.Tool == "prove_access") {
+		if x.Ran && (x.Tool == "request_as" || x.Tool == "prove_access" || x.Tool == "prove_change") {
 			n++
 		}
 	}

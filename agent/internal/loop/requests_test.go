@@ -85,3 +85,17 @@ func TestHuntIsRemindedOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestReminderNamesUntriedStaffLists(t *testing.T) {
+	x := func(in, out string) blackboard.Exec {
+		return blackboard.Exec{Tool: "request_as", Input: in, Out: out, Ran: true}
+	}
+	execs := []blackboard.Exec{x("GET http://h/shop/api/v2/items as all", "http://h/shop/api/v2/items  alice 200, bob 200"),
+		x("GET http://h/gone/api/items as all", "http://h/gone/api/items  alice 404, bob 404")}
+	if got := unguessed(execs); len(got) != 1 || got[0] != "http://h/shop/api/{common}" || !strings.Contains(reminder(execs), got[0]) {
+		t.Fatalf("%q", got)
+	}
+	if got := unguessed(append(execs, x("GET http://h/shop/api/{common} as all", ""))); len(got) != 0 {
+		t.Fatalf("tried already: %q", got)
+	}
+}

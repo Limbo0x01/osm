@@ -1511,7 +1511,8 @@ func (c *chat) allow(ctx context.Context, tool, input string) bool {
 	c.mu.Lock()
 	mode := c.mode
 	c.mu.Unlock()
-	if mode == "yolo" || mode == "plan" || mode == "auto" && c.eng.Tools.ReadOnly(tool, input) { // plan: the tools let only reads through
+	// prove_change writes to another account's data on the target: that asks in every mode (plan never gets here)
+	if tool != "prove_change" && (mode == "yolo" || mode == "plan") || mode == "auto" && c.eng.Tools.ReadOnly(tool, input) { // plan: the tools let only reads through
 		return true
 	}
 	// whole, never cut: it's what the user approves. A command shows as "? $ command", colored like its view.
@@ -2251,6 +2252,9 @@ func (c *chat) render(ev loop.Event) {
 		}
 		c.mu.Unlock()
 	case "tool":
+		if first, _, _ := strings.Cut(ev.Out, "\n"); ev.Tool == "prove_change" && strings.HasPrefix(first, "NOT PUT BACK") {
+			c.say(term.Red, "✗ "+first)
+		}
 		if ev.Sub != 0 { // several run at once: /agents N shows a helper's calls, together
 			_, _, _, ok := fileView(ev.Tool, ev.Args, ev.Out)
 			c.sideEvent(ev, ok)

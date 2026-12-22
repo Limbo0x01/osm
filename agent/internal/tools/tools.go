@@ -221,6 +221,8 @@ type Tools struct {
 	Watch func(context.Context) (context.Context, context.CancelFunc) // ends background jobs on the kill switch (audit.Log.Watch); nil = none
 	Plan  bool                                                        // plan mode: only read-only calls run
 
+	AllowChanges bool // prove_change may run with nobody to ask (one-shot -allow-changes)
+
 	loaded []string // loaded tools, in load order
 	root   *Tools   // a helper's: the main agent's tools, which hold what they share (nil = this is it)
 	jobMu  sync.Mutex
@@ -230,6 +232,7 @@ type Tools struct {
 	sent   []string          // requests that may have changed something: what the model posted itself proves nothing
 	read   map[string]string // script URL -> the addresses found in it
 	asked  map[string]bool   // "account URL" of every range this agent asked for since it last changed something
+	walk   map[string][2]int // address with a range -> where its last empty range ended, and how many were empty in a row
 	told   map[string]bool   // scripts whose addresses this agent has seen (its own, not shared)
 	proved map[string]bool   // owner and URL already proven: not replayed again
 }
@@ -237,7 +240,7 @@ type Tools struct {
 // Helper: the same tools for a helper: what it loads is its own; the background jobs and the record of what was
 // sent (one agent's planted value must not prove another's finding) stay shared.
 func (t *Tools) Helper() *Tools {
-	return &Tools{Box: t.Box, Scope: t.Scope, HTTP: t.HTTP, Ask: t.Ask, Extra: t.Extra, Watch: t.Watch, Plan: t.Plan,
+	return &Tools{Box: t.Box, Scope: t.Scope, HTTP: t.HTTP, Ask: t.Ask, Extra: t.Extra, Watch: t.Watch, Plan: t.Plan, AllowChanges: t.AllowChanges,
 		loaded: slices.Clone(t.loaded), root: t.shared()}
 }
 
@@ -312,6 +315,8 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 			return t.requestAs(ctx, str("account"), str("method"), str("url"), str("body"))
 		case "prove_access":
 			return t.proveAccess(ctx, str("owner"), str("attacker"), str("url"))
+		case "prove_change":
+			return t.proveChange(ctx, str("owner"), str("attacker"), str("read_url"), str("field"), str("method"), str("url"), str("body"))
 		}
 	}
 	switch name {

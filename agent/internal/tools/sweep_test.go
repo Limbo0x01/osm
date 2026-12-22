@@ -145,3 +145,49 @@ func TestSpecIsListed(t *testing.T) {
 		}
 	}
 }
+
+func TestCommonAddresses(t *testing.T) {
+	needNet(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/management/users":
+			fmt.Fprint(w, "bob@private.test")
+		case "/api/logs":
+			w.WriteHeader(403)
+		default:
+			fmt.Fprint(w, "<app>") // a page for any address
+		}
+	}))
+	defer srv.Close()
+	tl, _ := shop(t)
+	r := tl.Call(context.Background(), "request_as", `{"account":"alice","method":"GET","url":"`+srv.URL+`/api/{common}"}`)
+	if !strings.Contains(r.Out, "PROVEN: ") || !strings.Contains(r.Out, "/api/management/users  alice 200") || !strings.Contains(r.Out, "/api/logs  alice 403") ||
+		strings.Contains(r.Out, "/api/accounts  ") || !strings.Contains(r.Out, "other common addresses: nothing there)") {
+		t.Fatal(r.Out)
+	}
+}
+
+func TestEmptyRangesEndTheWalk(t *testing.T) {
+	needNet(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/u/500" {
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	tl, _ := shop(t)
+	ask := func(ids string) string {
+		return tl.Call(context.Background(), "request_as", `{"account":"alice","method":"GET","url":"`+srv.URL+`/u/`+ids+`"}`).Out
+	}
+	ask("{1-3}")
+	ask("{4-6}")
+	if out := ask("{7-9}"); !strings.Contains(out, "found nothing") {
+		t.Errorf("a third empty range in a row: %q", out)
+	}
+	if out := ask("{499-501}"); !strings.Contains(out, "/u/500  alice 200") {
+		t.Errorf("ids elsewhere: %q", out)
+	}
+	if out := ask("7/{common}"); !strings.Contains(out, "not under one object") {
+		t.Errorf("guesses under an object: %q", out)
+	}
+}

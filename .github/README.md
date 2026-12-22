@@ -216,12 +216,22 @@ an invoice, declare its number: `/accounts private bob INV-7731`.
 osm checks every answer the agent gets for those values by itself, also the part the model doesn't see.
 To go fast, the agent asks for an address as every account at once, and over a range of ids (`/orders/{1-20}`, up to 30 per
 request); osm answers with a table of who can read what. When it opens a page, osm also reads the page's scripts and lists
-the API addresses in them. All of these are GET requests inside your scope, at most 4 at a time.
+the API addresses in them; an OpenAPI description is read the same way. `{common}` at the end of an API's root
+(`/api/{common}`) tries 28 usual staff lists that apps often don't link, such as `admin/users`. All of these are GET requests inside your scope, at most 4 at a time.
 Before a hunt ends, osm goes through its log once and tells the agent what is still open: addresses it saw but never
 requested, and ones where it only got strangers' objects.
 
 Logins stay in `~/.osm/config.json`, are hidden from the model and the logs, and are never sent outside the scope they
-were added under. For now it proves reads only: test changes to another user's data by hand.
+were added under.
+
+**Changing another user's data** is proven too, on one harmless text field (a nickname, a note). osm sends the attacker's
+request with a value only osm knows, looks at the owner's page, and puts the old value back with the owner's login.
+- It asks you before every one, in `yolo` mode too, and shows the request. `plan` mode never does it.
+- It never sends DELETE, and never touches email, phone, login, password, role, status or money: those stay leads for you.
+- If the old value can't be put back, it says so first, in red, with the old value. An email or a log line the app sent
+  can't be taken back, so use test accounts only.
+- This covers `prove_change` only. In `yolo` mode the agent can still send other requests that change things without asking;
+  use `/mode auto` or `/mode ask` on a target where that matters.
 
 ### Modes
 
@@ -322,6 +332,7 @@ osm -dir ~/ctf/babyrev -desc "find the password" -cat rev -fmt 'flag{...}'
 osm -url http://127.0.0.1:8000 -desc "login bypass"
 osm -url http://10.10.11.5 -scope 10.10.11.5 -desc "get the admin flag"    # not on this machine: give -scope
 osm -url https://app.acme.test -scope app.acme.test -accounts accounts.json    # hunt for access bugs, not a flag
+                                                       # add -allow-changes to let it prove write bugs too
 OSM_API_KEY=sk-... osm -endpoint https://api.openai.com/v1 -model gpt-5 -dir ~/ctf/babyrev -desc "…"
 ```
 

@@ -69,10 +69,14 @@ func (t *Tools) accountSchemas() []string {
 		return nil
 	}
 	list := strings.Join(names, ", ") // accountName keeps these safe inside JSON
-	return []string{
-		`{"type": "function", "function": {"name": "request_as", "description": "Send an HTTP request logged in as a test account (` + list + `), as anonymous, or as all: every account and anonymous at once, compared (GET). One number range in the url tries many ids: /orders/{1-20}. The login is added for you, and a GET answer that holds another account's private data is proven for you: hunt with account all. Use it for every logged-in request: scripts have no login. Never guess passwords, register users or log in as anyone else unless the user asked for it.", "parameters": {"type": "object", "properties": {"account": {"type": "string"}, "method": {"type": "string"}, "url": {"type": "string"}, "body": {"type": "string", "description": "JSON or form-encoded, may be empty"}}, "required": ["account", "method", "url"]}}}`,
+	s := []string{
+		`{"type": "function", "function": {"name": "request_as", "description": "Send an HTTP request logged in as a test account (` + list + `), as anonymous, or as all: every account and anonymous at once, compared (GET). One number range in the url tries many ids: /orders/{1-20}. {common} at its end tries the usual unlinked staff lists: /api/{common}. The login is added for you, and a GET answer that holds another account's private data is proven for you: hunt with account all. Use it for every logged-in request: scripts have no login. Never guess passwords, register users or log in as anyone else unless the user asked for it.", "parameters": {"type": "object", "properties": {"account": {"type": "string"}, "method": {"type": "string"}, "url": {"type": "string"}, "body": {"type": "string", "description": "JSON or form-encoded, may be empty"}}, "required": ["account", "method", "url"]}}}`,
 		`{"type": "function", "function": {"name": "prove_access", "description": "Prove that attacker can read owner's private data at a URL (IDOR, missing login check): replays the GET as attacker, owner and anonymous and compares. An access bug only counts once this says PROVEN.", "parameters": {"type": "object", "properties": {"owner": {"type": "string", "description": "account whose data it is"}, "attacker": {"type": "string", "description": "account that must not see it"}, "url": {"type": "string"}}, "required": ["owner", "attacker", "url"]}}}`,
 	}
+	if len(names) > 1 && t.canChange() {
+		s = append(s, t.changeSchema())
+	}
+	return s
 }
 
 // login checks that name may be used on rawURL, and returns the account (empty for anonymous).
@@ -107,6 +111,12 @@ func (t *Tools) login(name, rawURL string) (Account, error) {
 // -q: no .curlrc, which the model's commands could plant in the jail's home. -g: [1-9] in a URL is not a range.
 // shortcut: the login is in curl's argv, so other local users can see it in ps while it runs; use curl -K - if that matters.
 func (t *Tools) fetch(ctx context.Context, a Account, method, rawURL, body string) (string, int) {
+	out, code := t.fetchRaw(ctx, a, method, rawURL, body)
+	return t.maskLogins(out), code
+}
+
+// fetchRaw: the answer as it came, logins and all. Never for the model.
+func (t *Tools) fetchRaw(ctx context.Context, a Account, method, rawURL, body string) (string, int) {
 	argv := []string{"curl", "-q", "-sS", "-g", "-i", "-m", "20", "-X", method}
 	if method == "HEAD" {
 		argv = append(argv[:len(argv)-2], "-I")
@@ -129,7 +139,7 @@ func (t *Tools) fetch(ctx context.Context, a Account, method, rawURL, body strin
 	if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
 		return "tool error: " + err.Error(), -1
 	}
-	return t.maskLogins(strings.TrimSpace(out.String())), cmd.ProcessState.ExitCode()
+	return strings.TrimSpace(out.String()), cmd.ProcessState.ExitCode()
 }
 
 // maskLogins hides every account's header values, and the single cookies and tokens in them, in text the model sees.
