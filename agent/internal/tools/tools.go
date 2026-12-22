@@ -79,14 +79,14 @@ func JailWorks() bool {
 	return exec.Command("bwrap", "--ro-bind", "/", "/", "--unshare-net", "true").Run() == nil
 }
 
-// Capped keeps the first 1 MiB of output and counts the rest, so a runaway command can't fill memory.
+// Capped keeps the first 8 MiB of output and counts the rest, so a runaway command can't fill memory.
 type Capped struct {
 	b    []byte
 	lost int
 }
 
 func (c *Capped) Write(p []byte) (int, error) {
-	room := 1<<20 - len(c.b)
+	room := 8<<20 - len(c.b)
 	if room >= len(p) {
 		c.b = append(c.b, p...)
 	} else {
@@ -160,6 +160,8 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 			jail = append(jail, "--setenv", k, v)
 		}
 	}
+	// in UTF-8, grep takes 20 s for '.{0,200}word.{0,200}' in a minified script; byte by byte it takes 1
+	jail = append(jail, "--setenv", "BASH_FUNC_grep%%", `() { LC_ALL=C command grep "$@"; }`)
 	for _, kv := range b.Env {
 		k, v, _ := strings.Cut(kv, "=")
 		jail = append(jail, "--setenv", k, v)
@@ -224,9 +226,11 @@ type Tools struct {
 	jobMu  sync.Mutex
 	jobs   []*job // background jobs, id = index+1
 
-	sentMu sync.Mutex      // request_as GETs run in parallel
-	sent   []string        // requests that may have changed something: what the model posted itself proves nothing
-	proved map[string]bool // owner and URL already proven: not replayed again
+	sentMu sync.Mutex        // request_as GETs run in parallel
+	sent   []string          // requests that may have changed something: what the model posted itself proves nothing
+	read   map[string]string // script URL -> the addresses found in it
+	told   map[string]bool   // scripts whose addresses this agent has seen (its own, not shared)
+	proved map[string]bool   // owner and URL already proven: not replayed again
 }
 
 // Helper: the same tools for a helper: what it loads is its own; the background jobs and the record of what was
@@ -250,7 +254,8 @@ type Result struct {
 	Ran                 bool
 	Exit                int
 	Took                time.Duration
-	Verdict             *evidence.Verdict // a proof tool's: what it proved, or why not
+	Verdict             *evidence.Verdict   // a proof tool's: what it proved, or why not
+	Also                []*evidence.Verdict // more proofs of the same call
 }
 
 // Call runs one tool call; args is the JSON object string from the model. Failures are output, not errors.

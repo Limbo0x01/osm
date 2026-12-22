@@ -644,6 +644,21 @@ func TestOldToolOutputIsCleared(t *testing.T) {
 
 // Between half and full (8192..14336 tokens here), a cut must be worth the cache miss. 3 old outputs behind 4 big
 // new ones free too little, so it waits; 9 old ones are a batch.
+// A cleared sweep keeps who could read what, not its first characters.
+func TestClearedOutputKeepsTheFacts(t *testing.T) {
+	out := "http://t.test/o/6  alice 200, bob 200; bob sees alice's private data\nhttp://t.test/o/{7-9}  alice 404, bob 404\n\n--- as alice: x\n" + strings.Repeat("body ", 500) +
+		"\n\n[osm] checked:\nPROVEN: IDOR: bob can read alice's private data at GET http://t.test/o/6\n--- as bob"
+	got := gist(out)
+	for _, want := range []string{"/o/6  alice 200, bob 200", "/o/{7-9}  alice 404, bob 404", "PROVEN: IDOR: bob can read alice's private data at GET http://t.test/o/6"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, "body") || gist("plain") != "plain" {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestClearingWaitsForABatch(t *testing.T) {
 	for _, c := range []struct {
 		sizes []int

@@ -214,6 +214,9 @@ The private values are what makes it proof: osm replays the request as the attac
 the owner's value in the answer. The model doesn't decide, and isn't told the values. For data that names nobody, such as
 an invoice, declare its number: `/accounts private bob INV-7731`.
 osm checks every answer the agent gets for those values by itself, also the part the model doesn't see.
+To go fast, the agent asks for an address as every account at once, and over a range of ids (`/orders/{1-20}`, up to 30 per
+request); osm answers with a table of who can read what. When it opens a page, osm also reads the page's scripts and lists
+the API addresses in them. All of these are GET requests inside your scope, at most 4 at a time.
 Before a hunt ends, osm goes through its log once and tells the agent what is still open: addresses it saw but never
 requested, and ones where it only got strangers' objects.
 

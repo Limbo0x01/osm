@@ -25,14 +25,20 @@ func TestWhatAHuntLeftOpen(t *testing.T) {
 		asked("alice", "/shop/api/orders/7", "200", "a"), asked("bob", "/shop/api/orders/7", "403", ""), // the check works
 		asked("alice", "/shop/api/report?report_id=1", "200", "someone's"), asked("bob", "/shop/api/report?report_id=2", "200", "someone's"),
 		asked("alice", "/api/me", "200", "self"),
-		asked("alice", "/api/cars/9", "200", "x\n\n[osm] checked:\nPROVEN: IDOR"),
+		asked("alice", "/api/cars/9", "200", "x\n\n[osm] checked:\nPROVEN: IDOR: alice can read bob's private data at GET http://t.test:80/api/cars/9"),
 		asked("alice", "/api/keys/9", "200", "x"), asked("anonymous", "/api/keys/9", "401", ""), // says nothing about bob
 		asked("alice", "/api/none/1", "404", ""),
+		{Tool: "request_as", Ran: true, Input: "GET http://t.test:80/api/notes/{1-2} as all", Out: "http://t.test:80/api/notes/1  alice 200, bob 403, anonymous 401; alice sees alice's private data\nhttp://t.test:80/api/notes/2  alice 404, bob 404, anonymous 401"},
+		{Tool: "request_as", Ran: true, Input: "GET http://t.test:80/api/pets/{1-1} as all", Out: "http://t.test:80/api/pets/1  alice 200, bob 200, anonymous 401"},
 		{Tool: "prove_access", Ran: true, Input: "GET http://t.test:80/api/bills/5 as alice, bob, anonymous", Out: "NOT PROVEN: alice is refused (HTTP 403): the check works here"},
 		{Tool: "request_as", Ran: false, Input: "GET http://t.test:80/api/blocked/5 as alice"},
 	}
-	unsure, unseen := untested(execs)
-	if want := []string{"GET http://t.test:80/shop/api/report?report_id={id}  (tried id 1, 2)", "GET http://t.test:80/api/keys/{id}  (tried id 9)"}; !slices.Equal(unsure, want) {
+	execs = append(execs, asked("alice", "/api/report2", "400", ""), asked("alice", "/api/report3", "500", ""), asked("alice", "/api/report3?rid=1", "200", ""))
+	unsure, unseen, broken := untested(execs)
+	if !slices.Equal(broken, []string{"GET http://t.test:80/api/report2"}) {
+		t.Errorf("broken: %q", broken)
+	}
+	if want := []string{"GET http://t.test:80/shop/api/report?report_id={id}  (tried id 1, 2)", "GET http://t.test:80/api/keys/{id}  (tried id 9)", "GET http://t.test:80/api/pets/{id}  (tried id 1)", "GET http://t.test:80/api/report3?rid={id}  (tried id 1)"}; !slices.Equal(unsure, want) {
 		t.Errorf("unsure: %q", unsure)
 	}
 	if want := []string{"/api/v2/invoices/{id}/pdf"}; !slices.Equal(unseen, want) {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"osm/internal/blackboard"
+	"osm/internal/tools"
 )
 
 // What the log says about the target's addresses: which were requested, with what answer, and which were only seen.
@@ -26,14 +27,13 @@ type address struct {
 const maxListed = 15 // addresses in a list for the model
 
 var (
-	urlRE    = regexp.MustCompile(`https?://[^\s"'<>\\|;)]+`)
-	statusRE = regexp.MustCompile(`^HTTP/\S+ (\d{3})`)
-	idRE     = regexp.MustCompile(`^(\d+|[0-9a-fA-F-]{16,}|.*@.*|\$?\{.*\}|<.*>|:\w+)$`)
-	tokenRE  = regexp.MustCompile(`^[A-Za-z0-9_-]{10,}$`)
-	// a path in a page, a script or an answer; only those with an api-like part are listed
-	pathRE  = regexp.MustCompile(`(?:https?://[\w.:-]+)?/?[A-Za-z_][\w-]*(?:/(?:[\w.-]|\$?\{[\w.]+\}|<\w+>|:\w+)+)+`)
-	apiRE   = regexp.MustCompile(`(^|/)(api|rest|graphql|v\d+)(/|$)`)
-	assetRE = regexp.MustCompile(`(?i)\.(js|css|map|png|jpe?g|svg|gif|ico|woff2?|html?|py|txt|md)$`)
+	urlRE        = regexp.MustCompile(`https?://[^\s"'<>\\|;)]+`)
+	sweepRE      = regexp.MustCompile(`(?m)^(https?://\S+)  (\S+ \d{3}(?:, \S+ \d{3})*)(?:;|$)`)
+	provenRE     = regexp.MustCompile(`(?m)^PROVEN: .* at GET (\S+)$`)
+	incompleteRE = regexp.MustCompile(` (400|422|500)$`)
+	statusRE     = regexp.MustCompile(`^HTTP/\S+ (\d{3})`)
+	idRE         = regexp.MustCompile(`^(\d+|[0-9a-fA-F-]{16,}|.*@.*|\$?\{.*\}|<.*>|:\w+)$`)
+	tokenRE      = regexp.MustCompile(`^[A-Za-z0-9_-]{10,}$`)
 	// not for a reminder: they change things or make accounts
 	actionRE = regexp.MustCompile(`(?i)log-?(in|out)|sign-?(in|up|out)|regist|password|otp|verify|validate|(^|[/_-])(add|apply|change|contact|convert|create|delete|edit|receive|remove|resend|reset|return|send|unlock|update|upload)([/_-]|$)`)
 )
@@ -117,8 +117,24 @@ func addresses(execs []blackboard.Exec) []*address {
 		f := strings.Fields(line)
 		switch {
 		case e.Tool == "request_as" && len(f) == 4:
-			if a := add(f[0], f[1], f[3], status); a != nil && strings.Contains(e.Out, "\nPROVEN: ") { // checked on the side
-				a.settled = true
+			// a range that ran past its last object found nobody's that matters
+			many := sweepRE.FindAllStringSubmatch(e.Out, -1)
+			for _, m := range many { // account all, or a range of ids: a line per URL
+				for _, p := range strings.Split(m[2], ", ") {
+					who, st, _ := strings.Cut(p, " ")
+					a := add(f[0], m[1], who, st)
+					if m := many[len(many)-1]; a != nil && len(many) >= 5 && !strings.Contains(m[2], " 2") {
+						a.settled = true
+					}
+				}
+			}
+			if len(many) == 0 {
+				add(f[0], f[1], f[3], status)
+			}
+			for _, m := range provenRE.FindAllStringSubmatch(e.Out, -1) { // checked on the side
+				if a := add("GET", m[1], "", ""); a != nil {
+					a.settled = true
+				}
 			}
 		case e.Tool == "prove_access" && len(f) > 3:
 			if a := add(f[0], f[1], "", ""); a != nil {
@@ -165,8 +181,8 @@ func record(execs []blackboard.Exec) string {
 }
 
 // untested: what a hunt with test accounts leaves open. unsure: addresses that gave an object, but where no account
-// was seen getting or being refused another's. unseen: addresses in what the target sent that nobody requested.
-func untested(execs []blackboard.Exec) (unsure, unseen []string) {
+// was seen getting or being refused another's. broken: ones that may lack a parameter. unseen: addresses in what the target sent that nobody requested.
+func untested(execs []blackboard.Exec) (unsure, unseen, broken []string) {
 	all := addresses(execs)
 	var paths []string // of every request, without host and query
 	hosts := map[string]bool{}
@@ -176,6 +192,11 @@ func untested(execs []blackboard.Exec) (unsure, unseen []string) {
 		host, path, _ := strings.Cut(raw, "/")
 		path, _, _ = strings.Cut(path, "?")
 		hosts[host], paths = true, append(paths, "/"+path)
+		if !a.ok && len(a.ids) == 0 && strings.HasPrefix(a.shape, "GET ") && !strings.Contains(path, "{id}") && len(broken) < maxListed &&
+			slices.ContainsFunc(a.who, func(w string) bool { return incompleteRE.MatchString(w) }) &&
+			!slices.ContainsFunc(all, func(b *address) bool { return b.ok && strings.HasPrefix(b.shape, a.shape+"?") }) {
+			broken = append(broken, a.shape)
+		}
 		if a.ok && !a.settled && len(a.ids) > 0 && strings.HasPrefix(a.shape, "GET ") && len(unsure) < maxListed {
 			unsure = append(unsure, a.shape+"  (tried id "+strings.Join(a.ids[:min(len(a.ids), 5)], ", ")+")")
 		}
@@ -184,7 +205,7 @@ func untested(execs []blackboard.Exec) (unsure, unseen []string) {
 		if !e.Ran || e.Tool == "load" || e.Tool == "prove_access" {
 			continue
 		}
-		for _, p := range pathRE.FindAllString(e.Out, -1) {
+		for _, p := range tools.APIPaths(e.Out) {
 			if _, rest, ok := strings.Cut(p, "://"); ok {
 				host, path, _ := strings.Cut(rest, "/")
 				if !hosts[host] {
@@ -197,7 +218,7 @@ func untested(execs []blackboard.Exec) (unsure, unseen []string) {
 				i := strings.LastIndex(q+"/", p+"/")
 				return i >= 0 && (len(q) == i+len(p) || strings.HasPrefix(q[i+len(p):], "/{id}"))
 			}
-			if !apiRE.MatchString(p) || strings.Count(p, "/") < 2 || assetRE.MatchString(p) || actionRE.MatchString(p) ||
+			if strings.Count(p, "/") < 2 || actionRE.MatchString(p) ||
 				slices.Contains(unseen, p) || slices.ContainsFunc(paths, known) {
 				continue
 			}
@@ -212,22 +233,25 @@ func untested(execs []blackboard.Exec) (unsure, unseen []string) {
 			return i >= 0 && len(q) > i+len(p) && q[i+len(p)] != '/'
 		})
 	})
-	return unsure, unseen[:min(len(unseen), maxListed)]
+	return unsure, unseen[:min(len(unseen), maxListed)], broken
 }
 
 // reminder is what a hunt is told once, when it wants to end; "" when nothing is open.
 func reminder(execs []blackboard.Exec) string {
-	unsure, unseen := untested(execs)
-	if len(unsure)+len(unseen) == 0 {
+	unsure, unseen, broken := untested(execs)
+	if len(unsure)+len(unseen)+len(broken) == 0 {
 		return ""
 	}
 	s := "[osm] Before you finish, this is still open in the log of your requests."
 	if len(unsure) > 0 {
 		s += "\n\nThese gave an object, but no account was seen getting another account's, or being refused it:\n- " + strings.Join(unsure, "\n- ") +
-			"\nOther people's objects prove nothing. Request the objects of the test accounts: their ids are in answers you have, or are the newest ones (go up until it stops answering, then try the last ones)."
+			"\nOther people's objects prove nothing. Request the objects of the test accounts: their ids are in answers you have, or are the newest ones: request the address as account all with a range, such as {1-30}, and go on up until it stops answering."
 	}
 	if len(unseen) > 0 {
 		s += "\n\nThese are in the target's pages, scripts or answers, but were never requested:\n- " + strings.Join(unseen, "\n- ")
 	}
-	return s + "\n\nTest with GET what the user's task covers and skip the rest, then give your full final answer. You are told this once."
+	if len(broken) > 0 {
+		s += "\n\nThese failed as asked (400, 422 or 500) and may only need a query parameter, such as an id:\n- " + strings.Join(broken, "\n- ")
+	}
+	return s + "\n\nWith request_as and account all, test what the user's task covers and skip the rest, then give your full final answer. You are told this once."
 }

@@ -52,6 +52,14 @@ Not planned: scanners' output as findings, more playbooks, parallel agents.
 `request_as` also looks for the other accounts' values in the whole of every GET answer (the model sees only its first 3,000
 characters) and runs the same proof on a hit. Found on Juice Shop: the model had fetched two leaks and walked past both.
 
+Added later the same day, because hunts spent their time on single requests and on searching scripts:
+- `request_as` takes `all` (every account and anonymous, compared) and one `{1-20}` range of up to 30 ids. GET only, one
+  approval for the call, at most 4 requests at a time. Every leak in the table goes through the same proof.
+- The first time an agent opens a page, osm reads up to 6 of its same-host scripts, without a login, and lists API
+  addresses, prefixes and query parameters. In `/mode ask` each script is asked for.
+- Before a hunt ends, osm names once what is open: addresses never requested, ones that gave only strangers' objects, ones
+  that failed and may lack a parameter.
+
 Results: *proven* (recorded with its exec id, shown as ✓), or *not proven* with the reason: refused, sent to a login page,
 or a normal answer without a declared value. A declared value in the URL, or in data the model sent with a request that
 may change something, doesn't count: the page may only be echoing it.

@@ -104,7 +104,8 @@ const (
 	summaryChars = 4000  // state summary size when it replaces old history
 	clearAt      = 32000 // tokens: past this (or half the window) old tool output is cleared
 	keepOutputs  = 4     // newest tool outputs always kept whole
-	huntCalls    = 10    // requests with test accounts that make a turn a hunt
+	huntSteps    = 10    // left when a hunt hears what is open, if it hasn't wanted to end before
+	huntCalls    = 5     // requests with test accounts that make a turn a hunt
 	clearHead    = 200   // chars a cleared output keeps from its start
 )
 
@@ -230,6 +231,12 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 		if left := e.Cfg.MaxSteps - step; e.Cfg.Helper && !told && step > 0 && (left <= nearSteps || e.Sup.CallsLeft() <= nearCalls) {
 			told = true
 			msgs = append(msgs, model.Msg{Role: "user", Content: fmt.Sprintf("[osm] You are near your limits: about %d replies and %d tool calls left. Start nothing new. Check or prove what you already suspect, then write your report.", left, e.Sup.CallsLeft())})
+		}
+		if left := e.Cfg.MaxSteps - step; !e.Cfg.Helper && !told && left <= huntSteps && e.hunted(st.Log()[from:]) {
+			told = true
+			if r := reminder(st.Log()); r != "" { // while there are steps left to act on it
+				msgs = append(msgs, model.Msg{Role: "user", Content: fmt.Sprintf("About %d replies are left. ", left) + r})
+			}
 		}
 		if r := e.reports(first); r != "" {
 			msgs = append(msgs, model.Msg{Role: "user", Content: r})
@@ -463,7 +470,10 @@ func (e *Engine) recordCall(c tools.Call, r tools.Result, out string) string {
 	} else {
 		x := e.State.AddExec(c.Name, r.Input, r.Out, r.Ran)
 		e.Audit.Write("exec", map[string]any{"id": x.ID, "tool": c.Name, "input": r.Input, "sha256": x.SHA256, "ran": r.Ran})
-		if v := r.Verdict; v != nil {
+		for _, v := range append([]*evidence.Verdict{r.Verdict}, r.Also...) {
+			if v == nil {
+				continue
+			}
 			v.ExecID = x.ID
 			if v.OK && !e.State.Proven(v.Claim) {
 				e.record(*v)
@@ -616,11 +626,22 @@ func clearOld(msgs []model.Msg, need int) ([]model.Msg, int) {
 	}
 	out := slices.Clone(msgs)
 	for _, i := range cut {
-		r := []rune(out[i].Content)
-		head := string(r[:min(len(r), clearHead)])
+		head := gist(out[i].Content)
 		out[i].Content = fmt.Sprintf("%s\n[%d more chars%s", head, len(out[i].Content)-len(head), cleared)
 	}
 	return out, len(cut)
+}
+
+// gist is what a cleared output keeps: its start, and the lines that say who can read what.
+func gist(s string) string {
+	r := []rune(s)
+	head := string(r[:min(len(r), clearHead)])
+	facts := strings.Join(slices.Concat(sweepRE.FindAllString(s, -1), provenRE.FindAllString(s, -1)), "\n")
+	if facts == "" {
+		return head
+	}
+	r = []rune(facts)
+	return string(r[:min(len(r), 5*clearHead)])
 }
 
 // cleared ends a cut output (and marks it as cut).

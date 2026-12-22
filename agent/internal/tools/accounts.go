@@ -37,8 +37,8 @@ var (
 
 // CheckAccount says what is wrong with an account, nil when it can be used.
 func CheckAccount(name string, a Account) error {
-	if !accountName.MatchString(name) || name == anonymous {
-		return fmt.Errorf("account name %q: use letters, digits, - and _ (not %q)", name, anonymous)
+	if !accountName.MatchString(name) || name == anonymous || name == everyone {
+		return fmt.Errorf("account name %q: use letters, digits, - and _ (not %q or %q)", name, anonymous, everyone)
 	}
 	if len(a.Headers) == 0 {
 		return fmt.Errorf("account %s has no login header", name)
@@ -70,7 +70,7 @@ func (t *Tools) accountSchemas() []string {
 	}
 	list := strings.Join(names, ", ") // accountName keeps these safe inside JSON
 	return []string{
-		`{"type": "function", "function": {"name": "request_as", "description": "Send an HTTP request logged in as a test account (` + list + `) or as anonymous. The login is added for you, and a GET answer that holds another account's private data is proven for you. Use it for every logged-in request: scripts have no login. Never guess passwords, register users or log in as anyone else unless the user asked for it.", "parameters": {"type": "object", "properties": {"account": {"type": "string"}, "method": {"type": "string"}, "url": {"type": "string"}, "body": {"type": "string", "description": "JSON or form-encoded, may be empty"}}, "required": ["account", "method", "url"]}}}`,
+		`{"type": "function", "function": {"name": "request_as", "description": "Send an HTTP request logged in as a test account (` + list + `), as anonymous, or as all: every account and anonymous at once, compared (GET). One number range in the url tries many ids: /orders/{1-20}. The login is added for you, and a GET answer that holds another account's private data is proven for you: hunt with account all. Use it for every logged-in request: scripts have no login. Never guess passwords, register users or log in as anyone else unless the user asked for it.", "parameters": {"type": "object", "properties": {"account": {"type": "string"}, "method": {"type": "string"}, "url": {"type": "string"}, "body": {"type": "string", "description": "JSON or form-encoded, may be empty"}}, "required": ["account", "method", "url"]}}}`,
 		`{"type": "function", "function": {"name": "prove_access", "description": "Prove that attacker can read owner's private data at a URL (IDOR, missing login check): replays the GET as attacker, owner and anonymous and compares. An access bug only counts once this says PROVEN.", "parameters": {"type": "object", "properties": {"owner": {"type": "string", "description": "account whose data it is"}, "attacker": {"type": "string", "description": "account that must not see it"}, "url": {"type": "string"}}, "required": ["owner", "attacker", "url"]}}}`,
 	}
 }
@@ -158,6 +158,9 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 	if method = strings.ToUpper(method); method == "" {
 		method = "GET"
 	}
+	if t.sweeps(name, rawURL) {
+		return t.sweep(ctx, name, method, rawURL, body)
+	}
 	in := method + " " + rawURL + " as " + name
 	if body != "" {
 		in += "\n" + body
@@ -179,12 +182,15 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 	}
 	start := time.Now()
 	out, code := t.fetch(ctx, a, method, rawURL, body)
-	r := Result{Out: t.Box.Limit(out, 0), Input: in, Ran: true, Exit: code}
+	r := Result{Out: t.Box.Limit(brief(out), 0), Input: in, Ran: true, Exit: code}
 	if method == "GET" && code == 0 {
 		if p := t.spot(ctx, name, rawURL, out); p != nil {
 			r.Out += "\n\n[osm] another account's private data is in this answer, so it was checked:\n" + p.Out
 			r.Verdict = p.Verdict
 		}
+	}
+	if method == "GET" && code == 0 {
+		r.Out += t.scripts(ctx, rawURL, out)
 	}
 	r.Took = time.Since(start)
 	return r
@@ -267,6 +273,12 @@ func (t *Tools) proveAccess(ctx context.Context, ownerName, attackerName, rawURL
 	if len(values) == 0 {
 		return refuse("every private value of " + ownerName + " is in this URL or was in data you sent, so seeing one proves nothing. Ask the user for another: /accounts private " + ownerName + " VALUE")
 	}
+	t.shared().sentMu.Lock()
+	done := t.shared().proved[ownerName+" "+rawURL]
+	t.shared().sentMu.Unlock()
+	if done {
+		return refuse("already proven for " + ownerName + "'s data at this URL. Go on with an address that isn't")
+	}
 	if r, ok := t.allowed(ctx, "prove_access", in); !ok {
 		return r
 	}
@@ -285,7 +297,7 @@ func (t *Tools) proveAccess(ctx context.Context, ownerName, attackerName, rawURL
 		seen[i] = leaked(values, out)
 		fmt.Fprintf(&log, "\n\n--- as %s: HTTP %s, %s\n%s", who.name, st[i],
 			map[bool]string{true: "shows " + ownerName + "'s private value " + seen[i], false: "none of " + ownerName + "'s private values"}[seen[i] != ""],
-			excerpt(out, seen[i]))
+			excerpt(brief(out), seen[i]))
 	}
 	v := evidence.Verdict{}
 	switch {
