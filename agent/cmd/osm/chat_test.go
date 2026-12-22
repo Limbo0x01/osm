@@ -2098,3 +2098,18 @@ func TestModelListForThisChatOnly(t *testing.T) {
 		t.Fatalf("saved for new chats too: %s", b)
 	}
 }
+
+func TestMCPAddRea(t *testing.T) {
+	r := newChat(t, "")
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "npx"), []byte("#!/bin/sh\n"), 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	r.start()
+	r.typeKeys("/mcp add rea\r")
+	r.waitFor(t, "are hidden")
+	r.exit(t)
+	cfg, err := config.Load(r.cfgPath)
+	if s := cfg.MCP["rea"]; err != nil || strings.Join(s.Command, " ") != "npx -y "+reaPackage+" mcp" || !slices.Contains(s.Hide, "*gdb*") {
+		t.Fatalf("saved %+v %v", s, err)
+	}
+}

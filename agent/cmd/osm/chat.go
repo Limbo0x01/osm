@@ -78,7 +78,7 @@ var commands = []term.Item{
 	{Label: "/checkpoint", Detail: "save a copy of the work folder"},
 	{Label: "/undo", Detail: "[list | N]  put the work folder back as at a checkpoint"},
 	{Label: "/hooks", Detail: "your scripts that check or log tool calls (config.json)"},
-	{Label: "/mcp", Detail: "[add NAME URL|COMMAND]  MCP servers (Burp, IDA, ...)"},
+	{Label: "/mcp", Detail: "[add rea | add NAME URL|COMMAND]  MCP servers (REA, Burp, IDA, ...)"},
 	{Label: "/update", Detail: "install the newest version of osm (in a terminal: osm -update)"},
 	{Label: "/help", Detail: "list the commands"},
 	{Label: "/exit", Detail: "quit"},
@@ -120,7 +120,7 @@ var examples = map[string]string{
 	"/checkpoint": "e.g. before letting the agent patch the exploit: /checkpoint",
 	"/undo":       "e.g. the agent broke the working script: /undo puts the folder back",
 	"/hooks":      "e.g. log every request the agent sends: an after hook on http_request",
-	"/mcp":        "e.g. /mcp add burp http://127.0.0.1:9876/mcp, then ask about Burp's history",
+	"/mcp":        "e.g. /mcp add rea, then ask: what key does ./crackme want?",
 	"/help":       "e.g. /help plan shows one command",
 	"/exit":       "e.g. /exit or Ctrl-D; the conversation stays for /resume",
 }
@@ -892,7 +892,7 @@ func (c *chat) mcp(arg string) {
 	if len(f) == 0 {
 		s := c.extra.Servers()
 		if len(s) == 0 {
-			c.say(term.Dim, "no MCP servers: /mcp add burp http://127.0.0.1:9876/mcp, or /mcp add ida uv run idalib-mcp --stdio. "+
+			c.say(term.Dim, "no MCP servers: /mcp add rea (reverse engineering), /mcp add burp http://127.0.0.1:9876/mcp, or /mcp add ida uv run idalib-mcp --stdio. "+
 				"Nothing starts until a job loads their tools.")
 		}
 		for _, x := range s {
@@ -904,16 +904,23 @@ func (c *chat) mcp(arg string) {
 		}
 		return
 	}
-	if f[0] != "add" || len(f) < 3 {
-		c.say(term.Red, "usage: /mcp [add NAME URL|COMMAND...]")
+	rea := slices.Equal(f, []string{"add", "rea"})
+	if !rea && (f[0] != "add" || len(f) < 3) {
+		c.say(term.Red, "usage: /mcp [add rea | add NAME URL|COMMAND...]")
 		return
 	}
 	if !serverName.MatchString(f[1]) {
 		c.say(term.Red, "names are letters, digits, _ and -: the agent calls the tools mcp__"+"NAME__TOOL")
 		return
 	}
-	s := mcp.Server{URL: f[2]}
-	if !strings.HasPrefix(f[2], "http") {
+	var s mcp.Server
+	if rea {
+		if _, err := exec.LookPath("npx"); err != nil {
+			c.say(term.Red, "REA needs Node.js (npx), which isn't installed")
+			return
+		}
+		s = reaServer()
+	} else if s.URL = f[2]; !strings.HasPrefix(f[2], "http") {
 		s = mcp.Server{Command: f[2:]}
 		for i, a := range s.Command { // no shell runs it, so expand ~ here
 			if rest, ok := strings.CutPrefix(a, "~/"); ok {
@@ -934,7 +941,29 @@ func (c *chat) mcp(arg string) {
 		return
 	}
 	c.say(term.Dim, "saved "+f[1]+": the agent loads its tools when a job needs them")
+	if rea {
+		c.say(term.Dim, "It runs outside the sandbox, as you, so its tools that run or change a target (gdb, Frida, devices) are hidden: "+
+			"\"hide\" in "+tilde(c.o.CfgPath, c.o.Home)+".")
+		if s.Env == nil {
+			c.say(term.Yellow, "Hopper isn't installed, so there is no decompiler: npx "+reaPackage+" setup")
+		}
+	}
 }
+
+const reaPackage = "rea-agents@6.7.0"
+
+// reaServer: REA as its own setup registers it with other agents, without the tools that run code or change a device:
+// it isn't in the jail, and in yolo mode nobody would be asked.
+func reaServer() mcp.Server {
+	s := mcp.Server{Command: []string{"npx", "-y", reaPackage, "mcp"}, Hide: []string{"*gdb*", "*frida*", "*rizin*", "cutter_command",
+		"capture_*", "observe_*", "push_adb_file", "install_adb_package", "uninstall_adb_package", "start_adb_*", "stop_adb_app"}}
+	if h := "/opt/hopper/bin/Hopper"; exists(h) {
+		s.Env = map[string]string{"HOPPER_LAUNCHER_PATH": h}
+	}
+	return s
+}
+
+func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 // jobs lists the background jobs, or stops one.
 func (c *chat) jobs(arg string) {

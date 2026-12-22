@@ -11,7 +11,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +28,45 @@ const protocol = "2025-06-18"
 type Server struct {
 	URL     string   `json:"url,omitempty"`
 	Command []string `json:"command,omitempty"`
+	// Env is added to osm's own environment for the command: "HOPPER_LAUNCHER_PATH": "/opt/..."
+	Env map[string]string `json:"env,omitempty"`
+	// Hide keeps tools away from the model, by name or pattern: "*gdb*"
+	Hide []string `json:"hide,omitempty"`
+}
+
+// UnmarshalJSON also takes an entry as other agents write it: Claude Code's command string with args, OpenCode's
+// environment.
+func (s *Server) UnmarshalJSON(b []byte) error {
+	var r struct {
+		URL              string
+		Command          json.RawMessage
+		Args, Hide       []string
+		Env, Environment map[string]string
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		return err
+	}
+	*s = Server{URL: r.URL, Env: r.Env, Hide: r.Hide}
+	if s.Env == nil {
+		s.Env = r.Environment
+	}
+	if len(r.Command) > 0 && r.Command[0] == '"' {
+		var c string
+		if err := json.Unmarshal(r.Command, &c); err != nil {
+			return err
+		}
+		s.Command = []string{c}
+	} else if len(r.Command) > 0 {
+		if err := json.Unmarshal(r.Command, &s.Command); err != nil {
+			return err
+		}
+	}
+	s.Command = append(s.Command, r.Args...)
+	return nil
+}
+
+func (s Server) hides(tool string) bool {
+	return slices.ContainsFunc(s.Hide, func(p string) bool { ok, _ := path.Match(p, tool); return ok })
 }
 
 type Tool struct {
@@ -65,7 +107,7 @@ func Connect(ctx context.Context, s Server) (*Conn, error) {
 	case s.URL != "":
 		t = &httpT{url: s.URL}
 	case len(s.Command) > 0:
-		t, err = startStdio(s.Command)
+		t, err = startStdio(s.Command, s.Env)
 	default:
 		err = errors.New("no url or command")
 	}
@@ -77,6 +119,7 @@ func Connect(ctx context.Context, s Server) (*Conn, error) {
 		c.Close()
 		return nil, err
 	}
+	c.Tools = slices.DeleteFunc(c.Tools, func(t Tool) bool { return s.hides(t.Name) })
 	return c, nil
 }
 
@@ -205,8 +248,12 @@ type stdioT struct {
 	stderr tail
 }
 
-func startStdio(argv []string) (*stdioT, error) {
+func startStdio(argv []string, env map[string]string) (*stdioT, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = os.Environ()
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
 	s := &stdioT{cmd: cmd, lines: make(chan []byte, 16), exited: make(chan struct{})}
 	cmd.Stderr = &s.stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

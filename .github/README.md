@@ -48,7 +48,7 @@ sandbox, and it works with any model: Claude, GPT, Gemini, OpenRouter, or one ru
   lesson: secrets and hosts are masked first, and the next run loads it when the signs match. Two lessons ship in
   [`agent/lessons`](../agent/lessons); how it works: [`agent/docs/lessons.md`](../agent/docs/lessons.md).
 - **Memory between sessions**: your own playbooks, the lessons, and notes.
-- **Plugs into your tools** through MCP: Burp, IDA and others.
+- **Plugs into your tools** through MCP: [REA](https://www.npmjs.com/package/rea-agents), Burp, IDA and others.
 
 ## Lean on tokens
 
@@ -291,7 +291,7 @@ typo.
 | `/agents`, `/agents N`, `/agents stop N`, `/agents max N` | the helpers at work: status, time, calls and report of each; stop one |
 | `/jobs`, `/checkpoint`, `/undo` | background commands; save and restore the work folder |
 | `/skills`, `/lessons`, `/memory` | playbooks, learned lessons, notes kept across sessions |
-| `/mcp`, `/hooks` | MCP servers (Burp, IDA, …), your own scripts that check or log tool calls |
+| `/mcp`, `/hooks` | MCP servers (`/mcp add rea` for reverse engineering, Burp, IDA, …), your own scripts that check or log tool calls |
 | `/btw <question>` | a side question that doesn't touch the main conversation |
 | `/ctf [URL] [description]` | solve the challenge in this folder, or at URL |
 | `/help [command]`, `/exit` | |

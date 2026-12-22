@@ -95,7 +95,7 @@ func (t *Tools) loadSchema() string {
 	}
 	mcpPart := ""
 	if len(t.Extra.MCP) > 0 {
-		mcpPart = ` MCP tools of your servers (` + strings.Join(sortedNames(t.Extra.MCP), ", ") + `): "mcp" plus words, e.g. "mcp decompile", loads those whose name or description holds every word; "mcp" alone lists them.`
+		mcpPart = ` MCP tools of your servers (` + strings.Join(sortedNames(t.Extra.MCP), ", ") + `): "mcp" plus words, e.g. "mcp decompile", loads those whose name or description holds every word, or several by exact name; "mcp" alone lists them.`
 	}
 	desc, _ := json.Marshal(lead + " Tools: " + strings.Join(parts, ", ") + "." + mcpPart + playbookList(sk) + lessonList(ls))
 	return `{"type": "function", "function": {"name": "load", "description": ` + string(desc) +

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -128,13 +129,24 @@ func skippedNote(n int) string {
 	return fmt.Sprintf("(%d skipped: names hosted APIs refuse)", n)
 }
 
-// loadMCP: with no words, the servers and their tools' names; else up to 8 not-loaded tools whose name or
-// description holds every word.
+const (
+	maxSchemas = 20000           // chars of schema one load by words may add; past it, by exact name
+	mcpWaits   = 5 * time.Minute // at least, for one call: opening a large binary takes a while
+)
+
+// loadMCP: with no words, the servers and their tools' names; tools named exactly; else up to 8 not-loaded tools whose
+// name or description holds every word, those with the words in the name first.
 func (t *Tools) loadMCP(ctx context.Context, in string, words []string) Result {
 	x := t.Extra
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	first := len(x.conns) == 0
 	lines := x.connectAll(ctx)
+	for _, s := range Skills(x.Skills) {
+		if x.conns[s.Name] != nil && first {
+			lines = append(lines, fmt.Sprintf("load %q first: the playbook for these tools, with the names to load", s.Name))
+		}
+	}
 	if len(words) == 0 {
 		skipped := 0
 		for _, n := range sortedNames(x.MCP) {
@@ -155,10 +167,16 @@ func (t *Tools) loadMCP(ctx context.Context, in string, words []string) Result {
 		lines = append(lines, skippedNote(skipped), `load "mcp WORDS" loads the tools whose name or description holds every word`)
 		return Result{Out: strings.TrimSpace(strings.Join(slices.DeleteFunc(lines, func(s string) bool { return s == "" }), "\n")), Input: in}
 	}
-	var match []string
-	skipped := 0
+	match, skipped, big := []string{}, 0, 0
+	named, unknown := x.named(words)
 	for name, m := range x.mcpTools {
 		text := strings.ToLower(m.tool.Name + " " + m.tool.Description)
+		if named != nil {
+			if slices.Contains(named, name) && apiName.MatchString(name) && !t.Loaded(name) {
+				match = append(match, name)
+			}
+			continue
+		}
 		if t.Loaded(name) || slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, strings.ToLower(w)) }) {
 			continue
 		}
@@ -168,22 +186,66 @@ func (t *Tools) loadMCP(ctx context.Context, in string, words []string) Result {
 		}
 		match = append(match, name)
 	}
-	slices.Sort(match)
-	if len(match) > 8 {
+	inName := func(name string) (n int) {
+		for _, w := range words {
+			if strings.Contains(strings.ToLower(x.mcpTools[name].tool.Name), strings.ToLower(w)) {
+				n++
+			}
+		}
+		return n
+	}
+	slices.SortFunc(match, func(a, b string) int { return cmp.Or(inName(b)-inName(a), strings.Compare(a, b)) })
+	if named == nil && len(match) > 8 {
 		lines = append(lines, fmt.Sprintf("(%d more match: add a word)", len(match)-8))
 		match = match[:8]
+	}
+	if size := 0; named == nil {
+		match = slices.DeleteFunc(match, func(name string) bool {
+			n := len(x.mcpTools[name].tool.InputSchema)
+			if size+n > maxSchemas {
+				big++
+				return true
+			}
+			size += n
+			return false
+		})
 	}
 	for _, name := range match {
 		t.loaded = append(t.loaded, name)
 		lines = append(lines, name+": "+cut(x.mcpTools[name].tool.Description, 100))
 	}
-	if len(match) == 0 {
+	if named != nil && len(unknown) > 0 {
+		lines = append(lines, "no tool is named "+strings.Join(unknown, ", "))
+	}
+	if named != nil && len(match) == 0 {
+		lines = append(lines, "already loaded: "+strings.Join(named, ", "))
+	} else if len(match) == 0 {
 		lines = append(lines, fmt.Sprintf("no MCP tool not loaded yet holds all of %q; load \"mcp\" lists them", strings.Join(words, " ")))
+	}
+	if big > 0 {
+		lines = append(lines, fmt.Sprintf("(%d more would fill much of your context: load one by its exact name if nothing else does)", big))
 	}
 	if n := skippedNote(skipped); n != "" {
 		lines = append(lines, n)
 	}
 	return Result{Out: strings.Join(lines, "\n"), Input: in}
+}
+
+// named: the full names of the tools the words name exactly, and the words that name none. One word alone may be both a
+// name and part of others (xrefs): the name wins. Caller holds x.mu.
+func (x *Extra) named(words []string) (out, unknown []string) {
+	for _, w := range words {
+		n := len(out)
+		for name, m := range x.mcpTools {
+			if m.tool.Name == w || name == w {
+				out = append(out, name)
+			}
+		}
+		if len(out) == n {
+			unknown = append(unknown, w)
+		}
+	}
+	return out, unknown
 }
 
 func (x *Extra) mcpSchema(name string) string {
@@ -241,7 +303,7 @@ func (t *Tools) callMCP(ctx context.Context, name string, args map[string]any, r
 	}
 	if t.Box.Timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, t.Box.Timeout)
+		ctx, cancel = context.WithTimeout(ctx, max(t.Box.Timeout, mcpWaits))
 		defer cancel()
 	}
 	out, err := conn.Call(ctx, m.tool.Name, json.RawMessage(raw))
