@@ -79,8 +79,27 @@ func bodyOf(out string) string {
 	return b
 }
 
-// expand: the URLs of one {1-20} range; the URL itself without one.
+// Common in a URL stands for each of commonPaths: lists apps have for staff and often don't link.
+const Common = "{common}"
+
+var commonPaths = strings.Fields(`users users/all users/list accounts accounts/all customers customers/all members profiles
+	admin admin/users admin/users/all admin/accounts admin/orders admin/logs admin/stats management management/users
+	management/users/all management/orders manage/users internal/users staff/users orders/all export logs debug config`)
+
+var underID = regexp.MustCompile(`/\d+/`)
+
+// expand: the URLs of one {1-20} range or of {common}; the URL itself without one.
 func expand(rawURL string) ([]string, error) {
+	if before, after, ok := strings.Cut(rawURL, Common); ok {
+		if rangeRE.MatchString(rawURL) || !strings.HasSuffix(before, "/") || after != "" || underID.MatchString(before) {
+			return nil, fmt.Errorf("%s goes at the end of an API's root, as /api/%s, not under one object or with a range", Common, Common)
+		}
+		var us []string
+		for _, p := range commonPaths {
+			us = append(us, before+p)
+		}
+		return us, nil
+	}
 	m := rangeRE.FindStringSubmatchIndex(rawURL)
 	if m == nil {
 		return []string{rawURL}, nil
@@ -100,7 +119,7 @@ func expand(rawURL string) ([]string, error) {
 // sweeps: this request_as call is one for sweep.
 func (t *Tools) sweeps(name, rawURL string) bool {
 	_, own := t.Extra.Accounts[everyone] // an account that has the name
-	return name == everyone && !own || rangeRE.MatchString(rawURL)
+	return name == everyone && !own || rangeRE.MatchString(rawURL) || strings.Contains(rawURL, Common)
 }
 
 // sweep GETs every URL of a range as every account asked for, says who got what and whose data it holds, and proves the
@@ -136,6 +155,15 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	if again {
 		return refuse("you asked for exactly these as " + strings.Join(names, ", ") + " before and nothing was changed since: the answers are the same. Go on with another address, or finish")
 	}
+	shape, lo, hi := "", 0, 0
+	if m := rangeRE.FindStringSubmatchIndex(rawURL); m != nil {
+		shape = rawURL[:m[0]] + "{}" + rawURL[m[1]:]
+		lo, _ = strconv.Atoi(rawURL[m[2]:m[3]])
+		hi, _ = strconv.Atoi(rawURL[m[4]:m[5]])
+		if w := t.walk[shape]; w[1] >= 2 && lo == w[0]+1 {
+			return refuse(fmt.Sprintf("the last %d ranges here found nothing, so going on up won't either. Use ids near ones you have seen in answers, or go on with another address", w[1]))
+		}
+	}
 	if r, ok := t.allowed(ctx, "request_as", in); !ok {
 		return r
 	}
@@ -161,6 +189,20 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 				t.asked = map[string]bool{}
 			}
 			t.asked[n+" "+u] = true
+		}
+	}
+
+	if shape != "" {
+		if t.walk == nil {
+			t.walk = map[string][2]int{}
+		}
+		empty := !slices.ContainsFunc(outs, func(o []string) bool {
+			return slices.ContainsFunc(o, func(s string) bool { return strings.HasPrefix(status(s), "2") })
+		})
+		if n := t.walk[shape][1]; empty {
+			t.walk[shape] = [2]int{hi, n + 1}
+		} else {
+			delete(t.walk, shape)
 		}
 	}
 
@@ -235,6 +277,9 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 		}
 		lines = append(lines, l)
 	}
+	if strings.Contains(rawURL, Common) {
+		lines = foldCommon(urls, outs, lines)
+	}
 	res.Also = slices.DeleteFunc(res.Also, func(v *evidence.Verdict) bool { return v == nil })
 	res.Out = strings.Join(lines, "\n") + "\n\n" + strings.Join(samples, "\n\n") + proofs.String()
 	if len(urls) == 1 {
@@ -244,6 +289,39 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	}
 	res.Took = time.Since(start)
 	return res
+}
+
+// foldCommon: guesses that nobody got, or that got the page this app gives for any address, are one line.
+func foldCommon(urls []string, outs [][]string, lines []string) []string {
+	n := map[string]int{}
+	key := func(i int) string {
+		k, ok := "", false
+		for _, o := range outs[i] {
+			ok = ok || strings.HasPrefix(status(o), "2")
+		}
+		for _, o := range outs[i] {
+			if k += status(o) + " "; ok {
+				k += bodyOf(o) + "\x00"
+			}
+		}
+		return k
+	}
+	for i := range urls {
+		n[key(i)]++
+	}
+	var out []string
+	rest := 0
+	for i := range urls {
+		if n[key(i)] > 3 {
+			rest++
+			continue
+		}
+		out = append(out, lines[i])
+	}
+	if rest > 0 {
+		out = append(out, fmt.Sprintf("(%d other common addresses: nothing there)", rest))
+	}
+	return out
 }
 
 // spec lists the addresses in an OpenAPI or Swagger description, reads first; "" when out isn't one.

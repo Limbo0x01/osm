@@ -236,6 +236,7 @@ func run() int {
 	kill := flag.String("kill", filepath.Join(home, ".osm", "KILL"), "kill switch: while this file exists, agents stop")
 	jailHome := flag.String("home", filepath.Join(home, ".osm_ctf_home"), "folder for the jail's homes, a fresh one per run")
 	accountsFile := flag.String("accounts", "", "JSON file of test accounts, as config.json's \"accounts\": hunt for access bugs at -url instead of a flag")
+	allowChanges := flag.Bool("allow-changes", false, "with -accounts: let osm prove write bugs by changing one harmless text field of a test account and putting it back")
 	agents := flag.Bool("agents", false, "let the model split the work between helper agents (up to 4 at a time)")
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
 	ver := flag.Bool("version", false, "print the version and exit")
@@ -323,6 +324,9 @@ func run() int {
 		case *task != "":
 		case accounts != nil:
 			*task = huntTask(*url, *desc, accounts)
+			if *allowChanges {
+				*task += " Then look for writes: a PUT, PATCH or POST where one account can change another's data, proven with prove_change on a harmless text field."
+			}
 		case *url != "":
 			*task = webTask(*url, *desc, *flagFmt)
 		default:
@@ -357,7 +361,7 @@ func run() int {
 	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: spill, Hide: hide, Show: append(shown(home, hide),
 		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: *url != "", Timeout: *timeout},
 		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"),
-			Memory: filepath.Join(home, ".osm", "memory", "notes.md"), MCP: map[string]mcp.Server{}, Accounts: accounts}}
+			Memory: filepath.Join(home, ".osm", "memory", "notes.md"), MCP: map[string]mcp.Server{}, Accounts: accounts}, AllowChanges: *allowChanges}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens,
 		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons"))}
 	status := st.Status

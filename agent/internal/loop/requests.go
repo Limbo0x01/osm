@@ -239,10 +239,28 @@ func untested(execs []blackboard.Exec) (unsure, unseen, broken []string) {
 	return unsure, unseen[:min(len(unseen), maxListed)], broken
 }
 
+var baseRE = regexp.MustCompile(`^GET (https?://[^/]+(?:/[^/?{}]+)*?/(?:api|rest))/`)
+
+// unguessed: up to 4 API roots that answered something, where the usual staff lists weren't tried.
+func unguessed(execs []blackboard.Exec) (out []string) {
+	for _, a := range addresses(execs) {
+		m := baseRE.FindStringSubmatch(a.shape)
+		if m == nil || !a.ok || len(out) == 4 {
+			continue
+		}
+		u := m[1] + "/" + tools.Common
+		if !slices.Contains(out, u) && !slices.ContainsFunc(execs, func(e blackboard.Exec) bool { return strings.Contains(e.Input, u) }) {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
 // reminder is what a hunt is told once, when it wants to end; "" when nothing is open.
 func reminder(execs []blackboard.Exec) string {
 	unsure, unseen, broken := untested(execs)
-	if len(unsure)+len(unseen)+len(broken) == 0 {
+	bases := unguessed(execs)
+	if len(unsure)+len(unseen)+len(broken)+len(bases) == 0 {
 		return ""
 	}
 	s := "[osm] Before you finish, this is still open in the log of your requests."
@@ -255,6 +273,9 @@ func reminder(execs []blackboard.Exec) string {
 	}
 	if len(broken) > 0 {
 		s += "\n\nThese failed as asked (400, 422 or 500) and may only need a query parameter, such as an id:\n- " + strings.Join(broken, "\n- ")
+	}
+	if len(bases) > 0 {
+		s += "\n\nLists for staff are often not linked anywhere. osm tries the usual ones for you, one request_as each:\n- " + strings.Join(bases, "\n- ")
 	}
 	return s + "\n\nWith request_as and account all, test what the user's task covers and skip the rest, then give your full final answer. You are told this once."
 }

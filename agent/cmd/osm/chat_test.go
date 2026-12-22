@@ -2113,3 +2113,25 @@ func TestMCPAddRea(t *testing.T) {
 		t.Fatalf("saved %+v %v", s, err)
 	}
 }
+
+// Every other tool runs freely in yolo mode; a write to another account's data never does.
+func TestYoloStillAsksBeforeAChange(t *testing.T) {
+	c, _ := uiChat(t)
+	c.mode, c.asks = "yolo", make(chan chan bool)
+	if !c.allow(context.Background(), "run_shell", "rm x") {
+		t.Fatal("yolo asked about a command")
+	}
+	got := make(chan bool, 1)
+	go func() { got <- c.allow(context.Background(), "prove_change", "PATCH http://h/x as alice") }()
+	select {
+	case ans := <-c.asks:
+		ans <- false
+	case ok := <-got:
+		t.Fatalf("ran without asking: %v", ok)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no question")
+	}
+	if <-got {
+		t.Fatal("ran after a no")
+	}
+}

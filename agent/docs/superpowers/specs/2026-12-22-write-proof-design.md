@@ -1,7 +1,7 @@
 # Proving changes to another user's data: design
 
-Date: 2026-12-22. Milestone 2 of `2026-12-22-bounty-design.md`. Not built: it waits for the user's decision, because this
-is the first proof that changes something on the target.
+Date: 2026-12-22. Milestone 2 of `2026-12-22-bounty-design.md`. Built 2026-12-22 with the recommended answers
+below: `agent/internal/tools/change.go`.
 
 ## Goal
 Prove that attacker can change owner's data, with no false reports, and leave the target as it was.
@@ -49,7 +49,15 @@ object restored. Then VAmPI and an app osm hasn't seen.
 - Someone else's change between steps 1 and 4 would be overwritten. With test accounts nobody else writes there.
 - A write can have effects osm can't see or undo: an email sent, a log line, a webhook.
 
-## To decide
+## Changed while building
+- The body's changed field must be the watched one: otherwise a write to `note` while watching `mail` goes unseen.
+- The body's other fields must hold what the owner has there now, or putting the old value back would not undo the write.
+- In a list, only the entry around the field says whose it is, before and after: a new comment on top is not a change.
+- Step 4 is skipped when nothing changed. A write that changed the attacker's own object is said, not undone.
+- After the write is sent, Esc and the kill switch no longer stop the check and the restore.
+- VAmPI has no harmless field to write (only email and password), so the real app was Juice Shop's product reviews.
+
+## Decided
 1. Ask in `yolo` mode too? Recommended: yes.
 2. `-allow-changes` for one-shot runs, or never there? Recommended: the flag, off by default.
 3. No DELETE at all? Recommended: yes, report it as a lead for the user to check by hand.
