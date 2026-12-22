@@ -33,13 +33,18 @@ type ServerInfo struct {
 }
 
 func (x *Extra) Servers() []ServerInfo {
+	conns := map[string]*mcp.Conn{}
+	if x.mu.TryLock() { // a job is connecting to them: not connected yet
+		defer x.mu.Unlock()
+		conns = x.conns
+	}
 	var out []ServerInfo
 	for _, n := range sortedNames(x.MCP) {
 		s := ServerInfo{Name: n, Where: x.MCP[n].URL}
 		if s.Where == "" {
 			s.Where = strings.Join(x.MCP[n].Command, " ")
 		}
-		if c := x.conns[n]; c != nil {
+		if c := conns[n]; c != nil {
 			s.Connected, s.Tools = true, len(c.Tools)
 		}
 		out = append(out, s)
@@ -75,7 +80,7 @@ func (x *Extra) Close() {
 	}
 }
 
-func sortedNames(m map[string]mcp.Server) []string {
+func sortedNames[V any](m map[string]V) []string {
 	var n []string
 	for k := range m {
 		n = append(n, k)
@@ -127,6 +132,8 @@ func skippedNote(n int) string {
 // description holds every word.
 func (t *Tools) loadMCP(ctx context.Context, in string, words []string) Result {
 	x := t.Extra
+	x.mu.Lock()
+	defer x.mu.Unlock()
 	lines := x.connectAll(ctx)
 	if len(words) == 0 {
 		skipped := 0
@@ -180,7 +187,9 @@ func (t *Tools) loadMCP(ctx context.Context, in string, words []string) Result {
 }
 
 func (x *Extra) mcpSchema(name string) string {
+	x.mu.Lock()
 	m := x.mcpTools[name]
+	x.mu.Unlock()
 	params := m.tool.InputSchema
 	if len(params) == 0 || string(params) == "null" {
 		params = json.RawMessage(`{"type":"object"}`)
@@ -208,7 +217,10 @@ func strs(v any, out []string) []string {
 }
 
 func (t *Tools) callMCP(ctx context.Context, name string, args map[string]any, raw string) Result {
+	t.Extra.mu.Lock()
 	m, ok := t.Extra.mcpTools[name]
+	conn := t.Extra.conns[m.server]
+	t.Extra.mu.Unlock()
 	if !ok || !t.Loaded(name) {
 		return Result{Out: `(not loaded: load "mcp <words>" first)`, Input: raw}
 	}
@@ -224,7 +236,6 @@ func (t *Tools) callMCP(ctx context.Context, name string, args map[string]any, r
 	if r, ok := t.allowed(ctx, name, in); !ok {
 		return r
 	}
-	conn := t.Extra.conns[m.server]
 	if conn == nil {
 		return Result{Out: `(` + m.server + ` is not connected: load "mcp" again)`, Input: in}
 	}

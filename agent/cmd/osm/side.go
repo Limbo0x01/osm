@@ -39,10 +39,12 @@ func contentWidth(full func() int) func() int {
 // sideEvent keeps the panel up to date: a tasks call's list (not a helper's own), each verdict (the latest per
 // claim), each file written or edited (wrote: fileView's ok).
 func (c *chat) sideEvent(ev loop.Event, wrote bool) {
+	c.sideMu.Lock()
+	defer c.sideMu.Unlock()
 	switch {
 	case ev.Kind == "verdict":
 		c.side.found = append(slices.DeleteFunc(c.side.found, func(v evidence.Verdict) bool { return v.Claim == ev.Verdict.Claim }), ev.Verdict)
-	case ev.Tool == "tasks" && !ev.Sub:
+	case ev.Tool == "tasks" && ev.Sub == 0:
 		var a struct{ Items []blackboard.Task }
 		json.Unmarshal([]byte(ev.Args), &a)
 		if ev.Result.Out != cmp.Or((&blackboard.State{Tasks: a.Items}).TaskList(), "task list cleared") {

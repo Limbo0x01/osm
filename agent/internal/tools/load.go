@@ -7,17 +7,20 @@ import (
 	"osm/internal/mcp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Extra: the chat's loadable tools and the session's resources behind them, one per osm session. A conversation
 // starts with none of their schemas: the model asks for a group with load, so the first job's prompt stays small.
 // nil (one-shot) offers only the trained tools.
 type Extra struct {
-	Skills  string                // folder of playbooks (human-written), <name>/SKILL.md
-	Lessons string                // folder of learned lessons (agent-written), same shape
-	Memory  string                // notes file
-	MCP     map[string]mcp.Server // config.json's servers; none starts before a load asks for its tools
+	Skills   string                // folder of playbooks (human-written), <name>/SKILL.md
+	Lessons  string                // folder of learned lessons (agent-written), same shape
+	Memory   string                // notes file
+	Accounts map[string]Account    // the user's test accounts on the target
+	MCP      map[string]mcp.Server // config.json's servers; none starts before a load asks for its tools
 
+	mu       sync.Mutex // the two maps while a job runs: helpers load and call too
 	conns    map[string]*mcp.Conn
 	mcpTools map[string]mcpTool // by model name, mcp__SERVER__TOOL
 }
@@ -101,7 +104,7 @@ func (t *Tools) loadSchema() string {
 
 // extraSchemas: load, then each loaded tool, in load order (a new load only appends: the start stays the same).
 func (t *Tools) extraSchemas() []string {
-	out := []string{t.loadSchema()}
+	out := append(t.accountSchemas(), t.loadSchema())
 	for _, n := range t.loaded {
 		if s, ok := schemas[n]; ok {
 			out = append(out, s)

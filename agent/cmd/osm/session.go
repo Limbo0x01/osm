@@ -21,7 +21,7 @@ import (
 var aliases = map[string]string{"/model": "/models", "/reset": "/clear", "/usage": "/cost", "/todos": "/tasks",
 	"/config": "/status", "/permissions": "/mode", "/rewind": "/undo", "/bashes": "/jobs", "/sessions": "/resume",
 	"/quit": "/exit", "/q": "/exit", "/target": "/scope", "/effort": "/think", "/stats": "/cost", "/version": "/status",
-	"/flags": "/findings"}
+	"/flags": "/findings", "/helpers": "/agents"}
 
 // alsoNamed: the aliases of a command, for /help.
 func alsoNamed(name string) []string {
@@ -180,6 +180,8 @@ func (c *chat) retry() {
 
 // findings: what the agent proved (with the proof's exec id) or couldn't (why), and the files it wrote.
 func (c *chat) findings() {
+	c.sideMu.Lock()
+	defer c.sideMu.Unlock()
 	if len(c.side.found) == 0 && len(c.side.files) == 0 {
 		c.say(term.Dim, "nothing yet: a claim the agent proves from a command's output shows here with ✓, one it can't with ✗")
 		return

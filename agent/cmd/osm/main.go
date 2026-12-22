@@ -235,6 +235,8 @@ func run() int {
 	blockRepeats := flag.Bool("block-repeats", false, "don't run a shell call that nearly repeats an earlier one")
 	kill := flag.String("kill", filepath.Join(home, ".osm", "KILL"), "kill switch: while this file exists, agents stop")
 	jailHome := flag.String("home", filepath.Join(home, ".osm_ctf_home"), "folder for the jail's homes, a fresh one per run")
+	accountsFile := flag.String("accounts", "", "JSON file of test accounts, as config.json's \"accounts\": hunt for access bugs at -url instead of a flag")
+	agents := flag.Bool("agents", false, "let the model split the work between helper agents (up to 4 at a time)")
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
 	ver := flag.Bool("version", false, "print the version and exit")
 	flag.BoolVar(ver, "v", false, "print the version and exit (shorthand)")
@@ -293,6 +295,15 @@ func run() int {
 			return fail("the network sandbox is not usable, so the target can't be reached: %v", err)
 		}
 	}
+	var accounts map[string]tools.Account
+	if *accountsFile != "" {
+		if accounts, err = loadAccounts(*accountsFile, sc.String()); err != nil {
+			return fail("-accounts: %v", err)
+		}
+		if *url == "" {
+			return fail("-accounts needs -url")
+		}
+	}
 	absDir, _ := filepath.Abs(*dir)
 	absRun, _ := filepath.Abs(runDir)
 	if exposesHome(absDir, home) || strings.HasPrefix(absRun+"/", absDir+"/") {
@@ -306,6 +317,8 @@ func run() int {
 	if st == nil {
 		switch {
 		case *task != "":
+		case accounts != nil:
+			*task = huntTask(*url, *desc, accounts)
 		case *url != "":
 			*task = webTask(*url, *desc, *flagFmt)
 		default:
@@ -340,7 +353,7 @@ func run() int {
 	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: spill, Hide: hide, Show: append(shown(home, hide),
 		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: *url != "", Timeout: *timeout},
 		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"),
-			Memory: filepath.Join(home, ".osm", "memory", "notes.md"), MCP: map[string]mcp.Server{}}}
+			Memory: filepath.Join(home, ".osm", "memory", "notes.md"), MCP: map[string]mcp.Server{}, Accounts: accounts}}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens,
 		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons"))}
 	status := st.Status
@@ -348,9 +361,22 @@ func run() int {
 	if status != "solved" {
 		st.Status = "running"
 		mc := &model.Client{URL: *endpoint, Key: os.Getenv("OSM_API_KEY"), Model: *modelName,
+			Busy: func(why string) { fmt.Fprintln(os.Stderr, "osm: "+term.Clean(why)) },
 			HTTP: &http.Client{Timeout: 10 * time.Minute}} // a hung server can't block forever
 		eng := &loop.Engine{Model: mc, Tools: tl, State: st, Audit: al, Sup: sup,
 			Cfg: loop.Config{Named: named, MaxSteps: *maxSteps, Attempts: *attempts, Ctx: *ctxSize, Effort: map[bool]string{true: "off", false: "high"}[*noThink], Log: loop.Text(os.Stderr)}}
+		if *agents {
+			cfg, err := config.Load(filepath.Join(home, ".osm", "config.json")) // the models its kinds name
+			if err != nil {
+				return fail("-agents: %v", err)
+			}
+			kinds := tools.Agents(filepath.Join(home, ".osm", "agents"))
+			eng.Cfg.Delegate, eng.Cfg.Agents, eng.Cfg.AtOnce = true, kinds, cfg.AtOnce
+			eng.Cfg.Models = agentModels(cfg, kinds, *url != "", func(_, _ string, p config.Provider) int { return config.ServerWindow(ctx, p, nil) }, nil)
+		}
+		if accounts != nil { // a hunt: no flag to push for, and a clean app has nothing to retry for
+			eng.Cfg.NoFlagCheck, eng.Cfg.Attempts = true, 1
+		}
 		fmt.Fprintf(os.Stderr, "osm %s\nosm: %s\nosm: model %s %s\nosm: run folder %s\n",
 			versionString(), st.Task, *endpoint, *modelName, absRun)
 		t0, before := time.Now(), len(st.Execs)
@@ -376,11 +402,15 @@ func run() int {
 
 	res := map[string]any{"version": versionString(), "status": status, "attempts": st.Attempt, "steps": st.Steps,
 		"wall_s": wallSeconds, "state": filepath.Join(absRun, "state.json"), "audit": filepath.Join(absRun, "audit.jsonl")}
-	flagged, proof, rejected := pickFlag(st.Findings, *flagFmt)
-	if flagged != "" {
-		res["flag"], res["proof"] = flagged, proof
+	if accounts != nil {
+		res["findings"] = proven(st.Findings)
+	} else {
+		flagged, proof, rejected := pickFlag(st.Findings, *flagFmt)
+		if flagged != "" {
+			res["flag"], res["proof"] = flagged, proof
+		}
+		res["rejected"] = rejected
 	}
-	res["rejected"] = rejected
 	b, _ := json.Marshal(res)
 	fmt.Println(string(b))
 	switch status {

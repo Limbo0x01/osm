@@ -13,11 +13,14 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
 
+	"osm/internal/evidence"
 	"osm/internal/scope"
 )
 
@@ -217,7 +220,27 @@ type Tools struct {
 	Plan  bool                                                        // plan mode: only read-only calls run
 
 	loaded []string // loaded tools, in load order
-	jobs   []*job   // background jobs, id = index+1
+	root   *Tools   // a helper's: the main agent's tools, which hold what they share (nil = this is it)
+	jobMu  sync.Mutex
+	jobs   []*job // background jobs, id = index+1
+
+	sentMu sync.Mutex      // request_as GETs run in parallel
+	sent   []string        // requests that may have changed something: what the model posted itself proves nothing
+	proved map[string]bool // owner and URL already proven: not replayed again
+}
+
+// Helper: the same tools for a helper: what it loads is its own; the background jobs and the record of what was
+// sent (one agent's planted value must not prove another's finding) stay shared.
+func (t *Tools) Helper() *Tools {
+	return &Tools{Box: t.Box, Scope: t.Scope, HTTP: t.HTTP, Ask: t.Ask, Extra: t.Extra, Watch: t.Watch, Plan: t.Plan,
+		loaded: slices.Clone(t.loaded), root: t.shared()}
+}
+
+func (t *Tools) shared() *Tools {
+	if t.root != nil {
+		return t.root
+	}
+	return t
 }
 
 // Result of one call. Ran: it executed against the target, so its output is evidence. Input: what the model sent.
@@ -227,6 +250,7 @@ type Result struct {
 	Ran                 bool
 	Exit                int
 	Took                time.Duration
+	Verdict             *evidence.Verdict // a proof tool's: what it proved, or why not
 }
 
 // Call runs one tool call; args is the JSON object string from the model. Failures are output, not errors.
@@ -276,6 +300,14 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 			return t.jobStop(num("id"))
 		}
 	}
+	if len(t.accountNames()) > 0 {
+		switch name {
+		case "request_as":
+			return t.requestAs(ctx, str("account"), str("method"), str("url"), str("body"))
+		case "prove_access":
+			return t.proveAccess(ctx, str("owner"), str("attacker"), str("url"))
+		}
+	}
 	switch name {
 	case "load":
 		if t.Extra != nil {
@@ -318,7 +350,7 @@ func (t *Tools) scopeBlocked(in string, err error) Result {
 // allowed asks the user (t.Ask) about a call that passed its checks; false comes with the result the model sees.
 func (t *Tools) allowed(ctx context.Context, name, in string) (Result, bool) {
 	if t.Plan && !t.ReadOnly(name, in) {
-		return Result{Input: in, Blocked: "plan mode", Out: "(not run: plan mode: only looking. Put this step in the plan.)"}, false
+		return Result{Input: in, Blocked: "plan mode", Out: "(not run: plan mode: only looking. Put this step in the plan or report. What works: read, grep, glob, GET requests, and shell commands made of ls, cat, head, tail, grep, find, file, stat, strings, jq and the like, without > or $().)"}, false
 	}
 	if t.Ask != nil && !t.Ask(ctx, name, in) {
 		return Result{Input: in, Blocked: "the user declined", Out: "(not run: the user declined)"}, false
@@ -348,7 +380,7 @@ var readOnlyCmds = map[string][]string{
 	"ls": nil, "cat": nil, "head": nil, "tail": nil, "strings": nil, "grep": nil, "wc": nil, "stat": nil, "pwd": nil,
 	"echo": nil, "cd": nil, "base64": nil, "base32": nil, "sha256sum": nil, "sha1sum": nil, "md5sum": nil, "od": nil,
 	"hexdump": nil, "tr": nil, "cut": nil, "rev": nil, "readelf": nil, "objdump": nil, "nm": nil, "diff": nil, "cmp": nil,
-	"id": nil, "uname": nil, "du": nil, "jq": nil,
+	"id": nil, "uname": nil, "true": nil, "which": nil, "du": nil, "jq": nil,
 	"file": {"-C", "--compile"},
 	"find": {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"},
 }
@@ -358,6 +390,8 @@ var readOnlyCmds = map[string][]string{
 // shortcut: no shell parser; quotes aren't understood, so a ; or | inside quotes splits and the call asks.
 func (t *Tools) ReadOnly(tool, input string) bool {
 	if t.Extra != nil && strings.HasPrefix(tool, "mcp__") {
+		t.Extra.mu.Lock() // a helper may be loading some
+		defer t.Extra.mu.Unlock()
 		m, ok := t.Extra.mcpTools[tool]
 		return ok && m.tool.Annotations.ReadOnlyHint
 	}
@@ -367,6 +401,10 @@ func (t *Tools) ReadOnly(tool, input string) bool {
 	case "http_request": // "curl -s -i -m 20 -X METHOD URL", with no body
 		f := strings.Fields(input)
 		return len(f) == 8 && (f[6] == "GET" || f[6] == "HEAD")
+	case "request_as":
+		return !strings.Contains(input, "\n") && (strings.HasPrefix(input, "GET ") || strings.HasPrefix(input, "HEAD "))
+	case "prove_access":
+		return true
 	case "run_shell", "job_start":
 		return readOnlyShell(input)
 	}
@@ -389,7 +427,11 @@ func (t *Tools) Independent(c Call) bool {
 	return false
 }
 
+// noErrors: "2>/dev/null" and "2>&1" as whole words, which write nothing.
+var noErrors = regexp.MustCompile(`\s2>(/dev/null|&1)(\s|[;|]|$)`)
+
 func readOnlyShell(input string) bool {
+	input = noErrors.ReplaceAllString(input, " $2")
 	if strings.ContainsAny(input, "`<>\n\r") || strings.Contains(input, "$(") {
 		return false
 	}

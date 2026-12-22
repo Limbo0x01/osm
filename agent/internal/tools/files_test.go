@@ -134,6 +134,13 @@ func TestReadOnly(t *testing.T) {
 		"strings bin && file bin; wc -l a": true,
 		"find . -name '*.txt'":             true,
 		"find . -delete":                   false,
+		"ls -R 2>/dev/null | head 2>&1":    true,
+		"grep -r x . 2>/dev/null || true":  true,
+		"ls 2>/dev/nullx":                  false,
+		"ls 2>/dev/null/../../tmp/x":       false,
+		"ls 2>&1 >out":                     false,
+		"ls 12>/dev/sda":                   false,
+		"ls 2>/dev/null; rm a":             false,
 		"echo hi > out.txt":                false,
 		"cat $(ls)":                        false,
 		"python3 solve.py":                 false,
@@ -172,7 +179,7 @@ func TestPlanModeOnlyLooks(t *testing.T) {
 	tl.Plan = true
 	asked := false
 	tl.Ask = func(context.Context, string, string) bool { asked = true; return true }
-	if r := tl.writeFile(ctx, "f.txt", "x"); r.Out != "(not run: plan mode: only looking. Put this step in the plan.)" || r.Blocked != "plan mode" || asked {
+	if r := tl.writeFile(ctx, "f.txt", "x"); r.Out != "(not run: plan mode: only looking. Put this step in the plan or report. What works: read, grep, glob, GET requests, and shell commands made of ls, cat, head, tail, grep, find, file, stat, strings, jq and the like, without > or $().)" || r.Blocked != "plan mode" || asked {
 		t.Fatalf("write in plan mode: %+v, asked %v", r, asked)
 	}
 	os.WriteFile(filepath.Join(tl.Box.Dir, "x"), []byte("hi\n"), 0o644)
