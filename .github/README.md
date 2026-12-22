@@ -116,13 +116,13 @@ From v0.2.42 or older, update once by hand: `git pull && ./setup.sh` in `osm/age
 Start `osm` and connect a provider once. osm saves it in `~/.osm/config.json`:
 
 ```
-/connect anthropic      paste your key, or press Enter to use $ANTHROPIC_API_KEY
+/connect                pick a provider, paste its key (or leave it empty to use e.g. $ANTHROPIC_API_KEY)
 /model                  pick the model: ↑/↓ and Enter, or its number; ←/→ sets thinking; s: this chat only
 ```
 
 Known providers: `anthropic`, `openai`, `openrouter`, `gemini`, `deepseek`, `mistral`, `xai`, `groq`,
-`cerebras`, `together`, `fireworks`. For any other OpenAI-compatible API, run `/connect` and choose your own name,
-base URL and key.
+`cerebras`, `together`, `fireworks`. For any other OpenAI-compatible API, pick `other` and fill in a name,
+its address and a key. osm asks the server for its models before it saves, so a wrong key or address shows right away.
 
 **Local models** show up in `/models` by themselves when they are running on their usual port:
 

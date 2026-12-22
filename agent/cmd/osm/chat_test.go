@@ -244,14 +244,18 @@ func TestModelsPickerSavesChoice(t *testing.T) {
 
 func TestConnectKeepsTheKeyHidden(t *testing.T) {
 	r := newChat(t, "")
+	config.Presets = []config.Preset{{Name: "openai", BaseURL: "http://127.0.0.1:1/v1", KeyEnv: "OPENAI_API_KEY"}} // not the real one; newChat restores them
 	r.start()
 	r.typeKeys("/connect\r")
 	r.waitFor(t, "Connect a provider")
 	r.typeKeys("other", "\r", "lab\r", "http://127.0.0.1:1/v1\r", "sekret\r")
-	r.waitFor(t, "Select model")
-	r.typeKeys("\x1b", "/connect openai\r", "sekret2\r") // a known provider asks only the key, hidden too
-	r.waitFor(t, "saved provider openai")
-	r.typeKeys("\x1b")
+	r.waitFor(t, "http://127.0.0.1:1/v1: offline.")
+	r.typeKeys("\r") // insists
+	r.waitFor(t, "saved lab, but it listed no models")
+	r.typeKeys("/connect openai\r", "sekret2\r") // a known provider asks only the key, hidden too
+	r.waitFor(t, "/v1: offline.")
+	r.typeKeys("\r")
+	r.waitFor(t, "saved openai")
 	r.exit(t)
 	b, _ := os.ReadFile(r.cfgPath)
 	if !strings.Contains(string(b), `"apiKey": "sekret"`) || !strings.Contains(string(b), `"lab"`) || !strings.Contains(string(b), `"apiKey": "sekret2"`) {
@@ -933,12 +937,13 @@ func TestConnectValidatesNameAndURL(t *testing.T) {
 	r.start()
 	r.typeKeys("/connect\r")
 	r.waitFor(t, "Connect a provider")
-	r.typeKeys("other", "\r", "a/b\r")
-	r.waitFor(t, "a provider name can't contain")
-	r.typeKeys("/connect\r")
-	time.Sleep(100 * time.Millisecond)
-	r.typeKeys("other", "\r", "lab\r", "127.0.0.1:8090/v1\r")
-	r.waitFor(t, "the base URL must start with http:// or https://")
+	r.typeKeys("other", "\r", "a/b\r", "ftp://x\r", "\r")
+	r.waitFor(t, "The name can't be empty or contain")
+	r.typeKeys("\r") // can't be insisted on
+	r.typeKeys("\x1b[A", "\x1b[A", "\x15lab\r", "\r", "\r")
+	r.waitFor(t, "That address doesn't work")
+	r.typeKeys("\x1b")
+	r.waitFor(t, "nothing connected")
 	r.exit(t)
 	if b, _ := os.ReadFile(r.cfgPath); strings.Contains(string(b), "lab") || strings.Contains(string(b), "a/b") {
 		t.Fatalf("a bad provider was saved: %s", b)
@@ -966,15 +971,24 @@ func TestConnectPresetAsksOnlyTheKey(t *testing.T) {
 	r.typeKeys("/connect\r")
 	r.waitFor(t, "Connect a provider")
 	r.typeKeys("acm", "\r")
-	r.waitFor(t, "API key for acme (Enter: use $ACME_API_KEY)")
+	r.waitFor(t, "paste it here, or leave empty to use $ACME_API_KEY")
 	r.typeKeys("\r")
+	r.waitFor(t, "$ACME_API_KEY is not set")
+	r.typeKeys("\r")
+	r.waitFor(t, "saved acme")
+	t.Setenv("ACME_API_KEY", "from-env")
+	r.typeKeys("/connect acme\r")
+	r.waitFor(t, "leave empty to keep the saved one")
+	r.typeKeys("\r")
+	r.waitFor(t, "connected acme, models: 2")
 	r.waitFor(t, "Select model") // straight to its models
 	r.typeKeys("\x1b")
 	r.typeKeys("/connect nope\r")
 	r.waitFor(t, "unknown provider nope")
-	r.typeKeys("/connect ollama\r") // by name, no list; a local server, no key
-	r.waitFor(t, "saved provider ollama")
-	r.typeKeys("\x1b")
+	r.typeKeys("/connect ollama\r")       // by name, no list; a local server, no key
+	r.waitFor(t, "http://127.0.0.1:9/v1") // not running: its address can be changed
+	r.typeKeys("\r", "\r")
+	r.waitFor(t, "saved ollama")
 	r.exit(t)
 	b, _ := os.ReadFile(r.cfgPath)
 	var cfg config.Config

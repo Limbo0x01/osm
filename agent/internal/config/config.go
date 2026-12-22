@@ -176,7 +176,8 @@ type Entry struct {
 	Provider, ID, Name, URL string
 	Context                 int
 	Offline                 bool
-	New                     bool // a local server found on a usual port (Presets), not in the config yet
+	Why                     string // Offline: what went wrong
+	New                     bool   // a local server found on a usual port (Presets), not in the config yet
 }
 
 // Discover asks every provider, in parallel and for at most 2 s each, which models it serves, and merges them with
@@ -190,12 +191,18 @@ func Discover(ctx context.Context, c *Config, hc *http.Client) []Entry {
 	var wg sync.WaitGroup
 	ask := func(name string, p Provider, found bool) {
 		defer wg.Done()
-		served, ok := serves(ctx, hc, p)
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		served, err := serves(ctx, hc, p)
+		ok, why := err == nil, ""
+		if !ok {
+			why = err.Error()
+		}
 		var es []Entry
 		seen := map[string]bool{}
 		for id, m := range p.Models {
 			seen[id] = true
-			es = append(es, Entry{Provider: name, ID: id, Name: m.Name, Context: m.Limit.Context, Offline: !ok})
+			es = append(es, Entry{Provider: name, ID: id, Name: m.Name, Context: m.Limit.Context, Offline: !ok, Why: why})
 		}
 		for _, e := range served {
 			if !seen[e.ID] {
@@ -205,7 +212,7 @@ func Discover(ctx context.Context, c *Config, hc *http.Client) []Entry {
 			}
 		}
 		if !ok && len(es) == 0 && !found {
-			es = []Entry{{Provider: name, Offline: true}}
+			es = []Entry{{Provider: name, Offline: true, Why: why}}
 		}
 		for i := range es {
 			es[i].URL = p.Options.BaseURL
@@ -285,31 +292,31 @@ func serverGet(ctx context.Context, p Provider, hc *http.Client, path string, v 
 
 // Serves: the model ids a provider lists; ok=false if it is unreachable, slow or refuses (/doctor).
 func Serves(ctx context.Context, p Provider) (ids []string, ok bool) {
-	ms, ok := serves(ctx, http.DefaultClient, p)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	ms, err := serves(ctx, http.DefaultClient, p)
 	for _, m := range ms {
 		ids = append(ids, m.ID)
 	}
-	return ids, ok
+	return ids, err == nil
 }
 
 // serves: the models a provider lists (GET {baseURL}/models), with a name and context window where it gives them.
-func serves(ctx context.Context, hc *http.Client, p Provider) (models []Entry, ok bool) {
+func serves(ctx context.Context, hc *http.Client, p Provider) (models []Entry, err error) {
 	key, err := p.Key()
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimSuffix(p.Options.BaseURL, "/")+"/models", nil)
 	if err != nil {
-		return nil, false
+		return nil, errors.New("not a usable address")
 	}
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, false
+		return nil, errors.New("offline")
 	}
 	defer resp.Body.Close()
 	var r struct {
@@ -320,13 +327,26 @@ func serves(ctx context.Context, hc *http.Client, p Provider) (models []Entry, o
 			ContextLength int    `json:"context_length"`   // OpenRouter's window
 		} `json:"data"`
 	}
-	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&r) != nil {
-		return nil, false
+	switch {
+	case resp.StatusCode == 401 || resp.StatusCode == 403:
+		return nil, fmt.Errorf("%s, HTTP %d", map[bool]string{true: "needs a key", false: "key refused"}[key == ""], resp.StatusCode)
+	case resp.StatusCode != 200:
+		return nil, fmt.Errorf("no model list there, HTTP %d", resp.StatusCode)
+	case json.NewDecoder(resp.Body).Decode(&r) != nil:
+		return nil, errors.New("no model list there")
 	}
 	for _, m := range r.Data {
 		if m.ID != "" {
 			models = append(models, Entry{ID: m.ID, Name: cmp.Or(m.DisplayName, m.Name), Context: cmp.Or(m.MaxInput, m.ContextLength)})
 		}
 	}
-	return models, true
+	return models, nil
+}
+
+// Check asks a provider for its models before it is saved: how many it serves, or why that failed.
+func Check(ctx context.Context, p Provider) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	ms, err := serves(ctx, http.DefaultClient, p)
+	return len(ms), err
 }

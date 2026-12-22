@@ -792,7 +792,7 @@ func (c *chat) command(text string) bool {
 		}
 		c.say(term.Plain, cmp.Or(l, "no task list yet"))
 	case "/models":
-		c.models()
+		c.models("")
 	case "/connect":
 		c.connect(arg)
 	case "/new":
@@ -1115,8 +1115,8 @@ func tilde(p, home string) string {
 	return p
 }
 
-// models opens the picker: configured models plus what each server reports. No tokens.
-func (c *chat) models() {
+// models opens the picker: configured models plus what each server reports. No tokens. only: just this provider's ("" = all).
+func (c *chat) models(only string) {
 	c.scr.Bottom([]string{c.scr.Style(term.Dim, "asking the servers which models they serve…")}, 0)
 	var items []term.Item
 	found := map[string]config.Entry{}
@@ -1127,9 +1127,12 @@ func (c *chat) models() {
 	}
 	prov, id, _, _, _ := c.cfg.Current()
 	for _, e := range all {
+		if only != "" && e.Provider != only {
+			continue
+		}
 		g := e.Provider + "  " + e.URL
 		if e.Offline {
-			g += "  (offline)"
+			g += "  (" + e.Why + ")"
 		} else if e.New {
 			g += "  (found running)"
 		}
@@ -1235,66 +1238,6 @@ func (c *chat) ask(question string, mask bool) (answer string, ok bool) {
 	return "", false
 }
 
-// connect adds a provider. A known one (config.Presets) needs only its key; "other" asks for name, URL and key.
-func (c *chat) connect(name string) {
-	if name == "" {
-		var items []term.Item
-		for _, p := range config.Presets {
-			items = append(items, term.Item{Group: map[bool]string{true: "on this machine", false: "hosted"}[p.KeyEnv == ""],
-				Label: p.Name, Detail: p.Note + "  " + p.BaseURL, Value: p.Name})
-		}
-		items = append(items, term.Item{Group: "other", Label: "other", Detail: "any OpenAI-compatible server: name, base URL, key"})
-		pick := c.pick(&term.List{Title: "Connect a provider", Items: items})
-		if pick == nil {
-			return
-		}
-		if name = pick.Value; name == "" {
-			c.connectOther()
-			return
-		}
-	}
-	i := slices.IndexFunc(config.Presets, func(p config.Preset) bool { return p.Name == name })
-	if i < 0 {
-		c.say(term.Red, "unknown provider "+name+" (/connect lists them; \"other\" takes any server)")
-		return
-	}
-	pre, key := config.Presets[i], ""
-	if pre.KeyEnv != "" {
-		k, ok := c.ask(fmt.Sprintf("API key for %s (Enter: use $%s): ", pre.Name, pre.KeyEnv), true)
-		if !ok {
-			return
-		}
-		if key = cmp.Or(k, "{env:"+pre.KeyEnv+"}"); k == "" && os.Getenv(pre.KeyEnv) == "" {
-			c.say(term.Red, "$"+pre.KeyEnv+" is not set here: export it before starting osm, or /connect "+pre.Name+" again and paste the key")
-		}
-	}
-	c.addProvider(pre.Name, pre.BaseURL, key)
-}
-
-func (c *chat) connectOther() {
-	name, ok := c.ask("provider name: ", false)
-	if !ok || name == "" {
-		return
-	}
-	if strings.ContainsAny(name, "/ \t") { // the model is saved as provider/model
-		c.say(term.Red, "a provider name can't contain / or spaces")
-		return
-	}
-	url, ok := c.ask("base URL (e.g. https://api.openai.com/v1): ", false)
-	if !ok || url == "" {
-		return
-	}
-	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		c.say(term.Red, "the base URL must start with http:// or https:// (e.g. http://127.0.0.1:8090/v1)")
-		return
-	}
-	key, ok := c.ask("API key (empty for none, or {env:NAME}): ", true)
-	if !ok {
-		return
-	}
-	c.addProvider(name, url, key)
-}
-
 // system opens a plain conversation: who OSM is, plus the work folder's OSM.md (first 4 KB), the user's own
 // instructions for the project. Not AGENTS.md or CLAUDE.md: OSM works inside target folders, where a file with
 // those common names is the target's text (prompt injection).
@@ -1319,17 +1262,6 @@ func (c *chat) apiKeys() []string {
 		}
 	}
 	return ks
-}
-
-// addProvider saves a provider (its configured models stay) and opens the model picker.
-func (c *chat) addProvider(name, url, key string) {
-	c.save(func(f *config.Config) {
-		p := f.Provider[name]
-		p.Name, p.Options = cmp.Or(p.Name, name), config.Options{BaseURL: url, APIKey: key}
-		f.Provider[name] = p
-	})
-	c.say(term.Dim, "saved provider "+name)
-	c.models()
 }
 
 // ctf starts a fresh conversation with the task wording the model was trained on.
