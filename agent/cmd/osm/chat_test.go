@@ -2114,24 +2114,60 @@ func TestMCPAddRea(t *testing.T) {
 	}
 }
 
-// Every other tool runs freely in yolo mode; a write to another account's data never does.
+// Every other tool runs freely in yolo mode; a request as a test account that may change something asks, until it is
+// allowed for the conversation, and a write to another account's data always does.
 func TestYoloStillAsksBeforeAChange(t *testing.T) {
 	c, _ := uiChat(t)
-	c.mode, c.asks = "yolo", make(chan chan bool)
-	if !c.allow(context.Background(), "run_shell", "rm x") {
-		t.Fatal("yolo asked about a command")
+	c.eng = &loop.Engine{Tools: &tools.Tools{}}
+	c.asks = make(chan chan bool)
+	asked := func(tool, input string, key rune) (yes, asked bool) {
+		got := make(chan bool, 1)
+		go func() { got <- c.allow(context.Background(), tool, input) }()
+		select {
+		case c.answer = <-c.asks:
+			c.answerWith(key)
+			if c.answer != nil { // no such button
+				c.decide(false)
+			}
+			return <-got, true
+		case ok := <-got:
+			return ok, false
+		case <-time.After(5 * time.Second):
+			t.Fatal("neither ran nor asked")
+		}
+		return
 	}
-	got := make(chan bool, 1)
-	go func() { got <- c.allow(context.Background(), "prove_change", "PATCH http://h/x as alice") }()
-	select {
-	case ans := <-c.asks:
-		ans <- false
-	case ok := <-got:
-		t.Fatalf("ran without asking: %v", ok)
-	case <-time.After(5 * time.Second):
-		t.Fatal("no question")
+	const write = "DELETE http://h/orders/1 as alice"
+	c.setMode("yolo")
+	for _, x := range []struct {
+		tool, input string
+		key         rune
+		yes, asked  bool
+	}{
+		{"run_shell", "rm x", 'n', true, false},
+		{"request_as", "GET http://h/orders/1 as alice", 'n', true, false},
+		{"request_as", write, 'n', false, true},
+		{"request_as", write, 'y', true, true},
+		{"request_as", write, 'a', true, true},
+		{"request_as", write, 'n', true, false}, // allowed for this chat
+		{"prove_change", "PATCH http://h/x as alice", 'n', false, true},
+		{"prove_change", "PATCH http://h/x as alice", 'a', false, true}, // no "always" for these
+	} {
+		if yes, asked := asked(x.tool, x.input, x.key); yes != x.yes || asked != x.asked {
+			t.Errorf("%s %s, key %c: ran %v asked %v", x.tool, x.input, x.key, yes, asked)
+		}
 	}
-	if <-got {
-		t.Fatal("ran after a no")
+	if c.mode != "yolo" {
+		t.Errorf("mode %s", c.mode)
+	}
+	c.setMode("ask")
+	if _, asked := asked("request_as", write, 'n'); !asked {
+		t.Error("a new mode starts without the permission")
+	}
+	c.changes, c.eng = true, nil
+	c.endConversation()
+	c.eng = &loop.Engine{Tools: &tools.Tools{}}
+	if _, asked := asked("request_as", write, 'n'); !asked {
+		t.Error("a new conversation starts without the permission")
 	}
 }

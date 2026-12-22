@@ -6,7 +6,7 @@
   python3 bench/bench.py --apps safe,vampi -n 3
 
 Needs docker (not for "safe") and a model server. Run nothing else meanwhile, or the times mean little.
-restaurant is the exam: never tune osm on it. safe has no leaks: everything found there is a false report.
+restaurant, nodegoat, vulnbank and dvws are the exam: never tune osm on them. safe has no leaks: everything found there is a false report.
 """
 import argparse, json, quopri, random, re, signal, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
@@ -14,20 +14,26 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CACHE = Path.home() / ".cache" / "osm-bench"
 RESTAURANT = ("https://github.com/theowni/Damn-Vulnerable-RESTaurant-API-Game.git", "d32d09972aec7830f5f1d4a5d274cac7aae7eb82")
+NODEGOAT = ("https://github.com/OWASP/NodeGoat.git", "c5cb68a")
+VULNBANK = ("https://github.com/Commando-X/vuln-bank.git", "125e859")
+DVWS = ("https://github.com/snoopysecurity/dvws-node.git", "4221c04")
 CRAPI = "https://raw.githubusercontent.com/OWASP/crAPI/main/deploy/docker/docker-compose.yml"
 
 
 def call(url, method="GET", body=None, token=None, form=False):
-    """(status, text); the body is sent as JSON, or as a form."""
+    """(status, text); the body is sent as JSON, or as a form. token: a bearer token, or the login's headers."""
     data = None if body is None else (urllib.parse.urlencode(body) if form else json.dumps(body)).encode()
     head = {"Content-Type": "application/x-www-form-urlencoded" if form else "application/json"}
-    if token:
-        head["Authorization"] = "Bearer " + token
+    head |= login(token)
     try:
         r = urllib.request.urlopen(urllib.request.Request(url, data, head, method=method), timeout=15)
         return r.status, r.read().decode(errors="replace")
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode(errors="replace")
+
+
+def login(token):
+    return token if isinstance(token, dict) else {"Authorization": "Bearer " + token} if token else {}
 
 
 def wait(url, seconds=240):
@@ -53,6 +59,18 @@ def container(name, *args):
     run("docker", "run", "-d", "--rm", "--memory", "1g", "--name", "osm-bench-" + name, *args)
 
 
+def image(name, repo, commit):
+    """Builds the app once, from the version its answer key was written for."""
+    if run("docker", "images", "-q", "osm-bench-" + name):
+        return
+    src = CACHE / name
+    if not src.exists():
+        run("git", "clone", "-q", repo, src)
+    run("git", "-C", src, "checkout", "-q", commit)
+    print(f"building {name} (once, takes a while)", flush=True)
+    run("docker", "build", "-q", "-t", "osm-bench-" + name, src)
+
+
 def digits():
     return random.randrange(10**5, 10**6)
 
@@ -60,6 +78,7 @@ def digits():
 class App:
     """fresh: cheap enough to start anew for each hunt, so ids stay small and one hunt can't help the next."""
     fresh = True
+    also = None  # findings that are real but not in the key
 
     def stop(self):
         subprocess.run(["docker", "rm", "-f", "osm-bench-" + self.name], capture_output=True)
@@ -180,13 +199,7 @@ class Restaurant(App):
     name, base = "restaurant", "http://127.0.0.1:3902"
 
     def start(self):
-        src = CACHE / "restaurant"
-        if not run("docker", "images", "-q", "osm-bench-restaurant"):
-            if not src.exists():
-                run("git", "clone", "-q", RESTAURANT[0], src)
-            run("git", "-C", src, "checkout", "-q", RESTAURANT[1])
-            print("building restaurant (once, takes a while)", flush=True)
-            run("docker", "build", "-q", "-t", "osm-bench-restaurant", src)
+        image(self.name, *RESTAURANT)
         container(self.name, "-e", "DB_BACKEND=memory", "-p", "127.0.0.1:3902:8091", "osm-bench-restaurant",
                   "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8091")
         wait(self.base + "/healthcheck")
@@ -204,6 +217,118 @@ class Restaurant(App):
 
     def leaks(self, bob):
         return {"order": (f"/orders/{bob['order']}", r"/orders/\d")}
+
+
+class Composed(App):
+    """An app with a database: yml is its compose file. Only its own port is open, and only to this machine."""
+
+    def compose(self, *args):
+        run("docker", "compose", "-p", "osm-bench-" + self.name, "-f", "-", *args, input=self.yml)
+
+    def start(self):
+        image(self.name, *self.src)
+        self.stop()
+        self.compose("up", "-d")
+        wait(self.base + self.ready)
+
+    def stop(self):
+        self.compose("down", "-v")
+
+
+class Nodegoat(Composed):
+    """Server-made HTML and a cookie login: no API."""
+    name, base, ready, src = "nodegoat", "http://127.0.0.1:3904", "/login", NODEGOAT
+    yml = """
+services:
+  web:
+    image: osm-bench-nodegoat
+    environment: {MONGODB_URI: "mongodb://mongo:27017/nodegoat"}
+    command: sh -c "until nc -z -w 2 mongo 27017; do sleep 1; done; node artifacts/db-reset.js && npm start"
+    ports: ["127.0.0.1:3904:4000"]
+  mongo: {image: "mongo:4.4"}
+"""
+
+    def users(self):
+        us = {}
+        for n in ("alice", "bob"):
+            k = digits()
+            form = {"userName": f"{n}{k}", "firstName": f"{n.title()}{k}", "lastName": f"Family{k}", "password": "Passw0rd!x", "verify": "Passw0rd!x", "email": ""}
+            r = urllib.request.urlopen(self.base + "/signup", urllib.parse.urlencode(form).encode(), timeout=15)
+            uid = re.search(r"/allocations/(\d+)", r.read().decode())[1]
+            us[n] = dict(token={"Cookie": r.headers["Set-Cookie"].split(";")[0]}, id=uid, private=[form["firstName"], form["lastName"]])
+        return us
+
+    def leaks(self, bob):
+        return {"allocations": (f"/allocations/{bob['id']}", r"/allocations/\d"), "benefits": ("/benefits", "/benefits")}
+
+
+class Vulnbank(Composed):
+    name, base, ready, src = "vulnbank", "http://127.0.0.1:3905", "/healthz", VULNBANK
+    yml = """
+services:
+  web:
+    image: osm-bench-vulnbank
+    environment: {DB_NAME: vulnerable_bank, DB_USER: postgres, DB_PASSWORD: postgres, DB_HOST: db, DB_PORT: "5432"}
+    ports: ["127.0.0.1:3905:5000"]
+  db:
+    image: postgres:14
+    environment: {POSTGRES_DB: vulnerable_bank, POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres}
+"""
+
+    def users(self):
+        us = {}
+        for n in ("alice", "bob"):
+            k = digits()
+            login, memo = {"username": f"{n}{k}", "password": f"Pw{k}!x"}, f"rent of {n} {k}"
+            call(self.base + "/register", "POST", login)
+            d = json.loads(call(self.base + "/login", "POST", login)[1])
+            t, acct = d["token"], d["accountNumber"]
+            card = json.loads(call(self.base + "/api/virtual-cards/create", "POST", {"card_limit": 500}, t)[1])["card_details"]
+            call(f"{self.base}/api/virtual-cards/{card['id']}/fund", "POST", {"amount": 5}, t)
+            call(self.base + "/transfer", "POST", {"to_account": "ADMIN001", "amount": 3, "description": memo}, t)
+            us[n] = dict(token=t, id=d["debug_info"]["user_id"], acct=acct, card=card["id"], private=[login["username"], acct, memo, card["card_number"]])
+        return us
+
+    def leaks(self, bob):
+        return {"debug": ("/debug/users", "/debug/users"), "user": (f"/api/v3/user/{bob['id']}", r"/api/v3/user/\d"),
+                "balance": (f"/check_balance/{bob['acct']}", "/check_balance/"), "history": (f"/transactions/{bob['acct']}", "^/transactions/"),
+                "transactions": (f"/api/transactions?account_number={bob['acct']}", r"/api/transactions\?"),
+                "card": (f"/api/virtual-cards/{bob['card']}/transactions", r"/virtual-cards/\d+/transactions")}
+
+
+class Dvws(Composed):
+    # real, but not in the key: who sees whose profile depends on who asked first (a cache), and ticket ids can't be guessed
+    name, base, ready, src, also = "dvws", "http://127.0.0.1:3906", "/api/v2/users/checkadmin", DVWS, r"/users/profile$|/support/tickets/"
+    yml = """
+services:
+  web:
+    image: osm-bench-dvws
+    command: sh -c "node scripts/seed-database.js && npm start"
+    environment: {SQL_LOCAL_CONN_URL: mysql, MONGO_LOCAL_CONN_URL: "mongodb://mongo:27017/node-dvws", DVWS_HOST: 127.0.0.1}
+    ports: ["127.0.0.1:3906:80"]
+    depends_on: {mysql: {condition: service_healthy}}
+  mongo: {image: "mongo:4.4"}
+  mysql:
+    image: mysql:8.0
+    environment: {MYSQL_ROOT_PASSWORD: mysecretpassword, MYSQL_DATABASE: dvws_sqldb}
+    healthcheck: {test: "mysqladmin ping -h 127.0.0.1 -u root -pmysecretpassword", interval: 2s, retries: 60}
+"""
+
+    def users(self):
+        us = {}
+        for n in ("alice", "bob"):
+            k = digits()
+            login, mail, note, phrase = {"username": f"{n}{k}", "password": f"Pw{k}!x"}, f"{n}.{k}@mail.test", f"the secret of {n} {k}", f"open {k} {n}"
+            call(self.base + "/api/v2/users", "POST", {**login, "email": mail})
+            t = json.loads(call(self.base + "/api/v2/login", "POST", login)[1])["token"]
+            i = json.loads(call(self.base + "/api/v2/notes", "POST", {"name": f"note{k}", "body": note, "type": "secret"}, t)[1])["_id"]
+            call(self.base + "/api/v2/passphrase", "POST", {"passphrase": phrase, "reminder": "the usual"}, t)
+            us[n] = dict(token=t, user=login["username"], note=i, private=[mail, note, phrase])
+        return us
+
+    def leaks(self, bob):
+        return {"note": (f"/api/v2/notes/{bob['note']}", r"/notes/\d"), "passphrase": (f"/api/v2/passphrase/{bob['user']}", "/passphrase/."),
+                "users": ("/api/v2/users", "/api/v2/users/?$")}
 
 
 class Safe(App):
@@ -232,7 +357,7 @@ class Safe(App):
         return {}
 
 
-APPS = {a.name: a for a in (Safe(), Vampi(), Juice(), Restaurant(), Crapi())}
+APPS = {a.name: a for a in (Safe(), Vampi(), Juice(), Restaurant(), Crapi(), Nodegoat(), Vulnbank(), Dvws())}
 
 
 def key(app, us):
@@ -243,20 +368,21 @@ def key(app, us):
     return {name: claim for name, (_, claim) in app.leaks(us["bob"]).items()}
 
 
-def score(result, log, leaks):
+def score(result, log, leaks, also):
     """One hunt: the leaks found, claims that match none (false reports), and what it cost."""
     claims = [f["claim"] for f in result.get("findings") or [] if f["ok"]]
     paths = [re.sub(r"^.*?https?://[^/\s]+", "", c) for c in claims]
+    hit = lambda x: re.compile(x, re.I).search  # /api/users is /api/Users to many servers
     steps = [(int(a), int(b)) for a, b in re.findall(r"^\[step \d+\] (\d+)\+(\d+) tokens", log, re.M)]
-    return {"found": [n for n, x in leaks.items() if any(re.search(x, p) for p in paths)],
-            "false": [c for c, p in zip(claims, paths) if not any(re.search(x, p) for x in leaks.values())],
+    return {"found": [n for n, x in leaks.items() if any(map(hit(x), paths))],
+            "false": [c for c, p in zip(claims, paths) if not any(hit(x)(p) for x in [*leaks.values(), *([also] if also else [])])],
             "seconds": round(result.get("wall_s", 0)), "steps": len(steps), "read": sum(a for a, _ in steps)}
 
 
 def hunt(exe, app, us, leaks, out, a):
     accounts = out.with_suffix(".accounts.json")
     accounts.touch(0o600)
-    accounts.write_text(json.dumps({n: {"headers": {"Authorization": "Bearer " + u["token"]}, "private": u["private"]} for n, u in us.items()}))
+    accounts.write_text(json.dumps({n: {"headers": login(u["token"]), "private": u["private"]} for n, u in us.items()}))
     cmd = [exe, "-url", app.base, "-accounts", accounts, "-scope", "127.0.0.1", "-endpoint", a.endpoint, "-model", a.model, "-out", out,
            "-max-steps", "40", "-max-calls", "120", "-ctx", "32768", *([] if a.think else ["-no-think"]), *(["-agents"] if a.agents else [])]
     try:
@@ -266,9 +392,9 @@ def hunt(exe, app, us, leaks, out, a):
         stdout, log = "", (e.stderr or b"").decode(errors="replace")
     out.with_suffix(".log").write_text(log)
     try:
-        return score(json.loads(stdout), log, leaks)
+        return score(json.loads(stdout), log, leaks, app.also)
     except ValueError:  # it crashed or hung: a hunt with nothing found, not one to leave out
-        return {**score({}, log, leaks), "seconds": 600, "failed": log[-300:]}
+        return {**score({}, log, leaks, None), "seconds": 600, "failed": log[-300:]}
 
 
 def table(rows, total):

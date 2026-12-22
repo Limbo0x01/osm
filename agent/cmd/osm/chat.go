@@ -155,6 +155,8 @@ type chat struct {
 	before   string         // the mode plan mode returns to
 	asks     chan chan bool // a job's call waiting for the user's answer (job goroutine -> wait)
 	askMu    sync.Mutex     // one call asks at a time (a parallel batch asks from several goroutines)
+	askTool  string         // what the pending question is about
+	changes  bool           // request_as may change things on the target without asking, for this conversation
 	answer   chan bool      // the pending call's answer channel, nil when none
 	eng      *loop.Engine   // nil until the conversation's first job
 	extra    *tools.Extra   // the loadable tools, one per session
@@ -1031,7 +1033,7 @@ func (c *chat) setMode(m string) {
 	}
 	c.mu.Lock() // a running job asks by it (allow)
 	defer c.mu.Unlock()
-	c.mode = m
+	c.mode, c.changes = m, false
 }
 
 // lessonNames: "name: description" per lesson in a dir, for the supervisor's discovery nudge.
@@ -1321,6 +1323,9 @@ func (c *chat) endConversation() {
 		c.eng.Tools.StopJobs() // their logs live in the spill folder
 		os.RemoveAll(c.eng.Tools.Box.Spill)
 	}
+	c.mu.Lock()
+	c.changes = false
+	c.mu.Unlock()
 	c.eng, c.msgs, c.net, c.verdicts, c.asked, c.run, c.from = nil, nil, false, nil, map[string]bool{}, "", ""
 	c.side = sidePanel{}
 	c.scr.SetSide(c.sideLines())
@@ -1509,12 +1514,18 @@ func (c *chat) allow(ctx context.Context, tool, input string) bool {
 	c.askMu.Lock()
 	defer c.askMu.Unlock()
 	c.mu.Lock()
-	mode := c.mode
+	mode, changes := c.mode, c.changes
 	c.mu.Unlock()
-	// prove_change writes to another account's data on the target: that asks in every mode (plan never gets here)
-	if tool != "prove_change" && (mode == "yolo" || mode == "plan") || mode == "auto" && c.eng.Tools.ReadOnly(tool, input) { // plan: the tools let only reads through
+	// a request as a test account that may change something on the target asks in every mode, until the user allows them
+	// for this conversation. prove_change writes to another account's data: always.
+	change := tool == "prove_change" || tool == "request_as" && !c.eng.Tools.ReadOnly(tool, input)
+	switch {
+	case change && tool == "request_as" && changes,
+		!change && (mode == "yolo" || mode == "plan"), // plan: the tools let only reads through
+		mode == "auto" && c.eng.Tools.ReadOnly(tool, input):
 		return true
 	}
+	c.askTool = tool // before the question reaches the key loop, as askLine
 	// whole, never cut: it's what the user approves. A command shows as "? $ command", colored like its view.
 	lines := []string{c.scr.Style(term.Cyan, "? "+tool)}
 	for _, l := range strings.Split(input, "\n") {
@@ -1572,13 +1583,28 @@ func isMouse(k term.Code) bool {
 }
 
 // askButtons: the answers, as clickable buttons, and their keys.
-var askButtons = []struct {
+type askButton struct {
 	key         rune
 	label, done string
 	st          term.Style
-}{
+}
+
+var askButtons = []askButton{
 	{'y', "[ run ]", "✓ ran", term.Green}, {'n', "[ skip ]", "✗ skipped", term.Red},
 	{'a', "[ always ]", "✓ ran · and stop asking (mode yolo)", term.Yellow},
+}
+
+// choices: the answers to the pending question. A yes to one change is no yes to the next, so prove_change has no
+// "always"; request_as's allows changes, not every tool.
+func (c *chat) choices() []askButton {
+	bs := slices.Clone(askButtons)
+	switch c.askTool {
+	case "prove_change":
+		return bs[:2]
+	case "request_as":
+		bs[2].done = "✓ ran · and stop asking about such requests in this chat"
+	}
+	return bs
 }
 
 // buttons is the question's last line: "[ run ]  [ skip ]  [ always ]  y / n / a", or once answered, what
@@ -1589,20 +1615,28 @@ func (c *chat) buttons(chosen string) string {
 	}
 	var b strings.Builder
 	b.WriteString("  ")
-	for _, bt := range askButtons {
+	for _, bt := range c.choices() {
 		b.WriteString(c.scr.Style(bt.st, bt.label) + "  ")
 	}
-	return b.String() + c.scr.Style(term.Dim, "y / n / a")
+	keys := "y / n / a"
+	if len(c.choices()) == 2 {
+		keys = "y / n"
+	}
+	return b.String() + c.scr.Style(term.Dim, keys)
 }
 
 // answerWith applies y, n or a (a key or a button): the call runs or not, the buttons become the choice.
 func (c *chat) answerWith(key rune) {
-	for _, bt := range askButtons {
+	for _, bt := range c.choices() {
 		if bt.key != key || c.answer == nil {
 			continue
 		}
 		c.scr.Splice(c.askLine, 1, []string{c.buttons(bt.done)})
-		if key == 'a' {
+		if key == 'a' && c.askTool == "request_as" {
+			c.mu.Lock()
+			c.changes = true
+			c.mu.Unlock()
+		} else if key == 'a' {
 			c.setMode("yolo")
 		}
 		c.decide(key != 'n')
@@ -1616,7 +1650,7 @@ func (c *chat) buttonAt(x, y int) rune {
 		return 0
 	}
 	col := 2
-	for _, bt := range askButtons {
+	for _, bt := range c.choices() {
 		if n := len([]rune(bt.label)); p.Col >= col && p.Col < col+n {
 			return bt.key
 		}
