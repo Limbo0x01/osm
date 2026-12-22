@@ -36,6 +36,7 @@ import (
 // chatOpts: where things live and how the terminal looks. Width is asked on every redraw (window resizes).
 type chatOpts struct {
 	Home, Cwd, CfgPath, Kill, JailHome string
+	Clone                              string // the git clone osm was built in, for updates; "" = none
 	Timeout                            time.Duration
 	Width                              func() int
 	Color                              bool
@@ -78,6 +79,7 @@ var commands = []term.Item{
 	{Label: "/undo", Detail: "[list | N]  put the work folder back as at a checkpoint"},
 	{Label: "/hooks", Detail: "your scripts that check or log tool calls (config.json)"},
 	{Label: "/mcp", Detail: "[add NAME URL|COMMAND]  MCP servers (Burp, IDA, ...)"},
+	{Label: "/update", Detail: "install the newest version of osm (in a terminal: osm -update)"},
 	{Label: "/help", Detail: "list the commands"},
 	{Label: "/exit", Detail: "quit"},
 }
@@ -90,6 +92,7 @@ var examples = map[string]string{
 	"/clear":      "e.g. the screen is full of old scans: /clear (/resume brings it back)",
 	"/retry":      "e.g. the model server dropped mid-scan: start it again, then /retry",
 	"/findings":   "e.g. before writing the report: /findings, then /writeup",
+	"/update":     "e.g. osm said a newer version is out: /update, then restart it",
 	"/doctor":     "e.g. every job fails at once: /doctor says what is missing",
 	"/status":     "e.g. which model and scope am I on: /status",
 	"/cost":       "e.g. on a paid API after a long hunt: /cost",
@@ -256,6 +259,9 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	defer c.endConversation()
 	c.line.History = loadHistory(c.histPath())
 	c.scr.Print(c.scr.Style(term.Bold, "OSM "+versionString()) + c.scr.Style(term.Dim, " · "+c.modelName()+" · "+c.dirName()+" · /help for commands"))
+	if c.o.Clone != "" && !c.cfg.NoUpdateCheck {
+		go c.checkUpdate()
+	}
 	for {
 		text, ok := c.prompt()
 		if !ok {
@@ -680,6 +686,8 @@ func (c *chat) command(text string) bool {
 		c.findings()
 	case "/doctor":
 		c.doctor()
+	case "/update":
+		c.update()
 	case "/help":
 		c.help(arg)
 	case "/context":
@@ -2291,6 +2299,7 @@ func (c *chat) showCall(ev loop.Event, in string) {
 
 // busy: the status line says what the model server said while a job waits for it.
 func (c *chat) busy(why string) {
+	c.endReply() // a reply cut in the middle: the next one starts on a line of its own
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.phase = term.Cut(term.Clean(why), 90)

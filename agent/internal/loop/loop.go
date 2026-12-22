@@ -38,6 +38,7 @@ type Config struct {
 	Models      map[string]HelperModel            // by the name a kind gives
 	AtOnce      int                               // helpers working at the same time; 0 = 4
 	Inbox       func() []string                   // what the user typed since the last step, for the model to see now; nil = none
+	Helper      bool                              // a helper: told when its limits are near, so that it reports in time
 	NoFlagCheck bool                              // not a flag job (a chat message about something else): no push-back, only found flags reported
 }
 
@@ -103,6 +104,7 @@ const (
 	summaryChars = 4000  // state summary size when it replaces old history
 	clearAt      = 32000 // tokens: past this (or half the window) old tool output is cleared
 	keepOutputs  = 4     // newest tool outputs always kept whole
+	huntCalls    = 10    // requests with test accounts that make a turn a hunt
 	clearHead    = 200   // chars a cleared output keeps from its start
 )
 
@@ -205,6 +207,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 	checks, lastTotal, since := 0, 0, 0
 	first, woken := len(e.crew), 0 // this job's helpers; steps their reports added
 	defer func() { e.stopHelpers(first) }()
+	from, told := len(st.Log()), false // where this turn's calls start; told once: its limits (a helper), what is open (a hunt)
 	for step := 0; ; step++ {
 		if step >= e.Cfg.MaxSteps+checks+e.Sup.Blocked+woken || step >= e.Cfg.MaxSteps+6+woken {
 			e.note("[agent] step limit (%d) reached without a final answer", e.Cfg.MaxSteps)
@@ -223,6 +226,10 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 				e.emit(Event{Kind: "user", Text: text})
 				msgs = append(msgs, model.Msg{Role: "user", Content: text})
 			}
+		}
+		if left := e.Cfg.MaxSteps - step; e.Cfg.Helper && !told && step > 0 && (left <= nearSteps || e.Sup.CallsLeft() <= nearCalls) {
+			told = true
+			msgs = append(msgs, model.Msg{Role: "user", Content: fmt.Sprintf("[osm] You are near your limits: about %d replies and %d tool calls left. Start nothing new. Check or prove what you already suspect, then write your report.", left, e.Sup.CallsLeft())})
 		}
 		if r := e.reports(first); r != "" {
 			msgs = append(msgs, model.Msg{Role: "user", Content: r})
@@ -280,6 +287,11 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 		if rep.Cut {
 			e.note("[agent] reply cut at the %d-token reply limit", e.reply())
 		}
+		if len(calls) == 0 && rep.Cut && strings.TrimSpace(m.Content) == "" && checks < 2 { // cut while thinking or writing a call: no answer
+			checks++
+			msgs = append(msgs, model.Msg{Role: "user", Content: "Your last reply was cut at the length limit before it said anything. Go on, in shorter steps."})
+			continue
+		}
 		if len(calls) == 0 {
 			var bad []evidence.Verdict
 			for _, v := range evidence.VerifyFlags(m.Content, "", st.Obs(), e.Cfg.Named) {
@@ -308,6 +320,15 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 					<-h.done // ends with ctx too
 				}
 				continue
+			}
+			if log := st.Log(); !e.Cfg.Helper && !told && e.hunted(log[from:]) {
+				told = true
+				if r := reminder(log); r != "" {
+					e.Gate(m.Content, st.Task)
+					e.note("[agent] not finished: addresses are still untested")
+					msgs = append(msgs, model.Msg{Role: "user", Content: r})
+					continue
+				}
 			}
 			return msgs, m.Content, "", st.Save()
 		}
@@ -355,6 +376,17 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			return msgs, "", "", nil
 		}
 	}
+}
+
+// hunted: these calls were a hunt with the test accounts, not one quick check.
+func (e *Engine) hunted(execs []blackboard.Exec) bool {
+	n := 0
+	for _, x := range execs {
+		if x.Ran && (x.Tool == "request_as" || x.Tool == "prove_access") {
+			n++
+		}
+	}
+	return n >= huntCalls
 }
 
 // Schema: the job's tools, plus delegate when offered.

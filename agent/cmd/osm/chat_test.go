@@ -1309,7 +1309,7 @@ func TestBusyModelServerIsShown(t *testing.T) {
 	r := newChat(t, `{"provider":{"local":{"options":{"baseURL":"`+busy.URL+`/v1"}}}}`)
 	r.start()
 	r.typeKeys("hi\r")
-	r.waitFor(t, "asking again in 2s (HTTP 503:")
+	r.waitFor(t, "asking again in 2s: model server: HTTP 503:")
 	r.typeKeys("\x1b")
 	r.waitFor(t, "stopped (Esc)")
 	r.exit(t)

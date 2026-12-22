@@ -43,13 +43,14 @@ type Provider struct {
 }
 
 type Config struct {
-	Model    string                   `json:"model,omitempty"` // "provider/model-id"
-	Scope    string                   `json:"scope,omitempty"`
-	Provider map[string]Provider      `json:"provider,omitempty"`
-	Hooks    hooks.Hooks              `json:"hooks,omitempty"`        // the user's scripts around tool calls
-	MCP      map[string]mcp.Server    `json:"mcp,omitempty"`          // MCP servers, started when a job loads their tools
-	Accounts map[string]tools.Account `json:"accounts,omitempty"`     // test accounts on the target (/accounts)
-	AtOnce   int                      `json:"agentsAtOnce,omitempty"` // helper agents working at the same time (/agents max N); 0 = 4
+	Model         string                   `json:"model,omitempty"` // "provider/model-id"
+	Scope         string                   `json:"scope,omitempty"`
+	Provider      map[string]Provider      `json:"provider,omitempty"`
+	Hooks         hooks.Hooks              `json:"hooks,omitempty"`         // the user's scripts around tool calls
+	MCP           map[string]mcp.Server    `json:"mcp,omitempty"`           // MCP servers, started when a job loads their tools
+	Accounts      map[string]tools.Account `json:"accounts,omitempty"`      // test accounts on the target (/accounts)
+	NoUpdateCheck bool                     `json:"noUpdateCheck,omitempty"` // don't ask the git origin for a newer osm when the chat opens
+	AtOnce        int                      `json:"agentsAtOnce,omitempty"`  // helper agents working at the same time (/agents max N); 0 = 4
 }
 
 const (

@@ -126,7 +126,7 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 			}
 		}
 	}()
-	return runChat(os.Stdin, os.Stdout, chatOpts{Home: home, Cwd: cwd, CfgPath: filepath.Join(home, ".osm", "config.json"),
+	return runChat(os.Stdin, os.Stdout, chatOpts{Home: home, Cwd: cwd, Clone: cloneDir(), CfgPath: filepath.Join(home, ".osm", "config.json"),
 		Kill: kill, JailHome: jailHome, Timeout: timeout, Width: func() int { return term.Width(1) },
 		Color: os.Getenv("NO_COLOR") == "", Resize: resize})
 }
@@ -240,10 +240,14 @@ func run() int {
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
 	ver := flag.Bool("version", false, "print the version and exit")
 	flag.BoolVar(ver, "v", false, "print the version and exit (shorthand)")
+	upd := flag.Bool("update", false, "install the newest version of osm and exit")
 	flag.Parse()
 	if *ver {
 		fmt.Println("osm " + versionString())
 		return 0
+	}
+	if *upd {
+		return updateMain()
 	}
 	fail := func(f string, a ...any) int { fmt.Fprintf(os.Stderr, "osm: "+f+"\n", a...); return 2 }
 

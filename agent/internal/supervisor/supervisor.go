@@ -20,6 +20,7 @@ type Supervisor struct {
 	Blocked             int      // near-duplicates refused this attempt (they don't use up the step budget)
 	Lessons             []string // learned lessons as "name: description" in ~/.osm/lessons (one discovery nudge per job)
 
+	closing       bool // only a report is still due: no call runs, no cap ends it
 	calls, tokens int
 	done          []string // normalized shell commands this attempt
 	lastKey       string
@@ -42,6 +43,20 @@ func (s *Supervisor) NewJob() {
 	s.hinted = false
 }
 
+// Close leaves room for one last reply after a cap: every call is refused.
+func (s *Supervisor) Close() {
+	s.NewAttempt()
+	s.closing = true
+}
+
+// CallsLeft before the cap; a large number without one.
+func (s *Supervisor) CallsLeft() int {
+	if s.MaxCalls == 0 {
+		return 1 << 30
+	}
+	return s.MaxCalls - s.calls
+}
+
 func (s *Supervisor) Spend(tokens int) { s.tokens += tokens }
 
 // Repeating: the same call 3 times in a row; end the attempt (the 1.7B ignores the "identical call" nudge and
@@ -51,6 +66,7 @@ func (s *Supervisor) Repeating() bool { return s.repeats >= 2 }
 // Stop: a cap is reached, so the whole task ends; "" otherwise.
 func (s *Supervisor) Stop() string {
 	switch {
+	case s.closing:
 	case s.MaxCalls > 0 && s.calls >= s.MaxCalls:
 		return fmt.Sprintf("tool-call cap (%d) reached", s.MaxCalls)
 	case s.MaxTokens > 0 && s.tokens >= s.MaxTokens:
@@ -99,7 +115,7 @@ func (s *Supervisor) files() string {
 
 // Before: a reason not to run this call (shown to the model as its output), or "" to run it.
 func (s *Supervisor) Before(name, args string) string {
-	if s.MaxCalls > 0 && s.calls >= s.MaxCalls {
+	if s.closing || s.MaxCalls > 0 && s.calls >= s.MaxCalls {
 		return "(not run: the tool-call cap for this task is reached)"
 	}
 	s.calls++

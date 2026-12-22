@@ -693,3 +693,22 @@ func TestNothingRunsUnrecorded(t *testing.T) {
 		t.Fatal("a command ran though it couldn't be logged")
 	}
 }
+
+// A reply cut before it said anything isn't the answer: the model goes on, but not forever.
+func TestEmptyCutReplyIsNotTheAnswer(t *testing.T) {
+	for cuts, want := range map[int]string{1: "real answer", 5: ""} {
+		r, n := newRig(t), 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+			if n++; n <= cuts {
+				fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"length"}]}`)
+				return
+			}
+			fmt.Fprintf(w, `{"choices":[{"message":%s,"finish_reason":"stop"}]}`, answer("real answer"))
+		}))
+		defer srv.Close()
+		r.eng.Model.URL, r.eng.Cfg.NoFlagCheck = srv.URL, true
+		if _, ans, _, err := r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "hi"}}); ans != want || err != nil || n > 3 {
+			t.Fatalf("%d cut: %q, %v after %d requests", cuts, ans, err, n)
+		}
+	}
+}

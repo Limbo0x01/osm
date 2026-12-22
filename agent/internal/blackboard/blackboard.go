@@ -101,6 +101,8 @@ func (s *State) Save() error {
 func (s *State) AddExec(tool, input, out string, ran bool) Exec {
 	if s.parent != nil {
 		e := s.parent.AddExec(tool, input, out, ran)
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		s.Execs = append(s.Execs, e)
 		return e
 	}
@@ -158,6 +160,13 @@ func (s *State) SetTasks(l []Task) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.Tasks = l
+}
+
+// Log: a copy of the recorded calls, in order.
+func (s *State) Log() []Exec {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.Execs)
 }
 
 // Obs: every recorded call, in order. Only those that ran against the target keep their output (evidence); the
