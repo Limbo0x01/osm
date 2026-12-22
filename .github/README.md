@@ -105,7 +105,7 @@ On Ubuntu 24.04+, if `bwrap --ro-bind / / true` fails with "Operation not permit
 adds `/etc/apparmor.d/bwrap`.
 </details>
 
-To update: `git pull && ./setup.sh` in `osm/agent` (it also adds new playbooks, keeping your edits). Restart any osm that's already open to get the new version.
+To update: `git pull && ./setup.sh` in `osm/agent` (it also installs what a new version needs and adds new playbooks, keeping your edits). Restart any osm that's already open to get the new version.
 
 ## Pick a model
 
@@ -155,6 +155,44 @@ find the login flow on https://app.acme.test and test it for auth bypasses
 
 Type normally to give it a task, and follow up the same way. Press Esc to stop a job. Type `!cmd` to run a
 command yourself; its output joins the conversation. (`!cmd` runs in your own shell, not in the sandbox.)
+
+### A hunt, start to finish
+
+1. **Check the setup**, the first time: `/doctor`. `jail` and `network` should both show ✓.
+2. **Set the scope** from the program's rules (see below).
+3. **Pick a mode**: `/mode auto` on a live target, or `/plan <task>` to see the plan before anything changes.
+4. **Give it a task that names the target**: "test `https://app.acme.test/orders` for IDOR, my account is user 41".
+   Say what you know: accounts, headers, what the program forbids. One bug class at a time works best.
+5. **Watch and steer.** Output streams live. Esc stops a job, your next message corrects it, `/btw` asks something on
+   the side. Long scans run in the background: `/jobs`, `/jobs stop 1`.
+6. **Check what it proved**: `/findings`. Read the evidence yourself before you report anything.
+7. **Write it up**: `/writeup idor-report.md`. osm then offers to save a lesson for next time: y or n.
+8. **Next target**: `/new`, and set the scope again. `/resume` brings an old conversation back.
+
+### Scope and network
+
+`/scope` alone shows the scope. `/scope <targets>` **replaces** it, and it stays set the next time you start osm.
+
+| Write | Covers |
+|---|---|
+| `app.acme.test` | that host only, not its subdomains |
+| `10.10.11.5`, `10.10.11.0/24` | an address, a network |
+| `app.acme.test,api.acme.test,10.10.11.0/24` | all of them: commas between |
+
+Not accepted: wildcards (`*.acme.test`), URLs, ports. List each host, including the ones the app needs, such as
+its login or API host; a redirect to a host that isn't listed goes nowhere.
+
+The agent has no network until one of your messages names a target in the scope, such as `https://app.acme.test/login`,
+`app.acme.test` or `10.10.11.5`. From then on it can reach everything in the scope, and nothing else, until `/new`.
+The firewall works by address: on a shared CDN, other sites on the same address stay reachable, so check what runs.
+
+Tools that need the open internet (subdomain search, public DNS) can't work in there. Run them yourself with `!`, then
+put the hosts you may test in the scope:
+
+```
+!subfinder -d acme.test -silent
+/scope app.acme.test,api.acme.test,staging.acme.test
+```
 
 ### Modes
 
@@ -213,6 +251,7 @@ Names from other agents work too: `/reset` `/model` `/config` `/usage` `/todos` 
 ```sh
 osm -dir ~/ctf/babyrev -desc "find the password" -cat rev -fmt 'flag{...}'
 osm -url http://127.0.0.1:8000 -desc "login bypass"
+osm -url http://10.10.11.5 -scope 10.10.11.5 -desc "get the admin flag"    # not on this machine: give -scope
 OSM_API_KEY=sk-... osm -endpoint https://api.openai.com/v1 -model gpt-5 -dir ~/ctf/babyrev -desc "…"
 ```
 
@@ -261,6 +300,9 @@ Run `/doctor` first. It checks the model server, the key, the sandbox, the kill 
 |---|---|
 | `the bubblewrap jail is not usable` | run `agent/setup.sh`. On Debian with `kernel.unprivileged_userns_clone=0`: `sudo sysctl kernel.unprivileged_userns_clone=1` |
 | `network sandbox: …` | run `agent/setup.sh` again: jobs with a target need `passt` and `nftables`, and a network connection |
+| `blocked by scope: … is not an allowed target` | if you may test that host, add it with `/scope` (list the old ones too: it replaces the list) |
+| `Could not resolve host` or `No route to host` in a command | the host isn't in the scope: see [Scope and network](#scope-and-network) |
+| the agent says it has no network | name the target in your message, by URL, host or address |
 | `… doesn't answer` / connection refused | start the model server, or `/models` to pick another |
 | the model answers but never runs anything | it needs tool calling: `llama-server --jinja`, or another model |
 | `not run: the model server … --tools` | restart `llama-server` without `--tools` |
@@ -272,7 +314,7 @@ Run `/doctor` first. It checks the model server, the key, the sandbox, the kill 
 
 ```sh
 cd agent
-go vet ./... && go test -race ./...    # sandbox tests need bubblewrap
+go vet ./... && go test -race ./...    # sandbox tests need what setup.sh installs
 ./build.sh                             # stamps the version from git tags
 ```
 
