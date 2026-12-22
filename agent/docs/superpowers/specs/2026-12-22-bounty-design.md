@@ -25,12 +25,14 @@ exactly like an IDOR. Only the person with the test accounts can say "nobody els
 Each one ships alone and is measured before the next starts.
 
 1. **Accounts and the IDOR proof (this change).** `/accounts`, tools `request_as` and `prove_access`, `ctf/bounty_eval.py`.
-2. **Changes, not only reads.** The write proof above, asking first in every mode, plus one extra header per request
+2. **Changes, not only reads (done, except ids in headers).** The write proof above, asking first in every mode, plus one extra header per request
    (`X-User-Id`). Session refresh: a login command per account, run again when a request is sent back to the login page.
-3. **Scope that fits programs.** `*.acme.com`, exclusions, required headers, a request rate limit. Wildcards need a
-   resolver inside the sandbox that answers only names in scope and opens their addresses in the firewall.
-4. **Callbacks and a browser.** The SSRF and XSS proofs. The browser runs in the sandbox, behind the same firewall.
+3. **Scope that fits programs (done).** `*.acme.com`, exclusions, required headers, a request rate limit. Built without a
+   resolver in the sandbox: a name under a wildcard opens once a message, command, file or answer has named it.
+4. **Callbacks and a browser (done).** `prove_callback` and `prove_xss`, loaded with `load proofs`. The SSRF and XSS proofs. The browser runs in the sandbox, behind the same firewall.
 5. **Coverage.** endpoint × parameter × bug class, only if the eval shows long hunts repeat or skip work.
+
+Also done: Caido (history in, requests and findings out) and reports from the evidence (Markdown, JSON, SARIF).
 
 Not planned: scanners' output as findings, more playbooks, parallel agents.
 
@@ -87,4 +89,8 @@ Juice Shop was used to find these fixes, so its score is not a fair one any more
 ### Limits
 - Two logins of the same user look like two accounts. Data shared on purpose between them must not be declared private.
 - Object data that names nobody (an invoice number) needs its value declared first: the tool says so instead of guessing.
-- No writes, no header or cookie ids, no login refresh yet (milestone 2).
+- No ids in headers or cookies yet.
+- An XSS that needs a click isn't seen: the page must run it on load. Juice Shop's stored one in a product is such a case.
+- The browser gets the account's headers and cookies, not a login the app keeps in the browser's storage. osm says so when
+  the page then wants to leave.
+- The callback proof sees HTTP calls only, not a DNS lookup on its own.

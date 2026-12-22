@@ -28,6 +28,9 @@ func TestProveXSS(t *testing.T) {
 	var mu sync.Mutex
 	note, leaked, away := "", "", ""
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/x" { // slower than a page that leaves at once
+			time.Sleep(300 * time.Millisecond)
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		w.Header().Set("Content-Type", "text/html")
@@ -49,6 +52,14 @@ func TestProveXSS(t *testing.T) {
 			fmt.Fprint(w, "<script>alert(1)</script>", q)
 		case "/dom": // the server never sees it in the page
 			fmt.Fprint(w, "<p id=x></p><script>x.innerHTML=new URLSearchParams(location.search).get('q')</script>")
+		case "/gone": // moves on at once, as an app that finds no login in its storage
+			fmt.Fprint(w, "<h1>", q, "</h1><script>location='/escaped'</script>")
+		case "/frame":
+			fmt.Fprint(w, `<iframe srcdoc="`, html.EscapeString(q), `"></iframe>`)
+		case "/boxed": // a frame without the site's rights
+			fmt.Fprint(w, `<iframe sandbox="allow-scripts" srcdoc="`, html.EscapeString(q), `"></iframe>`)
+		case "/strict":
+			fmt.Fprint(w, `<script type="module">"use strict";`, q[strings.LastIndex(q, "osm="):strings.LastIndex(q, ">")], `</script>`)
 		case "/away":
 			http.Redirect(w, r, away, http.StatusFound)
 		case "/note":
@@ -57,6 +68,10 @@ func TestProveXSS(t *testing.T) {
 			} else if r.Method == "POST" {
 				b, _ := io.ReadAll(r.Body)
 				v, _ := url.ParseQuery(string(b))
+				if len(v.Get("text")) > 90 {
+					w.WriteHeader(400)
+					return
+				}
 				note = v.Get("text")
 			} else {
 				fmt.Fprint(w, "<h1>", note, "</h1>")
@@ -80,7 +95,7 @@ func TestProveXSS(t *testing.T) {
 	call(tl, "load", map[string]string{"name": "proofs"})
 	img := url.QueryEscape("<img src=x onerror={{osm}}>")
 	var wg sync.WaitGroup
-	for path, want := range map[string]bool{"/raw": true, "/alert": true, "/dom": true, "/escaped": false, "/csp": false, "/text": false, "/away": false} {
+	for path, want := range map[string]bool{"/raw": true, "/alert": true, "/dom": true, "/gone": true, "/frame": true, "/strict": true, "/boxed": false, "/escaped": false, "/csp": false, "/text": false, "/away": false} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -107,6 +122,11 @@ func TestProveXSS(t *testing.T) {
 		t.Errorf("a login went to another site: %q", leaked)
 	}
 	mu.Unlock()
+	r = call(tl, "prove_xss", map[string]string{"victim": "bob", "url": srv.URL + "/note", "attacker": "alice", "method": "POST",
+		"inject_url": srv.URL + "/note", "body": "text={{osm}}" + strings.Repeat("x", 90)})
+	if r.Verdict == nil || r.Verdict.OK || !strings.Contains(r.Out, "got HTTP 400") {
+		t.Errorf("a refused store: %s", r.Out)
+	}
 	tl.AllowChanges = false
 	if r := call(tl, "prove_xss", map[string]string{"victim": "bob", "url": srv.URL + "/note", "attacker": "alice", "inject_url": srv.URL + "/note", "body": "text={{osm}}"}); r.Ran {
 		t.Error("stored something in a run that may not change anything")

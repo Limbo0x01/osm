@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	_ "embed"
@@ -38,8 +39,8 @@ func (t *Tools) refuse(in, why string) Result {
 }
 
 func number() int64 {
-	n, _ := rand.Int(rand.Reader, big.NewInt(900_000))
-	return n.Int64() + 100_000
+	n, _ := rand.Int(rand.Reader, big.NewInt(9_000))
+	return n.Int64() + 1_000
 }
 
 // place puts value where the marker is in a URL or a body, escaped for what is around it. n: how many markers there were.
@@ -178,7 +179,8 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 		}
 	}
 	a, b := number(), number()
-	script, want := fmt.Sprintf("document.documentElement.dataset.osm=%d*%d", a, b), fmt.Sprint(a*b)
+	// as short as it gets: many fields take 30 characters
+	script, want := fmt.Sprintf("osm=%d*%d", a, b), fmt.Sprint(a*b)
 	view, _, inView := place(viewURL, "", script)
 	send, sent, inSend := place(rawURL, body, script)
 	switch {
@@ -209,10 +211,13 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 		return r
 	}
 	start := time.Now()
-	text := ""
+	text, refused := "", ""
 	if stored {
 		t.changed(rawURL, body)
 		out, _ := t.fetch(ctx, attacker, method, send, sent)
+		if s := status(out); !strings.HasPrefix(s, "2") && !strings.HasPrefix(s, "3") {
+			refused = ". The request that should store it got HTTP " + cmp.Or(s, "nothing")
+		}
 		text = "--- the request that stores it got\n" + excerpt(brief(out), script)
 	}
 	page, code := t.fetch(ctx, victim, "GET", view, "") // for the evidence, the Caido entry, and a login that needs renewing
@@ -220,7 +225,7 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 		return Result{Input: in, Ran: true, Exit: code, Took: time.Since(start), Out: "NOT PROVEN: the page didn't answer: " + t.Box.Limit(page, 0)}
 	}
 	text += "\n\n--- the page, as " + victimName + "\n" + excerpt(brief(page), script)
-	where, got, err := t.browse(ctx, chrome, victim, view)
+	where, got, left, err := t.browse(ctx, chrome, victim, view)
 	v := evidence.Verdict{Claim: "XSS: a script in the address runs for whoever opens GET " + viewURL}
 	if stored {
 		v.Claim = fmt.Sprintf("Stored XSS: a script %s puts in %s %s runs for %s at GET %s", attackerName, method, rawURL, victimName, viewURL)
@@ -229,18 +234,21 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 	case err != nil:
 		v.Reason = "the browser failed: " + err.Error()
 	case got == want:
-		v.OK = true
+		v.OK = true // whatever page it went to after
 	case where != origin(view):
 		v.Reason = "the browser ended up at " + where + ": a redirect, or a login that isn't accepted"
 	default:
-		v.Reason = "the page loaded in a browser and the script didn't run"
+		v.Reason = "the page loaded in a browser and the script didn't run" + refused + ". osm doesn't click: one that needs a click is a lead for the user to check by hand"
+		if left != "" {
+			v.Reason += ". The page then wanted to go to " + left + ": the app may keep its login in the browser's storage, which osm can't fill"
+		}
 		if strings.Contains(page, script) {
 			v.Reason += ". It is in the page as sent, so look at what surrounds it, and at Content-Security-Policy"
 		}
 	}
 	head := "NOT PROVEN: " + v.Reason
 	if v.OK {
-		head = fmt.Sprintf("PROVEN: %s\nThe browser ran %s and the page then held %s.", v.Claim, script, got)
+		head = fmt.Sprintf("PROVEN: %s\nThe browser ran %s and got %s.", v.Claim, script, got)
 		if stored {
 			head += " The script is still stored: tell the user where, so they can remove it."
 			t.report(ctx, attacker, method, send, sent, v.Claim, head+"\n\n"+text)
@@ -263,9 +271,9 @@ func origin(rawURL string) string {
 	return u.Scheme + "://" + host
 }
 
-// browse opens a page in the jail and says where it ended up and what its scripts set.
+// browse opens a page in the jail and says where it ended up, what its scripts set, and where it then wanted to go.
 // shortcut: like fetch, the login is in a command line other local users can see while it runs.
-func (t *Tools) browse(ctx context.Context, chrome string, a Account, rawURL string) (where, got string, err error) {
+func (t *Tools) browse(ctx context.Context, chrome string, a Account, rawURL string) (where, got, left string, err error) {
 	a, _ = t.current(a)
 	headers, cookies := map[string]string{}, [][2]string{}
 	for _, m := range []map[string]string{t.Extra.Headers, a.Headers} {
@@ -289,11 +297,11 @@ func (t *Tools) browse(ctx context.Context, chrome string, a Account, rawURL str
 	out, _ := box.Run(ctx, "python3", "-I", "-c", browserPy, chrome, rawURL, origin(rawURL), string(h), string(c))
 	for _, l := range strings.Split(out, "\n") {
 		if j, ok := strings.CutPrefix(l, "osm-saw "); ok {
-			var r [2]string
+			var r [3]string
 			if json.Unmarshal([]byte(j), &r) == nil {
-				return r[0], r[1], nil
+				return r[0], r[1], r[2], nil
 			}
 		}
 	}
-	return "", "", fmt.Errorf("%.300s", t.maskLogins(out))
+	return "", "", "", fmt.Errorf("%.300s", t.maskLogins(out))
 }
