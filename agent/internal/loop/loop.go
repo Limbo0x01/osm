@@ -187,6 +187,8 @@ func (e *Engine) attempt(ctx context.Context, resumed bool) (answer, stop string
 // or ctx stops it. out is msgs with this turn appended (every tool call answered, so the conversation can go on);
 // answer is the final reply ("" if none); stop is "killed", a cap reason, or "".
 func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, answer, stop string, err error) {
+	ctx, stopWatch := e.Audit.Watch(ctx) // the kill switch also ends a call or a reply that is under way
+	defer stopWatch()
 	st := e.State
 	p := e.params()
 	checks, lastTotal, since := 0, 0, 0
@@ -282,7 +284,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			}
 			return fmt.Sprintf("call_%d_%d", st.Steps, i)
 		}
-		if parallelBatch(calls) { // independent IO calls in one reply: run them together
+		if parallelBatch(e.Tools, calls) { // read-only calls in one reply: run them together
 			outs, killed := e.runBatch(ctx, calls)
 			for i, out := range outs {
 				msgs = append(msgs, model.Msg{Role: "tool", Content: out, ToolCallID: callID(i)})
@@ -374,22 +376,11 @@ func (e *Engine) hookCheck(ctx context.Context, c tools.Call) string {
 	return e.Hooks.Check(ctx, c.Name, json.RawMessage(c.Args))
 }
 
-// parallelBatch: every call is plain IO (a shell or HTTP fetch, a file tool, remember). Anything that
-// mutates shared state (load's tool list, tasks, background jobs, MCP conns) or recurses (delegate)
-// runs the old sequential path, so no shared state is ever touched by two goroutines at once.
-var parallelTools = map[string]bool{"run_shell": true, "http_request": true, "read": true, "edit": true,
-	"write": true, "grep": true, "glob": true, "remember": true}
-
-func parallelBatch(calls []tools.Call) bool {
-	if len(calls) < 2 {
-		return false
-	}
-	for _, c := range calls {
-		if !parallelTools[c.Name] {
-			return false
-		}
-	}
-	return true
+// parallelBatch: every call only reads, so their order can't matter. Anything that may change something (an edit, a
+// write, a shell command not known to be read-only, a POST) runs one at a time, in the order the model gave: two
+// edits of one file at once lose one of them.
+func parallelBatch(t *tools.Tools, calls []tools.Call) bool {
+	return len(calls) > 1 && !slices.ContainsFunc(calls, func(c tools.Call) bool { return !t.Independent(c) })
 }
 
 // prepCall is the stateful front half of a call: supervisor guards, parse errors, before hooks. out is the
@@ -408,6 +399,10 @@ func (e *Engine) prepCall(ctx context.Context, c tools.Call) (out string, run bo
 		e.State.Block(c.Args, why)
 		e.Audit.Write("hook", map[string]any{"tool": c.Name, "args": c.Args, "reason": why})
 		return "(not run: blocked by a hook: " + why + ")", false
+	}
+	// before it runs: a crash mid-command must not leave it unrecorded
+	if err := e.Audit.Write("call", map[string]any{"tool": c.Name, "args": c.Args}); err != nil {
+		return "(not run: the audit log can't be written: " + err.Error() + ")", false
 	}
 	return "", true
 }

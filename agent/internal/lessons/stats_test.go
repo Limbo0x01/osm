@@ -9,22 +9,34 @@ import (
 )
 
 func loadExec(name string) blackboard.Exec {
-	return blackboard.Exec{Tool: "load", Input: `{"name":"` + name + `"}`, Ran: true}
+	return blackboard.Exec{Tool: "load", Input: name} // as Tools.Call records it: the plain name, not run against a target
+}
+
+func lessonDir(t *testing.T, names ...string) string {
+	dir := t.TempDir()
+	for _, n := range names {
+		os.Mkdir(filepath.Join(dir, n), 0o700)
+		os.WriteFile(filepath.Join(dir, n, "SKILL.md"), []byte("# "+n), 0o600)
+	}
+	return dir
 }
 
 func TestRecordUseCountsEachKindOnce(t *testing.T) {
-	dir, run := t.TempDir(), t.TempDir()
+	dir, run := lessonDir(t, "robots-txt-disallow-leak", "robots-txt-disallowed-path-leak", "idor-numeric-ids"), t.TempDir()
 	st := blackboard.New(filepath.Join(run, "state.json"), "task", "scope", []string{"x"})
 	st.Execs = []blackboard.Exec{
 		loadExec("robots-txt-disallow-leak"), // same kind twice: one load
 		loadExec("robots-txt-disallowed-path-leak"),
 		loadExec("idor-numeric-ids"),
 		{Tool: "run_shell", Input: `{"command":"ls"}`, Ran: true}, // not a load
-		{Tool: "load", Input: `{"name":"playbooks"}`, Ran: true},  // the list, not a lesson
+		{Tool: "load", Input: "playbooks"},                        // the list, not a lesson
 	}
-	RecordUse(dir, st, true)
-	RecordUse(dir, st, false) // second run: same kinds again, this time unsolved
+	RecordUse(dir, st.Execs, true)
+	RecordUse(dir, st.Execs, false) // second run: same kinds again, this time unsolved
 	m := LoadStats(dir)
+	if len(m) != 2 {
+		t.Fatalf("only lessons count: %v", m)
+	}
 	if m["disallow-robot"] == nil || m["disallow-robot"].Loaded != 2 || m["disallow-robot"].Solved != 1 {
 		t.Fatalf("disallow-robot: %+v", m["disallow-robot"])
 	}
@@ -37,16 +49,16 @@ func TestRecordUseCountsEachKindOnce(t *testing.T) {
 }
 
 func TestStaleAfterThreeMisses(t *testing.T) {
-	dir, run := t.TempDir(), t.TempDir()
+	dir, run := lessonDir(t, "sqli-error-based", "robots-txt-disallow-leak"), t.TempDir()
 	for i := 0; i < 3; i++ { // three loads, never solved
 		st := blackboard.New(filepath.Join(run, "state.json"), "task", "scope", []string{"x"})
 		st.Execs = []blackboard.Exec{loadExec("sqli-error-based")}
-		RecordUse(dir, st, false)
+		RecordUse(dir, st.Execs, false)
 	}
 	for i := 0; i < 3; i++ { // three loads, two solved
 		st := blackboard.New(filepath.Join(run, "state.json"), "task", "scope", []string{"x"})
 		st.Execs = []blackboard.Exec{loadExec("robots-txt-disallow-leak")}
-		RecordUse(dir, st, i < 2)
+		RecordUse(dir, st.Execs, i < 2)
 	}
 	stale := Stale(LoadStats(dir))
 	if len(stale) != 1 || stale[0] != "based-error-sqli" {

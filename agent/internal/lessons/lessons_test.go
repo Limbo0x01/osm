@@ -32,6 +32,12 @@ func TestRedact(t *testing.T) {
 		{"Authorization: Basic dXNlcjpwYXNzMTIz", "Authorization: Basic CREDENTIALS"},
 		{"curl -s -u admin:hunter2 http://127.0.0.1:8101/admin", "curl -s -u CREDENTIALS http://HOST:8101/admin"},
 		{"curl -s --user root:toor http://127.0.0.1:8101/", "curl -s --user CREDENTIALS http://HOST:8101/"},
+		{"nmap -sV shop.acme-corp.com", "nmap -sV HOST"}, {"Host: shop.acme-corp.com", "Host: HOST"},
+		{"cat robots.txt; python3 solve.py", "cat robots.txt; python3 solve.py"}, // files, not hosts
+		{`{"username":"bob","password":"hunter2!"}`, `{"username":"bob","password":VALUE}`},
+		{`{"access_token": "a\"b", "id": 7}`, `{"access_token": VALUE, "id": 7}`},
+		{"-H 'X-Api-Key: 9f8aZZtop'", "-H 'X-Api-Key: VALUE'"}, {"password: hunter2", "password: VALUE"},
+		{"-b 'PHPSESSID=abcdef123456'", "-b 'PHPSESSID=VALUE'"},
 		{"?id=12345678&x=1", "?id=VALUE&x=1"}, // real values generalize, short ones stay
 		{"user:pass@host", "user:pass@host"},  // no scheme, no masking needed
 	} {

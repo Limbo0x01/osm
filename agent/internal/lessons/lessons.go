@@ -309,7 +309,7 @@ func Write(dir, text, source string) (string, error) {
 	if kind == "" {
 		kind = "learned-" + time.Now().Format("20060102-150405")
 	}
-	text = stamp(text, map[string]string{"learned": "true", "kind": kind, "date": time.Now().Format("2006-01-02"), "source": source})
+	text = stamp(Redact(text), map[string]string{"learned": "true", "kind": kind, "date": time.Now().Format("2006-01-02"), "source": source})
 	path := filepath.Join(dir, kind, "SKILL.md")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err

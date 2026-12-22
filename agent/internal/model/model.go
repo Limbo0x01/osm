@@ -120,6 +120,15 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 		msgs = slices.Clone(msgs)
 		for i := range msgs {
 			msgs[i].Reasoning, msgs[i].Content = "", c.mask(msgs[i].Content)
+			msgs[i].ToolCalls = slices.Clone(msgs[i].ToolCalls)
+			for j := range msgs[i].ToolCalls {
+				f := &msgs[i].ToolCalls[j].Function
+				if m := c.mask(f.Arguments); m != f.Arguments {
+					if f.Arguments = m; !json.Valid([]byte(m)) { // a cut private key takes the closing quote with it
+						f.Arguments = `{"masked":true}`
+					}
+				}
+			}
 		}
 	}
 	req := map[string]any{"messages": msgs}

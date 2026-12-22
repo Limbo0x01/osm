@@ -109,3 +109,16 @@ func TestCommandOutOfScope(t *testing.T) {
 		}
 	}
 }
+
+func TestMentions(t *testing.T) {
+	s, _ := Parse("10.10.11.0/24,app.example.com,localhost")
+	for text, want := range map[string]bool{
+		"scan 10.10.11.5 for open ports": true, "nmap 10.10.11.5:8080.": true, "map 10.10.11.0/24": true,
+		"look at app.example.com/login": true, "try http://10.10.11.5/x": true, "(10.10.11.5)": true,
+		"scan 10.10.12.5": false, "scan 10.0.0.0/8": false, "read example.com notes": false, "python 3.12 and v1.2": false, "": false,
+	} {
+		if s.Mentions(text) != want {
+			t.Errorf("Mentions(%q) = %v", text, !want)
+		}
+	}
+}

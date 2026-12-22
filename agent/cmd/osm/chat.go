@@ -149,7 +149,7 @@ type chat struct {
 	answer   chan bool      // the pending call's answer channel, nil when none
 	eng      *loop.Engine   // nil until the conversation's first job
 	extra    *tools.Extra   // the loadable tools, one per session
-	net      bool           // the jail shares the network: the conversation named an in-scope URL
+	net      bool           // the jail has network: the conversation named an in-scope target
 	effort   string         // off|low|medium|high|xhigh
 	steps    int
 	btws     []btwEntry // side questions, in memory only: answers never join c.msgs
@@ -624,7 +624,7 @@ func (c *chat) command(text string) bool {
 			}
 			for _, m := range ms {
 				line := fmt.Sprintf("  %-16s %-10s %s", m.Name, cmp.Or(m.Date, "-"), m.Desc)
-				if s := stats[m.Name]; s != nil {
+				if s := stats[lessons.NormalizeKind(m.Name)]; s != nil {
 					line += fmt.Sprintf("  [used %d · solved %d · last %s]", s.Loaded, s.Solved, s.Last)
 				}
 				if stale[lessons.NormalizeKind(m.Name)] {
@@ -756,8 +756,7 @@ func (c *chat) command(text string) bool {
 				c.say(term.Red, err.Error())
 				break
 			}
-			c.cfg.Scope = sc.String()
-			c.save()
+			c.save(func(f *config.Config) { f.Scope = sc.String() })
 			if c.eng != nil {
 				c.eng.Tools.Scope, c.eng.State.Scope = sc, sc.String()
 			}
@@ -806,9 +805,15 @@ func (c *chat) mcp(arg string) {
 			}
 		}
 	}
-	c.extra.AddServer(f[1], s)
+	name := f[1]
+	c.extra.AddServer(name, s)
 	c.cfg.MCP = c.extra.MCP
-	if err := c.cfg.Save(c.o.CfgPath); err != nil {
+	if err := config.Update(c.o.CfgPath, func(f *config.Config) {
+		if f.MCP == nil {
+			f.MCP = map[string]mcp.Server{}
+		}
+		f.MCP[name] = s
+	}); err != nil {
 		c.say(term.Red, err.Error())
 		return
 	}
@@ -946,8 +951,11 @@ func (c *chat) help(name string) {
 	}
 }
 
-func (c *chat) save() {
-	if err := c.cfg.Save(c.o.CfgPath); err != nil {
+// save makes one change to this session's settings and to the config file. Only the change is written: the file may
+// hold newer edits, and what another session picked (its scope) doesn't become this one's.
+func (c *chat) save(change func(*config.Config)) {
+	change(c.cfg)
+	if err := config.Update(c.o.CfgPath, change); err != nil {
 		c.say(term.Red, "saving the config: "+err.Error())
 	}
 }
@@ -1015,19 +1023,20 @@ func (c *chat) models() {
 	if pick == nil {
 		return
 	}
-	if e := found[pick.Value]; e.New { // a server found on its usual port joins the config
-		c.cfg.Provider[e.Provider] = config.Provider{Options: config.Options{BaseURL: e.URL}}
-	}
-	if e := found[pick.Value]; e.Context > 0 && c.cfg.Provider[e.Provider].Models[e.ID].Limit.Context == 0 {
-		p := c.cfg.Provider[e.Provider] // keep the window the API reported: hosted APIs have no /props to ask later
-		if p.Models == nil {
-			p.Models = map[string]config.Model{}
+	c.save(func(f *config.Config) {
+		e := found[pick.Value]
+		if e.New { // a server found on its usual port joins the config
+			f.Provider[e.Provider] = config.Provider{Options: config.Options{BaseURL: e.URL}}
 		}
-		p.Models[e.ID] = config.Model{Name: e.Name, Limit: config.Limit{Context: e.Context}}
-		c.cfg.Provider[e.Provider] = p
-	}
-	c.cfg.Model = pick.Value
-	c.save()
+		if p, ok := f.Provider[e.Provider]; ok && e.Context > 0 && p.Models[e.ID].Limit.Context == 0 {
+			if p.Models == nil { // keep the window the API reported: hosted APIs have no /props to ask later
+				p.Models = map[string]config.Model{}
+			}
+			p.Models[e.ID] = config.Model{Name: e.Name, Limit: config.Limit{Context: e.Context}}
+			f.Provider[e.Provider] = p
+		}
+		f.Model = pick.Value
+	})
 	c.say(term.Green, "model: "+pick.Value)
 }
 
@@ -1160,13 +1169,11 @@ func (c *chat) apiKeys() []string {
 
 // addProvider saves a provider (its configured models stay) and opens the model picker.
 func (c *chat) addProvider(name, url, key string) {
-	if c.cfg.Provider == nil {
-		c.cfg.Provider = map[string]config.Provider{}
-	}
-	p := c.cfg.Provider[name]
-	p.Name, p.Options = cmp.Or(p.Name, name), config.Options{BaseURL: url, APIKey: key}
-	c.cfg.Provider[name] = p
-	c.save()
+	c.save(func(f *config.Config) {
+		p := f.Provider[name]
+		p.Name, p.Options = cmp.Or(p.Name, name), config.Options{BaseURL: url, APIKey: key}
+		f.Provider[name] = p
+	})
 	c.say(term.Dim, "saved provider "+name)
 	c.models()
 }
@@ -1215,7 +1222,7 @@ func (c *chat) begin(task string) error {
 	if err != nil {
 		return err
 	}
-	dir, spill := c.workDir(runDir), filepath.Join(c.o.JailHome, "out", filepath.Base(runDir)) // long outputs, whole
+	dir, spill := c.workDir(runDir), filepath.Join(c.o.JailHome, "out", filepath.Base(runDir)) // the jail's own home, and long outputs, whole
 	for _, d := range []string{dir, spill} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
@@ -1237,7 +1244,7 @@ func (c *chat) begin(task string) error {
 		os.WriteFile(filepath.Join(runDir, "resumed-from"), []byte(c.from), 0o600)
 	}
 	c.eng = &loop.Engine{
-		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: c.o.JailHome, Hide: hidden(c.o.Home), Show: append(shown(c.o.Home, hidden(c.o.Home)), c.extra.Skills, c.extra.Lessons), Env: jailEnv(c.o.Home), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow, Extra: c.extra},
+		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: spill, Hide: hidden(c.o.Home), Show: append(shown(c.o.Home, hidden(c.o.Home)), c.extra.Skills, c.extra.Lessons), Env: jailEnv(c.o.Home), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow, Watch: al.Watch, Extra: c.extra},
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
 		Audit: al,
 		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000, Lessons: lessonNames(c.extra.Lessons)},
@@ -1675,13 +1682,17 @@ func (c *chat) job(msg string) {
 		c.say(term.Red, err.Error())
 		return
 	}
-	net := c.net // sticky for the conversation: follow-up messages talk about the same target
-	for _, u := range urlRE.FindAllString(msg, -1) {
-		net = net || sc.CheckURL(u) == nil
-	}
+	// sticky for the conversation: follow-up messages talk about the same target
+	net := c.net || sc.Mentions(msg)
 	if net && config.HostTools(context.Background(), p, nil) { // asked every time: the server may have restarted
-		c.say(term.Red, "not run: the model server "+p.Options.BaseURL+" was started with llama-server's --tools, so anything on this machine can run commands through it, and a network job could escape the sandbox that way. Restart it without --tools to work on URLs; messages without a URL still run.")
+		c.say(term.Red, "not run: the model server "+p.Options.BaseURL+" was started with llama-server's --tools, so anything on this machine can run commands through it, and a network job could escape the sandbox that way. Restart it without --tools to work on URLs; messages that name no target still run.")
 		return
+	}
+	if net {
+		if err := tools.NetJailWorks(); err != nil {
+			c.say(term.Red, "not run: this names a target, and the network sandbox doesn't work here: "+err.Error())
+			return
+		}
 	}
 	if c.eng == nil {
 		if err := c.begin(msg); err != nil {
@@ -1701,6 +1712,7 @@ func (c *chat) job(msg string) {
 		sent += "\n\nPlan mode: look with read-only tools, then reply with a numbered plan; change nothing."
 	}
 	e.State.Task = msg
+	before := len(e.State.Execs)
 	flags := flagTalk.MatchString(msg) || slices.ContainsFunc(c.msgs, func(m model.Msg) bool {
 		return m.Role == "user" && flagTalk.MatchString(m.Content)
 	})
@@ -1765,8 +1777,9 @@ func (c *chat) job(msg string) {
 	if r.answer != "" {
 		solved = e.Gate(r.answer, msg)
 	}
-	lessons.RecordUse(c.extra.Lessons, e.State, solved) // stale-decay bookkeeping, once per job
-	c.lessonOffer()                                     // verified flag = confirmation moment: offer the lesson, one keypress
+	// stale-decay bookkeeping, once per job
+	lessons.RecordUse(c.extra.Lessons, e.State.Execs[before:], solved)
+	c.lessonOffer() // verified flag = confirmation moment: offer the lesson, one keypress
 	e.Audit.Write("end", map[string]any{"stop": r.stop, "wall_s": time.Since(t0).Seconds()})
 	if b, err := json.Marshal(c.msgs); err == nil {
 		os.WriteFile(filepath.Join(c.run, "conversation.json"), b, 0o600) // for /resume

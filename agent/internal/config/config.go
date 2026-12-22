@@ -108,6 +108,18 @@ func (c *Config) Save(path string) error {
 	return os.Rename(f.Name(), path)
 }
 
+// Update applies change to the file as it is now, not to a copy read earlier: another osm, or your editor, may have
+// changed it since. A file that no longer parses is an error and stays as it is.
+// shortcut: no lock, so two osm saving in the same few milliseconds can still lose one; add flock if that happens.
+func Update(path string, change func(*Config)) error {
+	c, err := Load(path)
+	if err != nil {
+		return err
+	}
+	change(c)
+	return c.Save(path)
+}
+
 // Key resolves the API key: "{env:NAME}" reads $NAME (an error if unset, rather than a bare 401 later).
 func (p Provider) Key() (string, error) {
 	k := p.Options.APIKey

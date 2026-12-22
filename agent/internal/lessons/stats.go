@@ -43,19 +43,20 @@ func saveStats(dir string, m map[string]*Stat) {
 
 // RecordUse counts every distinct lesson a run loaded, once per kind. solved is the run's
 // verdict: the evidence gate accepted a flag. Called from the chat after Gate and from the
-// one-shot after Run, so the stats follow the same path as the lessons themselves.
-func RecordUse(dir string, st *blackboard.State, solved bool) {
+// one-shot after Run, so the stats follow the same path as the lessons themselves. execs: this job's calls only
+// (a conversation's earlier jobs were counted when they ended).
+func RecordUse(dir string, execs []blackboard.Exec, solved bool) {
+	names := map[string]bool{} // load also takes tool groups and playbooks: those aren't lessons
+	for _, l := range List(dir) {
+		names[l.Name] = true
+	}
 	seen := map[string]bool{}
 	m := LoadStats(dir)
-	for _, e := range st.Execs {
-		if e.Tool != "load" {
+	for _, e := range execs {
+		if e.Tool != "load" || !names[e.Input] { // Input is the name as load took it
 			continue
 		}
-		var a struct{ Name string }
-		if json.Unmarshal([]byte(e.Input), &a) != nil || a.Name == "" {
-			continue
-		}
-		if k := NormalizeKind(a.Name); k != "" && !seen[k] {
+		if k := NormalizeKind(e.Input); k != "" && !seen[k] {
 			seen[k] = true
 			s := m[k]
 			if s == nil {

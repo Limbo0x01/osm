@@ -27,14 +27,12 @@ Breaking the guarantees in the README's [Safety section](README.md#safety-what-t
   should be masked). Also `~/.osm/config.json` written with loose permissions.
 - **A false proof.** The flag check accepting a flag that never appeared in a real command's output.
 - **Running without approval.** Target-controlled content (pages, files, tool output) running a command without
-  the approval your mode requires, or touching a host outside the scope set in a command's text.
+  the approval your mode requires, or reaching a host outside the scope.
 - **Logic bugs** that run code or reach hosts the user didn't choose.
 
 ## Out of scope
 
-- **Documented limits:** your own `!cmd` commands, and MCP servers or hooks you add, run outside the sandbox. The
-  scope check reads command text and is not a firewall: a script that builds an address at runtime is a known
-  limit.
+- **Documented limits:** your own `!cmd` commands, and MCP servers or hooks you add, run outside the sandbox.
 - **Model behavior:** wrong answers, refusals, or hallucinated findings that the proof check catches.
 - **Bugs in third-party tools, models or servers.** Report those upstream.
 - **Attacks that need a malicious `~/.osm/config.json` or write access to your machine.**

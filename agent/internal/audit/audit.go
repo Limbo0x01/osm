@@ -3,6 +3,7 @@
 package audit
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"time"
@@ -41,6 +42,24 @@ func (l *Log) Write(kind string, fields map[string]any) error {
 func (l *Log) Killed() bool {
 	_, err := os.Stat(l.kill)
 	return err == nil
+}
+
+// Watch returns ctx, cancelled within a second of the kill file appearing. Call the cancel function when done.
+func (l *Log) Watch(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for !l.Killed() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+		cancel()
+	}()
+	return ctx, cancel
 }
 
 func (l *Log) Close() error { return l.f.Close() }

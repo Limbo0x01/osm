@@ -232,6 +232,11 @@ func (c *chat) doctor() {
 	} else {
 		line("✗", "jail", "bubblewrap or prlimit not usable: run agent/setup.sh")
 	}
+	if err := tools.NetJailWorks(); err == nil {
+		line("✓", "network", "pasta and nftables: jobs reach only the scope")
+	} else {
+		line("✗", "network", "jobs that name a target won't run: "+err.Error())
+	}
 	if _, err := os.Stat(c.o.Kill); err == nil {
 		line("✗", "kill", c.o.Kill+" exists: every job stops at once (delete it)")
 	} else {
