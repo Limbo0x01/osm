@@ -36,6 +36,7 @@ import (
 // chatOpts: where things live and how the terminal looks. Width is asked on every redraw (window resizes).
 type chatOpts struct {
 	Home, Cwd, CfgPath, Kill, JailHome string
+	Clone                              string // the git clone osm was built in, for updates; "" = none
 	Timeout                            time.Duration
 	Width                              func() int
 	Color                              bool
@@ -77,7 +78,8 @@ var commands = []term.Item{
 	{Label: "/checkpoint", Detail: "save a copy of the work folder"},
 	{Label: "/undo", Detail: "[list | N]  put the work folder back as at a checkpoint"},
 	{Label: "/hooks", Detail: "your scripts that check or log tool calls (config.json)"},
-	{Label: "/mcp", Detail: "[add NAME URL|COMMAND]  MCP servers (Burp, IDA, ...)"},
+	{Label: "/mcp", Detail: "[add rea | add NAME URL|COMMAND]  MCP servers (REA, Burp, IDA, ...)"},
+	{Label: "/update", Detail: "install the newest version of osm (in a terminal: osm -update)"},
 	{Label: "/help", Detail: "list the commands"},
 	{Label: "/exit", Detail: "quit"},
 }
@@ -90,6 +92,7 @@ var examples = map[string]string{
 	"/clear":      "e.g. the screen is full of old scans: /clear (/resume brings it back)",
 	"/retry":      "e.g. the model server dropped mid-scan: start it again, then /retry",
 	"/findings":   "e.g. before writing the report: /findings, then /writeup",
+	"/update":     "e.g. osm said a newer version is out: /update, then restart it",
 	"/doctor":     "e.g. every job fails at once: /doctor says what is missing",
 	"/status":     "e.g. which model and scope am I on: /status",
 	"/cost":       "e.g. on a paid API after a long hunt: /cost",
@@ -117,7 +120,7 @@ var examples = map[string]string{
 	"/checkpoint": "e.g. before letting the agent patch the exploit: /checkpoint",
 	"/undo":       "e.g. the agent broke the working script: /undo puts the folder back",
 	"/hooks":      "e.g. log every request the agent sends: an after hook on http_request",
-	"/mcp":        "e.g. /mcp add burp http://127.0.0.1:9876/mcp, then ask about Burp's history",
+	"/mcp":        "e.g. /mcp add rea, then ask: what key does ./crackme want?",
 	"/help":       "e.g. /help plan shows one command",
 	"/exit":       "e.g. /exit or Ctrl-D; the conversation stays for /resume",
 }
@@ -256,6 +259,9 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	defer c.endConversation()
 	c.line.History = loadHistory(c.histPath())
 	c.scr.Print(c.scr.Style(term.Bold, "OSM "+versionString()) + c.scr.Style(term.Dim, " · "+c.modelName()+" · "+c.dirName()+" · /help for commands"))
+	if c.o.Clone != "" && !c.cfg.NoUpdateCheck {
+		go c.checkUpdate()
+	}
 	for {
 		text, ok := c.prompt()
 		if !ok {
@@ -525,13 +531,16 @@ func (c *chat) hilite(base term.Style, line string, start bool) string {
 }
 
 // typed: the input line as drawn, its commands colored. A "!" line is for the shell: left alone.
-func (c *chat) typed(w int) (string, int) {
-	v, cur := c.line.View(w)
+func (c *chat) typed(w int) (rows []string, row, col int) {
+	rows, row, col = c.line.Rows(w)
 	if strings.HasPrefix(c.line.Text(), "!") {
-		return v, cur
+		return rows, row, col
 	}
-	body, whole := strings.CutPrefix(v, c.line.Prompt) // not whole: scrolled sideways, its start is off screen
-	return v[:len(v)-len(body)] + c.hilite(term.Plain, body, whole), cur
+	for i, r := range rows {
+		n := len(c.line.Prompt) // later rows are indented as far
+		rows[i] = r[:n] + c.hilite(term.Plain, r[n:], strings.HasPrefix(r, c.line.Prompt))
+	}
+	return rows, row, col
 }
 
 // suggestion: while the input is a "/word" with no space yet, the highlighted matching command.
@@ -546,11 +555,14 @@ func (c *chat) suggestion() *term.Item {
 
 func (c *chat) drawPrompt() {
 	w := c.o.Width()
-	v, cur := c.typed(w)
-	lines := []string{v}
+	lines, row, col := c.typed(w)
 	if c.suggestion() != nil {
 		for _, l := range c.cmds.Lines(w, 8)[1:] {
-			lines = append(lines, c.scr.Style(term.Dim, l))
+			st := term.Dim
+			if strings.HasPrefix(l, "  › ") {
+				st = term.Cyan
+			}
+			lines = append(lines, c.scr.Style(st, l))
 		}
 	}
 	c.mu.Lock()
@@ -576,7 +588,7 @@ func (c *chat) drawPrompt() {
 	}
 	ps = append(ps, piece{term.Dim, c.dirName()}) // last: the longest part, cut first on a narrow terminal
 	lines = append(lines, c.pieces(w, ps...))
-	c.scr.Bottom(lines, cur)
+	c.scr.BottomAt(lines, row, col)
 }
 
 // piece: one part of a status line, in its own color.
@@ -680,6 +692,8 @@ func (c *chat) command(text string) bool {
 		c.findings()
 	case "/doctor":
 		c.doctor()
+	case "/update":
+		c.update()
 	case "/help":
 		c.help(arg)
 	case "/context":
@@ -778,7 +792,7 @@ func (c *chat) command(text string) bool {
 		}
 		c.say(term.Plain, cmp.Or(l, "no task list yet"))
 	case "/models":
-		c.models()
+		c.models("")
 	case "/connect":
 		c.connect(arg)
 	case "/new":
@@ -878,7 +892,7 @@ func (c *chat) mcp(arg string) {
 	if len(f) == 0 {
 		s := c.extra.Servers()
 		if len(s) == 0 {
-			c.say(term.Dim, "no MCP servers: /mcp add burp http://127.0.0.1:9876/mcp, or /mcp add ida uv run idalib-mcp --stdio. "+
+			c.say(term.Dim, "no MCP servers: /mcp add rea (reverse engineering), /mcp add burp http://127.0.0.1:9876/mcp, or /mcp add ida uv run idalib-mcp --stdio. "+
 				"Nothing starts until a job loads their tools.")
 		}
 		for _, x := range s {
@@ -890,16 +904,23 @@ func (c *chat) mcp(arg string) {
 		}
 		return
 	}
-	if f[0] != "add" || len(f) < 3 {
-		c.say(term.Red, "usage: /mcp [add NAME URL|COMMAND...]")
+	rea := slices.Equal(f, []string{"add", "rea"})
+	if !rea && (f[0] != "add" || len(f) < 3) {
+		c.say(term.Red, "usage: /mcp [add rea | add NAME URL|COMMAND...]")
 		return
 	}
 	if !serverName.MatchString(f[1]) {
 		c.say(term.Red, "names are letters, digits, _ and -: the agent calls the tools mcp__"+"NAME__TOOL")
 		return
 	}
-	s := mcp.Server{URL: f[2]}
-	if !strings.HasPrefix(f[2], "http") {
+	var s mcp.Server
+	if rea {
+		if _, err := exec.LookPath("npx"); err != nil {
+			c.say(term.Red, "REA needs Node.js (npx), which isn't installed")
+			return
+		}
+		s = reaServer()
+	} else if s.URL = f[2]; !strings.HasPrefix(f[2], "http") {
 		s = mcp.Server{Command: f[2:]}
 		for i, a := range s.Command { // no shell runs it, so expand ~ here
 			if rest, ok := strings.CutPrefix(a, "~/"); ok {
@@ -920,7 +941,29 @@ func (c *chat) mcp(arg string) {
 		return
 	}
 	c.say(term.Dim, "saved "+f[1]+": the agent loads its tools when a job needs them")
+	if rea {
+		c.say(term.Dim, "It runs outside the sandbox, as you, so its tools that run or change a target (gdb, Frida, devices) are hidden: "+
+			"\"hide\" in "+tilde(c.o.CfgPath, c.o.Home)+".")
+		if s.Env == nil {
+			c.say(term.Yellow, "Hopper isn't installed, so there is no decompiler: npx "+reaPackage+" setup")
+		}
+	}
 }
+
+const reaPackage = "rea-agents@6.7.0"
+
+// reaServer: REA as its own setup registers it with other agents, without the tools that run code or change a device:
+// it isn't in the jail, and in yolo mode nobody would be asked.
+func reaServer() mcp.Server {
+	s := mcp.Server{Command: []string{"npx", "-y", reaPackage, "mcp"}, Hide: []string{"*gdb*", "*frida*", "*rizin*", "cutter_command",
+		"capture_*", "observe_*", "push_adb_file", "install_adb_package", "uninstall_adb_package", "start_adb_*", "stop_adb_app"}}
+	if h := "/opt/hopper/bin/Hopper"; exists(h) {
+		s.Env = map[string]string{"HOPPER_LAUNCHER_PATH": h}
+	}
+	return s
+}
+
+func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 // jobs lists the background jobs, or stops one.
 func (c *chat) jobs(arg string) {
@@ -1101,33 +1144,64 @@ func tilde(p, home string) string {
 	return p
 }
 
-// models opens the picker: configured models plus what each server reports. No tokens.
-func (c *chat) models() {
+// models opens the picker: configured models plus what each server reports. No tokens. only: just this provider's ("" = all).
+func (c *chat) models(only string) {
 	c.scr.Bottom([]string{c.scr.Style(term.Dim, "asking the servers which models they serve…")}, 0)
 	var items []term.Item
 	found := map[string]config.Entry{}
-	for _, e := range config.Discover(context.Background(), c.cfg, nil) {
+	all := config.Discover(context.Background(), c.cfg, nil)
+	served := map[string]int{}
+	for _, e := range all {
+		served[e.Provider]++
+	}
+	prov, id, _, _, _ := c.cfg.Current()
+	for _, e := range all {
+		if only != "" && e.Provider != only {
+			continue
+		}
 		g := e.Provider + "  " + e.URL
 		if e.Offline {
-			g += "  (offline)"
+			g += "  (" + e.Why + ")"
 		} else if e.New {
 			g += "  (found running)"
 		}
-		it := term.Item{Group: g, Label: e.ID, Detail: e.Name, Value: e.Provider + "/" + e.ID}
+		it := term.Item{Group: g, Label: e.ID, Value: e.Provider + "/" + e.ID,
+			Now: e.Provider == prov && e.ID != "" && (e.ID == id || id == "" && served[prov] == 1)}
+		if e.Name != e.ID {
+			it.Detail = e.Name
+		}
 		found[it.Value] = e
 		if e.Context > 0 {
-			it.Detail = strings.TrimSpace(fmt.Sprintf("%s  %dk", e.Name, e.Context/1000))
+			it.Detail = strings.TrimSpace(fmt.Sprintf("%s  %dk context", it.Detail, e.Context/1000))
 		}
 		if e.ID == "" {
 			it.Label, it.Off = "(no models listed)", true
 		}
 		items = append(items, it)
 	}
-	pick := c.pick(&term.List{Title: "Select model", Items: items})
+	effort, session := slices.Index(model.Efforts, c.effort), false
+	l := &term.List{Title: "Select model", Items: items, Hint: "s to use it in this chat only",
+		Note: "Enter makes it the default for new chats too. Type to filter.",
+		Foot: func() string { return "◐ thinking " + model.Efforts[effort] + "  ←/→ to adjust" }}
+	l.On = func(k term.Key) (handled, enter bool) {
+		session = k.Code == term.Rune && k.Rune == 's' && l.Filter.Text() == ""
+		switch k.Code {
+		case term.Left:
+			effort = max(0, effort-1)
+		case term.Right:
+			effort = min(len(model.Efforts)-1, effort+1)
+		default:
+			return session, session
+		}
+		return true, false
+	}
+	pick := c.pick(l)
 	if pick == nil {
+		c.say(term.Dim, "kept "+c.modelName())
 		return
 	}
-	c.save(func(f *config.Config) {
+	c.effort = model.Efforts[effort]
+	use := func(f *config.Config) {
 		e := found[pick.Value]
 		if e.New { // a server found on its usual port joins the config
 			f.Provider[e.Provider] = config.Provider{Options: config.Options{BaseURL: e.URL}}
@@ -1140,12 +1214,20 @@ func (c *chat) models() {
 			f.Provider[e.Provider] = p
 		}
 		f.Model = pick.Value
-	})
-	c.say(term.Green, "model: "+pick.Value)
+	}
+	note := " · thinking " + c.effort
+	if session {
+		use(c.cfg)
+		note += " · this chat only"
+	} else {
+		c.save(use)
+	}
+	c.say(term.Green, "model: "+pick.Value+note)
 }
 
 // pick shows a list until one item is picked (nil: Esc, or the input ended).
 func (c *chat) pick(l *term.List) *term.Item {
+	l.Start()
 	c.drawList(l)
 	for k := range c.keys {
 		done, pick := l.Handle(k)
@@ -1158,11 +1240,11 @@ func (c *chat) pick(l *term.List) *term.Item {
 }
 
 func (c *chat) drawList(l *term.List) {
-	lines := l.Lines(c.o.Width(), 12)
-	for i := range lines {
-		lines[i] = c.scr.Style(term.Plain, lines[i])
+	h := term.Height(1)
+	if c.scr.Height != nil {
+		h = c.scr.Height()
 	}
-	c.scr.Bottom(lines, 0)
+	c.scr.Bottom(l.Menu(c.o.Width(), min(14, h-10), c.scr.Style), 0)
 }
 
 // ask reads one answer on the input line; Esc or Ctrl-C cancels (ok=false). Masked answers are never echoed.
@@ -1183,66 +1265,6 @@ func (c *chat) ask(question string, mask bool) (answer string, ok bool) {
 		draw()
 	}
 	return "", false
-}
-
-// connect adds a provider. A known one (config.Presets) needs only its key; "other" asks for name, URL and key.
-func (c *chat) connect(name string) {
-	if name == "" {
-		var items []term.Item
-		for _, p := range config.Presets {
-			items = append(items, term.Item{Group: map[bool]string{true: "on this machine", false: "hosted"}[p.KeyEnv == ""],
-				Label: p.Name, Detail: p.Note + "  " + p.BaseURL, Value: p.Name})
-		}
-		items = append(items, term.Item{Group: "other", Label: "other", Detail: "any OpenAI-compatible server: name, base URL, key"})
-		pick := c.pick(&term.List{Title: "Connect a provider", Items: items})
-		if pick == nil {
-			return
-		}
-		if name = pick.Value; name == "" {
-			c.connectOther()
-			return
-		}
-	}
-	i := slices.IndexFunc(config.Presets, func(p config.Preset) bool { return p.Name == name })
-	if i < 0 {
-		c.say(term.Red, "unknown provider "+name+" (/connect lists them; \"other\" takes any server)")
-		return
-	}
-	pre, key := config.Presets[i], ""
-	if pre.KeyEnv != "" {
-		k, ok := c.ask(fmt.Sprintf("API key for %s (Enter: use $%s): ", pre.Name, pre.KeyEnv), true)
-		if !ok {
-			return
-		}
-		if key = cmp.Or(k, "{env:"+pre.KeyEnv+"}"); k == "" && os.Getenv(pre.KeyEnv) == "" {
-			c.say(term.Red, "$"+pre.KeyEnv+" is not set here: export it before starting osm, or /connect "+pre.Name+" again and paste the key")
-		}
-	}
-	c.addProvider(pre.Name, pre.BaseURL, key)
-}
-
-func (c *chat) connectOther() {
-	name, ok := c.ask("provider name: ", false)
-	if !ok || name == "" {
-		return
-	}
-	if strings.ContainsAny(name, "/ \t") { // the model is saved as provider/model
-		c.say(term.Red, "a provider name can't contain / or spaces")
-		return
-	}
-	url, ok := c.ask("base URL (e.g. https://api.openai.com/v1): ", false)
-	if !ok || url == "" {
-		return
-	}
-	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		c.say(term.Red, "the base URL must start with http:// or https:// (e.g. http://127.0.0.1:8090/v1)")
-		return
-	}
-	key, ok := c.ask("API key (empty for none, or {env:NAME}): ", true)
-	if !ok {
-		return
-	}
-	c.addProvider(name, url, key)
 }
 
 // system opens a plain conversation: who OSM is, plus the work folder's OSM.md (first 4 KB), the user's own
@@ -1269,17 +1291,6 @@ func (c *chat) apiKeys() []string {
 		}
 	}
 	return ks
-}
-
-// addProvider saves a provider (its configured models stay) and opens the model picker.
-func (c *chat) addProvider(name, url, key string) {
-	c.save(func(f *config.Config) {
-		p := f.Provider[name]
-		p.Name, p.Options = cmp.Or(p.Name, name), config.Options{BaseURL: url, APIKey: key}
-		f.Provider[name] = p
-	})
-	c.say(term.Dim, "saved provider "+name)
-	c.models()
 }
 
 // ctf starts a fresh conversation with the task wording the model was trained on.
@@ -1416,8 +1427,9 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 		c.mu.Unlock()
 		lines = append(lines, c.pieces(c.o.Width(), c.modeBadge(), piece{term.Dim, s + " · Esc stops"}))
 		if c.line.Text() != "" {
-			v, _ := c.typed(c.o.Width() - 10)
-			lines = append(lines, v+c.scr.Style(term.Dim, map[bool]string{true: "  (queued)", false: ""}[c.queued]))
+			rows, _, _ := c.typed(c.o.Width() - 10)
+			lines = append(lines, rows...)
+			lines[len(lines)-1] += c.scr.Style(term.Dim, map[bool]string{true: "  (queued)", false: ""}[c.queued])
 		}
 		c.scr.Bottom(lines, 0)
 	}
@@ -2291,6 +2303,7 @@ func (c *chat) showCall(ev loop.Event, in string) {
 
 // busy: the status line says what the model server said while a job waits for it.
 func (c *chat) busy(why string) {
+	c.endReply() // a reply cut in the middle: the next one starts on a line of its own
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.phase = term.Cut(term.Clean(why), 90)

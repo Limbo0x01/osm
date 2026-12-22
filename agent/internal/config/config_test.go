@@ -116,7 +116,7 @@ func TestDiscoverMergesAndMarksOffline(t *testing.T) {
 		t.Fatalf("discovery took %v", time.Since(start))
 	}
 	want := []Entry{{Provider: "a", ID: "m1", Name: "M one", URL: a.URL + "/v1"}, {Provider: "a", ID: "m2", URL: a.URL + "/v1"},
-		{Provider: "b", Offline: true, URL: hang.URL + "/v1"}}
+		{Provider: "b", Offline: true, Why: "offline", URL: hang.URL + "/v1"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}

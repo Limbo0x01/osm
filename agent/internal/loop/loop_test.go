@@ -644,6 +644,21 @@ func TestOldToolOutputIsCleared(t *testing.T) {
 
 // Between half and full (8192..14336 tokens here), a cut must be worth the cache miss. 3 old outputs behind 4 big
 // new ones free too little, so it waits; 9 old ones are a batch.
+// A cleared sweep keeps who could read what, not its first characters.
+func TestClearedOutputKeepsTheFacts(t *testing.T) {
+	out := "http://t.test/o/6  alice 200, bob 200; bob sees alice's private data\nhttp://t.test/o/{7-9}  alice 404, bob 404\n\n--- as alice: x\n" + strings.Repeat("body ", 500) +
+		"\n\n[osm] checked:\nPROVEN: IDOR: bob can read alice's private data at GET http://t.test/o/6\n--- as bob"
+	got := gist(out)
+	for _, want := range []string{"/o/6  alice 200, bob 200", "/o/{7-9}  alice 404, bob 404", "PROVEN: IDOR: bob can read alice's private data at GET http://t.test/o/6"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, "body") || gist("plain") != "plain" {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestClearingWaitsForABatch(t *testing.T) {
 	for _, c := range []struct {
 		sizes []int
@@ -691,5 +706,24 @@ func TestNothingRunsUnrecorded(t *testing.T) {
 	r.eng.Run(context.Background())
 	if _, err := os.Stat(filepath.Join(r.dir, "ran.txt")); err == nil {
 		t.Fatal("a command ran though it couldn't be logged")
+	}
+}
+
+// A reply cut before it said anything isn't the answer: the model goes on, but not forever.
+func TestEmptyCutReplyIsNotTheAnswer(t *testing.T) {
+	for cuts, want := range map[int]string{1: "real answer", 5: ""} {
+		r, n := newRig(t), 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+			if n++; n <= cuts {
+				fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"length"}]}`)
+				return
+			}
+			fmt.Fprintf(w, `{"choices":[{"message":%s,"finish_reason":"stop"}]}`, answer("real answer"))
+		}))
+		defer srv.Close()
+		r.eng.Model.URL, r.eng.Cfg.NoFlagCheck = srv.URL, true
+		if _, ans, _, err := r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "hi"}}); ans != want || err != nil || n > 3 {
+			t.Fatalf("%d cut: %q, %v after %d requests", cuts, ans, err, n)
+		}
 	}
 }

@@ -231,3 +231,38 @@ func TestHelpersOnOtherModels(t *testing.T) {
 		t.Fatalf("schema: %s", s)
 	}
 }
+
+// A helper is told when its limits are near, still reports after its call cap, and one that never reports leaves
+// what the log holds.
+func TestHelperHandsOverItsWork(t *testing.T) {
+	for _, mute := range []bool{false, true} {
+		r := newRig(t)
+		warned, after := false, false
+		r.say(t, func(ctx context.Context, chat string) string {
+			switch {
+			case strings.Contains(chat, "MAIN") && strings.Contains(chat, "echo lead-"):
+				return answer("got the log")
+			case strings.Contains(chat, "MAIN") && strings.Contains(chat, "what I have"):
+				return answer("got the report")
+			case strings.Contains(chat, "MAIN"):
+				return delegateCalls(`{"task":"dig"}`)
+			case strings.Contains(chat, "out of steps or tool calls"):
+				after = true
+				if !mute {
+					return answer("what I have")
+				}
+			}
+			warned = warned || strings.Contains(chat, "near your limits")
+			n := time.Now().UnixNano()
+			return multiCall(fmt.Sprintf("echo lead-%d", n), fmt.Sprintf("echo b-%d", n), fmt.Sprintf("echo c-%d", n), fmt.Sprintf("echo d-%d", n))
+		})
+		want, status := "got the report", "done"
+		if mute {
+			want, status = "got the log", "failed"
+		}
+		ans, err := r.turn(context.Background())
+		if h := r.eng.Helpers()[0]; ans != want || err != nil || !warned || !after || h.Status != status || len(r.state.Execs) > helperCalls {
+			t.Fatalf("mute %v: %q, %v, warned %v, asked %v, %d calls ran, %+v", mute, ans, err, warned, after, len(r.state.Execs), h.Report)
+		}
+	}
+}

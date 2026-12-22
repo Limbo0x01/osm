@@ -135,10 +135,10 @@ func huntTask(url, desc string, as map[string]tools.Account) string {
 		desc += "\n"
 	}
 	return fmt.Sprintf("Bug hunt on the web app at %s. You have test accounts on it: %s.\n%s"+
-		"Look for access-control bugs: an account that can read another account's private data. Map the app logged in as each "+
-		"account, note which ids belong to whom, then request every list and every endpoint that takes an id as the other "+
-		"account, with the owner's id and, for plain numbers, the few around it. Confirm each suspect with "+
-		"prove_access: only what it proves is a finding. Send every logged-in request with request_as, and use only these "+
+		"Look for access-control bugs: an account that can read another account's private data. Start with request_as on the "+
+		"start page: osm lists the API addresses in its scripts. Then request every list and every address that takes an id as "+
+		"account all, which shows who can read what and proves each leak; for plain numbers use a range such as {1-20}, and "+
+		"for other ids those seen in earlier answers. Several calls fit in one reply. Only what osm proves is a finding. Send every logged-in request with request_as, and use only these "+
 		"accounts: no guessed passwords, no new users. The app may have no bug at all. When nothing is left to test, reply "+
 		"with a short summary.", url, strings.Join(names, ", "), desc)
 }

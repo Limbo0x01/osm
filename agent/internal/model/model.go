@@ -8,14 +8,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
+	"net"
 	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -118,9 +121,33 @@ func (c *Client) mask(s string) string {
 // Chat sends one non-streaming completion request. tools is a JSON array of tool schemas (may be nil).
 // With a key (hosted API) only portable fields go out: OpenAI rejects llama.cpp's extras (top_k, min_p, ...) and
 // Claude 4.7+ rejects temperature < 1 and top_p, so the provider's own sampling defaults apply.
-// A busy or rate-limited server (429, 502, 503, 529) is asked again, busyTries times, after the time it names or
-// 2, 4, 8, 16, 32 s: several helpers on one hosted key run into its limit.
-var busyTries, busyWait = 5, 2 * time.Second
+// A busy or rate-limited server (429, 502, 503, 529), or one that answered before and is now down, is asked again,
+// busyTries times, after the time it names or 2, 4, 8, 16, then 30 s: a big model can take minutes to load again.
+var busyTries, busyWait = 8, 2 * time.Second
+
+// answered: the server URLs that gave a whole reply in this process. A first request that can't connect is a wrong
+// address or a server nobody started: that is said at once.
+var answered sync.Map
+
+var errCut = errors.New("the stream ended before the reply finished")
+
+// again: err may pass with time. after: the wait the server named, -1 = none.
+type again struct {
+	err   error
+	after time.Duration
+}
+
+func (a again) Error() string { return a.err.Error() }
+func (a again) Unwrap() error { return a.err }
+
+// dropped marks a connection that failed as worth another try, if the server is known to work.
+func (c *Client) dropped(ctx context.Context, err error) error {
+	var ne net.Error
+	if _, ok := answered.Load(c.URL); !ok || ctx.Err() != nil || errors.As(err, &ne) && ne.Timeout() {
+		return err
+	}
+	return again{err, -1}
+}
 
 func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p Params) (Reply, error) {
 	if c.Key != "" { // hosted APIs reject or bill thinking sent back (DeepSeek-style); a copy, the caller keeps it
@@ -180,35 +207,29 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 	if hc == nil {
 		hc = http.DefaultClient
 	}
-	var start time.Time
-	var resp *http.Response
+	cuts := 0
 	for try := 0; ; try++ {
-		hr, err := http.NewRequestWithContext(ctx, "POST", strings.TrimSuffix(c.URL, "/")+"/chat/completions", bytes.NewReader(body))
-		if err != nil {
+		rep, err := c.send(ctx, hc, body)
+		var a again
+		if err == nil {
+			answered.Store(c.URL, true)
+			return rep, nil
+		}
+		if errors.Is(err, errCut) { // every try costs the whole reply again
+			cuts++
+		}
+		if !errors.As(err, &a) || try == busyTries || cuts > 2 {
 			return Reply{}, err
 		}
-		hr.Header.Set("Content-Type", "application/json")
-		if c.Key != "" {
-			hr.Header.Set("Authorization", "Bearer "+c.Key)
-		}
-		start = time.Now()
-		if resp, err = hc.Do(hr); err != nil {
-			return Reply{}, fmt.Errorf("model server: %w", err)
-		}
-		if !slices.Contains([]int{429, 502, 503, 529}, resp.StatusCode) || try == busyTries {
-			break
-		}
-		wait := busyWait << try
-		if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n >= 0 {
-			wait = time.Duration(n) * time.Second
+		wait := min(busyWait<<try, 15*busyWait)
+		if a.after >= 0 {
+			wait = a.after
 		}
 		if wait > time.Minute { // a used-up daily quota, not a busy moment: say so now
-			break
+			return Reply{}, err
 		}
-		said, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
-		resp.Body.Close()
 		if c.Busy != nil {
-			c.Busy(fmt.Sprintf("model server busy, asking again in %s (HTTP %d: %s)", wait, resp.StatusCode, strings.Join(strings.Fields(string(said)), " ")))
+			c.Busy(fmt.Sprintf("asking again in %s: %s", wait, strings.Join(strings.Fields(err.Error()), " ")))
 		}
 		select {
 		case <-time.After(wait + time.Duration(rand.Int63n(int64(wait)/4+1))): // helpers must not all come back at once
@@ -216,19 +237,47 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 			return Reply{}, fmt.Errorf("model server: %w", ctx.Err())
 		}
 	}
+}
+
+// send asks once.
+func (c *Client) send(ctx context.Context, hc *http.Client, body []byte) (Reply, error) {
+	hr, err := http.NewRequestWithContext(ctx, "POST", strings.TrimSuffix(c.URL, "/")+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return Reply{}, err
+	}
+	hr.Header.Set("Content-Type", "application/json")
+	if c.Key != "" {
+		hr.Header.Set("Authorization", "Bearer "+c.Key)
+	}
+	start := time.Now()
+	resp, err := hc.Do(hr)
+	if err != nil {
+		return Reply{}, c.dropped(ctx, fmt.Errorf("model server: %w", err))
+	}
 	defer resp.Body.Close()
 	var rep Reply
 	if resp.StatusCode == 200 && c.Stream != nil && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		if rep, err = c.readStream(resp.Body); err != nil {
+			if errors.Is(err, errCut) {
+				err = c.dropped(ctx, err)
+			}
 			return Reply{}, err
 		}
 	} else { // also a server that ignored "stream"
 		raw, err := io.ReadAll(resp.Body)
 		if err != nil {
-			return Reply{}, fmt.Errorf("model server: %w", err)
+			return Reply{}, c.dropped(ctx, fmt.Errorf("model server: %w: %w", errCut, err))
 		}
 		if resp.StatusCode != 200 {
-			return Reply{}, fmt.Errorf("model server: HTTP %d: %.300s", resp.StatusCode, raw)
+			err := fmt.Errorf("model server: HTTP %d: %.300s", resp.StatusCode, raw)
+			if slices.Contains([]int{429, 502, 503, 529}, resp.StatusCode) {
+				after := time.Duration(-1)
+				if n, e := strconv.Atoi(resp.Header.Get("Retry-After")); e == nil && n >= 0 {
+					after = time.Duration(n) * time.Second
+				}
+				return Reply{}, again{err, after}
+			}
+			return Reply{}, err
 		}
 		var out struct {
 			Choices []struct {
@@ -329,13 +378,13 @@ func (c *Client) readStream(r io.Reader) (Reply, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return rep, fmt.Errorf("model server: %w", err)
+		return rep, fmt.Errorf("model server: %w: %w", errCut, err)
 	}
 	if !got {
 		return rep, fmt.Errorf("model server: empty stream")
 	}
 	if !done {
-		return rep, fmt.Errorf("model server: the stream ended before the reply finished")
+		return rep, fmt.Errorf("model server: %w", errCut)
 	}
 	rep.Msg.Content, rep.Msg.Reasoning = content.String(), reasoning.String()
 	return rep, nil

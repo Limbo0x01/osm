@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -135,5 +136,34 @@ func TestHTTPSessionAndSSE(t *testing.T) {
 	defer mu.Unlock()
 	if sessions[0] != "" || sessions[1] != "s-123" || sessions[len(sessions)-1] != "s-123" {
 		t.Fatalf("session ids sent %q", sessions)
+	}
+}
+
+func TestServerAsOtherAgentsWriteIt(t *testing.T) {
+	want := Server{Command: []string{"npx", "-y", "x", "mcp"}, Env: map[string]string{"A": "b"}}
+	for _, in := range []string{`{"command":["npx","-y","x","mcp"],"env":{"A":"b"}}`,
+		`{"type":"stdio","command":"npx","args":["-y","x","mcp"],"env":{"A":"b"}}`,
+		`{"type":"local","command":["npx","-y","x","mcp"],"environment":{"A":"b"},"enabled":true}`} {
+		var s Server
+		if err := json.Unmarshal([]byte(in), &s); err != nil || !reflect.DeepEqual(s, want) {
+			t.Errorf("%s: %+v %v", in, s, err)
+		}
+	}
+	b, _ := json.Marshal(want)
+	var back Server
+	if json.Unmarshal(b, &back); !reflect.DeepEqual(back, want) {
+		t.Errorf("saved as %s", b)
+	}
+	log := filepath.Join(t.TempDir(), "log")
+	c, err := Connect(context.Background(), Server{Command: []string{buildFake(t)}, Env: map[string]string{"FAKEMCP_LOG": log}, Hide: []string{"sl*"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if b, _ := os.ReadFile(log); !strings.Contains(string(b), "initialize") {
+		t.Error("the server didn't get its environment")
+	}
+	if got := names(c.Tools); strings.Contains(got, "slow") || !strings.Contains(got, "echo") {
+		t.Errorf("tools: %s", got)
 	}
 }

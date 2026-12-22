@@ -1,0 +1,374 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"osm/internal/evidence"
+)
+
+// Fewer, smaller steps for a hunt: one request_as call asks as every account and over a range of ids, a page's scripts
+// are read for API addresses, and answers lose the headers that never matter.
+
+const (
+	everyone  = "all" // request_as: every account and anonymous
+	maxSweep  = 30    // ids in one range
+	atOnce    = 4     // requests at a time
+	maxProofs = 6     // replayed per call
+	sample    = 1200  // chars shown of each different answer
+)
+
+// SameForAll notes ids that all got one and the same answer: whatever the server does there, it isn't looking up that id.
+const SameForAll = "the same answer for each of these ids"
+
+var (
+	rangeRE  = regexp.MustCompile(`\{(\d{1,15})-(\d{1,15})\}`)
+	scriptRE = regexp.MustCompile(`(?i)<script[^>]+src=["']?([^"' >]+)`)
+	prefixRE = regexp.MustCompile("[\"'`](/?[A-Za-z][\\w-]{2,}/)[\"'`]")
+	paramRE  = regexp.MustCompile("[?&]([A-Za-z][\\w-]{1,30})=[\"'`$]") // "?report_id=" + id
+	inlineRE = regexp.MustCompile(`base64,[A-Za-z0-9+/=]+`)             // pictures: random text full of slashes
+	// a path in a page, a script or an answer; only those with an api-like part count
+	pathRE  = regexp.MustCompile(`(?:https?://[\w.:-]+)?/?[A-Za-z_][\w-]*(?:/(?:[\w.-]|\$?\{[\w.]+\}|<\w+>|:\w+)+)+`)
+	apiRE   = regexp.MustCompile(`(^|/)(api|rest|graphql|v\d+)(/|$)`)
+	assetRE = regexp.MustCompile(`(?i)\.(js|css|map|png|jpe?g|svg|gif|ico|woff2?|html?|py|txt|md)$`)
+	// headers that say nothing about the app
+	dullRE = regexp.MustCompile(`(?i)^(date|connection|keep-alive|transfer-encoding|content-length|vary|etag|age|expires|pragma|cache-control|accept-ranges|last-modified|strict-transport-security|referrer-policy|permissions-policy|x-frame-options|x-content-type-options|x-xss-protection|x-dns-prefetch-control|x-download-options|x-permitted-cross-domain-policies|cross-origin-\S+|origin-agent-cluster|feature-policy|x-recruiting):`)
+)
+
+// APIPaths: the API-like addresses in s, as written, each once.
+func APIPaths(s string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range pathRE.FindAllString(s, -1) {
+		if !seen[p] && apiRE.MatchString(p) && !assetRE.MatchString(p) {
+			seen[p], out = true, append(out, p)
+		}
+	}
+	return out
+}
+
+// brief drops a response's dull headers.
+func brief(out string) string {
+	if !strings.HasPrefix(out, "HTTP/") {
+		return out
+	}
+	head, body, ok := strings.Cut(strings.ReplaceAll(out[:min(len(out), 16<<10)], "\r\n", "\n"), "\n\n")
+	if !ok {
+		body = ""
+	}
+	if len(out) > 16<<10 {
+		body += out[16<<10:]
+	}
+	ls := slices.DeleteFunc(strings.Split(head, "\n"), dullRE.MatchString)
+	return strings.TrimSpace(strings.Join(ls, "\n") + "\n\n" + body)
+}
+
+func bodyOf(out string) string {
+	_, b, ok := strings.Cut(out, "\r\n\r\n")
+	if !ok {
+		_, b, _ = strings.Cut(out, "\n\n")
+	}
+	return b
+}
+
+// expand: the URLs of one {1-20} range; the URL itself without one.
+func expand(rawURL string) ([]string, error) {
+	m := rangeRE.FindStringSubmatchIndex(rawURL)
+	if m == nil {
+		return []string{rawURL}, nil
+	}
+	from, _ := strconv.Atoi(rawURL[m[2]:m[3]])
+	to, _ := strconv.Atoi(rawURL[m[4]:m[5]])
+	if to < from || to-from >= maxSweep {
+		return nil, fmt.Errorf("a range goes up, over at most %d ids", maxSweep)
+	}
+	var us []string
+	for i := from; i <= to; i++ {
+		us = append(us, rawURL[:m[0]]+strconv.Itoa(i)+rawURL[m[1]:])
+	}
+	return us, nil
+}
+
+// sweeps: this request_as call is one for sweep.
+func (t *Tools) sweeps(name, rawURL string) bool {
+	_, own := t.Extra.Accounts[everyone] // an account that has the name
+	return name == everyone && !own || rangeRE.MatchString(rawURL)
+}
+
+// sweep GETs every URL of a range as every account asked for, says who got what and whose data it holds, and proves the
+// leaks. A line per URL: "URL  alice 200, bob 403; ...", which the hunt's log is read back from.
+func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Result {
+	in := method + " " + rawURL + " as " + name
+	refuse := func(why string) Result { return Result{Input: in, Out: "(not run: " + why + ")"} }
+	if method != "GET" || body != "" {
+		return refuse("account all and a {1-20} range are for GET without a body")
+	}
+	urls, err := expand(rawURL)
+	if err != nil {
+		return refuse(err.Error())
+	}
+	names := []string{name}
+	if _, own := t.Extra.Accounts[everyone]; name == everyone && !own {
+		names = append(t.accountNames(), anonymous)
+	}
+	who := make([]Account, len(names))
+	for _, u := range urls { // each one: a range may sit in the host
+		for i, n := range names {
+			if who[i], err = t.login(n, u); err != nil {
+				return Result{Input: in, Blocked: err.Error(), Out: "(not run: " + err.Error() + ")"}
+			}
+		}
+	}
+	again := len(urls) > 1
+	for _, u := range urls {
+		for _, n := range names {
+			again = again && t.asked[n+" "+u]
+		}
+	}
+	if again {
+		return refuse("you asked for exactly these as " + strings.Join(names, ", ") + " before and nothing was changed since: the answers are the same. Go on with another address, or finish")
+	}
+	if r, ok := t.allowed(ctx, "request_as", in); !ok {
+		return r
+	}
+	start := time.Now()
+	outs := make([][]string, len(urls))
+	slots := make(chan struct{}, atOnce)
+	var wg sync.WaitGroup
+	for i, u := range urls {
+		outs[i] = make([]string, len(names))
+		for j := range names {
+			wg.Add(1)
+			slots <- struct{}{}
+			go func(i, j int, u string) {
+				defer func() { <-slots; wg.Done() }()
+				outs[i][j], _ = t.fetch(ctx, who[j], "GET", u, "")
+			}(i, j, u)
+		}
+	}
+	wg.Wait()
+	for _, u := range urls {
+		for _, n := range names {
+			if t.asked == nil {
+				t.asked = map[string]bool{}
+			}
+			t.asked[n+" "+u] = true
+		}
+	}
+
+	res := Result{Input: in, Ran: true}
+	var lines, samples []string
+	last, from := "", 0 // ids in a row where nobody got anything, or all got the same: one line
+	var proofs strings.Builder
+	shown, proved := map[string]bool{}, 0
+	for i, u := range urls {
+		var st, notes []string
+		first := map[string]string{} // answer -> who got it first
+		for j, n := range names {
+			out := outs[i][j]
+			code := status(out)
+			if code == "" {
+				code = "000" // no answer
+			}
+			st = append(st, n+" "+code)
+			b := bodyOf(out)
+			if code[0] == '2' && b != "" {
+				if f, same := first[b]; same {
+					notes = append(notes, n+" gets the same as "+f)
+				} else {
+					first[b] = n
+				}
+			}
+			for _, owner := range t.accountNames() {
+				if leaked(t.usable(t.Extra.Accounts[owner], u), out) != "" {
+					notes = append(notes, n+" sees "+owner+"'s private data")
+				}
+			}
+			// every different answer for one URL; for a range one object is enough to know its fields
+			if !shown[b] && (len(urls) == 1 || len(shown) == 0 && code[0] == '2') {
+				shown[b] = true
+				s := []rune(brief(out))
+				text := string(s[:min(len(s), sample)])
+				if len(s) > sample {
+					text += fmt.Sprintf("… [%d more chars: request it as %s alone]", len(s)-sample, n)
+				}
+				samples = append(samples, "--- as "+n+": "+u+"\n"+text)
+			}
+			if p := (*Result)(nil); proved < maxProofs {
+				if p = t.spot(ctx, n, u, out); p != nil {
+					proved++
+					proofs.WriteString("\n\n[osm] checked:\n" + p.Out)
+					res.Also = append(res.Also, p.Verdict)
+				}
+			}
+		}
+		all := strings.Join(st, ", ")
+		if m := rangeRE.FindStringSubmatchIndex(rawURL); m != nil {
+			lo, _ := strconv.Atoi(rawURL[m[2]:m[3]])
+			now := all
+			if strings.Contains(all, " 2") {
+				for _, out := range outs[i] {
+					now += "\x00" + bodyOf(out)
+				}
+			}
+			if now != last {
+				last, from = now, lo+i
+			} else {
+				lines = lines[:len(lines)-1]
+				u = fmt.Sprintf("%s{%d-%d}%s", rawURL[:m[0]], from, lo+i, rawURL[m[1]:])
+				if now != all {
+					notes = append([]string{SameForAll}, notes...)
+				}
+			}
+		}
+		l := u + "  " + all
+		if len(notes) > 0 {
+			l += "; " + strings.Join(notes, "; ")
+		}
+		lines = append(lines, l)
+	}
+	res.Also = slices.DeleteFunc(res.Also, func(v *evidence.Verdict) bool { return v == nil })
+	res.Out = strings.Join(lines, "\n") + "\n\n" + strings.Join(samples, "\n\n") + proofs.String()
+	if len(urls) == 1 {
+		for _, out := range outs[0] {
+			res.Out += t.scripts(ctx, rawURL, out)
+		}
+	}
+	res.Took = time.Since(start)
+	return res
+}
+
+// spec lists the addresses in an OpenAPI or Swagger description, reads first; "" when out isn't one.
+func spec(out string) string {
+	var d struct {
+		OpenAPI, Swagger, BasePath string
+		Paths                      map[string]map[string]json.RawMessage
+	}
+	if json.Unmarshal([]byte(bodyOf(out)), &d) != nil || d.OpenAPI+d.Swagger == "" || len(d.Paths) == 0 {
+		return ""
+	}
+	var gets, others []string
+	for p, ops := range d.Paths {
+		for m, raw := range ops {
+			var op struct {
+				Parameters []struct {
+					Name, In string
+				}
+			}
+			json.Unmarshal(raw, &op) // "parameters" and "summary" stand beside the methods: skipped below
+			q := ""
+			for _, a := range op.Parameters {
+				if a.In == "query" {
+					q += map[bool]string{true: "?", false: "&"}[q == ""] + a.Name + "="
+				}
+			}
+			switch m = strings.ToUpper(m); m {
+			case "GET":
+				gets = append(gets, strings.TrimSuffix(d.BasePath, "/")+p+q)
+			case "POST", "PUT", "PATCH", "DELETE":
+				others = append(others, m+" "+strings.TrimSuffix(d.BasePath, "/")+p)
+			}
+		}
+	}
+	slices.Sort(gets)
+	slices.Sort(others)
+	list := func(l []string) string {
+		if len(l) > 100 {
+			l = append(l[:100], fmt.Sprintf("… %d more", len(l)-100))
+		}
+		return strings.Join(l, "\n")
+	}
+	return "\n\n[osm] Every address in this API description, so there is no need to parse it.\nGET:\n" + list(gets) + "\nThese change something:\n" + list(others)
+}
+
+// scripts lists the API addresses in an API description or in a page's scripts, each once per agent and fetched once per
+// job; "" = nothing new.
+func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
+	if s := spec(out); s != "" {
+		if t.told[pageURL] {
+			return ""
+		}
+		if t.told == nil {
+			t.told = map[string]bool{}
+		}
+		t.told[pageURL] = true
+		return s
+	}
+	page, err := url.Parse(pageURL)
+	if err != nil || !strings.Contains(strings.ToLower(out[:min(len(out), 4096)]), "text/html") {
+		return ""
+	}
+	var b strings.Builder
+	n := 0
+	for _, m := range scriptRE.FindAllStringSubmatch(out, -1) {
+		src, err := page.Parse(m[1])
+		if err != nil || src.Host != page.Host || n == 6 {
+			continue
+		}
+		u := src.String()
+		if _, err := t.login(anonymous, u); t.told[u] || err != nil {
+			continue
+		}
+		if t.told == nil {
+			t.told = map[string]bool{}
+		}
+		t.told[u] = true
+		s := t.shared()
+		s.sentMu.Lock()
+		text, done := s.read[u]
+		s.sentMu.Unlock()
+		if done {
+			b.WriteString(text)
+			continue
+		}
+		if _, ok := t.allowed(ctx, "http_request", "curl -s -i -m 20 -X GET "+u); !ok {
+			continue
+		}
+		n++
+		js, _ := t.fetch(ctx, Account{}, "GET", u, "")
+		js = inlineRE.ReplaceAllString(bodyOf(js), "")
+		if paths := APIPaths(js); len(paths) > 0 {
+			text = scriptText(src.Path, js, paths)
+		}
+		s.sentMu.Lock()
+		if s.read == nil {
+			s.read = map[string]string{}
+		}
+		s.read[u] = text
+		s.sentMu.Unlock()
+		b.WriteString(text)
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "\n\n[osm] API addresses in this page's scripts, so there is no need to search them:" + b.String()
+}
+
+func scriptText(name, js string, paths []string) string {
+	if len(paths) > 80 {
+		paths = append(paths[:80], "…")
+	}
+	text := "\n" + name + ":\n" + strings.Join(paths, "  ")
+	few := func(re *regexp.Regexp, label string) {
+		var l []string
+		for _, m := range re.FindAllStringSubmatch(js, -1) {
+			if !slices.Contains(l, m[1]) && len(l) < 15 {
+				l = append(l, m[1])
+			}
+		}
+		if len(l) > 0 {
+			text += "\n(" + label + ": " + strings.Join(l, "  ") + ")"
+		}
+	}
+	few(prefixRE, "if an address gives 404, put one of these in front of it")
+	few(paramRE, "query parameters there")
+	return text
+}

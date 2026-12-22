@@ -24,6 +24,8 @@ const (
 	helperSteps  = 20
 	helperCalls  = 40
 	helperTokens = 60000 // generated
+	nearSteps    = 5     // left when a helper is told to finish
+	nearCalls    = 10
 )
 
 func delegateSchema(kinds []tools.Agent) string {
@@ -153,6 +155,7 @@ func (e *Engine) startHelper(ctx context.Context, msgs []model.Msg, c tools.Call
 		Sup: &supervisor.Supervisor{Dir: e.Sup.Dir, BlockRepeats: e.Sup.BlockRepeats, Lessons: e.Sup.Lessons, MaxCalls: helperCalls, MaxTokens: helperTokens}}
 	child.Sup.NewJob()
 	child.Cfg.Delegate, child.Cfg.MaxSteps, child.Cfg.Live, child.Cfg.Inbox = false, helperSteps, nil, nil
+	child.Cfg.Helper = true
 	if own.Ctx > 0 {
 		child.Cfg.Ctx, child.Cfg.Reply = own.Ctx, min(8192, own.Ctx/4)
 	}
@@ -201,17 +204,30 @@ func (e *Engine) startHelper(ctx context.Context, msgs []model.Msg, c tools.Call
 
 // help runs the helper's turn to its report.
 func (e *Engine) help(ctx context.Context, msgs []model.Msg) (status, report string) {
+	defer func() { // whatever it wrote or didn't, its requests and proofs are not lost
+		log := e.State.Log()
+		for _, v := range e.State.Findings {
+			if v.OK {
+				report += "\n\nProven by osm: " + v.Claim
+			}
+		}
+		if r := record(log); r != "" {
+			report += "\n\n" + r
+		} else if status == "failed" && len(log) > 0 {
+			report += "\n\n" + e.State.Summary(1500)
+		}
+	}()
 	defer func() { // a bug here must not take the session down with it
 		if p := recover(); p != nil {
 			status, report = "failed", fmt.Sprintf("(the helper failed: an osm error: %v)", p)
 		}
 	}()
 	out, report, stop, err := e.Turn(ctx, msgs)
-	if err == nil && report == "" && stop == "" { // out of steps: what it found is still worth a report
-		e.Sup.NewAttempt()
+	if err == nil && strings.TrimSpace(report) == "" && stop != "killed" { // out of steps or calls: what it found is still worth a report
+		e.Sup.Close()
 		e.Cfg.MaxSteps = 1
 		_, report, stop, err = e.Turn(ctx, append(out, model.Msg{Role: "user",
-			Content: "You are out of steps. Call no more tools: write your report now, with what you found so far and what is left."}))
+			Content: "You are out of steps or tool calls. Call no more tools: write your report now, with what you found so far and what is left."}))
 	}
 	switch {
 	case ctx.Err() != nil || stop == "killed":

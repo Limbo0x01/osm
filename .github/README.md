@@ -48,7 +48,7 @@ sandbox, and it works with any model: Claude, GPT, Gemini, OpenRouter, or one ru
   lesson: secrets and hosts are masked first, and the next run loads it when the signs match. Two lessons ship in
   [`agent/lessons`](../agent/lessons); how it works: [`agent/docs/lessons.md`](../agent/docs/lessons.md).
 - **Memory between sessions**: your own playbooks, the lessons, and notes.
-- **Plugs into your tools** through MCP: Burp, IDA and others.
+- **Plugs into your tools** through MCP: [REA](https://www.npmjs.com/package/rea-agents), Burp, IDA and others.
 
 ## Lean on tokens
 
@@ -105,20 +105,24 @@ On Ubuntu 24.04+, if `bwrap --ro-bind / / true` fails with "Operation not permit
 adds `/etc/apparmor.d/bwrap`.
 </details>
 
-To update: `git pull && ./setup.sh` in `osm/agent` (it also installs what a new version needs and adds new playbooks, keeping your edits). Restart any osm that's already open to get the new version.
+To update: type `/update` in osm, or run `osm -update` in a terminal, then restart any osm that's open. When it opens, osm asks
+GitHub (your clone's `origin`) whether a newer release is out and tells you; `"noUpdateCheck": true` in `~/.osm/config.json`
+turns that off. An update adds new playbooks, keeps your edits, and stops if your clone has changes of its own in the way.
+If it needs to install a system package it must ask for your password: use `osm -update` then.
+From v0.2.42 or older, update once by hand: `git pull && ./setup.sh` in `osm/agent`.
 
 ## Pick a model
 
 Start `osm` and connect a provider once. osm saves it in `~/.osm/config.json`:
 
 ```
-/connect anthropic      paste your key, or press Enter to use $ANTHROPIC_API_KEY
-/models                 pick the model (it lists what each provider serves)
+/connect                pick a provider, paste its key (or leave it empty to use e.g. $ANTHROPIC_API_KEY)
+/model                  pick the model: ↑/↓ and Enter, or its number; ←/→ sets thinking; s: this chat only
 ```
 
 Known providers: `anthropic`, `openai`, `openrouter`, `gemini`, `deepseek`, `mistral`, `xai`, `groq`,
-`cerebras`, `together`, `fireworks`. For any other OpenAI-compatible API, run `/connect` and choose your own name,
-base URL and key.
+`cerebras`, `together`, `fireworks`. For any other OpenAI-compatible API, pick `other` and fill in a name,
+its address and a key. osm asks the server for its models before it saves, so a wrong key or address shows right away.
 
 **Local models** show up in `/models` by themselves when they are running on their usual port:
 
@@ -210,6 +214,11 @@ The private values are what makes it proof: osm replays the request as the attac
 the owner's value in the answer. The model doesn't decide, and isn't told the values. For data that names nobody, such as
 an invoice, declare its number: `/accounts private bob INV-7731`.
 osm checks every answer the agent gets for those values by itself, also the part the model doesn't see.
+To go fast, the agent asks for an address as every account at once, and over a range of ids (`/orders/{1-20}`, up to 30 per
+request); osm answers with a table of who can read what. When it opens a page, osm also reads the page's scripts and lists
+the API addresses in them. All of these are GET requests inside your scope, at most 4 at a time.
+Before a hunt ends, osm goes through its log once and tells the agent what is still open: addresses it saw but never
+requested, and ones where it only got strangers' objects.
 
 Logins stay in `~/.osm/config.json`, are hidden from the model and the logs, and are never sent outside the scope they
 were added under. For now it proves reads only: test changes to another user's data by hand.
@@ -230,7 +239,8 @@ targets.
 
 The model can split work between helper agents, and you can ask for it: "use 3 agents to map these endpoints". Each
 has its own context, so a long search doesn't fill the main one, and hands back a short report. Up to 4 run at once
-(`/agents max N` changes it, up to 16), 8 per message; each stops after 20 steps. They work under your scope, sandbox and `/mode`, and what they find passes the
+(`/agents max N` changes it, up to 16), 8 per message; each stops after 20 steps or
+40 tool calls. It is warned before that, and its report always comes with osm's own list of what it proved and requested. Helpers work under your scope, sandbox and `/mode`, and what they find passes the
 same proof check. While they run you see a line per agent; `/agents 2` shows one's calls so far, `/agents stop 2` ends
 it, Esc ends the whole job. One may also run in the background while the main agent works on.
 
@@ -254,7 +264,8 @@ What you type while the agent works reaches it at its next step, so you can corr
 `/btw` answers beside the job, and commands that only look (`/status`, `/agents`, `/cost`, `/findings`, ...) work at once,
 as do `/mode ask` and `/mode auto`. The rest, and messages that name the job's first target, wait until it ends.
 
-A hosted model answers them at the same time; when it says "too many requests", osm waits and asks again. A local server
+A hosted model answers them at the same time; when it says "too many requests", osm waits and asks again,
+as it does for a few minutes when a server that worked goes down (Esc stops the wait). A local server
 with one slot answers in turns, so only their commands overlap; start llama-server with `--parallel 4` for more (the
 slots share its `-c` context).
 
@@ -271,6 +282,7 @@ typo.
 | `/scope [targets]`, `/mode [mode]`, `/plan <task>` | what it may touch, what runs without asking, plan first |
 | `/think [level]`, `/steps [N]` | reasoning effort; tool steps per message |
 | `/accounts` | your test accounts on the target: `add`, `private`, `forget` |
+| `/update` | install the newest version of osm |
 | `/tasks`, `/findings` | the agent's task list; the flags it proved (✓) or couldn't (✗) and the files it wrote |
 | `/status`, `/doctor` | where things stand; check the setup (model, key, sandbox, tools) |
 | `/context`, `/cost`, `/compact` | what fills the context, tokens used, shrink the history now (keeps only what was said) |
@@ -279,7 +291,7 @@ typo.
 | `/agents`, `/agents N`, `/agents stop N`, `/agents max N` | the helpers at work: status, time, calls and report of each; stop one |
 | `/jobs`, `/checkpoint`, `/undo` | background commands; save and restore the work folder |
 | `/skills`, `/lessons`, `/memory` | playbooks, learned lessons, notes kept across sessions |
-| `/mcp`, `/hooks` | MCP servers (Burp, IDA, …), your own scripts that check or log tool calls |
+| `/mcp`, `/hooks` | MCP servers (`/mcp add rea` for reverse engineering, Burp, IDA, …), your own scripts that check or log tool calls |
 | `/btw <question>` | a side question that doesn't touch the main conversation |
 | `/ctf [URL] [description]` | solve the challenge in this folder, or at URL |
 | `/help [command]`, `/exit` | |

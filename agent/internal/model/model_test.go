@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -356,7 +357,7 @@ func TestBusyServerIsAskedAgain(t *testing.T) {
 		{[]int{429}, "0", 2, true},
 		{[]int{429}, "86400", 1, false},
 		{[]int{400}, "", 1, false},
-		{[]int{429, 429, 429, 429, 429, 429, 429}, "", busyTries + 1, false},
+		{[]int{429, 429, 429, 429, 429, 429, 429, 429, 429, 429}, "", busyTries + 1, false},
 	} {
 		n := 0
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -387,5 +388,53 @@ func TestBusyServerIsAskedAgain(t *testing.T) {
 	start := time.Now()
 	if _, err := (&Client{URL: srv.URL}).Chat(ctx, []Msg{{Role: "user", Content: "hello"}}, nil, Params{}); err == nil || time.Since(start) > 5*time.Second {
 		t.Fatalf("%v after %v", err, time.Since(start))
+	}
+}
+
+// A server that worked and then goes down, also in the middle of a reply, is waited for; one that never answered isn't.
+func TestRestartedServerIsWaitedFor(t *testing.T) {
+	old := busyWait
+	busyWait = 20 * time.Millisecond
+	defer func() { busyWait = old }()
+	ask := func(url string) (Reply, error) {
+		return (&Client{URL: url, Stream: func(bool, string) {}}).Chat(context.Background(), []Msg{{Role: "user", Content: "hello"}}, nil, Params{})
+	}
+	n := 0
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n++; n == 2 || n > 3 { // dies while it writes
+			io.WriteString(w, `data: {"choices":[{"delta":{"content":"ha"}}]}`+"\n\n")
+			return
+		}
+		io.WriteString(w, `data: {"choices":[{"delta":{"content":"whole"},"finish_reason":"stop"}]}`+"\n\n")
+	})
+	srv := httptest.NewServer(h)
+	addr := srv.Listener.Addr().String()
+	for i := 1; i <= 2; i++ {
+		if rep, err := ask(srv.URL); err != nil || rep.Msg.Content != "whole" {
+			t.Fatalf("%d: %+v, %v", i, rep, err)
+		}
+	}
+	srv.Close()
+	n = 0
+	go func() {
+		time.Sleep(60 * time.Millisecond)
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		go http.Serve(l, h)
+	}()
+	if rep, err := ask("http://" + addr); err != nil || rep.Msg.Content != "whole" {
+		t.Fatalf("after a restart: %+v, %v", rep, err)
+	}
+	n = 3 // every reply is cut now: given up after 3, each costs a whole reply
+	if _, err := ask("http://" + addr); err == nil || n != 6 {
+		t.Fatalf("cut every time: %v after %d", err, n-3)
+	}
+	start := time.Now()
+	if _, err := ask("http://127.0.0.1:1"); err == nil || time.Since(start) > time.Second {
+		t.Fatalf("never up: %v after %v", err, time.Since(start))
 	}
 }

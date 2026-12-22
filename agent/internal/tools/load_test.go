@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"osm/internal/mcp"
@@ -128,5 +129,34 @@ func TestServerDownIsALine(t *testing.T) {
 	}
 	if s := tl.Extra.Servers(); len(s) != 2 || s[0].Name != "dead" || s[0].Connected || !s[1].Connected || s[1].Tools != 3 || s[1].Where != tl.Extra.MCP["fake"].Command[0] {
 		t.Fatalf("servers %+v", s)
+	}
+}
+
+func TestMCPLoadsTheRightTools(t *testing.T) {
+	t.Setenv("FAKEMCP_EXTRA", "a_echo_z,run_gdb,echo_big")
+	tl, ctx := newMCP(t, map[string]mcp.Server{"fake": {Command: []string{buildFake(t)}, Hide: []string{"*gdb*"}}}), context.Background()
+	tl.Extra.Skills = t.TempDir()
+	os.MkdirAll(filepath.Join(tl.Extra.Skills, "fake"), 0o755)
+	os.WriteFile(filepath.Join(tl.Extra.Skills, "fake", "SKILL.md"), []byte("---\nname: fake\ndescription: x\n---\nhi"), 0o644)
+	if r := tl.Call(ctx, "load", `{"name":"mcp run_gdb"}`); !strings.Contains(r.Out, "no MCP tool") || !strings.Contains(r.Out, `load "fake" first`) {
+		t.Errorf("a hidden tool: %q", r.Out)
+	}
+	if r := tl.Call(ctx, "load", `{"name":"mcp pic slow"}`); !strings.Contains(r.Out, "mcp__fake__pic:") || !strings.Contains(r.Out, "mcp__fake__slow:") {
+		t.Errorf("two by exact name: %q", r.Out)
+	}
+	if r := tl.Call(ctx, "load", `{"name":"mcp a_echo_z nothing"}`); !strings.Contains(r.Out, "mcp__fake__a_echo_z:") || !strings.Contains(r.Out, "no tool is named nothing") {
+		t.Errorf("one name of two: %q", r.Out)
+	}
+	if r := tl.Call(ctx, "load", `{"name":"mcp pic"}`); r.Out != "already loaded: mcp__fake__pic" {
+		t.Errorf("loaded twice: %q", r.Out)
+	}
+	m := tl.Extra.mcpTools["mcp__fake__echo_big"]
+	m.tool.InputSchema = json.RawMessage(`{"x":"` + strings.Repeat("a", maxSchemas) + `"}`)
+	tl.Extra.mcpTools["mcp__fake__echo_big"] = m
+	if r := tl.Call(ctx, "load", `{"name":"mcp ech"}`); !strings.Contains(r.Out, "mcp__fake__echo:") || strings.Contains(r.Out, "echo_big") || !strings.Contains(r.Out, "(1 more would fill") {
+		t.Errorf("a huge one by words: %q", r.Out)
+	}
+	if tl.Call(ctx, "load", `{"name":"mcp echo_big"}`); !tl.Loaded("mcp__fake__echo_big") {
+		t.Error("a huge one by name isn't loaded")
 	}
 }
