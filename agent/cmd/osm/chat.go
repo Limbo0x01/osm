@@ -71,6 +71,7 @@ var commands = []term.Item{
 	{Label: "/skills", Detail: "human-written playbooks the agent can load (~/.osm/skills)"},
 	{Label: "/lessons", Detail: "[forget NAME]  learned lessons (~/.osm/lessons), the agent's own writes"},
 	{Label: "/memory", Detail: "[add text | forget N]  notes kept across sessions (~/.osm/memory)"},
+	{Label: "/report", Detail: "[FILE]  the proven bugs as reports to send, straight from the evidence: .md, .json or .sarif"},
 	{Label: "/writeup", Detail: "[FILE]  write a bug report or CTF writeup from the evidence"},
 	{Label: "/export", Detail: "[FILE]  save the conversation as markdown, tool output whole"},
 	{Label: "/jobs", Detail: "[stop N]  commands running in the background"},
@@ -109,6 +110,7 @@ var examples = map[string]string{
 	"/accounts":   "e.g. /accounts add alice, then bob: the agent tests what alice sees of bob's",
 	"/rules":      "e.g. /rules header X-Bug-Bounty: yourname, then /rules rate 5",
 	"/caido":      "e.g. /caido connect, browse the app as alice, then /accounts from ID alice",
+	"/report":     "e.g. two leaks proven: /report acme.md, read it, send it",
 	"/mode":       "e.g. /mode auto on a live target: reads run, changes ask first",
 	"/tasks":      "e.g. see what the agent has left on a long engagement: /tasks",
 	"/btw":        "e.g. mid-hunt: /btw why is robots.txt 200 but /flag 404?",
@@ -786,6 +788,8 @@ func (c *chat) command(text string) bool {
 				`  "hooks": {"before": [{"tool": "run_shell", "run": "~/bin/check.sh"}], "after": [{"tool": "*", "run": "..."}]}`+"\n"+
 				"add them to ~/.osm/config.json, then /new")
 		}
+	case "/report":
+		c.report(arg)
 	case "/writeup":
 		c.writeup(arg)
 	case "/btw":

@@ -37,6 +37,7 @@ import (
 	"osm/internal/loop"
 	"osm/internal/mcp"
 	"osm/internal/model"
+	"osm/internal/report"
 	"osm/internal/scope"
 	"osm/internal/supervisor"
 	"osm/internal/term"
@@ -420,6 +421,18 @@ func run() int {
 		"wall_s": wallSeconds, "state": filepath.Join(absRun, "state.json"), "audit": filepath.Join(absRun, "audit.jsonl")}
 	if accounts != nil {
 		res["findings"] = proven(st.Findings)
+		if fs := report.From(st); len(fs) > 0 {
+			for _, name := range []string{"report.md", "report.sarif"} {
+				b, err := report.Write(name, fs, versionString())
+				if err == nil {
+					err = os.WriteFile(filepath.Join(absRun, name), b, 0o600)
+				}
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "osm: %s: %v\n", name, err)
+				}
+			}
+			res["report"] = filepath.Join(absRun, "report.md")
+		}
 	} else {
 		flagged, proof, rejected := pickFlag(st.Findings, *flagFmt)
 		if flagged != "" {
