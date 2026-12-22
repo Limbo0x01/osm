@@ -229,6 +229,9 @@ What programs ask for goes on every request, also those of tools the agent runs 
 /rules rate 5                                at most 5 new connections a second, for everything the agent runs
 ```
 
+When a target answers "too many requests" (429), osm sends nothing more until the time it names, half a minute at most.
+That covers osm's own requests, not tools like `ffuf` in a shell command: `/rules rate` holds those back.
+
 The agent has no network until one of your messages names a target in the scope, such as `https://app.acme.test/login`,
 `app.acme.test` or `10.10.11.5`. From then on it can reach everything in the scope, and nothing else, until `/new`.
 The firewall works by address: on a shared CDN, other sites on the same address stay reachable, so check what runs.

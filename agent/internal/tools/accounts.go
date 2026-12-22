@@ -137,7 +137,17 @@ func (t *Tools) fetchRaw(ctx context.Context, a Account, method, rawURL, body st
 	return t.send(ctx, again, method, rawURL, body) // refused for its login, so nothing was done the first time
 }
 
+// send makes one request. A read the target refused for coming too fast goes out once more, after the wait.
 func (t *Tools) send(ctx context.Context, a Account, method, rawURL, body string) (string, int) {
+	out, code := t.sendOnce(ctx, a, method, rawURL, body)
+	if t.tooFast(out) && (method == "GET" || method == "HEAD") && ctx.Err() == nil {
+		out, code = t.sendOnce(ctx, a, method, rawURL, body)
+		t.tooFast(out)
+	}
+	return out, code
+}
+
+func (t *Tools) sendOnce(ctx context.Context, a Account, method, rawURL, body string) (string, int) {
 	t.pace(ctx)
 	argv := append([]string{"curl", "-q", "-sS", "-g", "-i", "-m", "20"}, t.programHeaders()...)
 	argv = append(argv, "-X", method)

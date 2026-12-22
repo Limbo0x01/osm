@@ -1,6 +1,8 @@
 package tools
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -124,5 +126,47 @@ func TestLoginsFromCaidoAreHidden(t *testing.T) {
 	}
 	if h := LoginHeaders(raw); len(h) != 3 || h["Cookie"] != "sid=c00kie" || h["authorization"] != "Basic abc" {
 		t.Errorf("login headers %v", h)
+	}
+}
+
+// A target that says 429 gets a rest, and a read is tried again; a write isn't.
+func TestTooManyRequestsWaits(t *testing.T) {
+	needNet(t)
+	t.Parallel()
+	var mu sync.Mutex
+	n, early, until := map[string]int{}, 0, time.Time{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if time.Now().Before(until) {
+			early++
+		}
+		if n[r.Method]++; n[r.Method] == 1 {
+			until = time.Now().Add(900 * time.Millisecond)
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(429)
+			return
+		}
+		fmt.Fprint(w, "here it is")
+	}))
+	defer srv.Close()
+	tl := newTools(t, true)
+	tl.Extra = &Extra{}
+	if out, _ := tl.fetch(context.Background(), Account{}, "GET", srv.URL, ""); !strings.Contains(out, "here it is") {
+		t.Errorf("a read wasn't tried again: %s", out)
+	}
+	if out, _ := tl.fetch(context.Background(), Account{}, "POST", srv.URL, "a=1"); status(out) != "429" {
+		t.Errorf("a write was sent twice: %s", out)
+	}
+	tl.fetch(context.Background(), Account{}, "GET", srv.URL, "")
+	mu.Lock()
+	n["GET"] = 0
+	mu.Unlock()
+	call(tl, "http_request", map[string]string{"url": srv.URL})
+	tl.fetch(context.Background(), Account{}, "GET", srv.URL, "")
+	mu.Lock()
+	defer mu.Unlock()
+	if early > 0 || n["POST"] != 1 {
+		t.Errorf("%d requests came too early, %d writes", early, n["POST"])
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -251,7 +252,7 @@ type Tools struct {
 	told    map[string]bool   // scripts whose addresses this agent has seen (its own, not shared)
 	proved  map[string]bool   // owner and URL already proven: not replayed again
 	hosts   []string          // names under the scope's *.domains seen in answers, newest last
-	next    time.Time         // when the next request may go (Extra.Rate)
+	next    time.Time         // when the next request may go: Extra.Rate, or a 429
 	loginMu sync.Mutex
 	fresh   map[string]relogin // account -> its renewed login
 	inCaido map[string]string  // requestKey -> its id in Caido's history
@@ -438,10 +439,34 @@ func (t *Tools) see(out string) {
 	s.hosts = s.hosts[max(0, len(s.hosts)-maxHosts):]
 }
 
-// pace waits until the next request may go, at the program's rate.
+var retryRE = regexp.MustCompile(`(?im)^retry-after:[ \t]*(\d{1,6})[ \t]*\r?$`)
+
+// tooFast: the target answered 429, so nothing goes out until the time it names, or 5 s. Half a minute at most: a hunt
+// shouldn't stand still for an hour, and the answer tells the model.
+func (t *Tools) tooFast(out string) bool {
+	if status(out) != "429" {
+		return false
+	}
+	wait := 5 * time.Second
+	head, _, _ := strings.Cut(strings.ReplaceAll(out, "\r\n", "\n"), "\n\n")
+	if m := retryRE.FindStringSubmatch(head); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		wait = min(time.Duration(n)*time.Second, 30*time.Second)
+	}
+	s := t.shared()
+	s.sentMu.Lock()
+	defer s.sentMu.Unlock()
+	if until := time.Now().Add(wait); s.next.Before(until) {
+		s.next = until
+	}
+	return true
+}
+
+// pace waits until the next request may go: at the program's rate, and not before a target that said 429 allows it.
 func (t *Tools) pace(ctx context.Context) {
-	if t.Extra == nil || t.Extra.Rate <= 0 {
-		return
+	step := time.Duration(0)
+	if t.Extra != nil && t.Extra.Rate > 0 {
+		step = time.Second / time.Duration(t.Extra.Rate)
 	}
 	s := t.shared()
 	s.sentMu.Lock()
@@ -449,7 +474,7 @@ func (t *Tools) pace(ctx context.Context) {
 	if now := time.Now(); at.Before(now) {
 		at = now
 	}
-	s.next = at.Add(time.Second / time.Duration(t.Extra.Rate))
+	s.next = at.Add(step)
 	s.sentMu.Unlock()
 	select {
 	case <-time.After(time.Until(at)):
@@ -473,6 +498,9 @@ func (t *Tools) runIn(ctx context.Context, b Box, name, in string, argv ...strin
 	whole := b.Whole
 	b.Whole = func(out string) {
 		t.see(out)
+		if name == "http_request" {
+			t.tooFast(out)
+		}
 		if whole != nil {
 			whole(out)
 		}
