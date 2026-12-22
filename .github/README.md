@@ -36,7 +36,7 @@ sandbox, and it works with any model: Claude, GPT, Gemini, OpenRouter, or one ru
 - **A sandbox for every command.** Your files are read-only, your home folder is hidden, and only the folder you
   started osm in can be written. Network access is off until you name a target in scope, and then reaches only the scope.
 - **A scope.** Commands and requests that name a host outside your scope are blocked before they run.
-- **You decide what runs.** Four modes: run everything, ask before anything that changes something, ask before
+- **You decide what runs.** Four modes: run everything (requests that may change something as your test account still ask), ask before anything that changes something, ask before
   every command, or plan only.
 - **Proof, not claims.** A flag counts only when a command's real output contains it: ✓ proven, ✗ not.
 - **A terminal UI built for this.** Command output streams live. Click ▸ to open or close any output. Edits show
@@ -68,6 +68,35 @@ On a paid API, fewer input tokens means a smaller bill. On a local model, a smal
 The task: an IDOR on a local practice API, with Muse Glimmer 1.5 30B on llama.cpp at medium effort. End-to-end
 time was about the same on a task this short. The method, every run, and the caveats are in
 [`agent/docs/benchmark.md`](../agent/docs/benchmark.md).
+
+## How well it finds access bugs
+
+osm hunting by itself on practice apps with known leaks: one user reading another's data. Three hunts per app, at most 40
+steps each, with Muse Glimmer 1.5 30B on one local machine:
+
+| App | Leaks found | v0.2.42 | False reports | Average time |
+|---|---|---|---|---|
+| **Never seen before** | | | | |
+| [vuln-bank](https://github.com/Commando-X/vuln-bank) | **12/18** | 8/18 | 0 | 102 s |
+| [DVWS](https://github.com/snoopysecurity/dvws-node) | **6/9** | 6/9 | 0 | 78 s |
+| [NodeGoat](https://github.com/OWASP/NodeGoat) | **3/6** | 3/6 | 0 | 100 s |
+| **Known from earlier rounds** | | | | |
+| [crAPI](https://github.com/OWASP/crAPI) | 21/21 | | 0 | 172 s |
+| [Juice Shop](https://github.com/juice-shop/juice-shop) | 12/12 | | 0 | 168 s |
+| [VAmPI](https://github.com/erev0s/VAmPI) | 10/12 | | 0 | 110 s |
+| [Damn Vulnerable RESTaurant](https://github.com/theowni/Damn-Vulnerable-RESTaurant-API-Game) | 3/3 | | 0 | 77 s |
+| An app with no leaks | nothing to find | | 0 | 152 s |
+
+**Expect the first group's numbers on your target:** 21 of 33 leaks, about two in three. The second group is higher because
+osm was improved on most of those apps (not on RESTaurant, which has only one known leak). So a quiet hunt doesn't mean there is no bug.
+- It misses pages nothing links to (`/debug/users`), and pages any user can open but only staff should.
+- Apps that load their code in many small pieces cost it most of its steps: one of three DVWS hunts found nothing.
+- Three hunts per app is a small sample, and the times depend on the machine and the model.
+
+**Proving changes** was measured apart, on small generated apps with v0.2.44: 6 of 6 planted bugs found (3 reads, 3 writes),
+no false report in 12 hunts, and every changed field put back.
+
+Run it yourself: `python3 agent/bench/bench.py -n 3` (needs Docker and a model server).
 
 ## Requirements
 
@@ -230,14 +259,15 @@ request with a value only osm knows, looks at the owner's page, and puts the old
 - It never sends DELETE, and never touches email, phone, login, password, role, status or money: those stay leads for you.
 - If the old value can't be put back, it says so first, in red, with the old value. An email or a log line the app sent
   can't be taken back, so use test accounts only.
-- This covers `prove_change` only. In `yolo` mode the agent can still send other requests that change things without asking;
-  use `/mode auto` or `/mode ask` on a target where that matters.
+- Any other request as a test account that may change something (POST, PUT, PATCH, DELETE) asks as well, in every mode.
+  `[ always ]` allows those for this chat, until you change the mode. Shell commands still run freely in `yolo`, and a
+  one-shot run has nobody to ask: use `/mode auto` or `/mode ask` on a target where that matters.
 
 ### Modes
 
 | Mode | What runs without asking |
 |---|---|
-| `yolo` (default) | everything |
+| `yolo` (default) | everything, except requests as a test account that may change something on the target |
 | `auto` | reads; anything that may change something asks first |
 | `ask` | nothing: every command asks |
 | `plan` | nothing changes: the agent looks, then proposes a plan for you to approve |
