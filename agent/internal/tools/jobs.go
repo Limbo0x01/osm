@@ -67,6 +67,9 @@ func (t *Tools) jobStart(ctx context.Context, command string) Result {
 	if t.Box.Spill == "" {
 		return Result{Out: "(job not started: no folder for job logs)", Input: command}
 	}
+	t = t.shared() // same box and scope
+	t.jobMu.Lock()
+	defer t.jobMu.Unlock()
 	id := len(t.jobs) + 1
 	log := filepath.Join(t.Box.Spill, fmt.Sprintf("job-%d.log", id))
 	f, err := os.OpenFile(log, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -101,6 +104,9 @@ func (t *Tools) jobStart(ctx context.Context, command string) Result {
 func both(a, b context.CancelFunc) context.CancelFunc { return func() { a(); b() } }
 
 func (t *Tools) job(id int) *job {
+	t = t.shared()
+	t.jobMu.Lock()
+	defer t.jobMu.Unlock()
 	if id < 1 || id > len(t.jobs) {
 		return nil
 	}
@@ -178,6 +184,8 @@ func (t *Tools) StopJobs() {
 }
 
 func (t *Tools) Jobs() []JobInfo {
+	t.jobMu.Lock()
+	defer t.jobMu.Unlock()
 	var out []JobInfo
 	for _, j := range t.jobs {
 		ji := JobInfo{ID: j.id, Command: j.command, Log: j.log, Running: j.running(), Took: time.Since(j.start)}

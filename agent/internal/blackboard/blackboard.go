@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"osm/internal/evidence"
@@ -48,6 +50,15 @@ type State struct {
 	Failed   []Failed           `json:"failed"`   // blocked or refused calls, with reasons
 	Tasks    []Task             `json:"tasks,omitempty"`
 	path     string
+
+	mu     sync.Mutex // helpers log to their parent's state from their own goroutines
+	parent *State     // a helper's: the job's state
+}
+
+// Helper is a helper's own state: its task and what it did, for its context. All it logs goes to s too, where the
+// ids come from, so the job's gate and its state.json hold everything.
+func (s *State) Helper(task string) *State {
+	return &State{Task: task, Scope: s.Scope, Assets: s.Assets, Attempt: 1, Status: "running", parent: s}
 }
 
 func New(path, task, scope string, assets []string) *State {
@@ -71,6 +82,11 @@ func Load(path string) (*State, error) {
 
 // Save writes atomically (temp file + rename), so a kill mid-write never leaves a torn state.json.
 func (s *State) Save() error {
+	if s.parent != nil {
+		return s.parent.Save()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	b, err := json.MarshalIndent(s, "", " ")
 	if err != nil {
 		return err
@@ -83,18 +99,65 @@ func (s *State) Save() error {
 }
 
 func (s *State) AddExec(tool, input, out string, ran bool) Exec {
+	if s.parent != nil {
+		e := s.parent.AddExec(tool, input, out, ran)
+		s.Execs = append(s.Execs, e)
+		return e
+	}
 	h := sha256.Sum256([]byte(out))
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	e := Exec{ID: fmt.Sprintf("e%d", len(s.Execs)+1), Tool: tool, Input: input, Out: out,
 		SHA256: hex.EncodeToString(h[:]), Ran: ran, Time: time.Now().UTC()}
 	s.Execs = append(s.Execs, e)
 	return e
 }
 
-func (s *State) Block(input, reason string) { s.Failed = append(s.Failed, Failed{input, reason}) }
+func (s *State) Block(input, reason string) {
+	if s.parent != nil {
+		s.parent.Block(input, reason)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Failed = append(s.Failed, Failed{input, reason})
+}
+
+func (s *State) Find(v evidence.Verdict) {
+	if s.parent != nil {
+		s.parent.Find(v)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Findings = append(s.Findings, v)
+}
+
+// Proven: the job, helpers included, already has this claim proven.
+func (s *State) Proven(claim string) bool {
+	if s.parent != nil {
+		return s.parent.Proven(claim)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.Findings, func(f evidence.Verdict) bool { return f.OK && f.Claim == claim })
+}
+
+func (s *State) Step() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Steps++
+}
+
+func (s *State) SetTasks(l []Task) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Tasks = l
+}
 
 // Obs: every recorded call, in order. Only those that ran against the target keep their output (evidence); the
 // others keep just their input, so a flag the model typed into one (a file it wrote) is known as typed.
 func (s *State) Obs() []evidence.Obs {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var o []evidence.Obs
 	for _, e := range s.Execs {
 		ob := evidence.Obs{ID: e.ID, Input: e.Input}
@@ -126,6 +189,8 @@ func (s *State) TaskList() string {
 // Summary renders the state for the model in at most max chars: latest executions first to survive,
 // plus the last blocked calls and rejected answers. Terse: the model pays for every token.
 func (s *State) Summary(max int) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var tail []string
 	for _, f := range s.Failed[len(s.Failed)-min(len(s.Failed), 3):] {
 		tail = append(tail, fmt.Sprintf("blocked `%s`: %s", short(f.Input, 100), short(f.Reason, 100)))

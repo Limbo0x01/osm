@@ -42,7 +42,7 @@ func (c *chat) sideEvent(ev loop.Event, wrote bool) {
 	switch {
 	case ev.Kind == "verdict":
 		c.side.found = append(slices.DeleteFunc(c.side.found, func(v evidence.Verdict) bool { return v.Claim == ev.Verdict.Claim }), ev.Verdict)
-	case ev.Tool == "tasks" && !ev.Sub:
+	case ev.Tool == "tasks" && ev.Sub == 0:
 		var a struct{ Items []blackboard.Task }
 		json.Unmarshal([]byte(ev.Args), &a)
 		if ev.Result.Out != cmp.Or((&blackboard.State{Tasks: a.Items}).TaskList(), "task list cleared") {

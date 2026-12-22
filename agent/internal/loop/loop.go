@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"osm/internal/audit"
 	"osm/internal/blackboard"
@@ -49,7 +48,7 @@ type Event struct {
 	Result            tools.Result // tool: how the call went (Ran, Exit, Took)
 	Text              string
 	Verdict           evidence.Verdict
-	Sub               bool // from a delegate's helper
+	Sub               int // the helper it comes from, 0 = the main agent
 }
 
 // Text renders events as the one-shot CLI's progress lines on w, cleaned.
@@ -84,6 +83,11 @@ type Engine struct {
 	Sup   *supervisor.Supervisor
 	Hooks hooks.Hooks // the user's scripts around each call
 	Cfg   Config
+
+	crewMu sync.Mutex // a helper's fields until it ends
+	crew   []*helper  // the conversation's helpers, id = index+1; only the turn's goroutine adds
+	slots  chan struct{}
+	logMu  sync.Mutex // helpers report progress too: one event at a time
 }
 
 // overflowRE: a server saying the prompt didn't fit (llama-server "context size", OpenAI "context length" /
@@ -100,6 +104,8 @@ const (
 
 func (e *Engine) emit(ev Event) {
 	if e.Cfg.Log != nil {
+		e.logMu.Lock()
+		defer e.logMu.Unlock()
 		e.Cfg.Log(ev)
 	}
 }
@@ -131,10 +137,11 @@ func (e *Engine) Run(ctx context.Context) (string, error) {
 			e.finish("error", err.Error())
 			return "error", err
 		}
+		proven := slices.ContainsFunc(st.Findings, func(v evidence.Verdict) bool { return v.OK })
 		if stop == "killed" {
 			return e.finish("killed", "kill switch or interrupt")
 		}
-		if e.Gate(answer, st.Task) {
+		if e.Gate(answer, st.Task) || proven {
 			return e.finish("solved", "")
 		}
 		if stop != "" || st.Attempt >= e.Cfg.Attempts {
@@ -168,7 +175,7 @@ func (e *Engine) Gate(answer, exclude string) bool {
 }
 
 func (e *Engine) record(v evidence.Verdict) {
-	e.State.Findings = append(e.State.Findings, v)
+	e.State.Find(v)
 	e.Audit.Write("verdict", map[string]any{"claim": v.Claim, "given": v.Given, "ok": v.OK, "exec_id": v.ExecID, "reason": v.Reason})
 	e.emit(Event{Kind: "verdict", Verdict: v})
 }
@@ -192,8 +199,10 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 	st := e.State
 	p := e.params()
 	checks, lastTotal, since := 0, 0, 0
+	first, woken := len(e.crew), 0 // this job's helpers; steps their reports added
+	defer func() { e.stopHelpers(first) }()
 	for step := 0; ; step++ {
-		if step >= e.Cfg.MaxSteps+checks+e.Sup.Blocked || step >= e.Cfg.MaxSteps+6 {
+		if step >= e.Cfg.MaxSteps+checks+e.Sup.Blocked+woken || step >= e.Cfg.MaxSteps+6+woken {
 			e.note("[agent] step limit (%d) reached without a final answer", e.Cfg.MaxSteps)
 			return msgs, "", "", nil
 		}
@@ -202,6 +211,10 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 		}
 		if r := e.Sup.Stop(); r != "" {
 			return msgs, "", r, nil
+		}
+		if r := e.reports(first); r != "" {
+			msgs = append(msgs, model.Msg{Role: "user", Content: r})
+			woken++
 		}
 		if est := lastTotal + chars(msgs[since:])/2; est > min(e.Cfg.Ctx/2, clearAt) {
 			need := est // a batch worth the prompt cache it breaks; when the window is nearly full, anything
@@ -250,7 +263,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 		}
 		msgs = append(msgs, model.Msg{Role: "assistant", Content: m.Content, Reasoning: m.Reasoning, ToolCalls: m.ToolCalls})
 		lastTotal, since = rep.PromptTokens+rep.GenTokens, len(msgs)
-		st.Steps++
+		st.Step()
 		e.emit(Event{Kind: "step", Step: st.Steps, Prompt: rep.PromptTokens, Gen: rep.GenTokens, TPS: rep.TPS})
 		if rep.Cut {
 			e.note("[agent] reply cut at the %d-token reply limit", e.reply())
@@ -276,6 +289,13 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 				continue
 			}
 			e.emit(Event{Kind: "answer", Text: m.Content})
+			if hs := e.untold(first); len(hs) > 0 { // not over: their reports may change the answer
+				e.note("[agent] waiting for %d background agents", len(hs))
+				for _, h := range hs {
+					<-h.done // ends with ctx too
+				}
+				continue
+			}
 			return msgs, m.Content, "", st.Save()
 		}
 		callID := func(i int) string {
@@ -293,20 +313,25 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 				return msgs, "", "killed", st.Save()
 			}
 		} else {
-			for i, c := range calls {
+			for i := 0; i < len(calls); i++ {
+				c := calls[i]
 				if e.Audit.Killed() || ctx.Err() != nil {
 					for ; i < len(calls); i++ { // hosted APIs reject a conversation with an unanswered tool call
 						msgs = append(msgs, model.Msg{Role: "tool", Content: "(not run: stopped)", ToolCallID: callID(i)})
 					}
 					return msgs, "", "killed", st.Save()
 				}
-				out := ""
-				if c.Name == "delegate" && e.Cfg.Delegate {
-					out = e.delegate(ctx, msgs, c)
-				} else {
-					out = e.runCall(ctx, c)
+				if n := slices.IndexFunc(calls[i:], func(c tools.Call) bool { return c.Name != "delegate" }); e.Cfg.Delegate && n != 0 {
+					if n < 0 {
+						n = len(calls) - i
+					}
+					for k, out := range e.delegates(ctx, msgs, calls[i:i+n], first) { // in a row: together
+						msgs = append(msgs, model.Msg{Role: "tool", Content: out, ToolCallID: callID(i + k)})
+					}
+					i += n - 1
+					continue
 				}
-				msgs = append(msgs, model.Msg{Role: "tool", Content: out, ToolCallID: callID(i)})
+				msgs = append(msgs, model.Msg{Role: "tool", Content: e.runCall(ctx, c), ToolCallID: callID(i)})
 			}
 		}
 		if err := st.Save(); err != nil {
@@ -319,8 +344,6 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 	}
 }
 
-const delegateSchema = `{"type": "function", "function": {"name": "delegate", "description": "Hand a self-contained sub-task to a helper with a fresh context and the same tools; you get back only its short report. Use it for long explorations whose details you won't need.", "parameters": {"type": "object", "properties": {"task": {"type": "string", "description": "what to do and what to report, with every detail it needs"}}, "required": ["task"]}}}`
-
 // Schema: the job's tools, plus delegate when offered.
 func (e *Engine) Schema() json.RawMessage {
 	s := e.Tools.Schema()
@@ -328,43 +351,6 @@ func (e *Engine) Schema() json.RawMessage {
 		return s
 	}
 	return json.RawMessage(strings.TrimSuffix(string(s), "]") + ", " + delegateSchema + "]")
-}
-
-// delegate runs a helper: a fresh context (the conversation's system message + the task), the same jail, scope,
-// blackboard, audit and caps (its calls and tokens count toward the job), 8 steps, no delegate of its own. Its text
-// isn't streamed to the screen and its events come marked Sub; the main context gets only its report.
-func (e *Engine) delegate(ctx context.Context, msgs []model.Msg, c tools.Call) string {
-	var a struct{ Task string }
-	if json.Unmarshal([]byte(c.Args), &a); strings.TrimSpace(a.Task) == "" {
-		return `delegate needs {"task": "..."}`
-	}
-	e.note("[agent] delegate: %s", a.Task)
-	child, m := *e, *e.Model
-	child.Model, child.Cfg.Delegate, child.Cfg.MaxSteps = &m, false, 8
-	if parent := e.Model.Stream; parent != nil {
-		m.Stream = func(think bool, _ string) { parent(think, "") } // the spinner's phase, not the text
-	}
-	child.Cfg.Log = func(ev Event) {
-		if ev.Sub = true; e.Cfg.Log != nil {
-			e.Cfg.Log(ev)
-		}
-	}
-	task := []model.Msg{{Role: "user", Content: a.Task + "\n\nUse the tools as needed, then end with a short report: what you found, with exact values."}}
-	if len(msgs) > 0 && msgs[0].Role == "system" {
-		task = append([]model.Msg{msgs[0]}, task...)
-	}
-	_, report, stop, err := child.Turn(ctx, task)
-	switch {
-	case err != nil:
-		report = "(the helper failed: " + err.Error() + ")"
-	case report == "":
-		report = "(the helper ended without a report" + map[bool]string{true: ": " + stop, false: ""}[stop != ""] + ")"
-	case utf8.RuneCountInString(report) > tools.MaxOut:
-		report = string([]rune(report)[:tools.MaxOut]) + "\n... [report cut]"
-	}
-	e.Audit.Write("delegate", map[string]any{"task": a.Task, "report": report})
-	e.emit(Event{Kind: "tool", Tool: "delegate", Args: c.Args, Out: report})
-	return report
 }
 
 // runCall: supervisor guards, then the tool (scope-checked inside), then the blackboard and the audit log.
@@ -432,6 +418,14 @@ func (e *Engine) recordCall(c tools.Call, r tools.Result, out string) string {
 	} else {
 		x := e.State.AddExec(c.Name, r.Input, r.Out, r.Ran)
 		e.Audit.Write("exec", map[string]any{"id": x.ID, "tool": c.Name, "input": r.Input, "sha256": x.SHA256, "ran": r.Ran})
+		if v := r.Verdict; v != nil {
+			v.ExecID = x.ID
+			if v.OK && !e.State.Proven(v.Claim) {
+				e.record(*v)
+			} else if !v.OK { // a check that works isn't a finding: logged, not shown as one
+				e.Audit.Write("verdict", map[string]any{"claim": v.Claim, "ok": false, "exec_id": v.ExecID, "reason": v.Reason})
+			}
+		}
 	}
 	out, _ = e.Sup.After(c.Name, c.Args, out)
 	e.emit(Event{Kind: "tool", Tool: c.Name, Args: c.Args, Out: out, Result: r})
@@ -526,7 +520,7 @@ func (e *Engine) setTasks(args string) tools.Result {
 	if json.Unmarshal([]byte(args), &a) != nil || a.Items == nil {
 		return tools.Result{Out: `tasks needs {"items": [{"text": "...", "done": false}]}`, Input: args}
 	}
-	e.State.Tasks = a.Items
+	e.State.SetTasks(a.Items)
 	return tools.Result{Out: cmp.Or(e.State.TaskList(), "task list cleared"), Input: args}
 }
 
@@ -548,8 +542,8 @@ func (e *Engine) compact(msgs []model.Msg, keepLast bool) []model.Msg {
 }
 
 // clearOld returns msgs with old tool output cut to its first clearHead chars, and how many it cut: every output
-// but the newest keepOutputs, except short ones and load/tasks results (/resume rebuilds loaded tools and the task
-// list from those). Every step resends the whole history, so this is most of a long session's tokens; the full
+// but the newest keepOutputs, except short ones, helpers' reports (costly to get again) and load/tasks results
+// (/resume rebuilds loaded tools and the task list from those). Every step resends the whole history, so this is most of a long session's tokens; the full
 // output stays in state.json and the audit log. It cuts only when that frees need chars or more: each cut changes
 // the prompt's start, which a server's prompt cache must then process again. msgs itself is left as is.
 func clearOld(msgs []model.Msg, need int) ([]model.Msg, int) {
@@ -567,7 +561,7 @@ func clearOld(msgs []model.Msg, need int) ([]model.Msg, int) {
 			continue
 		}
 		if seen++; seen <= keepOutputs || len(m.Content) < 4*clearHead || strings.HasSuffix(m.Content, cleared) ||
-			name[m.ToolCallID] == "load" || name[m.ToolCallID] == "tasks" {
+			slices.Contains([]string{"load", "tasks", "delegate"}, name[m.ToolCallID]) {
 			continue
 		}
 		cut, freed = append(cut, i), freed+len(m.Content)-clearHead

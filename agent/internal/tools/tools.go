@@ -13,11 +13,14 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
 
+	"osm/internal/evidence"
 	"osm/internal/scope"
 )
 
@@ -217,7 +220,27 @@ type Tools struct {
 	Plan  bool                                                        // plan mode: only read-only calls run
 
 	loaded []string // loaded tools, in load order
-	jobs   []*job   // background jobs, id = index+1
+	root   *Tools   // a helper's: the main agent's tools, which hold what they share (nil = this is it)
+	jobMu  sync.Mutex
+	jobs   []*job // background jobs, id = index+1
+
+	sentMu sync.Mutex      // request_as GETs run in parallel
+	sent   []string        // requests that may have changed something: what the model posted itself proves nothing
+	proved map[string]bool // owner and URL already proven: not replayed again
+}
+
+// Helper: the same tools for a helper: what it loads is its own; the background jobs and the record of what was
+// sent (one agent's planted value must not prove another's finding) stay shared.
+func (t *Tools) Helper() *Tools {
+	return &Tools{Box: t.Box, Scope: t.Scope, HTTP: t.HTTP, Ask: t.Ask, Extra: t.Extra, Watch: t.Watch, Plan: t.Plan,
+		loaded: slices.Clone(t.loaded), root: t.shared()}
+}
+
+func (t *Tools) shared() *Tools {
+	if t.root != nil {
+		return t.root
+	}
+	return t
 }
 
 // Result of one call. Ran: it executed against the target, so its output is evidence. Input: what the model sent.
@@ -227,6 +250,7 @@ type Result struct {
 	Ran                 bool
 	Exit                int
 	Took                time.Duration
+	Verdict             *evidence.Verdict // a proof tool's: what it proved, or why not
 }
 
 // Call runs one tool call; args is the JSON object string from the model. Failures are output, not errors.
@@ -274,6 +298,14 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 			return t.jobCheck(ctx, num("id"), num("wait"))
 		case "job_stop":
 			return t.jobStop(num("id"))
+		}
+	}
+	if len(t.accountNames()) > 0 {
+		switch name {
+		case "request_as":
+			return t.requestAs(ctx, str("account"), str("method"), str("url"), str("body"))
+		case "prove_access":
+			return t.proveAccess(ctx, str("owner"), str("attacker"), str("url"))
 		}
 	}
 	switch name {
@@ -367,6 +399,10 @@ func (t *Tools) ReadOnly(tool, input string) bool {
 	case "http_request": // "curl -s -i -m 20 -X METHOD URL", with no body
 		f := strings.Fields(input)
 		return len(f) == 8 && (f[6] == "GET" || f[6] == "HEAD")
+	case "request_as":
+		return !strings.Contains(input, "\n") && (strings.HasPrefix(input, "GET ") || strings.HasPrefix(input, "HEAD "))
+	case "prove_access":
+		return true
 	case "run_shell", "job_start":
 		return readOnlyShell(input)
 	}

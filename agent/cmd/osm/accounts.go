@@ -1,0 +1,154 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+
+	"osm/internal/config"
+	"osm/internal/evidence"
+	"osm/internal/term"
+	"osm/internal/tools"
+)
+
+// accounts lists and edits the user's test accounts. Logins are typed hidden and never shown again.
+func (c *chat) accounts(arg string) {
+	f := strings.Fields(arg)
+	usage := "usage: /accounts · /accounts add NAME · /accounts private NAME VALUE · /accounts forget NAME"
+	switch {
+	case len(f) == 0:
+		if len(c.cfg.Accounts) == 0 {
+			c.say(term.Dim, "no accounts yet: /accounts add NAME, for two test accounts you own on the target")
+		}
+		names := make([]string, 0, len(c.cfg.Accounts))
+		for n := range c.cfg.Accounts {
+			names = append(names, n)
+		}
+		slices.Sort(names)
+		for _, n := range names {
+			a := c.cfg.Accounts[n]
+			var hs []string
+			for h := range a.Headers {
+				hs = append(hs, h)
+			}
+			slices.Sort(hs)
+			c.say(term.Plain, fmt.Sprintf("  %-12s %s · %d private values · scope %s", n, strings.Join(hs, ", "), len(a.Private), a.Scope))
+		}
+	case f[0] == "add" && len(f) == 2:
+		line, ok := c.ask("login header of "+f[1]+", e.g. Cookie: sid=... or Authorization: Bearer ...: ", true)
+		if !ok {
+			return
+		}
+		k, v, _ := strings.Cut(line, ":")
+		priv, ok := c.ask("a value only "+f[1]+" may see, e.g. its email (Enter to skip): ", false)
+		if !ok {
+			return
+		}
+		a := tools.Account{Headers: maps.Clone(c.cfg.Accounts[f[1]].Headers), Private: c.cfg.Accounts[f[1]].Private, Scope: c.cfg.Scope}
+		if a.Headers == nil {
+			a.Headers = map[string]string{}
+		}
+		a.Headers[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		c.setAccount(f[1], addPrivate(a, priv))
+	case f[0] == "private" && len(f) > 2:
+		a, ok := c.cfg.Accounts[f[1]]
+		if !ok {
+			c.say(term.Red, "no account "+f[1])
+			return
+		}
+		c.setAccount(f[1], addPrivate(a, strings.Join(f[2:], " ")))
+	case f[0] == "forget" && len(f) == 2:
+		if _, ok := c.cfg.Accounts[f[1]]; !ok {
+			c.say(term.Red, "no account "+f[1])
+			return
+		}
+		c.save(func(cfg *config.Config) { delete(cfg.Accounts, f[1]) })
+		c.extra.Accounts = c.cfg.Accounts
+		c.say(term.Green, "forgot "+f[1])
+	default:
+		c.say(term.Red, usage)
+	}
+}
+
+func addPrivate(a tools.Account, v string) tools.Account {
+	if v = strings.TrimSpace(v); v != "" && !slices.Contains(a.Private, v) {
+		a.Private = append(slices.Clone(a.Private), v)
+	}
+	return a
+}
+
+func (c *chat) setAccount(name string, a tools.Account) {
+	if err := tools.CheckAccount(name, a); err != nil {
+		c.say(term.Red, err.Error())
+		return
+	}
+	c.save(func(cfg *config.Config) {
+		if cfg.Accounts == nil {
+			cfg.Accounts = map[string]tools.Account{}
+		}
+		cfg.Accounts[name] = a
+	})
+	c.extra.Accounts = c.cfg.Accounts
+	msg := "saved " + name + ", for scope " + a.Scope
+	if len(a.Private) == 0 {
+		msg += ". To prove bugs that expose it, add a value only it may see: /accounts private " + name + " VALUE"
+	}
+	c.say(term.Green, msg)
+}
+
+// loadAccounts reads -accounts FILE; accounts without a scope get the run's.
+func loadAccounts(path, scope string) (map[string]tools.Account, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var as map[string]tools.Account
+	if err := json.Unmarshal(b, &as); err != nil {
+		return nil, fmt.Errorf("%s: %v", path, err)
+	}
+	if len(as) == 0 {
+		return nil, errors.New(path + " holds no accounts")
+	}
+	for n, a := range as {
+		if err := tools.CheckAccount(n, a); err != nil {
+			return nil, err
+		}
+		if a.Scope == "" {
+			a.Scope = scope
+			as[n] = a
+		}
+	}
+	return as, nil
+}
+
+func huntTask(url, desc string, as map[string]tools.Account) string {
+	names := make([]string, 0, len(as))
+	for n := range as {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	if desc = strings.TrimSpace(desc); desc != "" {
+		desc += "\n"
+	}
+	return fmt.Sprintf("Bug hunt on the web app at %s. You have test accounts on it: %s.\n%s"+
+		"Look for access-control bugs: an account that can read another account's private data. Map the app logged in as each "+
+		"account, note which ids belong to whom, then request every list and every endpoint that takes an id as the other "+
+		"account, with the owner's id and, for plain numbers, the few around it. Confirm each suspect with "+
+		"prove_access: only what it proves is a finding. Send every logged-in request with request_as, and use only these "+
+		"accounts: no guessed passwords, no new users. The app may have no bug at all. When nothing is left to test, reply "+
+		"with a short summary.", url, strings.Join(names, ", "), desc)
+}
+
+func proven(vs []evidence.Verdict) []evidence.Verdict {
+	out := []evidence.Verdict{}
+	for _, v := range vs {
+		if v.OK {
+			out = append(out, v)
+		}
+	}
+	return out
+}

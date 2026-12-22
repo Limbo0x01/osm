@@ -194,6 +194,26 @@ put the hosts you may test in the scope:
 /scope app.acme.test,api.acme.test,staging.acme.test
 ```
 
+### Prove access bugs with two test accounts
+
+Give osm two accounts you own on the target. It then sends requests as either one, and proves when one can read the
+other's private data (IDOR) or when no login is needed at all:
+
+```
+/scope app.acme.test
+/accounts add alice          asks for her login header (hidden), then a value only she may see, such as her email
+/accounts add bob
+find access-control bugs on https://app.acme.test
+```
+
+The private values are what makes it proof: osm replays the request as the attacker, the owner and nobody, and looks for
+the owner's value in the answer. The model doesn't decide, and isn't told the values. For data that names nobody, such as
+an invoice, declare its number: `/accounts private bob INV-7731`.
+osm checks every answer the agent gets for those values by itself, also the part the model doesn't see.
+
+Logins stay in `~/.osm/config.json`, are hidden from the model and the logs, and are never sent outside the scope they
+were added under. For now it proves reads only: test changes to another user's data by hand.
+
 ### Modes
 
 | Mode | What runs without asking |
@@ -206,7 +226,20 @@ put the hosts you may test in the scope:
 When osm asks, click `[ run ]`, `[ skip ]` or `[ always ]`, or press y, n or a. Use `auto` or `ask` on live
 targets.
 
+### Agents
+
+The model can split work between helper agents, and you can ask for it: "use 3 agents to map these endpoints". Each
+has its own context, so a long search doesn't fill the main one, and hands back a short report. Up to 4 run at once,
+8 per message; each stops after 20 steps. They work under your scope, sandbox and `/mode`, and what they find passes the
+same proof check. While they run you see a line per agent; `/agents 2` shows one's calls so far, `/agents stop 2` ends
+it, Esc ends the whole job. One may also run in the background while the main agent works on.
+
+On a local model, helpers share the model server: with one slot their replies take turns, only their commands overlap.
+
 ### Commands
+
+In what you type, a command osm knows turns cyan and an option it takes turns green: `/think high`. No color means a
+typo.
 
 | Command | |
 |---|---|
@@ -215,11 +248,13 @@ targets.
 | `/resume`, `/retry` | continue an earlier conversation; send your last message again |
 | `/scope [targets]`, `/mode [mode]`, `/plan <task>` | what it may touch, what runs without asking, plan first |
 | `/think [level]`, `/steps [N]` | reasoning effort; tool steps per message |
+| `/accounts` | your test accounts on the target: `add`, `private`, `forget` |
 | `/tasks`, `/findings` | the agent's task list; the flags it proved (✓) or couldn't (✗) and the files it wrote |
 | `/status`, `/doctor` | where things stand; check the setup (model, key, sandbox, tools) |
 | `/context`, `/cost`, `/compact` | what fills the context, tokens used, shrink the history now (keeps only what was said) |
 | `/copy`, `/clip`, `/export [file]` | copy the last answer, show the last copy, save the session as markdown |
 | `/writeup [file]` | write a bug report or CTF writeup from the evidence |
+| `/agents`, `/agents N`, `/agents stop N` | the helpers at work: status, time, calls and report of each; stop one |
 | `/jobs`, `/checkpoint`, `/undo` | background commands; save and restore the work folder |
 | `/skills`, `/lessons`, `/memory` | playbooks, learned lessons, notes kept across sessions |
 | `/mcp`, `/hooks` | MCP servers (Burp, IDA, …), your own scripts that check or log tool calls |
@@ -252,11 +287,12 @@ Names from other agents work too: `/reset` `/model` `/config` `/usage` `/todos` 
 osm -dir ~/ctf/babyrev -desc "find the password" -cat rev -fmt 'flag{...}'
 osm -url http://127.0.0.1:8000 -desc "login bypass"
 osm -url http://10.10.11.5 -scope 10.10.11.5 -desc "get the admin flag"    # not on this machine: give -scope
+osm -url https://app.acme.test -scope app.acme.test -accounts accounts.json    # hunt for access bugs, not a flag
 OSM_API_KEY=sk-... osm -endpoint https://api.openai.com/v1 -model gpt-5 -dir ~/ctf/babyrev -desc "…"
 ```
 
-It prints one JSON line with the result. Exit code 0 means a flag was proven, 1 means none, 2 means an error.
-`osm -h` lists every flag.
+It prints one JSON line with the result. Exit code 0 means a flag (or, with `-accounts`, a bug) was proven, 1 means none, 2 means an error.
+`osm -h` lists every flag. An accounts file: `{"bob": {"headers": {"Cookie": "sid=…"}, "private": ["bob@mail.test"]}}`.
 
 ## Safety: what the agent can and can't touch
 
@@ -285,7 +321,7 @@ It prints one JSON line with the result. Exit code 0 means a flag was proven, 1 
 
 | Path | |
 |---|---|
-| `~/.osm/config.json` | providers, keys (or `{env:NAME}` references), model, scope, MCP servers, hooks (mode 0600) |
+| `~/.osm/config.json` | providers, keys (or `{env:NAME}` references), model, scope, test accounts, MCP servers, hooks (mode 0600) |
 | `~/.osm/runs/` | one folder per conversation: audit log, state, conversation (for `/resume`) |
 | `~/.osm/skills/<name>/SKILL.md` | playbooks: the bundled ones plus yours; the agent loads one when the bug fits (how to write one: `agent/skills/README.md`) |
 | `~/.osm/lessons/` | lessons the agent wrote after proven wins; `/lessons` lists them, `/lessons forget <name>` deletes a wrong one |

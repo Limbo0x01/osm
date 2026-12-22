@@ -442,7 +442,7 @@ func TestDelegateRunsAHelperWithItsOwnContext(t *testing.T) {
 	r.eng.Cfg.Delegate = true
 	var subs []Event
 	r.eng.Cfg.Log = func(ev Event) {
-		if ev.Sub {
+		if ev.Sub != 0 {
 			subs = append(subs, ev)
 		}
 	}

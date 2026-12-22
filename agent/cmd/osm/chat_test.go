@@ -1128,7 +1128,8 @@ func TestParallelCallsAskOneAtATime(t *testing.T) {
 	}
 }
 
-func TestChatDelegatesAndIndentsTheHelper(t *testing.T) {
+// The screen keeps a helper's calls out of the history; /agents 1 shows them with its report.
+func TestChatDelegatesAndShowsTheHelper(t *testing.T) {
 	if !tools.JailWorks() {
 		t.Skip("bubblewrap not usable here")
 	}
@@ -1139,10 +1140,18 @@ func TestChatDelegatesAndIndentsTheHelper(t *testing.T) {
 	r.start()
 	r.typeKeys("look into it\r")
 	r.waitFor(t, "main-done")
+	if strings.Contains(r.screen(), "  ▸ $ cat cipher.txt") {
+		t.Fatal("the helper's call is in the history")
+	}
+	r.typeKeys("/agents\r", "/agents 1\r")
+	r.waitFor(t, "  Report")
+	r.typeKeys("/agents stop 1\r", "/agents 7\r")
+	r.waitFor(t, "no agent 7")
 	r.exit(t)
 	tools, _ := json.Marshal(r.fake.bodies[0]["tools"])
 	out := r.screen()
 	if !strings.Contains(string(tools), `"delegate"`) || !strings.Contains(out, "  ▸ $ cat cipher.txt") ||
+		!strings.Contains(out, "agent 1 already ended") || !strings.Contains(out, "1 tool calls") ||
 		!strings.Contains(out, "▸ delegate  read cipher.txt") {
 		t.Fatalf("tools %s\nscreen: %s", tools, out)
 	}
@@ -1702,7 +1711,7 @@ func TestSidePanelFollowsEvents(t *testing.T) {
 	}
 	tool("tasks", `{"items":[{"text":"recon","done":true},{"text":"exploit the upload form","done":false}]}`, "☑ recon\n☐ exploit the upload form")
 	tool("tasks", `{"items":[{"text":"never set"}]}`, `(not loaded: load "tasks" first)`)
-	c.render(loop.Event{Kind: "tool", Tool: "tasks", Sub: true, Args: `{"items":[{"text":"a helper's own"}]}`})
+	c.render(loop.Event{Kind: "tool", Tool: "tasks", Sub: 1, Args: `{"items":[{"text":"a helper's own"}]}`})
 	tool("tasks", `{"bad":1}`, "tasks needs {...}") // a failed call keeps the list
 	tool("write", `{"path":"/work/poc.py","content":"x\n"}`, "wrote /work/poc.py")
 	tool("edit", `{"path":"/work/nope.py","old":"a","new":"b"}`, "edit: old text not found")
@@ -1881,5 +1890,78 @@ func TestSkillsListIsOneLineEach(t *testing.T) {
 	want := term.Cut("  solve-challenge          Solves CTF challenges by performing first-pass triage, identifying the dominant", 100)
 	if tr := r.transcript(); !strings.Contains(tr, want) || strings.Contains(tr, "Do not use it when") {
 		t.Fatalf("want the line cut to 100 columns, %q:\n%.3000s", want, tr)
+	}
+}
+
+func TestAccountsAreSavedAndNeverShown(t *testing.T) {
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/accounts add bob\r")
+	r.waitFor(t, "login header of bob")
+	r.typeKeys("Cookie: sid=s3kret-login\r")
+	r.waitFor(t, "a value only bob may see")
+	r.typeKeys("bob@x.test\r")
+	r.waitFor(t, "saved bob, for scope")
+	r.typeKeys("/accounts private bob INV-7731-9\r/accounts\r")
+	r.waitFor(t, "2 private values")
+	r.typeKeys("/accounts private bob abc\r")
+	r.waitFor(t, "too short")
+	cfg, err := config.Load(r.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := cfg.Accounts["bob"]; a.Headers["Cookie"] != "sid=s3kret-login" || len(a.Private) != 2 || a.Scope != cfg.Scope {
+		t.Fatalf("saved: %+v", a)
+	}
+	r.typeKeys("/accounts forget bob\r")
+	r.waitFor(t, "forgot bob")
+	if strings.Contains(r.out.String(), "s3kret") {
+		t.Fatal("the login was shown")
+	}
+	r.exit(t)
+	if cfg, _ := config.Load(r.cfgPath); len(cfg.Accounts) != 0 {
+		t.Fatalf("still there: %+v", cfg.Accounts)
+	}
+}
+
+// Commands turn cyan and the options they take green, as typed and in the sent message; typos stay plain.
+func TestCommandsAreColoredInTheInput(t *testing.T) {
+	t.Parallel()
+	c := &chat{scr: term.NewScreen(nil, true), line: term.Line{Prompt: "> "}}
+	mark := strings.NewReplacer("\x1b[36m", "<", "\x1b[32m", "{", "\x1b[0m", ">")
+	for in, want := range map[string]string{
+		"/think high":            "</think> {high>",
+		"/effort HIGH":           "</effort> {HIGH>", // an alias, and /think ignores case
+		"/think hihg":            "</think> hihg",
+		"/think high now":        "</think> high now", // refused when run
+		"/thin":                  "/thin",
+		"/mode ask":              "</mode> {ask>",
+		"/mode ASK":              "</mode> ASK",
+		"/steps 30":              "</steps> {30>",
+		"/steps 0":               "</steps> 0",
+		"/undo list":             "</undo> {list>",
+		"/memory add /tmp/x y":   "</memory> {add> /tmp/x y",
+		"/export file":           "</export> file",
+		"what does /btw do":      "what does </btw> do",
+		"use /think high here":   "use </think> {high> here",
+		"see /tmp/help or a/new": "see /tmp/help or a/new",
+		"!ls /help":              "!ls /help",
+		"one\n/think low":        "one↵</think> {low>",
+	} {
+		c.line.Set(in)
+		got, cur := c.typed(100)
+		if g := mark.Replace(got); g != "> "+want {
+			t.Errorf("%q: %q, want %q", in, g, want)
+		}
+		if plain, col := c.line.View(100); ansiRE.ReplaceAllString(got, "") != plain || cur != col {
+			t.Errorf("%q: the text or the cursor moved", in)
+		}
+	}
+	var out syncBuf
+	c.scr = term.NewScreen(&out, true)
+	c.line.Set("/think low")
+	c.submit()
+	if s := out.String(); !strings.Contains(s, "\x1b[36m/think\x1b[0m") || !strings.Contains(s, "\x1b[32mlow\x1b[0m") {
+		t.Errorf("the sent message isn't colored: %q", s)
 	}
 }

@@ -21,7 +21,7 @@ import (
 var aliases = map[string]string{"/model": "/models", "/reset": "/clear", "/usage": "/cost", "/todos": "/tasks",
 	"/config": "/status", "/permissions": "/mode", "/rewind": "/undo", "/bashes": "/jobs", "/sessions": "/resume",
 	"/quit": "/exit", "/q": "/exit", "/target": "/scope", "/effort": "/think", "/stats": "/cost", "/version": "/status",
-	"/flags": "/findings"}
+	"/flags": "/findings", "/helpers": "/agents"}
 
 // alsoNamed: the aliases of a command, for /help.
 func alsoNamed(name string) []string {
