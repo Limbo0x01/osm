@@ -1,0 +1,157 @@
+package tools
+
+import (
+	"context"
+	"fmt"
+	"html"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func needBrowser(t *testing.T) {
+	t.Helper()
+	needNet(t)
+	if _, err := browser(); err != nil {
+		t.Skip(err)
+	}
+}
+
+func TestProveXSS(t *testing.T) {
+	t.Parallel()
+	needBrowser(t)
+	var mu sync.Mutex
+	note, leaked, away := "", "", ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "text/html")
+		q := r.URL.Query().Get("q")
+		in := r.Header.Get("Cookie") == "sid=bob-login-1; lang=en" || r.Header.Get("Authorization") == "Bearer alice-login-1"
+		switch r.URL.Path {
+		case "/raw":
+			fmt.Fprint(w, "<h1>", q, "</h1>")
+		case "/escaped":
+			fmt.Fprint(w, "<h1>", html.EscapeString(q), "</h1>")
+		case "/csp":
+			w.Header().Set("Content-Security-Policy", "script-src 'none'")
+			fmt.Fprint(w, "<h1>", q, "</h1>")
+		case "/text":
+			w.Header().Set("Content-Type", "text/plain")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			fmt.Fprint(w, q)
+		case "/alert":
+			fmt.Fprint(w, "<script>alert(1)</script>", q)
+		case "/dom": // the server never sees it in the page
+			fmt.Fprint(w, "<p id=x></p><script>x.innerHTML=new URLSearchParams(location.search).get('q')</script>")
+		case "/away":
+			http.Redirect(w, r, away, http.StatusFound)
+		case "/note":
+			if !in {
+				w.WriteHeader(401)
+			} else if r.Method == "POST" {
+				b, _ := io.ReadAll(r.Body)
+				v, _ := url.ParseQuery(string(b))
+				note = v.Get("text")
+			} else {
+				fmt.Fprint(w, "<h1>", note, "</h1>")
+			}
+		}
+	}))
+	defer srv.Close()
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		leaked += r.Header.Get("Authorization") + r.Header.Get("Cookie")
+	}))
+	defer other.Close()
+	mu.Lock()
+	away = other.URL
+	mu.Unlock()
+	tl := newTools(t, true)
+	tl.AllowChanges = true
+	tl.Extra = &Extra{Accounts: map[string]Account{"alice": {Headers: map[string]string{"Authorization": "Bearer alice-login-1"}},
+		"bob": {Headers: map[string]string{"Cookie": "sid=bob-login-1; lang=en"}}}}
+	call(tl, "load", map[string]string{"name": "proofs"})
+	img := url.QueryEscape("<img src=x onerror={{osm}}>")
+	var wg sync.WaitGroup
+	for path, want := range map[string]bool{"/raw": true, "/alert": true, "/dom": true, "/escaped": false, "/csp": false, "/text": false, "/away": false} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := tl.proveXSS(context.Background(), anonymous, srv.URL+path+"?q="+img, "", "", "", "")
+			if r.Verdict == nil || r.Verdict.OK != want || r.Verdict.Reason == "" != want || strings.Contains(r.Verdict.Reason, "browser failed") {
+				t.Errorf("%s: %+v\n%s", path, r.Verdict, r.Out)
+			}
+		}()
+	}
+	wg.Wait()
+	// stored, as bob with cookies; the login stays with its own site
+	r := call(tl, "prove_xss", map[string]string{"victim": "bob", "url": srv.URL + "/note", "attacker": "alice", "method": "POST",
+		"inject_url": srv.URL + "/note", "body": "text=" + url.QueryEscape("<script>{{osm}}</script><img src="+other.URL+"/p>")})
+	if r.Verdict == nil || !r.Verdict.OK || !strings.Contains(r.Out, "still stored") {
+		t.Errorf("stored: %s", r.Out)
+	}
+	r = call(tl, "prove_xss", map[string]string{"victim": "alice", "url": srv.URL + "/note", "attacker": "bob", "method": "POST",
+		"inject_url": srv.URL + "/note", "body": "text=" + url.QueryEscape("<script>{{osm}}</script><img src="+other.URL+"/p>")})
+	if r.Verdict == nil || !r.Verdict.OK {
+		t.Errorf("stored, bearer login: %s", r.Out)
+	}
+	mu.Lock()
+	if strings.Contains(leaked, "alice-login") {
+		t.Errorf("a login went to another site: %q", leaked)
+	}
+	mu.Unlock()
+	tl.AllowChanges = false
+	if r := call(tl, "prove_xss", map[string]string{"victim": "bob", "url": srv.URL + "/note", "attacker": "alice", "inject_url": srv.URL + "/note", "body": "text={{osm}}"}); r.Ran {
+		t.Error("stored something in a run that may not change anything")
+	}
+}
+
+func TestProveCallback(t *testing.T) {
+	t.Parallel()
+	needNet(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		u := r.URL.Query().Get("u")
+		if s := string(b); strings.HasPrefix(s, "<") {
+			_, s, _ = strings.Cut(s, `SYSTEM "`)
+			u, _, _ = strings.Cut(s, `"`)
+			if r.Header.Get("Content-Type") != "application/xml" {
+				t.Error("XML sent as", r.Header.Get("Content-Type"))
+			}
+		}
+		if r.URL.Path != "/safe" {
+			c := http.Client{Timeout: time.Second}
+			if resp, err := c.Get(u); err == nil {
+				resp.Body.Close()
+			}
+		}
+		fmt.Fprint(w, "you gave ", u) // an echo proves nothing
+	}))
+	defer srv.Close()
+	tl := newTools(t, true)
+	tl.Extra = &Extra{}
+	call(tl, "load", map[string]string{"name": "proofs"})
+	for _, x := range []struct {
+		method, path, body string
+		want               bool
+	}{{"GET", "/fetch?u={{osm}}", "", true}, {"GET", "/safe?u={{osm}}", "", false},
+		{"POST", "/xml", `<!DOCTYPE a [<!ENTITY b SYSTEM "{{osm}}">]><a>&b;</a>`, true}} {
+		r := call(tl, "prove_callback", map[string]string{"account": anonymous, "method": x.method, "url": srv.URL + x.path, "body": x.body})
+		if r.Verdict == nil || r.Verdict.OK != x.want {
+			t.Errorf("%s: %s", x.path, r.Out)
+		}
+	}
+	if r := call(tl, "prove_callback", map[string]string{"account": anonymous, "url": srv.URL + "/fetch?u=http://x"}); r.Ran {
+		t.Error("ran without a marker")
+	}
+	if r := call(tl, "prove_callback", map[string]string{"account": anonymous, "url": "http://{{osm}}.evil.test/"}); r.Ran {
+		t.Error("ran outside the scope")
+	}
+}

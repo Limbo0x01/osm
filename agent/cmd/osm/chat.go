@@ -78,7 +78,7 @@ var commands = []term.Item{
 	{Label: "/checkpoint", Detail: "save a copy of the work folder"},
 	{Label: "/undo", Detail: "[list | N]  put the work folder back as at a checkpoint"},
 	{Label: "/hooks", Detail: "your scripts that check or log tool calls (config.json)"},
-	{Label: "/rules", Detail: "[header NAME: VALUE | rate N | clear]  what the program asks: a header on every request, requests a second"},
+	{Label: "/rules", Detail: "[header NAME: VALUE | rate N | callback ADDRESS | clear]  what the program asks: a header on every request, requests a second, where targets can call osm back"},
 	{Label: "/caido", Detail: "[connect | scope | off]  your Caido proxy: the agent reads your history there, its requests and proofs show up in it"},
 	{Label: "/mcp", Detail: "[add rea | add NAME URL|COMMAND]  MCP servers (REA, Burp, IDA, ...)"},
 	{Label: "/update", Detail: "install the newest version of osm (in a terminal: osm -update)"},
@@ -231,7 +231,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10, asked: map[string]bool{},
 		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"), Lessons: filepath.Join(o.Home, ".osm", "lessons"),
 			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md"), MCP: cfg.MCP, Accounts: cfg.Accounts,
-			Headers: cfg.Headers, Rate: cfg.Rate, Caido: openCaido(cfg, o.CfgPath)}}
+			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, Caido: openCaido(cfg, o.CfgPath)}}
 	defer c.extra.Close()             // the MCP servers osm started
 	c.o.Width = contentWidth(o.Width) // on a wide terminal, the side panel takes the right of it
 	c.scr.Width, c.scr.Full = c.o.Width, o.Width

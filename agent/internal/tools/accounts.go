@@ -183,6 +183,8 @@ const formType = "application/x-www-form-urlencoded"
 func bodyType(body string) string {
 	if b := strings.TrimSpace(body); strings.HasPrefix(b, "{") || strings.HasPrefix(b, "[") {
 		return "application/json"
+	} else if strings.HasPrefix(b, "<") {
+		return "application/xml"
 	}
 	return formType
 }

@@ -316,6 +316,10 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 			return t.grepFiles(str("pattern"), str("path"))
 		case "glob":
 			return t.globFiles(str("pattern"))
+		case "prove_xss":
+			return t.proveXSS(ctx, str("victim"), str("url"), str("attacker"), str("method"), str("inject_url"), str("body"))
+		case "prove_callback":
+			return t.proveCallback(ctx, str("account"), str("method"), str("url"), str("body"))
 		case "remember":
 			if err := Remember(t.Extra.Memory, str("note")); err != nil {
 				return Result{Out: "(not saved: " + err.Error() + ")", Input: str("note")}

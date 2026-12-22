@@ -23,6 +23,7 @@ const (
 	maxSweep  = 30    // ids in one range
 	atOnce    = 4     // requests at a time
 	maxProofs = 6     // replayed per call
+	maxPieces = 60    // scripts read because another names them, per page
 	sample    = 1200  // chars shown of each different answer
 )
 
@@ -31,7 +32,8 @@ const SameForAll = "the same answer for each of these ids"
 
 var (
 	rangeRE  = regexp.MustCompile(`\{(\d{1,15})-(\d{1,15})\}`)
-	scriptRE = regexp.MustCompile(`(?i)<script[^>]+src=["']?([^"' >]+)`)
+	scriptRE = regexp.MustCompile("(?i)<script[^>]+src=[\"']?([^\"' >]+)|<link[^>]+href=[\"']?([^\"' >]+\\.m?js)[\"' >]|import\\([\"'`]([^\"'`]+\\.m?js)[\"'`]\\)")
+	importRE = regexp.MustCompile("[\"'`](\\.{0,2}/?[\\w./@-]+\\.m?js)[\"'`]") // a script naming another: the pieces an app is split into
 	prefixRE = regexp.MustCompile("[\"'`](/?[A-Za-z][\\w-]{2,}/)[\"'`]")
 	paramRE  = regexp.MustCompile("[?&]([A-Za-z][\\w-]{1,30})=[\"'`$]") // "?report_id=" + id
 	inlineRE = regexp.MustCompile(`base64,[A-Za-z0-9+/=]+`)             // pictures: random text full of slashes
@@ -387,7 +389,7 @@ func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
 	var b strings.Builder
 	n := 0
 	for _, m := range scriptRE.FindAllStringSubmatch(out, -1) {
-		src, err := page.Parse(m[1])
+		src, err := page.Parse(m[1] + m[2] + m[3])
 		if err != nil || src.Host != page.Host || n == 6 {
 			continue
 		}
@@ -411,8 +413,7 @@ func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
 			continue
 		}
 		n++
-		js, _ := t.fetch(ctx, Account{}, "GET", u, "")
-		js = inlineRE.ReplaceAllString(bodyOf(js), "")
+		js := t.pieces(ctx, src)
 		if paths := APIPaths(js); len(paths) > 0 {
 			text = scriptText(src.Path, js, paths)
 		}
@@ -428,6 +429,47 @@ func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
 		return ""
 	}
 	return "\n\n[osm] API addresses in this page's scripts, so there is no need to search them:" + b.String()
+}
+
+// pieces is a script and those it names, and so on: bundlers split an app into dozens, and the pages' addresses are in
+// the last ones. Same host only, each once per agent.
+func (t *Tools) pieces(ctx context.Context, first *url.URL) string {
+	var all strings.Builder
+	seen := map[string]bool{first.String(): true}
+	for batch := []*url.URL{first}; len(batch) > 0; {
+		got := make([]string, len(batch))
+		slots := make(chan struct{}, atOnce)
+		var wg sync.WaitGroup
+		for i, u := range batch {
+			wg.Add(1)
+			slots <- struct{}{}
+			go func() {
+				defer func() { <-slots; wg.Done() }()
+				out, _ := t.fetch(ctx, Account{}, "GET", u.String(), "")
+				if strings.HasPrefix(status(out), "2") {
+					got[i] = inlineRE.ReplaceAllString(bodyOf(out), "")
+				}
+			}()
+		}
+		wg.Wait()
+		var next []*url.URL
+		for i, js := range got {
+			all.WriteString(js + "\n")
+			for _, m := range importRE.FindAllStringSubmatch(js, -1) {
+				u, err := batch[i].Parse(m[1])
+				if err != nil || u.Host != first.Host || seen[u.String()] || t.told[u.String()] || len(seen) > maxPieces {
+					continue
+				}
+				if _, err := t.login(anonymous, u.String()); err != nil {
+					continue
+				}
+				seen[u.String()], t.told[u.String()] = true, true
+				next = append(next, u)
+			}
+		}
+		batch = next
+	}
+	return all.String()
 }
 
 func scriptText(name, js string, paths []string) string {

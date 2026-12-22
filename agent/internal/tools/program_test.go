@@ -14,6 +14,7 @@ import (
 )
 
 func TestEveryRequestCarriesTheProgramsHeader(t *testing.T) {
+	t.Parallel()
 	needNet(t)
 	var mu sync.Mutex
 	missing := 0
@@ -36,6 +37,7 @@ func TestEveryRequestCarriesTheProgramsHeader(t *testing.T) {
 }
 
 func TestRateHoldsForRequestsAndCommands(t *testing.T) {
+	t.Parallel()
 	needNet(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer srv.Close()
@@ -56,6 +58,7 @@ func TestRateHoldsForRequestsAndCommands(t *testing.T) {
 // The jail learns names under *.domains from the command, from files it names and from earlier answers, and an excluded
 // address stays cut even inside an allowed network.
 func TestWildcardNamesReachTheJail(t *testing.T) {
+	t.Parallel()
 	needNet(t)
 	tl := newTools(t, true)
 	tl.Scope, _ = scope.Parse("*.acme.test,127.0.0.0/8,!127.0.0.9")
@@ -74,6 +77,7 @@ func TestWildcardNamesReachTheJail(t *testing.T) {
 }
 
 func TestExpiredLoginIsRenewedOnce(t *testing.T) {
+	t.Parallel()
 	needNet(t)
 	var mu sync.Mutex
 	good, posts := "sid=new-login-22", 0

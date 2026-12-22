@@ -370,7 +370,7 @@ func run() int {
 		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: *url != "", Timeout: *timeout},
 		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"),
 			Memory: filepath.Join(home, ".osm", "memory", "notes.md"), MCP: map[string]mcp.Server{}, Accounts: accounts,
-			Headers: cfg.Headers, Rate: cfg.Rate}, AllowChanges: *allowChanges}
+			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback}, AllowChanges: *allowChanges}
 	if *useCaido {
 		tl.Extra.Caido = openCaido(cfg, filepath.Join(home, ".osm", "config.json"))
 	}

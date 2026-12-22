@@ -21,6 +21,7 @@ type Extra struct {
 	Accounts map[string]Account    // the user's test accounts on the target
 	Headers  map[string]string     // the program's rules: headers every request carries,
 	Rate     int                   // and how many requests a second it allows; 0 = no limit
+	Callback Callback              // where a target's server can reach osm
 	Caido    *caido.Client         // the user's Caido; nil = not connected
 	MCP      map[string]mcp.Server // config.json's servers; none starts before a load asks for its tools
 
@@ -39,21 +40,24 @@ var groups = []group{
 	{"files", "read, edit, write, grep, glob", []string{"read", "edit", "write", "grep", "glob"}},
 	{"tasks", "a step list", []string{"tasks"}},
 	{"jobs", "long commands in the background", []string{"job_start", "job_check", "job_stop"}},
+	{"proofs", "prove XSS in a real browser, and SSRF or XXE by a callback to osm", []string{"prove_xss", "prove_callback"}},
 	{"memory", "notes from earlier sessions", []string{"remember"}},
 }
 
 // schemas: each loadable tool's function schema (terse: it is sent with every step once loaded).
 var schemas = map[string]string{
-	"read":      `{"type": "function", "function": {"name": "read", "description": "Read a text file, with line numbers.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "offset": {"type": "integer", "description": "first line, from 1"}, "limit": {"type": "integer", "description": "lines, default 200"}}, "required": ["path"]}}}`,
-	"edit":      `{"type": "function", "function": {"name": "edit", "description": "Replace one exact, unique piece of text in a file.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}}, "required": ["path", "old", "new"]}}}`,
-	"write":     `{"type": "function", "function": {"name": "write", "description": "Create or overwrite a file.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}}}`,
-	"grep":      `{"type": "function", "function": {"name": "grep", "description": "Search text files for a regexp; prints file:line: text.", "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}, "path": {"type": "string", "description": "file or folder, default the work folder"}}, "required": ["pattern"]}}}`,
-	"tasks":     `{"type": "function", "function": {"name": "tasks", "description": "Replace your task list for this job (shown to the user).", "parameters": {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"}, "done": {"type": "boolean"}}, "required": ["text"]}}}, "required": ["items"]}}}`,
-	"remember":  `{"type": "function", "function": {"name": "remember", "description": "Save one short note for later sessions (a fact about the target, a working payload).", "parameters": {"type": "object", "properties": {"note": {"type": "string"}}, "required": ["note"]}}}`,
-	"job_start": `{"type": "function", "function": {"name": "job_start", "description": "Start a long command (scan, brute force, server) in the background.", "parameters": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}}`,
-	"job_check": `{"type": "function", "function": {"name": "job_check", "description": "Wait up to wait seconds (max 120) for a job, then show its status and last lines.", "parameters": {"type": "object", "properties": {"id": {"type": "integer"}, "wait": {"type": "integer"}}, "required": ["id"]}}}`,
-	"job_stop":  `{"type": "function", "function": {"name": "job_stop", "description": "Stop a background job.", "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}}}`,
-	"glob":      `{"type": "function", "function": {"name": "glob", "description": "List files matching a pattern; ** spans folders.", "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}}, "required": ["pattern"]}}}`,
+	"read":           `{"type": "function", "function": {"name": "read", "description": "Read a text file, with line numbers.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "offset": {"type": "integer", "description": "first line, from 1"}, "limit": {"type": "integer", "description": "lines, default 200"}}, "required": ["path"]}}}`,
+	"edit":           `{"type": "function", "function": {"name": "edit", "description": "Replace one exact, unique piece of text in a file.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}}, "required": ["path", "old", "new"]}}}`,
+	"write":          `{"type": "function", "function": {"name": "write", "description": "Create or overwrite a file.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}}}`,
+	"grep":           `{"type": "function", "function": {"name": "grep", "description": "Search text files for a regexp; prints file:line: text.", "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}, "path": {"type": "string", "description": "file or folder, default the work folder"}}, "required": ["pattern"]}}}`,
+	"tasks":          `{"type": "function", "function": {"name": "tasks", "description": "Replace your task list for this job (shown to the user).", "parameters": {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"}, "done": {"type": "boolean"}}, "required": ["text"]}}}, "required": ["items"]}}}`,
+	"prove_xss":      `{"type": "function", "function": {"name": "prove_xss", "description": "Prove an XSS: osm opens url in a real browser as victim and sees whether your script ran. Write {{osm}} where JavaScript goes, e.g. <script>{{osm}}</script> or <img src=x onerror={{osm}}>. Reflected: {{osm}} in url. Stored: attacker first sends method inject_url body, which hold {{osm}}; url is the page the victim then opens. An XSS only counts once this says PROVEN.", "parameters": {"type": "object", "properties": {"victim": {"type": "string", "description": "account, or anonymous"}, "url": {"type": "string"}, "attacker": {"type": "string"}, "method": {"type": "string"}, "inject_url": {"type": "string"}, "body": {"type": "string"}}, "required": ["victim", "url"]}}}`,
+	"prove_callback": `{"type": "function", "function": {"name": "prove_callback", "description": "Prove that the target's server fetches an address you give it (SSRF, XXE): osm sends the request with its own one-time address in place of {{osm}} and waits for the call. Such a bug only counts once this says PROVEN.", "parameters": {"type": "object", "properties": {"account": {"type": "string", "description": "account, or anonymous"}, "method": {"type": "string"}, "url": {"type": "string"}, "body": {"type": "string", "description": "JSON, form or XML"}}, "required": ["account", "method", "url"]}}}`,
+	"remember":       `{"type": "function", "function": {"name": "remember", "description": "Save one short note for later sessions (a fact about the target, a working payload).", "parameters": {"type": "object", "properties": {"note": {"type": "string"}}, "required": ["note"]}}}`,
+	"job_start":      `{"type": "function", "function": {"name": "job_start", "description": "Start a long command (scan, brute force, server) in the background.", "parameters": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}}`,
+	"job_check":      `{"type": "function", "function": {"name": "job_check", "description": "Wait up to wait seconds (max 120) for a job, then show its status and last lines.", "parameters": {"type": "object", "properties": {"id": {"type": "integer"}, "wait": {"type": "integer"}}, "required": ["id"]}}}`,
+	"job_stop":       `{"type": "function", "function": {"name": "job_stop", "description": "Stop a background job.", "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}}}`,
+	"glob":           `{"type": "function", "function": {"name": "glob", "description": "List files matching a pattern; ** spans folders.", "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}}, "required": ["pattern"]}}}`,
 }
 
 func groupOf(tool string) string {

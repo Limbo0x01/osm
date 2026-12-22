@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,8 @@ import (
 	"osm/internal/term"
 	"osm/internal/tools"
 )
+
+var listenRE = regexp.MustCompile(`^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-fA-F:]+\]):\d{1,5}$`)
 
 const caidoURL = "http://127.0.0.1:8080" // where Caido listens unless told otherwise
 
@@ -236,14 +239,25 @@ func (c *chat) rules(arg string) {
 			return
 		}
 		c.save(func(f *config.Config) { f.Rate = n })
+	case "callback":
+		f := strings.Fields(rest)
+		if len(f) == 0 || len(f) > 2 || !listenRE.MatchString(f[0]) || len(f) == 2 && !urlRE.MatchString(f[1]) {
+			c.say(term.Red, "usage: /rules callback IP:PORT [URL]. IP:PORT is where osm listens while it proves an SSRF; URL is how the target reaches it, when a tunnel is in between")
+			return
+		}
+		cb := tools.Callback{Listen: f[0]}
+		if len(f) == 2 {
+			cb.URL = f[1]
+		}
+		c.save(func(f *config.Config) { f.Callback = cb })
 	case "clear":
-		c.save(func(f *config.Config) { f.Headers, f.Rate = nil, 0 })
+		c.save(func(f *config.Config) { f.Headers, f.Rate, f.Callback = nil, 0, tools.Callback{} })
 	default:
-		c.say(term.Red, "usage: /rules [header NAME: VALUE | rate N | clear]")
+		c.say(term.Red, "usage: /rules [header NAME: VALUE | rate N | callback IP:PORT [URL] | clear]")
 		return
 	}
-	c.extra.Headers, c.extra.Rate = c.cfg.Headers, c.cfg.Rate
-	if len(c.cfg.Headers) == 0 && c.cfg.Rate == 0 {
+	c.extra.Headers, c.extra.Rate, c.extra.Callback = c.cfg.Headers, c.cfg.Rate, c.cfg.Callback
+	if len(c.cfg.Headers) == 0 && c.cfg.Rate == 0 && c.cfg.Callback == (tools.Callback{}) {
 		c.say(term.Dim, "no program rules. Many programs ask for them: /rules header X-Bug-Bounty: your-name, /rules rate 5")
 		return
 	}
@@ -252,6 +266,9 @@ func (c *chat) rules(arg string) {
 	}
 	if c.cfg.Rate > 0 {
 		c.say(term.Plain, fmt.Sprintf("  at most %d requests a second (for scanners: %d new connections)", c.cfg.Rate, c.cfg.Rate))
+	}
+	if cb := c.cfg.Callback; cb.Listen != "" {
+		c.say(term.Plain, "  for SSRF proofs osm listens on "+cb.Listen+" (only while one runs), and targets call "+cmp.Or(cb.URL, "http://"+cb.Listen))
 	}
 	if len(c.cfg.Headers) > 0 {
 		c.say(term.Dim, "  osm and curl add it by themselves; the agent is told to pass it to other tools")
