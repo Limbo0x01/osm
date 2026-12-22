@@ -531,13 +531,16 @@ func (c *chat) hilite(base term.Style, line string, start bool) string {
 }
 
 // typed: the input line as drawn, its commands colored. A "!" line is for the shell: left alone.
-func (c *chat) typed(w int) (string, int) {
-	v, cur := c.line.View(w)
+func (c *chat) typed(w int) (rows []string, row, col int) {
+	rows, row, col = c.line.Rows(w)
 	if strings.HasPrefix(c.line.Text(), "!") {
-		return v, cur
+		return rows, row, col
 	}
-	body, whole := strings.CutPrefix(v, c.line.Prompt) // not whole: scrolled sideways, its start is off screen
-	return v[:len(v)-len(body)] + c.hilite(term.Plain, body, whole), cur
+	for i, r := range rows {
+		n := len(c.line.Prompt) // later rows are indented as far
+		rows[i] = r[:n] + c.hilite(term.Plain, r[n:], strings.HasPrefix(r, c.line.Prompt))
+	}
+	return rows, row, col
 }
 
 // suggestion: while the input is a "/word" with no space yet, the highlighted matching command.
@@ -552,8 +555,7 @@ func (c *chat) suggestion() *term.Item {
 
 func (c *chat) drawPrompt() {
 	w := c.o.Width()
-	v, cur := c.typed(w)
-	lines := []string{v}
+	lines, row, col := c.typed(w)
 	if c.suggestion() != nil {
 		for _, l := range c.cmds.Lines(w, 8)[1:] {
 			lines = append(lines, c.scr.Style(term.Dim, l))
@@ -582,7 +584,7 @@ func (c *chat) drawPrompt() {
 	}
 	ps = append(ps, piece{term.Dim, c.dirName()}) // last: the longest part, cut first on a narrow terminal
 	lines = append(lines, c.pieces(w, ps...))
-	c.scr.Bottom(lines, cur)
+	c.scr.BottomAt(lines, row, col)
 }
 
 // piece: one part of a status line, in its own color.
@@ -1424,8 +1426,9 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 		c.mu.Unlock()
 		lines = append(lines, c.pieces(c.o.Width(), c.modeBadge(), piece{term.Dim, s + " · Esc stops"}))
 		if c.line.Text() != "" {
-			v, _ := c.typed(c.o.Width() - 10)
-			lines = append(lines, v+c.scr.Style(term.Dim, map[bool]string{true: "  (queued)", false: ""}[c.queued]))
+			rows, _, _ := c.typed(c.o.Width() - 10)
+			lines = append(lines, rows...)
+			lines[len(lines)-1] += c.scr.Style(term.Dim, map[bool]string{true: "  (queued)", false: ""}[c.queued])
 		}
 		c.scr.Bottom(lines, 0)
 	}

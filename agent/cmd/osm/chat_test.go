@@ -2050,14 +2050,15 @@ func TestCommandsAreColoredInTheInput(t *testing.T) {
 		"use /think high here":   "use </think> {high> here",
 		"see /tmp/help or a/new": "see /tmp/help or a/new",
 		"!ls /help":              "!ls /help",
-		"one\n/think low":        "one↵</think> {low>",
+		"one\n/think low":        "one\n  </think> {low>",
 	} {
 		c.line.Set(in)
-		got, cur := c.typed(100)
+		rows, row, col := c.typed(100)
+		got := strings.Join(rows, "\n")
 		if g := mark.Replace(got); g != "> "+want {
 			t.Errorf("%q: %q, want %q", in, g, want)
 		}
-		if plain, col := c.line.View(100); ansiRE.ReplaceAllString(got, "") != plain || cur != col {
+		if plain, r, k := c.line.Rows(100); ansiRE.ReplaceAllString(got, "") != strings.Join(plain, "\n") || row != r || col != k {
 			t.Errorf("%q: the text or the cursor moved", in)
 		}
 	}

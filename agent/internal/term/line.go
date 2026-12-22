@@ -1,6 +1,9 @@
 package term
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
 
 // Line is a one-line editor. History holds earlier submissions (Up/Down); Mask hides the text (API keys).
 type Line struct {
@@ -122,4 +125,55 @@ func (l *Line) View(width int) (s string, cursor int) {
 		end++
 	}
 	return string(d[start:end]), col
+}
+
+const maxRows = 10 // of a long text, the rows around the cursor are drawn
+
+// Rows renders prompt + text over as many rows as it needs: a row breaks at a newline, or at a space (a word longer than
+// the row is cut) before the last column; later rows are indented under the first. row, col: the cursor.
+func (l *Line) Rows(width int) (rows []string, row, col int) {
+	indent := StrWidth(l.Prompt)
+	w := max(2, width-1-indent)
+	d := make([]rune, len(l.buf))
+	for i, r := range l.buf {
+		if c := []rune(Clean(string(r))); l.Mask {
+			r = '•'
+		} else if r == '\t' {
+			r = ' '
+		} else if r != '\n' && (len(c) != 1 || unicode.IsControl(r)) { // pasted text may hold escape sequences
+			r = '·'
+		}
+		d[i] = r
+	}
+	lead := l.Prompt
+	for i := 0; ; {
+		end, used, space := i, 0, -1
+		for end < len(d) && d[end] != '\n' && used+RuneWidth(d[end]) <= w {
+			if used += RuneWidth(d[end]); d[end] == ' ' {
+				space = end + 1
+			}
+			end++
+		}
+		wrapped := end < len(d) && d[end] != '\n'
+		if wrapped && space > i {
+			end = space
+		}
+		if l.pos >= i && (l.pos < end || l.pos == end && !wrapped) {
+			row, col = len(rows), indent+StrWidth(string(d[i:l.pos]))
+		}
+		rows = append(rows, lead+string(d[i:end]))
+		lead = strings.Repeat(" ", indent)
+		if !wrapped {
+			if end == len(d) {
+				break
+			}
+			end++ // the newline
+		}
+		i = end
+	}
+	if len(rows) > maxRows {
+		from := min(max(0, row-maxRows/2), len(rows)-maxRows)
+		rows, row = rows[from:from+maxRows], row-from
+	}
+	return rows, row, col
 }

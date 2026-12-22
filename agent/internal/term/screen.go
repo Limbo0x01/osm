@@ -47,6 +47,7 @@ type Screen struct {
 	pal   *strings.Replacer // the light palette once the terminal says its background is light
 	side  []string          // the side panel's lines (SetSide)
 	block []string
+	row   int // the cursor: its line in block, and column
 	col   int
 	hist  []string // every line printed, styled as written
 	cnt   []int    // display rows of each hist line at width cntW
@@ -181,11 +182,14 @@ func (s *Screen) Print(lines ...string) int {
 
 // Bottom replaces the block; the cursor goes to column col of its first line. Only the block is redrawn when
 // nothing else changed (the spinner redraws ten times a second).
-func (s *Screen) Bottom(lines []string, col int) {
+func (s *Screen) Bottom(lines []string, col int) { s.BottomAt(lines, 0, col) }
+
+// BottomAt is Bottom with the cursor on lines[row].
+func (s *Screen) BottomAt(lines []string, row, col int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	same := len(lines) == len(s.block)
-	s.block, s.col = lines, col
+	s.block, s.row, s.col = lines, row, col
 	if w, h := s.dims(); !same || s.size != [2]int{w, h} {
 		s.render()
 		return
@@ -349,7 +353,7 @@ func (s *Screen) drawBlock(b *strings.Builder, h int) {
 			fmt.Fprintf(b, "\x1b[%d;%dH\x1b[K%s %s\x1b[0m", r, w+2, s.Style(Dim, "│"), l)
 		}
 	}
-	fmt.Fprintf(b, "\x1b[%d;%dH", s.top, s.col+1)
+	fmt.Fprintf(b, "\x1b[%d;%dH", s.top+s.row, s.col+1)
 }
 
 // layout splits a styled line into display rows of width w, each starting with the styles still open, and says
