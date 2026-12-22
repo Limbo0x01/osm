@@ -155,16 +155,6 @@ func at(rs []rune, i int, s string) bool { return strings.HasPrefix(string(rs[i:
 func identStart(r rune) bool { return r == '_' || unicode.IsLetter(r) }
 func identPart(r rune) bool  { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-// nextSolid: the first rune at or after i that isn't a blank, 0 at the end.
-func nextSolid(rs []rune, i int) rune {
-	for ; i < len(rs); i++ {
-		if rs[i] != ' ' && rs[i] != '\t' {
-			return rs[i]
-		}
-	}
-	return 0
-}
-
 // isKey: a colon follows (after blanks), and not a second one (C++'s std::).
 func isKey(rs []rune, i int) bool {
 	for i < len(rs) && (rs[i] == ' ' || rs[i] == '\t') {

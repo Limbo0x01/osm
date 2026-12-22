@@ -5,18 +5,22 @@
 // form inet_aton accepts (2130706433, 0x7f000001, 0177.0.0.1, 127.1) and IPv4-mapped IPv6. Hostnames must be on
 // the allowlist by name: no DNS lookup, so no rebinding window between check and use.
 //
-// shortcut: hosts hidden in variables ($H), loops, or code (python sockets) are not seen; the sandbox's own
-// network isolation is the backstop there. Upgrade with an egress proxy in Phase 2.
+// This reads text, so hosts hidden in variables ($H), code (python sockets) or an unknown tool's flags are not seen.
+// It gives the model a clear reason early; the network sandbox's firewall (tools/netjail.go) is what enforces the scope.
 package scope
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Scope struct {
@@ -52,6 +56,54 @@ func Parse(list string) (Scope, error) {
 }
 
 func (s Scope) String() string { return s.list }
+
+// Resolve gives the addresses the scope covers, and /etc/hosts lines for its names, looked up now (5 s at most).
+// A name that doesn't resolve is left out: nothing can reach it.
+func (s Scope) Resolve(ctx context.Context) (nets []netip.Prefix, hosts string) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	nets = slices.Clone(s.nets)
+	for n := range s.names {
+		as, _ := net.DefaultResolver.LookupNetIP(ctx, "ip", n)
+		for _, a := range as {
+			a = a.Unmap().WithZone("")
+			nets = append(nets, netip.PrefixFrom(a, a.BitLen()))
+			hosts += a.String() + " " + n + "\n"
+		}
+	}
+	return nets, hosts
+}
+
+// Mentions: text names a target in scope: a URL, an address, a network or an allowlisted name.
+func (s Scope) Mentions(text string) bool {
+	for _, w := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(" \t\r\n,;'\"`<>()", r) }) {
+		w = strings.ToLower(strings.TrimRight(w, ".:!?"))
+		if strings.Contains(w, "://") {
+			if s.CheckURL(w) == nil {
+				return true
+			}
+			continue
+		}
+		if _, err := netip.ParsePrefix(w); err == nil {
+			if s.checkTarget(w) == nil {
+				return true
+			}
+			continue
+		}
+		h, _, _ := strings.Cut(w, "/")
+		if a, err := netip.ParseAddrPort(h); err == nil {
+			h = a.Addr().String()
+		} else if strings.Count(h, ":") == 1 {
+			h, _, _ = strings.Cut(h, ":")
+		}
+		if _, err := netip.ParseAddr(h); err == nil || s.names[h] { // not inet_aton's short forms: "1.2" is a version
+			if s.checkHost(h, true) == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // CheckURL allows a URL whose host is in scope. No scheme means http (as curl does).
 func (s Scope) CheckURL(raw string) error {

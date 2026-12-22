@@ -49,7 +49,7 @@ func (t *Tools) Schema() json.RawMessage {
 const MaxOut = 3000 // chars of tool output the model sees (ctf/env.py)
 
 // Box is the jail: every folder read-only except Dir (the challenge, also the cwd), Home and a private /tmp.
-// Net=false also cuts the network (file challenges); Net=true shares the host's (a web target on its loopback).
+// Net=false also cuts the network (file challenges); Net=true gives it one that reaches only Scope (netjail.go).
 // Hide masks paths inside the jail: your home (keys, configs, stored solves a known flag could be read back from),
 // other disks, the session's agent sockets. Show re-exposes folders inside them read-only (tools on $PATH). The
 // environment starts empty: exported API keys and SSH_AUTH_SOCK don't reach a command.
@@ -63,6 +63,7 @@ type Box struct {
 	Env       []string // "K=V" set in the jail besides the basics
 	Spill     string   // where an output longer than MaxOut is saved whole (inside Home, so later calls read it); "" = dropped
 	Net       bool
+	Scope     scope.Scope // what Net reaches; Tools fills it in from its own
 	Timeout   time.Duration
 }
 
@@ -148,6 +149,9 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 		jail = append(jail, "--ro-bind-try", p, p)
 	}
 	jail = append(jail, "--bind", b.Dir, b.Dir, "--bind", b.Home, b.Home, "--clearenv", "--setenv", "HOME", b.Home)
+	if b.Net {
+		jail = append(jail, "--ro-bind-data", "7", "/etc/hosts") // the scope's names, resolved outside: there is no DNS inside
+	}
 	for _, k := range []string{"PATH", "LANG", "TERM", "USER", "LOGNAME"} { // no DISPLAY: GUI tools fail fast
 		if v := os.Getenv(k); v != "" {
 			jail = append(jail, "--setenv", k, v)
@@ -164,7 +168,14 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	}
 	// a model command must not take the machine down (sft12 grew one past 16 GB): 4 GB heap, 2 GB files
 	jail = append(jail, "prlimit", "--data=4294967296", "--fsize=2147483648", "--")
-	cmd := exec.CommandContext(ctx, "bwrap", append(jail, argv...)...)
+	prog, args := "bwrap", append(jail, argv...)
+	if b.Net {
+		var err error
+		if prog, args, err = b.netCommand(ctx, args); err != nil { // never fall back to the host's network
+			prog, args = "sh", []string{"-c", `echo "(network sandbox: $1)"; exit 125`, "sh", err.Error()}
+		}
+	}
+	cmd := exec.CommandContext(ctx, prog, args...)
 	// own process group: on timeout kill the whole pipeline, not just the shell (rev on binary input loops forever)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -200,9 +211,10 @@ type Tools struct {
 	Box   Box
 	Scope scope.Scope
 	HTTP  *http.Client
-	Ask   func(ctx context.Context, tool, input string) bool // before an in-scope call runs: false = don't (nil runs all)
-	Extra *Extra                                             // the chat's loadable tools; nil = only the trained two
-	Plan  bool                                               // plan mode: only read-only calls run
+	Ask   func(ctx context.Context, tool, input string) bool          // before an in-scope call runs: false = don't (nil runs all)
+	Extra *Extra                                                      // the chat's loadable tools; nil = only the trained two
+	Watch func(context.Context) (context.Context, context.CancelFunc) // ends background jobs on the kill switch (audit.Log.Watch); nil = none
+	Plan  bool                                                        // plan mode: only read-only calls run
 
 	loaded []string // loaded tools, in load order
 	jobs   []*job   // background jobs, id = index+1
@@ -314,13 +326,20 @@ func (t *Tools) allowed(ctx context.Context, name, in string) (Result, bool) {
 	return Result{}, true
 }
 
+// box is the jail with the scope as it is now (/scope can change it between calls).
+func (t *Tools) box() Box {
+	b := t.Box
+	b.Scope = t.Scope
+	return b
+}
+
 // run asks first (after the scope check passed), then runs argv in the jail.
 func (t *Tools) run(ctx context.Context, name, in string, argv ...string) Result {
 	if r, ok := t.allowed(ctx, name, in); !ok {
 		return r
 	}
 	start := time.Now()
-	out, code := t.Box.Run(ctx, argv...)
+	out, code := t.box().Run(ctx, argv...)
 	return Result{Out: out, Input: in, Ran: true, Exit: code, Took: time.Since(start)}
 }
 
@@ -350,6 +369,22 @@ func (t *Tools) ReadOnly(tool, input string) bool {
 		return len(f) == 8 && (f[6] == "GET" || f[6] == "HEAD")
 	case "run_shell", "job_start":
 		return readOnlyShell(input)
+	}
+	return false
+}
+
+// Independent: the call only reads, so it can run at the same time as others like it.
+func (t *Tools) Independent(c Call) bool {
+	var a struct{ Command, Method string }
+	json.Unmarshal([]byte(c.Args), &a)
+	switch c.Name {
+	case "read", "grep", "glob":
+		return true
+	case "http_request":
+		m := strings.ToUpper(a.Method)
+		return m == "" || m == "GET" || m == "HEAD"
+	case "run_shell":
+		return readOnlyShell(a.Command)
 	}
 	return false
 }

@@ -34,7 +34,7 @@ sandbox, and it works with any model: Claude, GPT, Gemini, OpenRouter, or one ru
   newest 4 stay whole. It cuts in batches, so the model server's prompt cache keeps working in between. The full
   output stays in the run folder. If the window still fills, the history is replaced by a summary of the findings.
 - **A sandbox for every command.** Your files are read-only, your home folder is hidden, and only the folder you
-  started osm in can be written. Network access is off until you name a URL that is in scope.
+  started osm in can be written. Network access is off until you name a target in scope, and then reaches only the scope.
 - **A scope.** Commands and requests that name a host outside your scope are blocked before they run.
 - **You decide what runs.** Four modes: run everything, ask before anything that changes something, ask before
   every command, or plan only.
@@ -86,7 +86,7 @@ cd osm/agent
 ./setup.sh
 ```
 
-`setup.sh` installs bubblewrap and prlimit if they're missing. On Ubuntu 24.04 and later it also adds the AppArmor
+`setup.sh` installs bubblewrap, prlimit, passt and nftables if they're missing. On Ubuntu 24.04 and later it also adds the AppArmor
 rule bubblewrap needs there; this affects only bubblewrap. Then it builds osm, links it as `~/.local/bin/osm` and
 copies the bundled playbooks to `~/.osm/skills` and lessons to `~/.osm/lessons`, never over one you already have. It asks for sudo only for the system-wide parts, and it is safe to run again.
 
@@ -94,7 +94,7 @@ copies the bundled playbooks to `~/.osm/skills` and lessons to `~/.osm/lessons`,
 <summary>Or by hand</summary>
 
 ```sh
-sudo apt install bubblewrap util-linux        # or dnf / pacman
+sudo apt install bubblewrap util-linux passt nftables   # or dnf / pacman
 cd osm/agent && ./build.sh                    # builds ./osm
 ln -s "$PWD/osm" ~/.local/bin/osm
 mkdir -p ~/.osm && cp -rn skills lessons ~/.osm/   # playbooks + lessons, yours kept
@@ -223,18 +223,23 @@ It prints one JSON line with the result. Exit code 0 means a flag was proven, 1 
 
 - **Files.** Every command runs in bubblewrap: the whole filesystem is read-only, and your home folder, `/media`,
   `/mnt` and `/run` are hidden (except the folders on your `PATH`, so your tools still work). The agent can write
-  only to the work folder and its own scratch home (`~/.osm_ctf_home`). `/tmp` is private.
+  only to the work folder and its own scratch home, a fresh one per conversation (`~/.osm_ctf_home/out/<time>`). `/tmp` is private.
 - **Environment.** Commands start with a clean environment, so your API keys aren't in it. They have no terminal
   to read your keys or write escape codes to, and they can't see your other processes.
 - **Limits.** Each command gets 4 GB of memory, 2 GB per file, and a 60 s timeout (`-timeout`). Long scans go to
   background jobs instead.
-- **Network.** Off until the conversation names a URL inside your scope; then on for that conversation.
-- **Scope.** A command or request that names a host outside the scope is blocked, and the agent is told why. This
-  check reads the command text, so it guards against mistakes; it is not a firewall. A script can still build an
-  address at runtime, so set your scope and mode with that in mind.
-- **Kill switch.** While `~/.osm/KILL` exists, every job stops at once: `touch ~/.osm/KILL` from any terminal.
-- **Records.** Each conversation keeps a run folder `~/.osm/runs/<time>/` with an audit log of every call
-  (`audit.jsonl`), the agent's state and the conversation.
+- **Network.** Off until the conversation names a URL, address or host inside your scope; then on for that
+  conversation. The sandbox has its own network, not your machine's, and a firewall in it lets through only the
+  addresses in your scope. If it can't be set up, the job doesn't run.
+- **Scope.** A command that names a host outside the scope is blocked, and the agent is told why. The firewall
+  catches what that check can't read, such as an address a script builds at runtime. Names in the scope are looked
+  up on your machine before each command; there is no DNS inside, so tools that query public DNS or web services
+  (`dig @8.8.8.8`, `subfinder`) work only against servers in the scope. Raw packets and ping don't get out, and scans are
+  TCP connect scans.
+- **Kill switch.** While `~/.osm/KILL` exists, every job stops within a second, background ones and the command
+  under way included: `touch ~/.osm/KILL` from any terminal.
+- **Records.** Each conversation keeps a run folder `~/.osm/runs/<time>/` with an audit log of every call,
+  written before it runs (`audit.jsonl`), the agent's state and the conversation.
 - **Not sandboxed:** your own `!cmd` commands, and MCP servers you add. Those run as you.
 
 ## Where things live
@@ -255,6 +260,7 @@ Run `/doctor` first. It checks the model server, the key, the sandbox, the kill 
 | Problem | Fix |
 |---|---|
 | `the bubblewrap jail is not usable` | run `agent/setup.sh`. On Debian with `kernel.unprivileged_userns_clone=0`: `sudo sysctl kernel.unprivileged_userns_clone=1` |
+| `network sandbox: …` | run `agent/setup.sh` again: jobs with a target need `passt` and `nftables`, and a network connection |
 | `… doesn't answer` / connection refused | start the model server, or `/models` to pick another |
 | the model answers but never runs anything | it needs tool calling: `llama-server --jinja`, or another model |
 | `not run: the model server … --tools` | restart `llama-server` without `--tools` |

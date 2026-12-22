@@ -133,3 +133,19 @@ func TestTypedEarlierIsNotEvidence(t *testing.T) {
 		t.Fatalf("a find typed later still counts: %+v", v)
 	}
 }
+
+func TestWordInAPageIsNotAFlag(t *testing.T) {
+	page := "<title>Administrator login</title> <a href=index.html>home</a>\nindex.html\nrobots.txt"
+	for _, f := range []string{"flag{index.html}", "flag{Administrator}", "OSM{Administrator_login}", "flag{robots.txt}"} {
+		for _, named := range []bool{true, false} {
+			if v := VerifyFlags(f, "", []Obs{{ID: "e1", Input: "curl -s http://t/; ls", Out: page}}, named)[0]; v.OK {
+				t.Errorf("%s accepted from a page: %+v", f, v)
+			}
+		}
+	}
+	for _, out := range []string{"decoded: in_the_box", "key=in the box", "  in_the_box\n", "x -> 'in_the_box'", "EGCTF{in_the_box}"} {
+		if v := VerifyFlags("OSM{in_the_box}", "", []Obs{{ID: "e1", Input: "solve", Out: out}}, true)[0]; !v.OK {
+			t.Errorf("a decoder's output %q refused: %+v", out, v)
+		}
+	}
+}

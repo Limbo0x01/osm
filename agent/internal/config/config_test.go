@@ -240,3 +240,24 @@ func TestConfigKeepsMCP(t *testing.T) {
 		t.Fatalf("mcp %+v %v", back.MCP, err)
 	}
 }
+
+func TestUpdateKeepsOthersChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	Default().Save(path)
+	Update(path, func(c *Config) {
+		c.Provider["paid"] = Provider{Options: Options{BaseURL: "https://x/v1", APIKey: "KEY"}}
+	})
+	if err := Update(path, func(c *Config) { c.Scope = "10.0.0.0/8" }); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := Load(path); c.Scope != "10.0.0.0/8" || c.Provider["paid"].Options.APIKey != "KEY" {
+		t.Fatalf("lost a change: %+v", c)
+	}
+	os.WriteFile(path, []byte("{broken"), 0o600)
+	if err := Update(path, func(*Config) {}); err == nil {
+		t.Fatal("wrote over a file it couldn't read")
+	}
+	if b, _ := os.ReadFile(path); string(b) != "{broken" {
+		t.Fatalf("file changed: %s", b)
+	}
+}

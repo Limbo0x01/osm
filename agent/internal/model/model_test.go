@@ -312,3 +312,30 @@ func TestStreamCutOffIsAnError(t *testing.T) {
 		}
 	}
 }
+
+func TestHostedRequestMasksToolArguments(t *testing.T) {
+	var body []byte
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { body, _ = io.ReadAll(r.Body) }))
+	defer s.Close()
+	call := func(args string) ToolCall {
+		c := ToolCall{ID: "1", Type: "function"}
+		c.Function.Name, c.Function.Arguments = "run_shell", args
+		return c
+	}
+	aws, pem := `{"command":"use AKIAABCDEFGHIJKLMNOP"}`, `{"command":"echo -----BEGIN RSA PRIVATE KEY-----MIIabc"}`
+	msgs := []Msg{{Role: "assistant", ToolCalls: []ToolCall{call(aws), call(pem)}}}
+	(&Client{URL: s.URL, Key: "a-long-enough-key"}).Chat(context.Background(), msgs, nil, Params{})
+	if strings.Contains(string(body), "AKIA") || strings.Contains(string(body), "MIIabc") {
+		t.Fatalf("a key went out: %s", body)
+	}
+	var sent struct{ Messages []Msg }
+	json.Unmarshal(body, &sent)
+	for _, c := range sent.Messages[0].ToolCalls {
+		if !json.Valid([]byte(c.Function.Arguments)) {
+			t.Fatalf("arguments no longer JSON: %s", c.Function.Arguments)
+		}
+	}
+	if msgs[0].ToolCalls[0].Function.Arguments != aws {
+		t.Fatal("the caller's messages changed")
+	}
+}

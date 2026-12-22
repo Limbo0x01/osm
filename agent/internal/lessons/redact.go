@@ -19,11 +19,13 @@ var (
 	basicRE  = regexp.MustCompile(`(?i)(Authorization:\s*Basic\s+)\S+`)
 	userRE   = regexp.MustCompile(`(?m)(^|\s)(-u|--user)\s*([A-Za-z0-9_.-]+:[^\s"']+)`)
 	kvRE     = regexp.MustCompile(`(?i)\b(token|password|passwd|secret|api[_-]?key|apikey|auth|session|sid|jwt|cookie)=([^\s&"';]+)`)
-	pairRE   = regexp.MustCompile(`\b([a-z_][a-z0-9_]*)=([^\s&"';]{8,})`) // any name=value with a real value: -b pairs, query params
-	uuidRE   = regexp.MustCompile(`\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b`)
-	ipRE     = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
-	hexRE    = regexp.MustCompile(`\b[0-9a-fA-F]{16,}\b`)
-	flagRE   = regexp.MustCompile(`\b([A-Za-z0-9_]{1,20})\{[^\s{}]{3,100}\}`)
+	// a secret after a colon: JSON fields, headers, YAML, "password: x"
+	fieldRE = regexp.MustCompile(`(?i)(["']?\b[\w-]*(?:token|passw(?:or)?d|pwd|secret|api[_-]?key|jwt|session|credential)[\w-]*["']?[ \t]*:[ \t]*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s,;}'"]+)`)
+	pairRE  = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)=([^\s&"';]{8,})`) // any name=value with a real value: -b pairs, query params
+	uuidRE  = regexp.MustCompile(`\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b`)
+	ipRE    = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+	hexRE   = regexp.MustCompile(`\b[0-9a-fA-F]{16,}\b`)
+	flagRE  = regexp.MustCompile(`\b([A-Za-z0-9_]{1,20})\{[^\s{}]{3,100}\}`)
 	// a bare hostname after a scheme-less path: "app.example.com:8443/api" -> "HOST:8443/api"
 	hostRE = regexp.MustCompile(`\b(?:[a-z0-9-]+\.)+[a-z]{2,}(:\d+)?`)
 )
@@ -55,6 +57,7 @@ func Redact(s string) string {
 	s = bearerRE.ReplaceAllString(s, "${1}TOKEN")
 	s = basicRE.ReplaceAllString(s, "${1}CREDENTIALS")
 	s = userRE.ReplaceAllString(s, "${1}${2} CREDENTIALS")
+	s = fieldRE.ReplaceAllString(s, "${1}VALUE")
 	s = kvRE.ReplaceAllString(s, "${1}=VALUE")
 	s = flagRE.ReplaceAllString(s, "${1}{...}")
 	s = uuidRE.ReplaceAllString(s, "UUID") // before pairRE: a UUID is a UUID, not a value
@@ -66,7 +69,8 @@ func Redact(s string) string {
 }
 
 // bareHosts masks hostnames left outside URLs (app.example.com:8443/api). A match preceded by
-// / ? & is a path or query segment (robots.txt, api.example.com as a value), not a host: skip it.
+// / ? & is a path or query segment, not a host, and a file name (cat robots.txt) or a call (requests.get() isn't
+// one either: skip them.
 func bareHosts(s string) string {
 	locs := hostRE.FindAllStringIndex(s, -1)
 	if len(locs) == 0 {
@@ -75,7 +79,7 @@ func bareHosts(s string) string {
 	var b strings.Builder
 	last := 0
 	for _, l := range locs {
-		if l[0] > 0 && strings.ContainsRune("/ ?&", rune(s[l[0]-1])) {
+		if l[0] > 0 && strings.ContainsRune("/?&", rune(s[l[0]-1])) || isFile(s[l[0]:l[1]]) || l[1] < len(s) && s[l[1]] == '(' {
 			continue
 		}
 		b.WriteString(s[last:l[0]])
@@ -88,3 +92,11 @@ func bareHosts(s string) string {
 	}
 	return b.String() + s[last:]
 }
+
+var (
+	fileExt = regexp.MustCompile(`\.(txt|html?|php\d?|m?js|css|json|xml|ya?ml|toml|ini|conf|cfg|env|log|csv|sql|db|sqlite|bak|old|tmp|out|bin|exe|dll|elf|pcap|png|jpe?g|gif|svg|ico|pdf|docx?|xlsx?|tar|gz|tgz|xz|bz2|rar|jar|war|class|asp|aspx|jsp|java|go|c|h|cpp|rb|key|pem|crt|wasm)$`)
+	// extensions that are also top-level domains: a file unless there is a subdomain
+	fileOrTLD = regexp.MustCompile(`^[^.]+\.(py|sh|pl|rs|md|so|zip)$`)
+)
+
+func isFile(s string) bool { return fileExt.MatchString(s) || fileOrTLD.MatchString(s) }

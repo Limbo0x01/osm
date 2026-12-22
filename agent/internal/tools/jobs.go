@@ -74,7 +74,12 @@ func (t *Tools) jobStart(ctx context.Context, command string) Result {
 		return Result{Out: "(job not started: " + cause(err).Error() + ")", Input: command}
 	}
 	jctx, cancel := context.WithTimeout(context.Background(), jobCap) // not ctx: the job outlives this step
-	cmd := t.Box.command(jctx, "bash", "-c", command)
+	if t.Watch != nil {
+		var stop context.CancelFunc
+		jctx, stop = t.Watch(jctx)
+		cancel = both(stop, cancel)
+	}
+	cmd := t.box().command(jctx, "bash", "-c", command)
 	cmd.Stdout, cmd.Stderr = f, f
 	if err := cmd.Start(); err != nil {
 		cancel()
@@ -92,6 +97,8 @@ func (t *Tools) jobStart(ctx context.Context, command string) Result {
 	t.jobs = append(t.jobs, j)
 	return Result{Out: fmt.Sprintf("job %d started; log: %s", id, log), Input: command}
 }
+
+func both(a, b context.CancelFunc) context.CancelFunc { return func() { a(); b() } }
 
 func (t *Tools) job(id int) *job {
 	if id < 1 || id > len(t.jobs) {

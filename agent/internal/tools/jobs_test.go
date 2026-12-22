@@ -2,10 +2,13 @@ package tools
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"osm/internal/audit"
 	"osm/internal/evidence"
 )
 
@@ -60,5 +63,28 @@ func TestJobCheckOutputIsEvidence(t *testing.T) {
 	obs := []evidence.Obs{{ID: "e1", Input: start.Input}, {ID: "e2", Input: check.Input, Out: check.Out}}
 	if v := evidence.Check("OSM{bg_found}", obs, evidence.SeenIn); !v.OK {
 		t.Fatalf("a flag a background job printed must pass the gate: %+v", v)
+	}
+}
+
+func TestKillSwitchEndsAJob(t *testing.T) {
+	tl := newTools(t, false)
+	tl.Extra, tl.Box.Spill = &Extra{}, t.TempDir()
+	kill := filepath.Join(t.TempDir(), "KILL")
+	al, err := audit.Open(filepath.Join(t.TempDir(), "audit.jsonl"), kill)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer al.Close()
+	tl.Watch = al.Watch
+	tl.Call(context.Background(), "load", `{"name":"jobs"}`)
+	tl.Call(context.Background(), "job_start", `{"command":"sleep 60"}`)
+	if j := tl.Jobs(); len(j) != 1 || !j[0].Running {
+		t.Fatalf("not started: %+v", j)
+	}
+	os.WriteFile(kill, nil, 0o600)
+	for end := time.Now().Add(5 * time.Second); tl.Jobs()[0].Running; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the job outlived the kill switch")
+		}
 	}
 }

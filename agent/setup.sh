@@ -1,5 +1,5 @@
 #!/bin/sh
-# One-time setup on Linux: bubblewrap and prlimit for the command jail (plus, on Ubuntu 24.04 and later, the AppArmor
+# One-time setup on Linux: bubblewrap, prlimit, pasta and nftables for the command jail (plus, on Ubuntu 24.04 and later, the AppArmor
 # rule bwrap needs), then build osm and link it as ~/.local/bin/osm. Safe to run again; asks for sudo only when
 # something system-wide is missing.
 set -e
@@ -14,6 +14,16 @@ if ! command -v bwrap >/dev/null || ! command -v prlimit >/dev/null; then
 	elif command -v dnf >/dev/null; then sudo dnf install -y bubblewrap util-linux
 	elif command -v pacman >/dev/null; then sudo pacman -S --needed --noconfirm bubblewrap util-linux
 	else echo "install bubblewrap and prlimit (util-linux) with your package manager, then run this again"; exit 1
+	fi
+fi
+
+# pasta (passt) and nftables: the jail's own network, which reaches only the scope. nft lives in sbin, off a user's PATH
+if ! command -v pasta >/dev/null || ! PATH="$PATH:/usr/sbin:/sbin" command -v nft >/dev/null; then
+	echo "installing passt (pasta) and nftables"
+	if command -v apt-get >/dev/null; then sudo apt-get install -y passt nftables
+	elif command -v dnf >/dev/null; then sudo dnf install -y passt nftables
+	elif command -v pacman >/dev/null; then sudo pacman -S --needed --noconfirm passt nftables
+	else echo "install passt and nftables with your package manager, then run this again"; exit 1
 	fi
 fi
 

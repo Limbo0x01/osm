@@ -217,7 +217,7 @@ func run() int {
 	endpoint := flag.String("endpoint", env("OSM_ENDPOINT", "http://127.0.0.1:8090/v1"), "OpenAI-compatible base URL: local llama-server (--jinja) or a hosted API (key in $OSM_API_KEY)")
 	modelName := flag.String("model", os.Getenv("OSM_MODEL_NAME"), "model name (hosted APIs need it; llama-server ignores it)")
 	dir := flag.String("dir", "", "challenge folder: the jail's working dir, the only writable folder")
-	url := flag.String("url", "", "web challenge URL (the jail then shares the host network)")
+	url := flag.String("url", "", "web challenge URL (the jail then gets network, to -scope only)")
 	desc := flag.String("desc", "", "challenge description")
 	cat := flag.String("cat", "misc", "challenge category (folder tasks)")
 	flagFmt := flag.String("fmt", "", "flag format, e.g. 'OSM{...}' (default: any PREFIX{...})")
@@ -234,7 +234,7 @@ func run() int {
 	noThink := flag.Bool("no-think", false, "thinking off (default: high)")
 	blockRepeats := flag.Bool("block-repeats", false, "don't run a shell call that nearly repeats an earlier one")
 	kill := flag.String("kill", filepath.Join(home, ".osm", "KILL"), "kill switch: while this file exists, agents stop")
-	jailHome := flag.String("home", filepath.Join(home, ".osm_ctf_home"), "HOME inside the jail (persistent tool caches)")
+	jailHome := flag.String("home", filepath.Join(home, ".osm_ctf_home"), "folder for the jail's homes, a fresh one per run")
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/skills)")
 	ver := flag.Bool("version", false, "print the version and exit")
 	flag.BoolVar(ver, "v", false, "print the version and exit (shorthand)")
@@ -288,6 +288,11 @@ func run() int {
 			return fail("target %s is outside -scope %s: %v", *url, sc, err)
 		}
 	}
+	if *url != "" {
+		if err := tools.NetJailWorks(); err != nil {
+			return fail("the network sandbox is not usable, so the target can't be reached: %v", err)
+		}
+	}
 	absDir, _ := filepath.Abs(*dir)
 	absRun, _ := filepath.Abs(runDir)
 	if exposesHome(absDir, home) || strings.HasPrefix(absRun+"/", absDir+"/") {
@@ -327,14 +332,14 @@ func run() int {
 	if *url != "" && config.HostTools(ctx, config.Provider{Options: config.Options{BaseURL: *endpoint, APIKey: os.Getenv("OSM_API_KEY")}}, nil) {
 		return fail("the model server %s was started with llama-server's --tools: anything on this machine can run commands through it, so a web job could escape the sandbox. Restart it without --tools", *endpoint)
 	}
-	hide, spill := hidden(home), filepath.Join(*jailHome, "out", filepath.Base(absRun)) // long outputs, whole
+	hide, spill := hidden(home), filepath.Join(*jailHome, "out", filepath.Base(absRun)) // the jail's own home, and long outputs, whole
 	if err := os.MkdirAll(spill, 0o700); err != nil {
 		return fail("%v", err)
 	}
 	defer os.RemoveAll(spill)
-	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: *jailHome, Hide: hide, Show: append(shown(home, hide),
+	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: spill, Hide: hide, Show: append(shown(home, hide),
 		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: *url != "", Timeout: *timeout},
-		Scope: sc, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"),
+		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"),
 			Memory: filepath.Join(home, ".osm", "memory", "notes.md"), MCP: map[string]mcp.Server{}}}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens,
 		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons"))}
@@ -348,13 +353,13 @@ func run() int {
 			Cfg: loop.Config{Named: named, MaxSteps: *maxSteps, Attempts: *attempts, Ctx: *ctxSize, Effort: map[bool]string{true: "off", false: "high"}[*noThink], Log: loop.Text(os.Stderr)}}
 		fmt.Fprintf(os.Stderr, "osm %s\nosm: %s\nosm: model %s %s\nosm: run folder %s\n",
 			versionString(), st.Task, *endpoint, *modelName, absRun)
-		t0 := time.Now()
+		t0, before := time.Now(), len(st.Execs)
 		if status, err = eng.Run(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "osm: %v\n", err)
 		}
 		wallSeconds = time.Since(t0).Seconds()
 		fmt.Fprintf(os.Stderr, "osm: done in %.1fs (%d steps)\n", wallSeconds, st.Steps)
-		lessons.RecordUse(filepath.Join(home, ".osm", "lessons"), st, status == "solved")
+		lessons.RecordUse(filepath.Join(home, ".osm", "lessons"), st.Execs[before:], status == "solved")
 		if *saveLesson && status == "solved" {
 			lessonsDir := filepath.Join(home, ".osm", "lessons")
 			if text, unchanged, err := lessons.Generate(context.Background(), mc, lessonsDir, lessons.FromState(st), nil); err == nil {

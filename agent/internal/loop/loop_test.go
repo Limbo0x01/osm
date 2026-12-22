@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -119,7 +120,7 @@ func TestSolveIsGatedAndRecorded(t *testing.T) {
 	if l.Status != "solved" || len(l.Execs) != 1 || len(l.Findings) != 1 || !l.Findings[0].OK || l.Findings[0].ExecID != "e1" {
 		t.Fatalf("state: %+v", l)
 	}
-	if k := r.auditKinds(t); k != "start,exec,verdict,end" {
+	if k := r.auditKinds(t); k != "start,call,exec,verdict,end" {
 		t.Fatalf("audit kinds %s", k)
 	}
 	// the tool result went back as a tool message tied to the call id
@@ -147,14 +148,27 @@ func multiCall(cmds ...string) string {
 
 func TestParallelBatchRunsConcurrentAndRecordsInOrder(t *testing.T) {
 	r := newRig(t, shellCall("base64 -d cipher.txt"), // decode the flag first, so the gate has proof
-		multiCall("sleep 1; echo one", "sleep 1; echo two", "sleep 1; echo three"),
+		multiCall("cat p1", "cat p2", "cat p3"),
 		answer("The flag is OSM{in_the_box}"))
-	start := time.Now()
+	// each cat blocks on its pipe, and nothing is written until all three are open: one at a time would time out
+	for _, p := range []string{"p1", "p2", "p3"} {
+		if err := syscall.Mkfifo(filepath.Join(r.dir, p), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	go func() {
+		var fs []*os.File
+		for _, p := range []string{"p1", "p2", "p3"} {
+			f, _ := os.OpenFile(filepath.Join(r.dir, p), os.O_WRONLY, 0)
+			fs = append(fs, f)
+		}
+		for i, s := range []string{"one", "two", "three"} {
+			fs[i].WriteString(s)
+			fs[i].Close()
+		}
+	}()
 	if status, err := r.eng.Run(context.Background()); err != nil || status != "solved" {
 		t.Fatalf("status %q err %v\n%s", status, err, r.log.String())
-	}
-	if d := time.Since(start); d > 2500*time.Millisecond { // sequential would take 3s of sleeps alone
-		t.Fatalf("batch took %v, want under 2.5s (parallel)", d)
 	}
 	l, err := blackboard.Load(filepath.Join(r.run, "state.json"))
 	if err != nil {
@@ -322,10 +336,9 @@ func TestStopBetweenCallsAnswersEveryCall(t *testing.T) {
 	r.eng.Audit = al
 	out, _, stop, _ := r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "go"}})
 	n := len(out)
-	// parallel batch: both approved before the first one runs, so both run and both get answered;
-	// the kill file lands and the loop stops at the next check.
+	// in order: the first call makes the kill file, so the second never runs, and it is still answered
 	if stop != "killed" || n < 2 || out[n-2].Role != "tool" || out[n-2].ToolCallID != "a" ||
-		out[n-1].ToolCallID != "b" || !strings.Contains(out[n-1].Content, "cipher.txt") {
+		out[n-1].ToolCallID != "b" || out[n-1].Content != "(not run: stopped)" {
 		t.Fatalf("stop %q, tail %+v", stop, out[max(0, n-2):])
 	}
 }
@@ -658,5 +671,25 @@ func TestClearingWaitsForABatch(t *testing.T) {
 		if got != c.want || strings.Contains(r.log.String(), "nearly full") {
 			t.Errorf("%v: %q, want %q\n%s", c.sizes, got, c.want, r.log.String())
 		}
+	}
+}
+
+func TestChangingCallsRunInOrder(t *testing.T) {
+	r := newRig(t, multiCall("sleep 0.3; echo A > f", "cat f >> g; echo B > f", "cat f"), answer("done"))
+	r.eng.Run(context.Background())
+	if len(r.state.Execs) != 3 || r.state.Execs[2].Out != "B" {
+		t.Fatalf("out of order: %+v", r.state.Execs)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.dir, "g")); string(b) != "A\n" {
+		t.Fatalf("the second call ran before the first ended: %q", b)
+	}
+}
+
+func TestNothingRunsUnrecorded(t *testing.T) {
+	r := newRig(t, shellCall("touch ran.txt"), answer("done"))
+	r.eng.Audit.Close() // as a full disk: writes fail
+	r.eng.Run(context.Background())
+	if _, err := os.Stat(filepath.Join(r.dir, "ran.txt")); err == nil {
+		t.Fatal("a command ran though it couldn't be logged")
 	}
 }

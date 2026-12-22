@@ -41,7 +41,7 @@ func TestFetchKey(t *testing.T) {
 		{"http_request", `{"url":"http://127.0.0.1:8101/x"}`, "fetch GET http://127.0.0.1:8101/x"}, // method defaults
 		{"http_request", `{"method":"post","url":"http://127.0.0.1:8101/login"}`, "fetch POST http://127.0.0.1:8101/login"},
 		{"run_shell", sh("curl -s -i http://127.0.0.1:8101/"), "fetch GET http://127.0.0.1:8101/"},
-		{"run_shell", sh("curl -s -X POST -d 'a=1' http://127.0.0.1:8101/login"), "fetch POST http://127.0.0.1:8101/login"},
+		{"run_shell", sh("curl -s -X POST -d 'a=1' http://127.0.0.1:8101/login"), "fetch POST http://127.0.0.1:8101/login curl -s -X POST -d 'a=1' http://127.0.0.1:8101/login"},
 		{"run_shell", sh("curl -sXPOST 127.0.0.1:8101/x"), "fetch POST 127.0.0.1:8101/x"},
 		{"run_shell", sh("curl -s -o page.html http://127.0.0.1:8101/ | head"), "fetch GET http://127.0.0.1:8101/"},
 		{"read", `{"path":"note.txt"}`, "read note.txt"},
@@ -234,5 +234,29 @@ func TestLooping(t *testing.T) {
 		"Finally the web app on port 8000 might leak a debug page when ?debug=1 or an X-Debug header is sent."
 	if Looping(normal[:500]) || Looping(normal) {
 		t.Fatal("normal text flagged")
+	}
+}
+
+func TestWaitingForAJobIsNotRepeating(t *testing.T) {
+	s := newSup(t)
+	for i := 0; i < 6; i++ {
+		if out, _ := s.After("job_check", `{"id":1,"wait":120}`, "job 1: running"); out != "job 1: running" || s.Repeating() {
+			t.Fatalf("check %d: %q repeating=%v", i, out, s.Repeating())
+		}
+	}
+}
+
+func TestAnotherPayloadIsAnotherTest(t *testing.T) {
+	s := newSup(t)
+	for _, c := range [][2]string{
+		{"http_request", `{"method":"POST","url":"http://127.0.0.1/login","body":"user=a' OR 1=1--"}`},
+		{"http_request", `{"method":"POST","url":"http://127.0.0.1/login","body":"user=admin'--"}`},
+		{"run_shell", sh("curl -s -d user=1 http://127.0.0.1/login")},
+		{"run_shell", sh("curl -s -d user=2 http://127.0.0.1/login")},
+		{"run_shell", sh("curl -s -H 'X-User: 3' http://127.0.0.1/login")},
+	} {
+		if out, _ := s.After(c[0], c[1], "Login failed"); strings.Contains(out, "same target, same result") {
+			t.Fatalf("%s told to move on: %q", c[1], out)
+		}
 	}
 }

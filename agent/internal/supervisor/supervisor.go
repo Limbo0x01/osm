@@ -136,6 +136,9 @@ func (s *Supervisor) Before(name, args string) string {
 // After adjusts the output the model sees: missing-file listing, repeat and no-progress nudges.
 // stuck: the no-progress nudge fired.
 func (s *Supervisor) After(name, args, out string) (string, bool) {
+	if name == "job_check" { // meant to be repeated while a long job runs; the call cap still holds
+		return out, false
+	}
 	if name == "run_shell" && strings.Contains(out, "No such file") {
 		out += fmt.Sprintf("\n(files in the working directory %s: %s)", s.Dir, s.files())
 	}
@@ -204,7 +207,7 @@ func fetchKey(name, args string) (string, bool) {
 			m = "GET"
 		}
 		if u := str("url"); u != "" {
-			return "fetch " + m + " " + u, true
+			return strings.TrimSpace("fetch " + m + " " + u + " " + str("body")), true
 		}
 	case "read":
 		if p := str("path"); p != "" {
@@ -212,11 +215,17 @@ func fetchKey(name, args string) (string, bool) {
 		}
 	case "run_shell":
 		if u, m, ok := shellFetch(str("command")); ok {
+			if c := str("command"); sends.MatchString(c) { // another payload, header or cookie is another test
+				u += " " + norm(c)
+			}
 			return "fetch " + m + " " + u, true
 		}
 	}
 	return "", false
 }
+
+// sends: a curl or wget flag that puts data, a header, a cookie or credentials in the request.
+var sends = regexp.MustCompile(`\s(-[sSikLvfgGIlqO]*[dFHbuAeT]|--(data|form|json|header|cookie|user|referer|post|body|upload)\S*)`)
 
 // takesNext: a short-flag cluster eats the next argument only when a value-taking flag sits in last
 // position (-so eats the next arg; -sXPOST has its value glued on after X, so nothing is eaten).
