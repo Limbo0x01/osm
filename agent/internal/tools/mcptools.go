@@ -33,13 +33,18 @@ type ServerInfo struct {
 }
 
 func (x *Extra) Servers() []ServerInfo {
+	conns := map[string]*mcp.Conn{}
+	if x.mu.TryLock() { // a job is connecting to them: not connected yet
+		defer x.mu.Unlock()
+		conns = x.conns
+	}
 	var out []ServerInfo
 	for _, n := range sortedNames(x.MCP) {
 		s := ServerInfo{Name: n, Where: x.MCP[n].URL}
 		if s.Where == "" {
 			s.Where = strings.Join(x.MCP[n].Command, " ")
 		}
-		if c := x.conns[n]; c != nil {
+		if c := conns[n]; c != nil {
 			s.Connected, s.Tools = true, len(c.Tools)
 		}
 		out = append(out, s)

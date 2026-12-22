@@ -180,6 +180,8 @@ func (c *chat) retry() {
 
 // findings: what the agent proved (with the proof's exec id) or couldn't (why), and the files it wrote.
 func (c *chat) findings() {
+	c.sideMu.Lock()
+	defer c.sideMu.Unlock()
 	if len(c.side.found) == 0 && len(c.side.files) == 0 {
 		c.say(term.Dim, "nothing yet: a claim the agent proves from a command's output shows here with ✓, one it can't with ✗")
 		return

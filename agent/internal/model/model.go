@@ -10,9 +10,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -84,7 +86,8 @@ type Client struct {
 	// Stream, when set, gets the reply while it is generated (think: reasoning text, else answer text) and the
 	// request asks for server-sent events; Chat still returns the whole reply.
 	Stream func(think bool, text string)
-	Mask   []string // secrets (the configured API keys) masked out of what a hosted API is sent
+	Busy   func(why string) // a busy server is asked again later: tells the user why nothing moves; nil = silent
+	Mask   []string         // secrets (the configured API keys) masked out of what a hosted API is sent
 }
 
 type usage struct {
@@ -115,6 +118,10 @@ func (c *Client) mask(s string) string {
 // Chat sends one non-streaming completion request. tools is a JSON array of tool schemas (may be nil).
 // With a key (hosted API) only portable fields go out: OpenAI rejects llama.cpp's extras (top_k, min_p, ...) and
 // Claude 4.7+ rejects temperature < 1 and top_p, so the provider's own sampling defaults apply.
+// A busy or rate-limited server (429, 502, 503, 529) is asked again, busyTries times, after the time it names or
+// 2, 4, 8, 16, 32 s: several helpers on one hosted key run into its limit.
+var busyTries, busyWait = 5, 2 * time.Second
+
 func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p Params) (Reply, error) {
 	if c.Key != "" { // hosted APIs reject or bill thinking sent back (DeepSeek-style); a copy, the caller keeps it
 		msgs = slices.Clone(msgs)
@@ -169,22 +176,45 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 	if err != nil {
 		return Reply{}, err
 	}
-	hr, err := http.NewRequestWithContext(ctx, "POST", strings.TrimSuffix(c.URL, "/")+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return Reply{}, err
-	}
-	hr.Header.Set("Content-Type", "application/json")
-	if c.Key != "" {
-		hr.Header.Set("Authorization", "Bearer "+c.Key)
-	}
 	hc := c.HTTP
 	if hc == nil {
 		hc = http.DefaultClient
 	}
-	start := time.Now()
-	resp, err := hc.Do(hr)
-	if err != nil {
-		return Reply{}, fmt.Errorf("model server: %w", err)
+	var start time.Time
+	var resp *http.Response
+	for try := 0; ; try++ {
+		hr, err := http.NewRequestWithContext(ctx, "POST", strings.TrimSuffix(c.URL, "/")+"/chat/completions", bytes.NewReader(body))
+		if err != nil {
+			return Reply{}, err
+		}
+		hr.Header.Set("Content-Type", "application/json")
+		if c.Key != "" {
+			hr.Header.Set("Authorization", "Bearer "+c.Key)
+		}
+		start = time.Now()
+		if resp, err = hc.Do(hr); err != nil {
+			return Reply{}, fmt.Errorf("model server: %w", err)
+		}
+		if !slices.Contains([]int{429, 502, 503, 529}, resp.StatusCode) || try == busyTries {
+			break
+		}
+		wait := busyWait << try
+		if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n >= 0 {
+			wait = time.Duration(n) * time.Second
+		}
+		if wait > time.Minute { // a used-up daily quota, not a busy moment: say so now
+			break
+		}
+		said, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		resp.Body.Close()
+		if c.Busy != nil {
+			c.Busy(fmt.Sprintf("model server busy, asking again in %s (HTTP %d: %s)", wait, resp.StatusCode, strings.Join(strings.Fields(string(said)), " ")))
+		}
+		select {
+		case <-time.After(wait + time.Duration(rand.Int63n(int64(wait)/4+1))): // helpers must not all come back at once
+		case <-ctx.Done():
+			return Reply{}, fmt.Errorf("model server: %w", ctx.Err())
+		}
 	}
 	defer resp.Body.Close()
 	var rep Reply

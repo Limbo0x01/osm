@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 const toolReply = `{"choices":[{"message":{"role":"assistant","content":"","reasoning_content":"look at files",
@@ -337,5 +338,54 @@ func TestHostedRequestMasksToolArguments(t *testing.T) {
 	}
 	if msgs[0].ToolCalls[0].Function.Arguments != aws {
 		t.Fatal("the caller's messages changed")
+	}
+}
+
+// A rate-limited or busy server is asked again, after the time it names; a used-up quota and other errors aren't.
+func TestBusyServerIsAskedAgain(t *testing.T) {
+	old := busyWait
+	busyWait = time.Millisecond
+	defer func() { busyWait = old }()
+	for _, c := range []struct {
+		codes []int // then 200
+		after string
+		asked int
+		ok    bool
+	}{
+		{[]int{429, 503, 529}, "", 4, true},
+		{[]int{429}, "0", 2, true},
+		{[]int{429}, "86400", 1, false},
+		{[]int{400}, "", 1, false},
+		{[]int{429, 429, 429, 429, 429, 429, 429}, "", busyTries + 1, false},
+	} {
+		n := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			if n++; !strings.Contains(string(b), "hello") {
+				t.Error("asked again without the request's body")
+			}
+			if n <= len(c.codes) {
+				if c.after != "" {
+					w.Header().Set("Retry-After", c.after)
+				}
+				w.WriteHeader(c.codes[n-1])
+				return
+			}
+			w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"hi"}}]}`))
+		}))
+		rep, err := (&Client{URL: srv.URL}).Chat(context.Background(), []Msg{{Role: "user", Content: "hello"}}, nil, Params{})
+		srv.Close()
+		if n != c.asked || (err == nil) != c.ok || c.ok && rep.Msg.Content != "hi" {
+			t.Errorf("%v: asked %d times, %v", c, n, err)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
+	defer srv.Close()
+	busyWait = 10 * time.Second // Esc does not wait for it
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := (&Client{URL: srv.URL}).Chat(ctx, []Msg{{Role: "user", Content: "hello"}}, nil, Params{}); err == nil || time.Since(start) > 5*time.Second {
+		t.Fatalf("%v after %v", err, time.Since(start))
 	}
 }

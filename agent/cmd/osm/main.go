@@ -236,6 +236,7 @@ func run() int {
 	kill := flag.String("kill", filepath.Join(home, ".osm", "KILL"), "kill switch: while this file exists, agents stop")
 	jailHome := flag.String("home", filepath.Join(home, ".osm_ctf_home"), "folder for the jail's homes, a fresh one per run")
 	accountsFile := flag.String("accounts", "", "JSON file of test accounts, as config.json's \"accounts\": hunt for access bugs at -url instead of a flag")
+	agents := flag.Bool("agents", false, "let the model split the work between helper agents (up to 4 at a time)")
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
 	ver := flag.Bool("version", false, "print the version and exit")
 	flag.BoolVar(ver, "v", false, "print the version and exit (shorthand)")
@@ -360,9 +361,19 @@ func run() int {
 	if status != "solved" {
 		st.Status = "running"
 		mc := &model.Client{URL: *endpoint, Key: os.Getenv("OSM_API_KEY"), Model: *modelName,
+			Busy: func(why string) { fmt.Fprintln(os.Stderr, "osm: "+term.Clean(why)) },
 			HTTP: &http.Client{Timeout: 10 * time.Minute}} // a hung server can't block forever
 		eng := &loop.Engine{Model: mc, Tools: tl, State: st, Audit: al, Sup: sup,
 			Cfg: loop.Config{Named: named, MaxSteps: *maxSteps, Attempts: *attempts, Ctx: *ctxSize, Effort: map[bool]string{true: "off", false: "high"}[*noThink], Log: loop.Text(os.Stderr)}}
+		if *agents {
+			cfg, err := config.Load(filepath.Join(home, ".osm", "config.json")) // the models its kinds name
+			if err != nil {
+				return fail("-agents: %v", err)
+			}
+			kinds := tools.Agents(filepath.Join(home, ".osm", "agents"))
+			eng.Cfg.Delegate, eng.Cfg.Agents, eng.Cfg.AtOnce = true, kinds, cfg.AtOnce
+			eng.Cfg.Models = agentModels(cfg, kinds, *url != "", func(_, _ string, p config.Provider) int { return config.ServerWindow(ctx, p, nil) }, nil)
+		}
 		if accounts != nil { // a hunt: no flag to push for, and a clean app has nothing to retry for
 			eng.Cfg.NoFlagCheck, eng.Cfg.Attempts = true, 1
 		}

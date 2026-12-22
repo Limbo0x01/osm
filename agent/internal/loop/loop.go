@@ -34,11 +34,15 @@ type Config struct {
 	Log         func(Event)                       // progress for people; nil = quiet
 	Live        func(c tools.Call) io.WriteCloser // a jailed command's output while it runs (closed when it ends); nil = none
 	Delegate    bool                              // offer the delegate tool: a helper with its own context runs a sub-task (the chat)
+	Agents      []tools.Agent                     // the kinds of helper delegate offers
+	Models      map[string]HelperModel            // by the name a kind gives
+	AtOnce      int                               // helpers working at the same time; 0 = 4
+	Inbox       func() []string                   // what the user typed since the last step, for the model to see now; nil = none
 	NoFlagCheck bool                              // not a flag job (a chat message about something else): no push-back, only found flags reported
 }
 
 // Event is one piece of progress. Kind: step (a model reply: Step, Prompt, Gen tokens, TPS), tool (Tool, Args as the model
-// sent them, Out as the model saw it), answer (Text), verdict (Verdict), note (Text, prefixed "[agent] ", ...).
+// sent them, Out as the model saw it), answer (Text), user (Text: what the user added), verdict (Verdict), note (Text, prefixed "[agent] ", ...).
 // Args, Out and Text are untrusted: clean them (term.Clean) before printing.
 type Event struct {
 	Kind              string
@@ -212,6 +216,14 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 		if r := e.Sup.Stop(); r != "" {
 			return msgs, "", r, nil
 		}
+		if e.Cfg.Inbox != nil && step > 0 {
+			for _, text := range e.Cfg.Inbox() {
+				st.AddTask(text) // a compaction must not lose it
+				e.Audit.Write("user", map[string]any{"text": text})
+				e.emit(Event{Kind: "user", Text: text})
+				msgs = append(msgs, model.Msg{Role: "user", Content: text})
+			}
+		}
 		if r := e.reports(first); r != "" {
 			msgs = append(msgs, model.Msg{Role: "user", Content: r})
 			woken++
@@ -290,6 +302,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			}
 			e.emit(Event{Kind: "answer", Text: m.Content})
 			if hs := e.untold(first); len(hs) > 0 { // not over: their reports may change the answer
+				e.Gate(m.Content, st.Task) // the last answer may not repeat a flag this one has
 				e.note("[agent] waiting for %d background agents", len(hs))
 				for _, h := range hs {
 					<-h.done // ends with ctx too
@@ -350,7 +363,7 @@ func (e *Engine) Schema() json.RawMessage {
 	if !e.Cfg.Delegate {
 		return s
 	}
-	return json.RawMessage(strings.TrimSuffix(string(s), "]") + ", " + delegateSchema + "]")
+	return json.RawMessage(strings.TrimSuffix(string(s), "]") + ", " + delegateSchema(e.Cfg.Agents) + "]")
 }
 
 // runCall: supervisor guards, then the tool (scope-checked inside), then the blackboard and the audit log.

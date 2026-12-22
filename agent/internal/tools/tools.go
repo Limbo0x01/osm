@@ -350,7 +350,7 @@ func (t *Tools) scopeBlocked(in string, err error) Result {
 // allowed asks the user (t.Ask) about a call that passed its checks; false comes with the result the model sees.
 func (t *Tools) allowed(ctx context.Context, name, in string) (Result, bool) {
 	if t.Plan && !t.ReadOnly(name, in) {
-		return Result{Input: in, Blocked: "plan mode", Out: "(not run: plan mode: only looking. Put this step in the plan.)"}, false
+		return Result{Input: in, Blocked: "plan mode", Out: "(not run: plan mode: only looking. Put this step in the plan or report. What works: read, grep, glob, GET requests, and shell commands made of ls, cat, head, tail, grep, find, file, stat, strings, jq and the like, without > or $().)"}, false
 	}
 	if t.Ask != nil && !t.Ask(ctx, name, in) {
 		return Result{Input: in, Blocked: "the user declined", Out: "(not run: the user declined)"}, false
@@ -380,7 +380,7 @@ var readOnlyCmds = map[string][]string{
 	"ls": nil, "cat": nil, "head": nil, "tail": nil, "strings": nil, "grep": nil, "wc": nil, "stat": nil, "pwd": nil,
 	"echo": nil, "cd": nil, "base64": nil, "base32": nil, "sha256sum": nil, "sha1sum": nil, "md5sum": nil, "od": nil,
 	"hexdump": nil, "tr": nil, "cut": nil, "rev": nil, "readelf": nil, "objdump": nil, "nm": nil, "diff": nil, "cmp": nil,
-	"id": nil, "uname": nil, "du": nil, "jq": nil,
+	"id": nil, "uname": nil, "true": nil, "which": nil, "du": nil, "jq": nil,
 	"file": {"-C", "--compile"},
 	"find": {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"},
 }
@@ -390,6 +390,8 @@ var readOnlyCmds = map[string][]string{
 // shortcut: no shell parser; quotes aren't understood, so a ; or | inside quotes splits and the call asks.
 func (t *Tools) ReadOnly(tool, input string) bool {
 	if t.Extra != nil && strings.HasPrefix(tool, "mcp__") {
+		t.Extra.mu.Lock() // a helper may be loading some
+		defer t.Extra.mu.Unlock()
 		m, ok := t.Extra.mcpTools[tool]
 		return ok && m.tool.Annotations.ReadOnlyHint
 	}
@@ -425,7 +427,11 @@ func (t *Tools) Independent(c Call) bool {
 	return false
 }
 
+// noErrors: "2>/dev/null" and "2>&1" as whole words, which write nothing.
+var noErrors = regexp.MustCompile(`\s2>(/dev/null|&1)(\s|[;|]|$)`)
+
 func readOnlyShell(input string) bool {
+	input = noErrors.ReplaceAllString(input, " $2")
 	if strings.ContainsAny(input, "`<>\n\r") || strings.Contains(input, "$(") {
 		return false
 	}

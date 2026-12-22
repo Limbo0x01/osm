@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"osm/internal/model"
+	"osm/internal/tools"
 )
 
 // say answers each request by what its conversation holds: helpers ask at the same time, in any order.
@@ -162,5 +163,71 @@ func TestHelperLimits(t *testing.T) {
 		if h.Status != "done" || h.Report != "partial report" || h.Calls != helperSteps {
 			t.Errorf("agent %d: %s, %d calls, %q", h.ID, h.Status, h.Calls, h.Report)
 		}
+	}
+}
+
+// A kind's instructions lead the helper's task, a read-only one can't write, and an unknown one doesn't start.
+func TestHelperKinds(t *testing.T) {
+	r := newRig(t)
+	r.eng.Cfg.Agents = []tools.Agent{{Name: "looker", Desc: "only \"looks\"", Prompt: "LOOK-HARD", ReadOnly: true}}
+	var refused bool
+	r.say(t, func(ctx context.Context, chat string) string {
+		switch {
+		case strings.Contains(chat, "MAIN") && !strings.Contains(chat, "no agent called"):
+			return delegateCalls(`{"task":"job","agent":"looker"}`, `{"task":"job","agent":"nobody"}`)
+		case strings.Contains(chat, "MAIN"):
+			return answer("done")
+		case strings.Contains(chat, "plan mode"):
+			refused = strings.Contains(chat, "LOOK-HARD")
+			return answer("report")
+		}
+		return shellCall("touch made.txt")
+	})
+	if ans, err := r.turn(context.Background()); ans != "done" || err != nil || !refused || len(r.eng.Helpers()) != 1 || r.eng.Tools.Plan {
+		t.Fatalf("%q, %v, refused %v, %+v", ans, err, refused, r.eng.Helpers())
+	}
+	var schema []map[string]any
+	if err := json.Unmarshal(r.eng.Schema(), &schema); err != nil || !strings.Contains(string(r.eng.Schema()), `"enum": ["looker"]`) {
+		t.Fatalf("%v: %s", err, r.eng.Schema())
+	}
+}
+
+// Each kind talks to its own model, general.md covers helpers of no kind, and AtOnce bounds how many work together.
+func TestHelpersOnOtherModels(t *testing.T) {
+	r := newRig(t)
+	var mu sync.Mutex
+	now, most, asked := 0, 0, 0
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		mu.Lock()
+		now, asked = now+1, asked+1
+		most = max(most, now)
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		mu.Lock()
+		now--
+		mu.Unlock()
+		if q.Header.Get("Authorization") != "Bearer k2" {
+			t.Error("not the kind's key")
+		}
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"from-other"}}]}`))
+	}))
+	defer other.Close()
+	r.eng.Cfg.AtOnce = 2
+	r.eng.Cfg.Agents = []tools.Agent{{Name: "general", Model: "big/x"}, {Name: "lost", Model: "gone/y"}, {Name: "same"}}
+	r.eng.Cfg.Models = map[string]HelperModel{"big/x": {Client: &model.Client{URL: other.URL, Key: "k2"}, Ctx: 50000}, "gone/y": {Err: "no provider"}}
+	r.say(t, func(ctx context.Context, chat string) string {
+		switch {
+		case strings.Contains(chat, "MAIN") && !strings.Contains(chat, "from-other"):
+			return delegateCalls(`{"task":"a"}`, `{"task":"b"}`, `{"task":"c"}`, `{"task":"d"}`, `{"task":"e","agent":"lost"}`, `{"task":"f","agent":"same"}`)
+		case strings.Contains(chat, "MAIN") && strings.Contains(chat, "gone/y can't be used: no provider") && strings.Contains(chat, "from-main"):
+			return answer("done")
+		}
+		return answer("from-main")
+	})
+	if ans, err := r.turn(context.Background()); ans != "done" || err != nil || asked != 4 || most != 2 {
+		t.Fatalf("%q, %v, asked %d, %d at once", ans, err, asked, most)
+	}
+	if s := string(r.eng.Schema()); strings.Contains(s, "general:") || !strings.Contains(s, `"lost"`) {
+		t.Fatalf("schema: %s", s)
 	}
 }

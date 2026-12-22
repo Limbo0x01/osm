@@ -19,21 +19,44 @@ import (
 // They run at the same time, in the main agent's jail, scope, /mode and plan mode, and log to its blackboard and
 // audit log. Each has its own guards and caps, so a job is bounded by its own caps plus maxHelpers times these.
 const (
-	maxHelpers   = 8 // started per job
-	atOnce       = 4 // running; the others wait
+	maxHelpers   = 8 // started per job, or twice Cfg.AtOnce if that is more
+	atOnce       = 4 // running, when Cfg.AtOnce doesn't say; the others wait
 	helperSteps  = 20
 	helperCalls  = 40
 	helperTokens = 60000 // generated
 )
 
-const delegateSchema = `{"type": "function", "function": {"name": "delegate", "description": "Hand a self-contained sub-task to a helper with a fresh context and the same tools; you get back only its short report. Use it for long explorations whose details you won't need. Several delegate calls in one reply run at the same time: split independent work that way.", "parameters": {"type": "object", "properties": {"title": {"type": "string", "description": "3 to 6 words, shown to the user"}, "task": {"type": "string", "description": "what to do and what to report, with every detail it needs: it sees nothing of this conversation"}, "background": {"type": "boolean", "description": "true: go on working, its report reaches you when it is done"}}, "required": ["task"]}}}`
+func delegateSchema(kinds []tools.Agent) string {
+	agent := ""
+	if len(kinds) > 0 {
+		var names, about []string
+		for _, k := range kinds {
+			if k.Name == "general" { // what leaving agent out means
+				continue
+			}
+			names, about = append(names, k.Name), append(about, k.Name+": "+cmp.Or(k.Desc, "no description"))
+		}
+		enum, _ := json.Marshal(names)
+		desc, _ := json.Marshal("a kind of helper; leave it out for a general one. " + strings.Join(about, "; "))
+		agent = `"agent": {"type": "string", "enum": ` + string(enum) + `, "description": ` + string(desc) + `}, `
+	}
+	return `{"type": "function", "function": {"name": "delegate", "description": "Hand a self-contained sub-task to a helper with a fresh context and the same tools; you get back only its short report. Use it for long explorations whose details you won't need. Several delegate calls in one reply run at the same time: split independent work that way.", "parameters": {"type": "object", "properties": {"title": {"type": "string", "description": "3 to 6 words, shown to the user"}, "task": {"type": "string", "description": "what to do and what to report, with every detail it needs: it sees nothing of this conversation"}, ` + agent + `"background": {"type": "boolean", "description": "true: go on working, its report reaches you when it is done"}}, "required": ["task"]}}}`
+}
+
+// HelperModel is the model a kind of helper asks for, ready to use. Err: why it can't be.
+type HelperModel struct {
+	Client *model.Client
+	Ctx    int
+	Err    string
+}
 
 // Helper is one helper as the screen shows it. Status: waiting | running | done | failed | stopped.
 type Helper struct {
 	ID                   int
-	Title, Task          string
+	Title, Kind, Task    string // Kind: the tools.Agent it is, "" = general
 	Status, Report       string
-	Steps, Tokens, Calls int // Tokens: its context, the last prompt and reply
+	Model                string // its own; "" = the main agent's
+	Steps, Tokens, Calls int    // Tokens: its context, the last prompt and reply
 	Start                time.Time
 	Took                 time.Duration // so far, while it runs
 	Log                  []Event       // its tool calls
@@ -89,28 +112,51 @@ func (e *Engine) StopHelper(id int) error {
 // startHelper starts the helper a delegate call asks for. first: the job's first helper's index. why: it wasn't started.
 func (e *Engine) startHelper(ctx context.Context, msgs []model.Msg, c tools.Call, first int) (h *helper, why string) {
 	var a struct {
-		Title, Task string
-		Background  bool
+		Title, Task, Agent string
+		Background         bool
 	}
 	if json.Unmarshal([]byte(c.Args), &a); strings.TrimSpace(a.Task) == "" {
 		return nil, `delegate needs {"task": "..."}`
 	}
-	if len(e.crew)-first >= maxHelpers {
-		return nil, fmt.Sprintf("(not started: %d helpers already worked on this request; do the rest yourself)", maxHelpers)
+	var kind tools.Agent
+	if i := slices.IndexFunc(e.Cfg.Agents, func(k tools.Agent) bool { return k.Name == "general" }); i >= 0 {
+		kind = e.Cfg.Agents[i]
 	}
-	if e.slots == nil {
-		e.slots = make(chan struct{}, atOnce)
+	if a.Agent != "" {
+		i := slices.IndexFunc(e.Cfg.Agents, func(k tools.Agent) bool { return k.Name == a.Agent })
+		if i < 0 {
+			return nil, fmt.Sprintf("(not started: no agent called %q; leave agent out for a general helper)", a.Agent)
+		}
+		kind = e.Cfg.Agents[i]
 	}
+	if n := max(maxHelpers, 2*e.Cfg.AtOnce); len(e.crew)-first >= n {
+		return nil, fmt.Sprintf("(not started: %d helpers already worked on this request; do the rest yourself)", n)
+	}
+	own, m := HelperModel{}, *e.Model
+	if kind.Model != "" {
+		if own = e.Cfg.Models[kind.Model]; own.Client == nil {
+			return nil, fmt.Sprintf("(not started: its model %s can't be used: %s)", kind.Model, cmp.Or(own.Err, "not set up"))
+		}
+		m = *own.Client
+	}
+	if len(e.crew) == first { // none of an earlier job's still runs
+		e.slots = make(chan struct{}, cmp.Or(e.Cfg.AtOnce, atOnce))
+	}
+	slots := e.slots
 	title := []rune(strings.Join(strings.Fields(cmp.Or(strings.TrimSpace(a.Title), a.Task)), " "))
 	hctx, cancel := context.WithCancel(ctx)
 	h = &helper{args: c.Args, background: a.Background, cancel: cancel, done: make(chan struct{}),
-		Helper: Helper{ID: len(e.crew) + 1, Title: string(title[:min(len(title), 60)]), Task: a.Task, Status: "waiting"}}
-	m := *e.Model
+		Helper: Helper{ID: len(e.crew) + 1, Title: string(title[:min(len(title), 60)]), Kind: a.Agent, Task: a.Task, Model: kind.Model, Status: "waiting"}}
+	m.Busy = nil                     // the status line is the main agent's
 	m.Stream = func(bool, string) {} // still streamed (a long reply must not time out), just not shown
 	child := &Engine{Model: &m, Tools: e.Tools.Helper(), State: e.State.Helper(a.Task), Audit: e.Audit, Hooks: e.Hooks, Cfg: e.Cfg,
 		Sup: &supervisor.Supervisor{Dir: e.Sup.Dir, BlockRepeats: e.Sup.BlockRepeats, Lessons: e.Sup.Lessons, MaxCalls: helperCalls, MaxTokens: helperTokens}}
 	child.Sup.NewJob()
-	child.Cfg.Delegate, child.Cfg.MaxSteps, child.Cfg.Live = false, helperSteps, nil
+	child.Cfg.Delegate, child.Cfg.MaxSteps, child.Cfg.Live, child.Cfg.Inbox = false, helperSteps, nil, nil
+	if own.Ctx > 0 {
+		child.Cfg.Ctx, child.Cfg.Reply = own.Ctx, min(8192, own.Ctx/4)
+	}
+	child.Tools.Plan = child.Tools.Plan || kind.ReadOnly
 	child.Cfg.Log = func(ev Event) {
 		ev.Sub = h.ID
 		e.crewMu.Lock()
@@ -123,7 +169,7 @@ func (e *Engine) startHelper(ctx context.Context, msgs []model.Msg, c tools.Call
 		e.crewMu.Unlock()
 		e.emit(ev)
 	}
-	task := []model.Msg{{Role: "user", Content: a.Task + "\n\nUse the tools as needed, then end with a short report: what you found, with exact values."}}
+	task := []model.Msg{{Role: "user", Content: strings.TrimSpace(kind.Prompt+"\n\n"+a.Task) + "\n\nUse the tools as needed, then end with a short report: what you found, with exact values."}}
 	if len(msgs) > 0 && msgs[0].Role == "system" {
 		task = append([]model.Msg{msgs[0]}, task...)
 	}
@@ -135,12 +181,12 @@ func (e *Engine) startHelper(ctx context.Context, msgs []model.Msg, c tools.Call
 		defer cancel()
 		status, report := "stopped", "(stopped before it started)"
 		select {
-		case e.slots <- struct{}{}:
+		case slots <- struct{}{}:
 			e.crewMu.Lock()
 			h.Status, h.Start = "running", time.Now()
 			e.crewMu.Unlock()
 			status, report = child.help(hctx, task)
-			<-e.slots
+			<-slots
 		case <-hctx.Done():
 		}
 		e.crewMu.Lock()
@@ -202,7 +248,7 @@ func (e *Engine) delegates(ctx context.Context, msgs []model.Msg, calls []tools.
 // report logs and shows an ended helper's report.
 func (e *Engine) report(h *helper) string {
 	h.told = true
-	e.Audit.Write("delegate", map[string]any{"id": h.ID, "task": h.Task, "status": h.Status, "report": h.Report})
+	e.Audit.Write("delegate", map[string]any{"id": h.ID, "task": h.Task, "model": h.Model, "status": h.Status, "report": h.Report})
 	e.note("[agent] agent %d %s: %d tool calls, %.0fs", h.ID, h.Status, h.Calls, h.Took.Seconds())
 	e.emit(Event{Kind: "tool", Tool: "delegate", Args: h.args, Out: h.Report})
 	return h.Report

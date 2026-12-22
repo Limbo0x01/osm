@@ -774,10 +774,99 @@ func TestTypingDuringAJobIsKept(t *testing.T) {
 	r.start()
 	r.typeKeys("wait\r")
 	r.waitFor(t, "Esc stops")
-	r.typeKeys("/think off\r") // queued while the job runs
+	r.typeKeys("/new\r") // queued while the job runs
 	r.waitFor(t, "queued")
-	r.waitFor(t, "thinking off")
+	r.waitFor(t, "new conversation")
 	r.exit(t)
+}
+
+// A message typed during a job reaches the model at its next step; one still unsent when Esc stops the job goes
+// back to the input line.
+func TestMessageDuringAJobReachesTheModel(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "sleep 1"), reply("ok-blue", ""), reply("", "sleep 9"), reply("last-one", ""))
+	r.start()
+	r.typeKeys("paint it\r")
+	r.waitFor(t, "Esc stops")
+	r.typeKeys("make it blue\r")
+	r.waitFor(t, "sent at the next step")
+	r.waitFor(t, "ok-blue")
+	if s := r.fake.sent(t, 1); !strings.Contains(s, "make it blue") || !strings.Contains(s, "paint it") {
+		t.Fatalf("not in the running job's next request: %s", s)
+	}
+	r.waitFor(t, "done in")
+	r.typeKeys("again\r")
+	r.waitFor(t, "sleep 9")
+	r.typeKeys("never mind\r")
+	time.Sleep(200 * time.Millisecond)
+	r.typeKeys("\x1b")
+	r.waitFor(t, "stopped (Esc)")
+	r.typeKeys(", go on\r") // joins the text that came back
+	r.waitFor(t, "last-one")
+	r.exit(t)
+	if s := r.fake.sent(t, 3); !strings.Contains(s, "never mind, go on") {
+		t.Fatalf("the unsent message was lost: %s", s)
+	}
+}
+
+// Commands that only look answer while a job runs; the ones that would change it under its feet wait.
+func TestCommandsDuringAJob(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "sleep 4"), reply("side-answer", ""), reply("job-over", ""))
+	r.start()
+	r.typeKeys("work\r")
+	r.waitFor(t, "sleep 4")
+	time.Sleep(300 * time.Millisecond) // the reply is in, the command runs
+	r.typeKeys("/btw how is it going\r")
+	r.waitFor(t, "side-answer")
+	if !strings.Contains(r.fake.sent(t, 1), "running right now for this request: work") {
+		t.Fatal("the side question doesn't know the job")
+	}
+	r.typeKeys("/status\r", "/cost\r", "/context\r", "/tasks\r", "/findings\r", "/jobs\r", "/think low\r", "/steps 7\r", "/btw\r",
+		"/mode ask\r", "/agents max 6\r", "/agents max 99\r")
+	r.waitFor(t, "1 to 16")
+	for _, s := range []string{"think high · 10 steps", "tokens in", "no task list yet", "nothing yet: a claim", "no background jobs",
+		"thinking low", "per message: 7", "mode: ask", "up to 6 agents at once"} {
+		if !strings.Contains(r.screen(), s) {
+			t.Errorf("no %q during the job", s)
+		}
+	}
+	if strings.Contains(r.screen(), "job-over") {
+		t.Fatal("the job ended before the commands ran")
+	}
+	r.typeKeys("/compact\r")
+	r.waitFor(t, "(queued)")
+	r.waitFor(t, "job-over")
+	r.waitFor(t, "compacted:")
+	r.exit(t)
+	if cfg, err := config.Load(r.cfgPath); err != nil || cfg.AtOnce != 6 {
+		t.Fatalf("%v, %+v", err, cfg)
+	}
+}
+
+// A kind's model comes from the config, with its key; one that can't be used says why.
+func TestAgentModels(t *testing.T) {
+	host := httptest.NewServer(&fakeLLM{hostTools: true})
+	defer host.Close()
+	cfg := &config.Config{Model: "local/a", Provider: map[string]config.Provider{
+		"big":  {Options: config.Options{BaseURL: "http://127.0.0.1:1/v1", APIKey: "k"}},
+		"open": {Options: config.Options{BaseURL: host.URL + "/v1"}}}}
+	kinds := []tools.Agent{{Name: "a"}, {Name: "b", Model: "big/m/1"}, {Name: "c", Model: "nope/x"}, {Name: "d", Model: "open/z"}}
+	win := func(prov, _ string, _ config.Provider) int { return map[string]int{"big": 200000}[prov] }
+	got := agentModels(cfg, kinds, true, win, []string{"k"})
+	if m := got["big/m/1"]; len(got) != 3 || m.Client == nil || m.Client.Key != "k" || m.Client.Model != "m/1" || m.Ctx != 200000 || len(m.Client.Mask) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	if !strings.Contains(got["nope/x"].Err, "nope") || !strings.Contains(got["open/z"].Err, "--tools") || got["open/z"].Client != nil {
+		t.Fatalf("%+v", got)
+	}
+	if got := agentModels(cfg, kinds, false, win, nil); got["open/z"].Client == nil || cfg.Model != "local/a" {
+		t.Fatalf("without a target it is fine: %+v", got)
+	}
 }
 
 func TestToolLineShowsTheCommandsFirstLine(t *testing.T) {
@@ -1195,11 +1284,11 @@ func TestModelsFindsAndKeepsALocalServer(t *testing.T) {
 }
 
 func TestModelServerErrorsSayItOnce(t *testing.T) {
-	loading := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, `{"error":{"message":"Loading model"}}`, 503)
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":{"message":"out of memory"}}`, 500)
 	}))
-	defer loading.Close()
-	for url, want := range map[string]string{"http://127.0.0.1:1/v1": "connection refused", loading.URL + "/v1": "Loading model"} {
+	defer broken.Close()
+	for url, want := range map[string]string{"http://127.0.0.1:1/v1": "connection refused", broken.URL + "/v1": "out of memory"} {
 		r := newChat(t, `{"provider":{"local":{"options":{"baseURL":"`+url+`"}}}}`)
 		r.start()
 		r.typeKeys("hi\r")
@@ -1209,6 +1298,21 @@ func TestModelServerErrorsSayItOnce(t *testing.T) {
 			t.Fatalf("want \"model server:\" once: %s", out)
 		}
 	}
+}
+
+// A busy server: the status line says what it answered while osm waits to ask again, and Esc ends the wait.
+func TestBusyModelServerIsShown(t *testing.T) {
+	busy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":{"message":"Loading model"}}`, 503)
+	}))
+	defer busy.Close()
+	r := newChat(t, `{"provider":{"local":{"options":{"baseURL":"`+busy.URL+`/v1"}}}}`)
+	r.start()
+	r.typeKeys("hi\r")
+	r.waitFor(t, "asking again in 2s (HTTP 503:")
+	r.typeKeys("\x1b")
+	r.waitFor(t, "stopped (Esc)")
+	r.exit(t)
 }
 
 // /btw: one request, no tools, answer inline, and the second /btw's snapshot proves

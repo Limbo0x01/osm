@@ -141,6 +141,13 @@ func (s *State) Proven(claim string) bool {
 	return slices.ContainsFunc(s.Findings, func(f evidence.Verdict) bool { return f.OK && f.Claim == claim })
 }
 
+// AddTask: the user added to the job while it ran.
+func (s *State) AddTask(text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Task += "\n\nThe user added: " + text
+}
+
 func (s *State) Step() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -179,6 +186,12 @@ func short(s string, n int) string {
 
 // TaskList: the task list, one "☐ text" or "☑ text" line per task; "" when there is none.
 func (s *State) TaskList() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.taskList()
+}
+
+func (s *State) taskList() string {
 	var l []string
 	for _, t := range s.Tasks {
 		l = append(l, map[bool]string{true: "☑ ", false: "☐ "}[t.Done]+t.Text)
@@ -201,7 +214,7 @@ func (s *State) Summary(max int) string {
 			tail, n = append(tail, fmt.Sprintf("rejected answer %s: %s", v.Claim, v.Reason)), n+1
 		}
 	}
-	if l := s.TaskList(); l != "" {
+	if l := s.taskList(); l != "" {
 		tail = append(tail, "tasks:\n"+l)
 	}
 	head := "[State so far, from the engine's log (outputs shortened):"
