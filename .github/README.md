@@ -117,7 +117,7 @@ Start `osm` and connect a provider once. osm saves it in `~/.osm/config.json`:
 
 ```
 /connect anthropic      paste your key, or press Enter to use $ANTHROPIC_API_KEY
-/models                 pick the model (it lists what each provider serves)
+/model                  pick the model: ↑/↓ and Enter, or its number; ←/→ sets thinking; s: this chat only
 ```
 
 Known providers: `anthropic`, `openai`, `openrouter`, `gemini`, `deepseek`, `mistral`, `xai`, `groq`,

@@ -558,7 +558,11 @@ func (c *chat) drawPrompt() {
 	lines, row, col := c.typed(w)
 	if c.suggestion() != nil {
 		for _, l := range c.cmds.Lines(w, 8)[1:] {
-			lines = append(lines, c.scr.Style(term.Dim, l))
+			st := term.Dim
+			if strings.HasPrefix(l, "  › ") {
+				st = term.Cyan
+			}
+			lines = append(lines, c.scr.Style(st, l))
 		}
 	}
 	c.mu.Lock()
@@ -1116,28 +1120,56 @@ func (c *chat) models() {
 	c.scr.Bottom([]string{c.scr.Style(term.Dim, "asking the servers which models they serve…")}, 0)
 	var items []term.Item
 	found := map[string]config.Entry{}
-	for _, e := range config.Discover(context.Background(), c.cfg, nil) {
+	all := config.Discover(context.Background(), c.cfg, nil)
+	served := map[string]int{}
+	for _, e := range all {
+		served[e.Provider]++
+	}
+	prov, id, _, _, _ := c.cfg.Current()
+	for _, e := range all {
 		g := e.Provider + "  " + e.URL
 		if e.Offline {
 			g += "  (offline)"
 		} else if e.New {
 			g += "  (found running)"
 		}
-		it := term.Item{Group: g, Label: e.ID, Detail: e.Name, Value: e.Provider + "/" + e.ID}
+		it := term.Item{Group: g, Label: e.ID, Value: e.Provider + "/" + e.ID,
+			Now: e.Provider == prov && e.ID != "" && (e.ID == id || id == "" && served[prov] == 1)}
+		if e.Name != e.ID {
+			it.Detail = e.Name
+		}
 		found[it.Value] = e
 		if e.Context > 0 {
-			it.Detail = strings.TrimSpace(fmt.Sprintf("%s  %dk", e.Name, e.Context/1000))
+			it.Detail = strings.TrimSpace(fmt.Sprintf("%s  %dk context", it.Detail, e.Context/1000))
 		}
 		if e.ID == "" {
 			it.Label, it.Off = "(no models listed)", true
 		}
 		items = append(items, it)
 	}
-	pick := c.pick(&term.List{Title: "Select model", Items: items})
+	effort, session := slices.Index(model.Efforts, c.effort), false
+	l := &term.List{Title: "Select model", Items: items, Hint: "s to use it in this chat only",
+		Note: "Enter makes it the default for new chats too. Type to filter.",
+		Foot: func() string { return "◐ thinking " + model.Efforts[effort] + "  ←/→ to adjust" }}
+	l.On = func(k term.Key) (handled, enter bool) {
+		session = k.Code == term.Rune && k.Rune == 's' && l.Filter.Text() == ""
+		switch k.Code {
+		case term.Left:
+			effort = max(0, effort-1)
+		case term.Right:
+			effort = min(len(model.Efforts)-1, effort+1)
+		default:
+			return session, session
+		}
+		return true, false
+	}
+	pick := c.pick(l)
 	if pick == nil {
+		c.say(term.Dim, "kept "+c.modelName())
 		return
 	}
-	c.save(func(f *config.Config) {
+	c.effort = model.Efforts[effort]
+	use := func(f *config.Config) {
 		e := found[pick.Value]
 		if e.New { // a server found on its usual port joins the config
 			f.Provider[e.Provider] = config.Provider{Options: config.Options{BaseURL: e.URL}}
@@ -1150,12 +1182,20 @@ func (c *chat) models() {
 			f.Provider[e.Provider] = p
 		}
 		f.Model = pick.Value
-	})
-	c.say(term.Green, "model: "+pick.Value)
+	}
+	note := " · thinking " + c.effort
+	if session {
+		use(c.cfg)
+		note += " · this chat only"
+	} else {
+		c.save(use)
+	}
+	c.say(term.Green, "model: "+pick.Value+note)
 }
 
 // pick shows a list until one item is picked (nil: Esc, or the input ended).
 func (c *chat) pick(l *term.List) *term.Item {
+	l.Start()
 	c.drawList(l)
 	for k := range c.keys {
 		done, pick := l.Handle(k)
@@ -1168,11 +1208,11 @@ func (c *chat) pick(l *term.List) *term.Item {
 }
 
 func (c *chat) drawList(l *term.List) {
-	lines := l.Lines(c.o.Width(), 12)
-	for i := range lines {
-		lines[i] = c.scr.Style(term.Plain, lines[i])
+	h := term.Height(1)
+	if c.scr.Height != nil {
+		h = c.scr.Height()
 	}
-	c.scr.Bottom(lines, 0)
+	c.scr.Bottom(l.Menu(c.o.Width(), min(14, h-10), c.scr.Style), 0)
 }
 
 // ask reads one answer on the input line; Esc or Ctrl-C cancels (ok=false). Masked answers are never echoed.

@@ -2070,3 +2070,17 @@ func TestCommandsAreColoredInTheInput(t *testing.T) {
 		t.Errorf("the sent message isn't colored: %q", s)
 	}
 }
+
+// ←/→ in the model list sets the thinking level; s picks for this chat only: the config file keeps its model.
+func TestModelListForThisChatOnly(t *testing.T) {
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/model\r")
+	r.waitFor(t, "Model Two")
+	r.typeKeys("\x1b[C", "\x1b[B", "s")
+	r.waitFor(t, "thinking xhigh · this chat only")
+	r.exit(t)
+	if b, _ := os.ReadFile(r.cfgPath); strings.Contains(string(b), `"model"`) {
+		t.Fatalf("saved for new chats too: %s", b)
+	}
+}
