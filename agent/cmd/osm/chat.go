@@ -1548,7 +1548,7 @@ func (c *chat) allow(ctx context.Context, tool, input string) bool {
 	c.mu.Unlock()
 	// a request as a test account that may change something on the target asks in every mode, until the user allows them
 	// for this conversation. prove_change writes to another account's data: always.
-	change := tool == "prove_change" || tool == "request_as" && !c.eng.Tools.ReadOnly(tool, input)
+	change := tool == "prove_change" || tools.Drastic(tool, input) || tool == "request_as" && !c.eng.Tools.ReadOnly(tool, input)
 	switch {
 	case change && tool == "request_as" && changes,
 		!change && (mode == "yolo" || mode == "plan"), // plan: the tools let only reads through
@@ -1948,6 +1948,7 @@ func (c *chat) job(msg string) {
 	}
 	e.State.Task = msg
 	before := len(e.State.Execs)
+	e.Tools.Resume() // the user read why osm stopped, and wrote again
 	flags := flagTalk.MatchString(msg) || slices.ContainsFunc(c.msgs, func(m model.Msg) bool {
 		return m.Role == "user" && flagTalk.MatchString(m.Content)
 	})
@@ -2023,6 +2024,10 @@ func (c *chat) job(msg string) {
 		c.say(term.Red, "stopped by the kill switch "+c.o.Kill)
 	case r.stop != "":
 		c.say(term.Dim, "stopped: "+r.stop)
+	}
+	if left := e.Coverage(before); left != "" {
+		c.say(term.Dim, term.Clean(left))
+		c.tell("After your last answer the user was shown this:\n" + left)
 	}
 	solved := false
 	if r.answer != "" {

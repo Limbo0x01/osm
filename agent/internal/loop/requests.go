@@ -24,7 +24,10 @@ type address struct {
 	last    map[string]map[string]string
 }
 
-const maxListed = 15 // addresses in a list for the model
+const (
+	maxListed = 15 // addresses in a list for the model
+	maxShown  = 8  // and for the user
+)
 
 var (
 	urlRE        = regexp.MustCompile(`https?://[^\s"'<>\\|;)]+`)
@@ -185,7 +188,8 @@ func record(execs []blackboard.Exec) string {
 
 // untested: what a hunt with test accounts leaves open. unsure: addresses that gave an object, but where no account
 // was seen getting or being refused another's. broken: ones that may lack a parameter. unseen: addresses in what the target sent that nobody requested.
-func untested(execs []blackboard.Exec) (unsure, unseen, broken []string) {
+// acts: such addresses that change something or make accounts by their name.
+func untested(execs []blackboard.Exec) (unsure, unseen, broken, acts []string) {
 	all := addresses(execs)
 	var paths []string // of every request, without host and query
 	hosts := map[string]bool{}
@@ -195,12 +199,12 @@ func untested(execs []blackboard.Exec) (unsure, unseen, broken []string) {
 		host, path, _ := strings.Cut(raw, "/")
 		path, _, _ = strings.Cut(path, "?")
 		hosts[host], paths = true, append(paths, "/"+path)
-		if !a.ok && len(a.ids) == 0 && strings.HasPrefix(a.shape, "GET ") && !strings.Contains(path, "{id}") && len(broken) < maxListed &&
+		if !a.ok && len(a.ids) == 0 && strings.HasPrefix(a.shape, "GET ") && !strings.Contains(path, "{id}") &&
 			slices.ContainsFunc(a.who, func(w string) bool { return incompleteRE.MatchString(w) }) &&
 			!slices.ContainsFunc(all, func(b *address) bool { return b.ok && strings.HasPrefix(b.shape, a.shape+"?") }) {
 			broken = append(broken, a.shape)
 		}
-		if a.ok && !a.settled && len(a.ids) > 0 && strings.HasPrefix(a.shape, "GET ") && len(unsure) < maxListed {
+		if a.ok && !a.settled && len(a.ids) > 0 && strings.HasPrefix(a.shape, "GET ") {
 			unsure = append(unsure, a.shape+"  (tried id "+strings.Join(a.ids[:min(len(a.ids), 5)], ", ")+")")
 		}
 	}
@@ -221,22 +225,70 @@ func untested(execs []blackboard.Exec) (unsure, unseen, broken []string) {
 				i := strings.LastIndex(q+"/", p+"/")
 				return i >= 0 && (len(q) == i+len(p) || strings.HasPrefix(q[i+len(p):], "/{id}"))
 			}
-			if strings.Count(p, "/") < 2 || actionRE.MatchString(p) ||
-				slices.Contains(unseen, p) || slices.ContainsFunc(paths, known) {
+			if strings.Count(p, "/") < 2 || slices.Contains(unseen, p) || slices.Contains(acts, p) || slices.ContainsFunc(paths, known) {
+				continue
+			}
+			if actionRE.MatchString(p) {
+				acts = append(acts, p)
 				continue
 			}
 			unseen = append(unseen, p)
 		}
 	}
 	// output cut in the middle of a path leaves its start: "/api/v2/use" beside "/api/v2/user"
-	whole := append(slices.Clone(unseen), paths...)
-	unseen = slices.DeleteFunc(unseen, func(p string) bool {
+	whole := slices.Concat(unseen, acts, paths)
+	start := func(p string) bool {
 		return slices.ContainsFunc(whole, func(q string) bool {
 			i := strings.Index(q, p)
 			return i >= 0 && len(q) > i+len(p) && q[i+len(p)] != '/'
 		})
-	})
-	return unsure, unseen[:min(len(unseen), maxListed)], broken
+	}
+	return unsure, slices.DeleteFunc(unseen, start), broken, slices.DeleteFunc(acts, start)
+}
+
+// Coverage is what the user reads after a hunt: what the log says was left untested, and why. "nothing found" alone
+// looks like "nothing there". "" when the calls since from were no hunt and nothing was stopped.
+func (e *Engine) Coverage(from int) string {
+	log := e.State.Log()
+	stopped := e.Tools.Stopped()
+	from = min(from, len(log))
+	if len(stopped) == 0 && !e.hunted(log[from:]) {
+		return ""
+	}
+	var s strings.Builder
+	for _, h := range stopped {
+		s.WriteString("osm stopped sending requests: " + h + ". Look at the account and the site first; your next message lets osm send again.\n")
+	}
+	if !e.hunted(log[from:]) {
+		return strings.TrimSpace(s.String())
+	}
+	all, settled := addresses(log), 0
+	for _, a := range all {
+		if a.settled {
+			settled++
+		}
+	}
+	unsure, unseen, broken, acts := untested(log)
+	fmt.Fprintf(&s, "Tested, from osm's log: %d addresses requested. On %d it is clear whether one account gets at another's data.\n", len(all), settled)
+	list := func(title string, l []string) {
+		if len(l) == 0 {
+			return
+		}
+		more := ""
+		if n := len(l) - maxShown; n > 0 {
+			l, more = l[:maxShown], fmt.Sprintf("\n    and %d more", n)
+		}
+		s.WriteString("  " + title + ":\n    " + strings.Join(l, "\n    ") + more + "\n")
+	}
+	list("Not clear: no account was seen getting another's object, or being refused it", unsure)
+	list("Never requested, but named in the site's pages, scripts or answers", unseen)
+	list("Only gave errors (400, 422, 500), so maybe a parameter was missing", broken)
+	list("Not tried, because by their name they change something", acts)
+	if len(unsure)+len(unseen)+len(broken)+len(acts) == 0 {
+		s.WriteString("  Nothing osm saw was left open. Pages it never saw are not in this.\n")
+	}
+	s.WriteString("  Other kinds of bugs are not counted here.")
+	return s.String()
 }
 
 var baseRE = regexp.MustCompile(`^GET (https?://[^/]+(?:/[^/?{}]+)*?/(?:api|rest))/`)
@@ -258,7 +310,10 @@ func unguessed(execs []blackboard.Exec) (out []string) {
 
 // reminder is what a hunt is told once, when it wants to end; "" when nothing is open.
 func reminder(execs []blackboard.Exec) string {
-	unsure, unseen, broken := untested(execs)
+	unsure, unseen, broken, _ := untested(execs)
+	for _, l := range []*[]string{&unsure, &unseen, &broken} {
+		*l = (*l)[:min(len(*l), maxListed)]
+	}
 	bases := unguessed(execs)
 	if len(unsure)+len(unseen)+len(broken)+len(bases) == 0 {
 		return ""

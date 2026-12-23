@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -18,14 +19,15 @@ import (
 const jobCap = 2 * time.Hour
 
 type job struct {
-	id            int
-	command, log  string
-	start         time.Time
-	cancel        context.CancelFunc
-	done          chan struct{} // closed when it ends; exit and took are set before
-	exit          int
-	took          time.Duration
-	stopped, capd bool
+	id           int
+	command, log string
+	start        time.Time
+	cancel       context.CancelFunc
+	done         chan struct{} // closed when it ends; exit and took are set before
+	exit         int
+	took         time.Duration
+	stopped      atomic.Bool
+	capd         bool
 }
 
 type JobInfo struct {
@@ -49,7 +51,7 @@ func (j *job) status() string {
 	switch {
 	case j.running():
 		return fmt.Sprintf("job %d: running for %s", j.id, time.Since(j.start).Round(time.Second))
-	case j.stopped:
+	case j.stopped.Load():
 		return fmt.Sprintf("job %d: stopped after %s", j.id, j.took.Round(time.Second))
 	case j.capd:
 		return fmt.Sprintf("job %d: killed at the %s cap", j.id, jobCap)
@@ -82,7 +84,13 @@ func (t *Tools) jobStart(ctx context.Context, command string) Result {
 		jctx, stop = t.Watch(jctx)
 		cancel = both(stop, cancel)
 	}
-	cmd := t.box().command(jctx, "bash", "-c", command)
+	b := t.box()
+	b.Net = b.Net && len(t.Stopped()) == 0
+	end := func() string { return "" }
+	if b.Net {
+		jctx, end = t.watch(jctx, command)
+	}
+	cmd := b.command(jctx, "bash", "-c", command)
 	cmd.Stdout, cmd.Stderr = f, f
 	if err := cmd.Start(); err != nil {
 		cancel()
@@ -92,8 +100,11 @@ func (t *Tools) jobStart(ctx context.Context, command string) Result {
 	j := &job{id: id, command: command, log: log, start: time.Now(), cancel: cancel, done: make(chan struct{})}
 	go func() {
 		cmd.Wait()
-		f.Close()
 		j.exit, j.took, j.capd = cmd.ProcessState.ExitCode(), time.Since(j.start), errors.Is(jctx.Err(), context.DeadlineExceeded)
+		if why := end(); why != "" {
+			fmt.Fprintln(f, "\n[osm] Ended early: "+why)
+		}
+		f.Close()
 		close(j.done)
 		cancel()
 	}()
@@ -165,7 +176,7 @@ func (t *Tools) StopJob(id int) error {
 	if !j.running() {
 		return fmt.Errorf("job %d already ended", id)
 	}
-	j.stopped = true
+	j.stopped.Store(true)
 	j.cancel()
 	select {
 	case <-j.done:

@@ -405,6 +405,9 @@ func run() int {
 		}
 		wallSeconds = time.Since(t0).Seconds()
 		fmt.Fprintf(os.Stderr, "osm: done in %.1fs (%d steps)\n", wallSeconds, st.Steps)
+		if left := eng.Coverage(before); left != "" {
+			fmt.Fprintln(os.Stderr, term.Clean(left))
+		}
 		lessons.RecordUse(filepath.Join(home, ".osm", "lessons"), st.Execs[before:], status == "solved")
 		if *saveLesson && status == "solved" {
 			lessonsDir := filepath.Join(home, ".osm", "lessons")

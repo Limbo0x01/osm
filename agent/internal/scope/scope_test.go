@@ -84,6 +84,7 @@ func TestCommandInScope(t *testing.T) {
 		`for p in /robots.txt /jmzbgtytme; do echo "== $p"; curl -s -i http://127.0.0.1:8101$p; done`,
 		"cat > inv.py <<'EOF'\n# each round's constants\nprint('x')\nEOF\npython3 inv.py", // heredoc body isn't shell syntax
 		"cat <<-EOF > a.txt\n\tdon't\n\tEOF\ncat a.txt", "cat <<< 'here string'",
+		"cat > a.md <<'EOF'\n```sh\nls\n```\n``\nEOF", "echo $()",
 	} {
 		if err := s.CheckCommand(c); err != nil {
 			t.Errorf("CheckCommand(%q) = %v, want allowed", c, err)

@@ -35,7 +35,10 @@ func TestWhatAHuntLeftOpen(t *testing.T) {
 		{Tool: "request_as", Ran: false, Input: "GET http://t.test:80/api/blocked/5 as alice"},
 	}
 	execs = append(execs, asked("alice", "/api/report2", "400", ""), asked("alice", "/api/report3", "500", ""), asked("alice", "/api/report3?rid=1", "200", ""))
-	unsure, unseen, broken := untested(execs)
+	unsure, unseen, broken, acts := untested(execs)
+	if !slices.Equal(acts, []string{"/api/auth/login"}) {
+		t.Errorf("acts: %q", acts)
+	}
 	if !slices.Equal(broken, []string{"GET http://t.test:80/api/report2"}) {
 		t.Errorf("broken: %q", broken)
 	}
@@ -97,5 +100,22 @@ func TestReminderNamesUntriedStaffLists(t *testing.T) {
 	}
 	if got := unguessed(append(execs, x("GET http://h/shop/api/{common} as all", ""))); len(got) != 0 {
 		t.Fatalf("tried already: %q", got)
+	}
+}
+
+func TestCoverageTellsTheUserWhatIsLeft(t *testing.T) {
+	e := &Engine{State: &blackboard.State{}, Tools: &tools.Tools{}}
+	e.State.AddExec("http_request", "curl -s -i -m 20 -X GET http://t.test/main.js", "HTTP/1.1 200 OK\n\n"+`"/api/orders/","/api/secret/list","/api/user/delete"`, true)
+	if got := e.Coverage(0); got != "" {
+		t.Errorf("no hunt, yet: %s", got)
+	}
+	for i := range huntCalls {
+		e.State.AddExec("request_as", fmt.Sprintf("GET http://t.test/api/orders/%d as alice", i+1), "HTTP/1.1 200 OK\n\nx", true)
+	}
+	got := e.Coverage(0)
+	for _, want := range []string{"2 addresses requested. On 0", "/api/orders/{id}", "/api/secret/list", "change something:\n    /api/user/delete"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
 	}
 }
