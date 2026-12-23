@@ -40,7 +40,7 @@ func TestNucleiReport(t *testing.T) {
 		"[FTL] Could not run nuclei: no templates provided for scan": "DID NOT RUN",
 		"": "DID NOT RUN",
 		"[0:00:03] | Errors: 50 | Requests: 55/90 (61%)\n[INF] Scan completed":   "MOST REQUESTS FAILED",
-		stats + "[INF] Skipped a.test:80 from target list\n[INF] Scan completed": "Skipped a.test:80",
+		stats + "[INF] Skipped a.test:80 from target list\n[INF] Scan completed": "GAVE UP ON a.test:80",
 	} {
 		if got := nucleiReport(raw, hosts, time.Second); !strings.Contains(got, want) {
 			t.Errorf("%q gave:\n%s", raw, got)

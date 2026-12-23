@@ -150,7 +150,7 @@ func (t *Tools) nuclei(ctx context.Context, urls, check, account string) Result 
 // nucleiReport: the matches, worst first, and how much of the scan ran. Without that, a scan that failed or was cut
 // short would read as a clean target.
 func nucleiReport(raw string, hosts []string, took time.Duration) string {
-	var hits, bad, last []string
+	var hits, bad, gone, last []string
 	finished := false
 	for _, l := range strings.Split(raw, "\n") {
 		l = strings.TrimSpace(l)
@@ -163,9 +163,14 @@ func nucleiReport(raw string, hosts []string, took time.Duration) string {
 			last = nucleiDone.FindStringSubmatch(l)
 		case strings.Contains(l, "Scan completed"):
 			finished = true
-		case strings.Contains(l, "FTL") || strings.HasPrefix(l, "fatal error: ") || strings.HasPrefix(l, "(network sandbox"),
-			slices.ContainsFunc(hosts, func(h string) bool { return strings.Contains(l, "Skipped "+h+" ") }): // it gave up on the target
+		case strings.Contains(l, "FTL") || strings.HasPrefix(l, "fatal error: ") || strings.HasPrefix(l, "(network sandbox"):
 			bad = append(bad, l)
+		default:
+			for _, h := range hosts {
+				if strings.Contains(l, "Skipped "+h+" ") && !slices.Contains(gone, h) {
+					gone = append(gone, h)
+				}
+			}
 		}
 	}
 	rank := []string{"critical", "high", "medium", "low", "unknown", "info"}
@@ -191,6 +196,9 @@ func nucleiReport(raw string, hosts []string, took time.Duration) string {
 				head += ". MOST REQUESTS FAILED: is the target up? This says little about it"
 			}
 		}
+	}
+	if len(gone) > 0 {
+		head += ". NUCLEI GAVE UP ON " + strings.Join(gone, ", ") + ", which stopped answering: the rest is untested there"
 	}
 	if len(hits) > 0 {
 		head += ". These are leads, not proven bugs: check each with a request of your own"
