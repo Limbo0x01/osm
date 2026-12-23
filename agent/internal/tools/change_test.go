@@ -156,8 +156,12 @@ func TestProveChangePutsBackAfterStop(t *testing.T) {
 	srv := httptest.NewServer(n)
 	defer srv.Close()
 	ctx, stop := context.WithCancel(context.Background())
+	n.mu.Lock() // the server's goroutine reads it
 	n.stop = stop
+	n.mu.Unlock()
 	r := tl.proveChange(ctx, "bob", "alice", srv.URL+"/bob", "note", "PATCH", srv.URL+"/open", `{"note":"{{osm}}"}`)
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	if n.note["bob"] != `it's "bob" & co` || !strings.Contains(r.Out, "Put back") {
 		t.Fatalf("left as %q\n%s", n.note["bob"], r.Out)
 	}
