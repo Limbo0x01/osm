@@ -48,6 +48,18 @@ var ProofTalk = regexp.MustCompile(`(?i)\b(xss|ssrf|xxe|cross-site scripting|ser
 // Offer has the tools a task is about ready from the first step, and says how a hunt goes with them; "" when it isn't
 // about these. Models don't go looking in load for them.
 func (t *Tools) Offer(ctx context.Context, task string) string {
+	var how []string
+	if t.Extra != nil && t.Extra.Caido != nil && !t.guided && caidoTalk.MatchString(task) {
+		t.guided = true
+		how = append(how, strings.TrimSpace(caidoGuide))
+	}
+	if s := t.offerProofs(ctx, task); s != "" {
+		how = append(how, s)
+	}
+	return strings.Join(how, "\n\n")
+}
+
+func (t *Tools) offerProofs(ctx context.Context, task string) string {
 	if t.Extra == nil || !t.Box.Net || !ProofTalk.MatchString(task) {
 		return ""
 	}

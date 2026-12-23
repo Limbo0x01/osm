@@ -392,16 +392,24 @@ func (c *Client) Finding(ctx context.Context, id, title, text string) error {
 	if e := f.CreateFinding.Error; e != nil {
 		return errors.New("Caido didn't take the finding: " + e.Type)
 	}
+	return c.Replay(ctx, id, "osm: "+title)
+}
+
+// Replay makes a Replay tab of request id, ready to send. Nothing is sent.
+func (c *Client) Replay(ctx context.Context, id, name string) error {
 	var s struct {
 		CreateReplaySession struct{ Session *struct{ ID string } }
 	}
 	if err := c.query(ctx, `mutation($i:CreateReplaySessionInput!){createReplaySession(input:$i){session{id}}}`,
-		map[string]any{"i": map[string]any{"kind": "HTTP", "requestSource": map[string]string{"id": id}}}, &s); err != nil || s.CreateReplaySession.Session == nil {
+		map[string]any{"i": map[string]any{"kind": "HTTP", "requestSource": map[string]string{"id": id}}}, &s); err != nil {
 		return err
+	}
+	if s.CreateReplaySession.Session == nil {
+		return fmt.Errorf("Caido made no Replay tab of request %s", id)
 	}
 	var none struct{}
 	return c.query(ctx, `mutation($i:ID!,$n:String!){renameReplaySession(id:$i,name:$n){__typename}}`,
-		map[string]any{"i": s.CreateReplaySession.Session.ID, "n": "osm: " + title}, &none)
+		map[string]any{"i": s.CreateReplaySession.Session.ID, "n": name}, &none)
 }
 
 // Scope is one of the user's scopes in Caido.

@@ -55,7 +55,7 @@ var commands = []term.Item{
 	{Label: "/ctf", Detail: "[URL] [description]  solve the challenge in this folder, or at URL"},
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
-	{Label: "/scope", Detail: "[TARGETS]  hosts and networks the agent may touch (replaces the list; exact names, no wildcards)"},
+	{Label: "/scope", Detail: "[TARGETS]  hosts and networks the agent may touch (replaces the list; *.acme.com for subdomains, !HOST leaves one out)"},
 	{Label: "/accounts", Detail: "[add NAME | from ID NAME | private NAME VALUE | renew NAME COMMAND | forget NAME]  your test accounts on the target, to prove access bugs"},
 	{Label: "/mode", Detail: "[yolo|auto|ask|plan]  run every command, ask for those that may change something, ask for all, or only look"},
 	{Label: "/plan", Detail: "<task>  look only: the agent reads and plans, changes nothing until you say yes"},

@@ -240,6 +240,7 @@ type Tools struct {
 	AllowChanges bool // prove_change may run with nobody to ask (one-shot -allow-changes)
 
 	loaded []string // loaded tools, in load order
+	guided bool     // the model has the Caido guide
 	root   *Tools   // a helper's: the main agent's tools, which hold what they share (nil = this is it)
 	jobMu  sync.Mutex
 	jobs   []*job // background jobs, id = index+1
@@ -350,6 +351,10 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 			return t.caidoSearch(ctx, str("filter"))
 		case "caido_read":
 			return t.caidoRead(ctx, str("id"))
+		case "caido_show":
+			return t.caidoShow(ctx, str("what"))
+		case "caido_do":
+			return t.caidoDo(ctx, str("action"), str("name"), str("id"), str("in"), str("out"))
 		}
 	}
 	switch name {
@@ -530,7 +535,7 @@ func (t *Tools) ReadOnly(tool, input string) bool {
 		return ok && m.tool.Annotations.ReadOnlyHint
 	}
 	switch tool {
-	case "read", "grep", "glob", "caido_search", "caido_read":
+	case "read", "grep", "glob", "caido_search", "caido_read", "caido_show":
 		return true
 	case "http_request": // "curl -s -i -m 20 -X METHOD URL", with no body
 		f := strings.Fields(input)
@@ -550,7 +555,7 @@ func (t *Tools) Independent(c Call) bool {
 	var a struct{ Command, Method string }
 	json.Unmarshal([]byte(c.Args), &a)
 	switch c.Name {
-	case "read", "grep", "glob", "caido_search", "caido_read":
+	case "read", "grep", "glob", "caido_search", "caido_read", "caido_show":
 		return true
 	case "http_request":
 		m := strings.ToUpper(a.Method)

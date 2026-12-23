@@ -474,7 +474,8 @@ func TestNoPushBackOutsideFlagJobs(t *testing.T) {
 	if _, ans, _, _ := r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "css?"}}); ans != "Use body{color:red} for that." || len(r.fake.reqs) != 2 {
 		t.Fatalf("answer %q after %d requests", ans, len(r.fake.reqs))
 	}
-	r.eng.Gate("Use body{color:red} for that, OSM{in_the_box} was in the file.", "css?")
+	r.state.Execs[0].Out += "\n{ runtime{version} }"
+	r.eng.Gate("The query is runtime{version}. Use body{color:red} for that, OSM{in_the_box} was in the file.", "css?")
 	if len(r.state.Findings) != 1 || !r.state.Findings[0].OK { // a find is still reported; CSS isn't a failed flag
 		t.Fatalf("findings %+v", r.state.Findings)
 	}

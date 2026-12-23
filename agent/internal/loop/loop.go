@@ -167,12 +167,18 @@ func (e *Engine) finish(status, reason string) (string, error) {
 	return status, e.State.Save()
 }
 
+// flagName: HTB{...}, picoCTF{...}, flag{...}: what counts as a flag where nobody spoke of one.
+var flagName = regexp.MustCompile(`^([A-Z0-9_]+|(?i:\w*(flag|ctf)\w*))\{`)
+
 // Gate checks every flag in answer against the logged tool outputs (exclude: text the user gave, whose example
 // flags are not finds), records every verdict, accepted or not (with NoFlagCheck only accepted ones), and reports
 // whether one passed.
 func (e *Engine) Gate(answer, exclude string) bool {
 	ok := false
 	for _, v := range evidence.VerifyFlags(answer, exclude, e.State.Obs(), e.Cfg.Named) {
+		if e.Cfg.NoFlagCheck && !flagName.MatchString(v.Claim) { // code the answer quotes: runtime{version}
+			continue
+		}
 		if v.OK || !e.Cfg.NoFlagCheck {
 			e.record(v)
 		}
