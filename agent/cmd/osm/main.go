@@ -37,6 +37,7 @@ import (
 	"osm/internal/loop"
 	"osm/internal/mcp"
 	"osm/internal/model"
+	"osm/internal/report"
 	"osm/internal/scope"
 	"osm/internal/supervisor"
 	"osm/internal/term"
@@ -236,6 +237,7 @@ func run() int {
 	kill := flag.String("kill", filepath.Join(home, ".osm", "KILL"), "kill switch: while this file exists, agents stop")
 	jailHome := flag.String("home", filepath.Join(home, ".osm_ctf_home"), "folder for the jail's homes, a fresh one per run")
 	accountsFile := flag.String("accounts", "", "JSON file of test accounts, as config.json's \"accounts\": hunt for access bugs at -url instead of a flag")
+	useCaido := flag.Bool("caido", false, "let the run read and record in the Caido connected with /caido connect")
 	allowChanges := flag.Bool("allow-changes", false, "with -accounts: let osm prove write bugs by changing one harmless text field of a test account and putting it back")
 	agents := flag.Bool("agents", false, "let the model split the work between helper agents (up to 4 at a time)")
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
@@ -300,6 +302,13 @@ func run() int {
 			return fail("the network sandbox is not usable, so the target can't be reached: %v", err)
 		}
 	}
+	cfg, err := config.Load(filepath.Join(home, ".osm", "config.json")) // the program's rules hold here too
+	if err != nil {
+		return fail("%v", err)
+	}
+	if *useCaido && cfg.Caido == nil {
+		return fail("-caido: not connected yet: /caido connect in the chat")
+	}
 	var accounts map[string]tools.Account
 	if *accountsFile != "" {
 		if accounts, err = loadAccounts(*accountsFile, sc.String()); err != nil {
@@ -324,7 +333,7 @@ func run() int {
 		case *task != "":
 		case accounts != nil:
 			*task = huntTask(*url, *desc, accounts)
-			if *allowChanges {
+			if *allowChanges && strings.Contains(*task, "access-control") {
 				*task += " Then look for writes: a PUT, PATCH or POST where one account can change another's data, proven with prove_change on a harmless text field."
 			}
 		case *url != "":
@@ -361,7 +370,14 @@ func run() int {
 	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: spill, Hide: hide, Show: append(shown(home, hide),
 		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: *url != "", Timeout: *timeout},
 		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"),
-			Memory: filepath.Join(home, ".osm", "memory", "notes.md"), MCP: map[string]mcp.Server{}, Accounts: accounts}, AllowChanges: *allowChanges}
+			Memory: filepath.Join(home, ".osm", "memory", "notes.md"), MCP: map[string]mcp.Server{}, Accounts: accounts,
+			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback}, AllowChanges: *allowChanges}
+	if *useCaido {
+		tl.Extra.Caido = openCaido(cfg, filepath.Join(home, ".osm", "config.json"))
+	}
+	if how := tl.Offer(context.Background(), st.Task); how != "" && !strings.Contains(st.Task, how) { // -resume has it already
+		st.Task += "\n" + how
+	}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens,
 		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons"))}
 	status := st.Status
@@ -374,10 +390,6 @@ func run() int {
 		eng := &loop.Engine{Model: mc, Tools: tl, State: st, Audit: al, Sup: sup,
 			Cfg: loop.Config{Named: named, MaxSteps: *maxSteps, Attempts: *attempts, Ctx: *ctxSize, Effort: map[bool]string{true: "off", false: "high"}[*noThink], Log: loop.Text(os.Stderr)}}
 		if *agents {
-			cfg, err := config.Load(filepath.Join(home, ".osm", "config.json")) // the models its kinds name
-			if err != nil {
-				return fail("-agents: %v", err)
-			}
 			kinds := tools.Agents(filepath.Join(home, ".osm", "agents"))
 			eng.Cfg.Delegate, eng.Cfg.Agents, eng.Cfg.AtOnce = true, kinds, cfg.AtOnce
 			eng.Cfg.Models = agentModels(cfg, kinds, *url != "", func(_, _ string, p config.Provider) int { return config.ServerWindow(ctx, p, nil) }, nil)
@@ -412,6 +424,18 @@ func run() int {
 		"wall_s": wallSeconds, "state": filepath.Join(absRun, "state.json"), "audit": filepath.Join(absRun, "audit.jsonl")}
 	if accounts != nil {
 		res["findings"] = proven(st.Findings)
+		if fs := report.From(st); len(fs) > 0 {
+			for _, name := range []string{"report.md", "report.sarif"} {
+				b, err := report.Write(name, fs, versionString())
+				if err == nil {
+					err = os.WriteFile(filepath.Join(absRun, name), b, 0o600)
+				}
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "osm: %s: %v\n", name, err)
+				}
+			}
+			res["report"] = filepath.Join(absRun, "report.md")
+		}
 	} else {
 		flagged, proof, rejected := pickFlag(st.Findings, *flagFmt)
 		if flagged != "" {

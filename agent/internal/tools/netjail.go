@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,6 +71,31 @@ func NetJailWorks() error {
 	return nil
 }
 
+// wildNames: names under the scope's *.domains in the command, in files of the work folder it names, and seen before.
+func (b Box) wildNames(argv []string) []string {
+	text := strings.Join(argv, " ")
+	if !b.Scope.Wild() {
+		return nil
+	}
+	names := b.Scope.NamesIn(text)
+	for _, w := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(" \t\n'\"=<>|;&()", r) }) {
+		p := w
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(b.Dir, p)
+		}
+		if st, err := os.Lstat(p); err == nil && st.Mode().IsRegular() && st.Size() < 1<<20 && strings.HasPrefix(p, b.Dir+"/") {
+			text, _ := os.ReadFile(p)
+			names = append(names, b.Scope.NamesIn(string(text))...)
+		}
+	}
+	for i := len(b.Names) - 1; i >= 0; i-- { // newest first
+		names = append(names, b.Names[i])
+	}
+	seen := map[string]bool{}
+	names = slices.DeleteFunc(names, func(n string) bool { dup := seen[n]; seen[n] = true; return dup })
+	return names[:min(len(names), maxHosts)]
+}
+
 // netCommand wraps the jail's argv (bwrap's, without a network flag) in a namespace that reaches only the scope.
 func (b Box) netCommand(ctx context.Context, jail []string) (string, []string, error) {
 	pasta, err := netTool("pasta")
@@ -80,12 +106,22 @@ func (b Box) netCommand(ctx context.Context, jail []string) (string, []string, e
 	if err != nil {
 		return "", nil, err
 	}
-	nets, names := b.Scope.Resolve(ctx)
+	nets, names := b.Scope.Resolve(ctx, b.wildNames(jail)...)
 	fwd := "none" // the host's own loopback services: forwarded only when loopback is in scope
+	deny := ""
+	if b.Rate > 0 { // a dropped SYN is sent again a second later: scanners slow down instead of failing
+		deny = fmt.Sprintf("tcp flags & (syn|ack) == syn limit rate over %d/second burst %d packets drop\n", b.Rate, b.Rate)
+	}
+	for _, p := range b.Scope.Excluded() {
+		deny += fmt.Sprintf("%s daddr %s reject\n", map[bool]string{true: "ip", false: "ip6"}[p.Addr().Is4()], p.Masked())
+	}
+	if b.Deny > 0 {
+		deny += fmt.Sprintf("oif lo tcp dport %d reject\n", b.Deny)
+	}
 	var r strings.Builder
 	r.WriteString("table inet osm { chain out { type filter hook output priority 0; policy drop;\n" +
 		"ip daddr 127.0.0.53 reject\n" + // the host's DNS stub isn't in here: fail at once, not after a timeout
-		"oif lo accept\n" + // inside the namespace
+		deny + "oif lo accept\n" + // inside the namespace
 		"icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept\n")
 	for _, p := range nets {
 		if p.Contains(netip.MustParseAddr("127.0.0.1")) || p.Contains(netip.IPv6Loopback()) {

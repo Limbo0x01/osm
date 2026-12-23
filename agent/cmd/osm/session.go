@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"osm/internal/config"
+	"osm/internal/report"
 	"osm/internal/term"
 	"osm/internal/tools"
 )
@@ -101,6 +102,28 @@ func (c *chat) cost() {
 	c.say(term.Plain, fmt.Sprintf("  this conversation: %d model calls · %s tokens in · %s out", sp.calls, kilo(sp.in), kilo(sp.out)))
 }
 
+// report writes the proven bugs to file, in the format its extension names (default report-DATE-TIME.md here).
+func (c *chat) report(file string) {
+	var fs []report.Finding
+	if c.eng != nil {
+		fs = report.From(c.eng.State)
+	}
+	if len(fs) == 0 {
+		c.say(term.Dim, "no proven bugs to report yet: /findings shows what there is, /writeup has the model write one from the evidence")
+		return
+	}
+	file = cmp.Or(file, "report-"+time.Now().Format("20060102-150405")+".md")
+	b, err := report.Write(file, fs, versionString())
+	if err == nil {
+		err = c.newFile(file, string(b))
+	}
+	if err != nil {
+		c.say(term.Red, "report: "+err.Error())
+		return
+	}
+	c.say(term.Green, fmt.Sprintf("saved %d bugs to %s. It shows your test accounts' private values: read it before you send it", len(fs), file))
+}
+
 // export writes the conversation as markdown, tool output whole, to file (default osm-DATE-TIME.md here).
 // An existing file is left alone.
 func (c *chat) export(file string) {
@@ -109,9 +132,6 @@ func (c *chat) export(file string) {
 		return
 	}
 	file = cmp.Or(file, "osm-"+time.Now().Format("20060102-150405")+".md")
-	if !filepath.IsAbs(file) {
-		file = filepath.Join(c.o.Cwd, file)
-	}
 	var b strings.Builder
 	n := 0
 	for _, m := range c.msgs {
@@ -133,16 +153,7 @@ func (c *chat) export(file string) {
 			}
 		}
 	}
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // it may hold flags and keys
-	if errors.Is(err, os.ErrExist) {
-		c.say(term.Red, file+" exists; /export NAME writes another")
-		return
-	}
-	if err == nil {
-		_, err = f.WriteString(b.String())
-		err = errors.Join(err, f.Close())
-	}
-	if err != nil {
+	if err := c.newFile(file, b.String()); err != nil {
 		c.say(term.Red, "export: "+err.Error())
 		return
 	}
@@ -262,4 +273,20 @@ func (c *chat) doctor() {
 	} else {
 		line("!", "tools", "missing "+strings.Join(miss, " ")+" · have "+cmp.Or(strings.Join(have, " "), "none"))
 	}
+}
+
+// newFile writes a file in the folder osm was started in, owner-only (it may hold flags and keys), never over another.
+func (c *chat) newFile(file, text string) error {
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(c.o.Cwd, file)
+	}
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return errors.New(file + " exists: give another name")
+	}
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(text)
+	return errors.Join(err, f.Close())
 }

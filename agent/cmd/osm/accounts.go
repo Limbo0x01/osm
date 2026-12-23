@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -18,7 +19,7 @@ import (
 // accounts lists and edits the user's test accounts. Logins are typed hidden and never shown again.
 func (c *chat) accounts(arg string) {
 	f := strings.Fields(arg)
-	usage := "usage: /accounts · /accounts add NAME · /accounts private NAME VALUE · /accounts forget NAME"
+	usage := "usage: /accounts · /accounts add NAME · /accounts from ID NAME · /accounts private NAME VALUE · /accounts renew NAME COMMAND · /accounts forget NAME"
 	switch {
 	case len(f) == 0:
 		if len(c.cfg.Accounts) == 0 {
@@ -36,7 +37,7 @@ func (c *chat) accounts(arg string) {
 				hs = append(hs, h)
 			}
 			slices.Sort(hs)
-			c.say(term.Plain, fmt.Sprintf("  %-12s %s · %d private values · scope %s", n, strings.Join(hs, ", "), len(a.Private), a.Scope))
+			c.say(term.Plain, fmt.Sprintf("  %-12s %s · %d private values · scope %s", n, strings.Join(hs, ", "), len(a.Private), a.Scope)+map[bool]string{true: " · renews itself"}[a.Renew != ""])
 		}
 	case f[0] == "add" && len(f) == 2:
 		line, ok := c.ask("login header of "+f[1]+", e.g. Cookie: sid=... or Authorization: Bearer ...: ", true)
@@ -48,7 +49,7 @@ func (c *chat) accounts(arg string) {
 		if !ok {
 			return
 		}
-		a := tools.Account{Headers: maps.Clone(c.cfg.Accounts[f[1]].Headers), Private: c.cfg.Accounts[f[1]].Private, Scope: c.cfg.Scope}
+		a := tools.Account{Headers: maps.Clone(c.cfg.Accounts[f[1]].Headers), Private: c.cfg.Accounts[f[1]].Private, Renew: c.cfg.Accounts[f[1]].Renew, Scope: c.cfg.Scope}
 		if a.Headers == nil {
 			a.Headers = map[string]string{}
 		}
@@ -61,6 +62,18 @@ func (c *chat) accounts(arg string) {
 			return
 		}
 		c.setAccount(f[1], addPrivate(a, strings.Join(f[2:], " ")))
+	case f[0] == "from" && len(f) == 3:
+		c.accountFrom(f[1], f[2])
+	case f[0] == "renew" && len(f) > 2:
+		a, ok := c.cfg.Accounts[f[1]]
+		if !ok {
+			c.say(term.Red, "no account "+f[1])
+			return
+		}
+		_, a.Renew, _ = strings.Cut(arg, f[1])
+		a.Renew = strings.TrimSpace(a.Renew)
+		c.setAccount(f[1], a)
+		c.say(term.Dim, "When the target asks for a login, osm runs that outside the sandbox, as you. It must print the header, such as Cookie: sid=...")
 	case f[0] == "forget" && len(f) == 2:
 		if _, ok := c.cfg.Accounts[f[1]]; !ok {
 			c.say(term.Red, "no account "+f[1])
@@ -125,6 +138,8 @@ func loadAccounts(path, scope string) (map[string]tools.Account, error) {
 	return as, nil
 }
 
+var accessTalk = regexp.MustCompile(`(?i)\b(idor|bola|access|authori[sz]ation|private data)`)
+
 func huntTask(url, desc string, as map[string]tools.Account) string {
 	names := make([]string, 0, len(as))
 	for n := range as {
@@ -134,11 +149,15 @@ func huntTask(url, desc string, as map[string]tools.Account) string {
 	if desc = strings.TrimSpace(desc); desc != "" {
 		desc += "\n"
 	}
-	return fmt.Sprintf("Bug hunt on the web app at %s. You have test accounts on it: %s.\n%s"+
-		"Look for access-control bugs: an account that can read another account's private data. Start with request_as on the "+
-		"start page: osm lists the API addresses in its scripts. Then request every list and every address that takes an id as "+
-		"account all, which shows who can read what and proves each leak; for plain numbers use a range such as {1-20}, and "+
-		"for other ids those seen in earlier answers. Several calls fit in one reply. Only what osm proves is a finding. Send every logged-in request with request_as, and use only these "+
+	access := "Look for access-control bugs: an account that can read another account's private data. Start with request_as on the " +
+		"start page: osm lists the API addresses in its scripts. Then request every list and every address that takes an id as " +
+		"account all, which shows who can read what and proves each leak; for plain numbers use a range such as {1-20}, and " +
+		"for other ids those seen in earlier answers. "
+	if tools.ProofTalk.MatchString(desc) && !accessTalk.MatchString(desc) { // both don't fit in one run
+		access = "Start with request_as on the start page: osm lists the API addresses in its scripts. "
+	}
+	return fmt.Sprintf("Bug hunt on the web app at %s. You have test accounts on it: %s.\n%s"+access+
+		"Several calls fit in one reply. Only what osm proves is a finding. Send every logged-in request with request_as, and use only these "+
 		"accounts: no guessed passwords, no new users. The app may have no bug at all. When nothing is left to test, reply "+
 		"with a short summary.", url, strings.Join(names, ", "), desc)
 }

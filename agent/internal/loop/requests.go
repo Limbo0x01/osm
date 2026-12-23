@@ -205,7 +205,7 @@ func untested(execs []blackboard.Exec) (unsure, unseen, broken []string) {
 		}
 	}
 	for _, e := range execs {
-		if !e.Ran || e.Tool == "load" || e.Tool == "prove_access" {
+		if !e.Ran && e.Tool != "caido_search" || e.Tool == "load" || e.Tool == "prove_access" {
 			continue
 		}
 		for _, p := range tools.APIPaths(e.Out) {

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -68,6 +69,11 @@ type Box struct {
 	Net       bool
 	Scope     scope.Scope // what Net reaches; Tools fills it in from its own
 	Timeout   time.Duration
+	Names     []string          // names under the scope's *.domains to make reachable
+	Headers   map[string]string // the program's: every request carries them
+	Rate      int               // new connections a second at most; 0 = no limit
+	Deny      int               // a port on this machine the jail never reaches: a proxy there would lead out of the scope
+	Whole     func(string)      // gets a command's output before it is cut
 }
 
 // JailWorks: bubblewrap with user and network namespaces (Ubuntu 24.04 needs the AppArmor rule agent/setup.sh
@@ -128,6 +134,9 @@ func (b Box) Run(ctx context.Context, argv ...string) (string, int) {
 		return "tool error: " + err.Error(), -1
 	}
 	code := cmd.ProcessState.ExitCode()
+	if b.Whole != nil {
+		b.Whole(strings.TrimSpace(out.String()))
+	}
 	s := b.Limit(strings.TrimSpace(strings.ToValidUTF8(string(out.b), "\uFFFD")), out.lost)
 	if ctx.Err() == context.DeadlineExceeded {
 		return strings.TrimSpace(s + fmt.Sprintf("\n(command timed out after %ds and was killed)", int(b.Timeout.Seconds()))), code
@@ -162,6 +171,13 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	}
 	// in UTF-8, grep takes 20 s for '.{0,200}word.{0,200}' in a minified script; byte by byte it takes 1
 	jail = append(jail, "--setenv", "BASH_FUNC_grep%%", `() { LC_ALL=C command grep "$@"; }`)
+	if len(b.Headers) > 0 { // curl in a script sends the program's headers too
+		var h strings.Builder
+		for _, k := range sortedNames(b.Headers) {
+			h.WriteString(" -H '" + strings.ReplaceAll(k+": "+b.Headers[k], "'", `'\''`) + "'")
+		}
+		jail = append(jail, "--setenv", "BASH_FUNC_curl%%", "() { command curl"+h.String()+` "$@"; }`)
+	}
 	for _, kv := range b.Env {
 		k, v, _ := strings.Cut(kv, "=")
 		jail = append(jail, "--setenv", k, v)
@@ -228,13 +244,18 @@ type Tools struct {
 	jobMu  sync.Mutex
 	jobs   []*job // background jobs, id = index+1
 
-	sentMu sync.Mutex        // request_as GETs run in parallel
-	sent   []string          // requests that may have changed something: what the model posted itself proves nothing
-	read   map[string]string // script URL -> the addresses found in it
-	asked  map[string]bool   // "account URL" of every range this agent asked for since it last changed something
-	walk   map[string][2]int // address with a range -> where its last empty range ended, and how many were empty in a row
-	told   map[string]bool   // scripts whose addresses this agent has seen (its own, not shared)
-	proved map[string]bool   // owner and URL already proven: not replayed again
+	sentMu  sync.Mutex        // request_as GETs run in parallel
+	sent    []string          // requests that may have changed something: what the model posted itself proves nothing
+	read    map[string]string // script URL -> the addresses found in it
+	asked   map[string]bool   // "account URL" of every range this agent asked for since it last changed something
+	walk    map[string][2]int // address with a range -> where its last empty range ended, and how many were empty in a row
+	told    map[string]bool   // scripts whose addresses this agent has seen (its own, not shared)
+	proved  map[string]bool   // owner and URL already proven: not replayed again
+	hosts   []string          // names under the scope's *.domains seen in answers, newest last
+	next    time.Time         // when the next request may go: Extra.Rate, or a 429
+	loginMu sync.Mutex
+	fresh   map[string]relogin // account -> its renewed login
+	inCaido map[string]string  // requestKey -> its id in Caido's history
 }
 
 // Helper: the same tools for a helper: what it loads is its own; the background jobs and the record of what was
@@ -296,6 +317,10 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 			return t.grepFiles(str("pattern"), str("path"))
 		case "glob":
 			return t.globFiles(str("pattern"))
+		case "prove_xss":
+			return t.proveXSS(ctx, str("victim"), str("url"), str("attacker"), str("method"), str("inject_url"), str("body"))
+		case "prove_callback":
+			return t.proveCallback(ctx, str("account"), str("method"), str("url"), str("body"))
 		case "remember":
 			if err := Remember(t.Extra.Memory, str("note")); err != nil {
 				return Result{Out: "(not saved: " + err.Error() + ")", Input: str("note")}
@@ -317,6 +342,14 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 			return t.proveAccess(ctx, str("owner"), str("attacker"), str("url"))
 		case "prove_change":
 			return t.proveChange(ctx, str("owner"), str("attacker"), str("read_url"), str("field"), str("method"), str("url"), str("body"))
+		}
+	}
+	if t.Extra != nil && t.Extra.Caido != nil {
+		switch name {
+		case "caido_search":
+			return t.caidoSearch(ctx, str("filter"))
+		case "caido_read":
+			return t.caidoRead(ctx, str("id"))
 		}
 	}
 	switch name {
@@ -343,7 +376,9 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 		if err := t.Scope.CheckURL(str("url")); err != nil {
 			return t.scopeBlocked(in, err)
 		}
-		return t.run(ctx, name, in, argv...)
+		b, start := t.box(), time.Now()
+		b.Whole = func(out string) { t.record(ctx, Account{}, m, str("url"), str("body"), out, time.Since(start)) }
+		return t.runIn(ctx, b, name, in, append(argv, t.programHeaders()...)...)
 	}
 	avail := "run_shell, http_request"
 	if t.Extra != nil {
@@ -373,16 +408,104 @@ func (t *Tools) allowed(ctx context.Context, name, in string) (Result, bool) {
 func (t *Tools) box() Box {
 	b := t.Box
 	b.Scope = t.Scope
+	t.shared().sentMu.Lock()
+	b.Names = slices.Clone(t.shared().hosts)
+	t.shared().sentMu.Unlock()
+	if t.Extra != nil {
+		b.Headers, b.Rate = t.Extra.Headers, t.Extra.Rate
+	}
+	if t.Extra != nil && t.Extra.Caido != nil {
+		b.Deny = t.Extra.Caido.LocalPort()
+	}
 	return b
+}
+
+const maxHosts = 300 // names the jail is told about
+
+// see remembers names under the scope's *.domains, so that later commands can reach them.
+func (t *Tools) see(out string) {
+	names := t.Scope.NamesIn(out)
+	if len(names) == 0 {
+		return
+	}
+	s := t.shared()
+	s.sentMu.Lock()
+	defer s.sentMu.Unlock()
+	for _, n := range names {
+		if !slices.Contains(s.hosts, n) {
+			s.hosts = append(s.hosts, n)
+		}
+	}
+	s.hosts = s.hosts[max(0, len(s.hosts)-maxHosts):]
+}
+
+var retryRE = regexp.MustCompile(`(?im)^retry-after:[ \t]*(\d{1,6})[ \t]*\r?$`)
+
+// tooFast: the target answered 429, so nothing goes out until the time it names, or 5 s. Half a minute at most: a hunt
+// shouldn't stand still for an hour, and the answer tells the model.
+func (t *Tools) tooFast(out string) bool {
+	if status(out) != "429" {
+		return false
+	}
+	wait := 5 * time.Second
+	head, _, _ := strings.Cut(strings.ReplaceAll(out, "\r\n", "\n"), "\n\n")
+	if m := retryRE.FindStringSubmatch(head); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		wait = min(time.Duration(n)*time.Second, 30*time.Second)
+	}
+	s := t.shared()
+	s.sentMu.Lock()
+	defer s.sentMu.Unlock()
+	if until := time.Now().Add(wait); s.next.Before(until) {
+		s.next = until
+	}
+	return true
+}
+
+// pace waits until the next request may go: at the program's rate, and not before a target that said 429 allows it.
+func (t *Tools) pace(ctx context.Context) {
+	step := time.Duration(0)
+	if t.Extra != nil && t.Extra.Rate > 0 {
+		step = time.Second / time.Duration(t.Extra.Rate)
+	}
+	s := t.shared()
+	s.sentMu.Lock()
+	at := s.next
+	if now := time.Now(); at.Before(now) {
+		at = now
+	}
+	s.next = at.Add(step)
+	s.sentMu.Unlock()
+	select {
+	case <-time.After(time.Until(at)):
+	case <-ctx.Done():
+	}
 }
 
 // run asks first (after the scope check passed), then runs argv in the jail.
 func (t *Tools) run(ctx context.Context, name, in string, argv ...string) Result {
+	return t.runIn(ctx, t.box(), name, in, argv...)
+}
+
+func (t *Tools) runIn(ctx context.Context, b Box, name, in string, argv ...string) Result {
 	if r, ok := t.allowed(ctx, name, in); !ok {
 		return r
 	}
+	if name == "http_request" {
+		t.pace(ctx)
+	}
 	start := time.Now()
-	out, code := t.box().Run(ctx, argv...)
+	whole := b.Whole
+	b.Whole = func(out string) {
+		t.see(out)
+		if name == "http_request" {
+			t.tooFast(out)
+		}
+		if whole != nil {
+			whole(out)
+		}
+	}
+	out, code := b.Run(ctx, argv...)
 	return Result{Out: out, Input: in, Ran: true, Exit: code, Took: time.Since(start)}
 }
 
@@ -407,7 +530,7 @@ func (t *Tools) ReadOnly(tool, input string) bool {
 		return ok && m.tool.Annotations.ReadOnlyHint
 	}
 	switch tool {
-	case "read", "grep", "glob":
+	case "read", "grep", "glob", "caido_search", "caido_read":
 		return true
 	case "http_request": // "curl -s -i -m 20 -X METHOD URL", with no body
 		f := strings.Fields(input)
@@ -427,7 +550,7 @@ func (t *Tools) Independent(c Call) bool {
 	var a struct{ Command, Method string }
 	json.Unmarshal([]byte(c.Args), &a)
 	switch c.Name {
-	case "read", "grep", "glob":
+	case "read", "grep", "glob", "caido_search", "caido_read":
 		return true
 	case "http_request":
 		m := strings.ToUpper(a.Method)

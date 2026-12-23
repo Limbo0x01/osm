@@ -1,6 +1,12 @@
 package scope
 
-import "testing"
+import (
+	"context"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+)
 
 func ctf(t *testing.T) Scope {
 	s, err := Parse("127.0.0.0/8,::1,localhost")
@@ -120,5 +126,48 @@ func TestMentions(t *testing.T) {
 		if s.Mentions(text) != want {
 			t.Errorf("Mentions(%q) = %v", text, !want)
 		}
+	}
+}
+
+func TestWildcardsAndExclusions(t *testing.T) {
+	s, err := Parse("*.acme.test,shop.test,10.0.0.0/24,!blog.acme.test,!*.corp.acme.test,!10.0.0.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for u, ok := range map[string]bool{"https://app.acme.test/x": true, "https://a.b.acme.test": true, "http://SHOP.test.": true, "http://10.0.0.4": true,
+		"https://acme.test": false, "https://evilacme.test": false, "https://app.acme.test.evil.test": false, "https://blog.acme.test": false,
+		"https://x.corp.acme.test": false, "http://10.0.0.5": false, "http://0x0a000005": false, "http://a.shop.test": false} {
+		if err := s.CheckURL(u); (err == nil) != ok {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	if got := s.NamesIn("http://App.acme.test/ blog.acme.test, api.acme.test:443 shop.test evil.test app.acme.test"); strings.Join(got, " ") != "app.acme.test api.acme.test" {
+		t.Errorf("names %q", got)
+	}
+	if err := s.CheckCommand("nmap app.acme.test blog.acme.test"); err == nil {
+		t.Error("an excluded target passed in a command")
+	}
+	for _, bad := range []string{"!a.test", "*.com", "*", "a.*.test", "*.1.2.3", "a.test,!!b.test", "x.test,!"} {
+		if _, err := Parse(bad); err == nil {
+			t.Errorf("%q passed", bad)
+		}
+	}
+}
+
+// A name under a *.domain that points into this machine or its network opens nothing there.
+func TestWildcardNamesOpenNoInsideAddress(t *testing.T) {
+	foundMu.Lock()
+	for n, a := range map[string]string{"pub.acme.test": "203.0.114.9", "in.acme.test": "192.168.1.7", "lo.acme.test": "127.0.0.1", "meta.acme.test": "169.254.169.254"} {
+		found[n] = lookup{time.Now(), []netip.Addr{netip.MustParseAddr(a)}}
+	}
+	foundMu.Unlock()
+	s, _ := Parse("*.acme.test")
+	names := []string{"pub.acme.test", "in.acme.test", "lo.acme.test", "meta.acme.test"}
+	if nets, hosts := s.Resolve(context.Background(), names...); len(nets) != 1 || hosts != "203.0.114.9 pub.acme.test\n" {
+		t.Errorf("%v %q", nets, hosts)
+	}
+	s, _ = Parse("*.acme.test,192.168.0.0/16")
+	if _, hosts := s.Resolve(context.Background(), names...); !strings.Contains(hosts, "192.168.1.7 in.acme.test") {
+		t.Errorf("the user allowed that network: %q", hosts)
 	}
 }

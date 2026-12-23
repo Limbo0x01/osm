@@ -1,0 +1,276 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"osm/internal/caido"
+	"osm/internal/config"
+	"osm/internal/scope"
+	"osm/internal/term"
+	"osm/internal/tools"
+)
+
+var listenRE = regexp.MustCompile(`^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-fA-F:]+\]):\d{1,5}$`)
+
+const caidoURL = "http://127.0.0.1:8080" // where Caido listens unless told otherwise
+
+// openCaido: the Caido of the config, nil when none is connected. A renewed login goes back into the config file.
+func openCaido(cfg *config.Config, path string) *caido.Client {
+	if cfg.Caido == nil {
+		return nil
+	}
+	cl, err := caido.New(*cfg.Caido)
+	if err != nil {
+		return nil
+	}
+	cl.Saved = func(n caido.Config) { config.Update(path, func(f *config.Config) { f.Caido = &n }) }
+	return cl
+}
+
+// caido connects osm to the user's Caido, shows how that stands, or takes over a scope from it.
+func (c *chat) caido(arg string) {
+	f := strings.Fields(arg)
+	usage := "usage: /caido · /caido connect [URL] · /caido scope [NAME] · /caido off"
+	verb := ""
+	if len(f) > 0 {
+		verb = f[0]
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	switch {
+	case verb == "connect" && len(f) < 3:
+		c.caidoConnect(append(f, caidoURL)[1])
+	case verb == "off" && len(f) == 1:
+		c.save(func(cfg *config.Config) { cfg.Caido = nil })
+		c.extra.Caido = nil
+		c.say(term.Dim, "Caido disconnected; osm's login to it is forgotten")
+	case verb != "" && verb != "scope":
+		c.say(term.Red, usage)
+	case c.extra.Caido == nil:
+		c.say(term.Dim, "not connected: start Caido, then /caido connect (or /caido connect URL when it isn't on "+caidoURL+")")
+	case verb == "":
+		v, project, err := c.extra.Caido.Status(ctx)
+		if err != nil {
+			c.say(term.Red, err.Error())
+			return
+		}
+		c.say(term.Plain, fmt.Sprintf("  Caido %s at %s · project: %s", v, c.extra.Caido.URL(), cmp.Or(project, "none open, so nothing can be read or recorded")))
+		if err := c.extra.Caido.Err(); err != nil {
+			c.say(term.Yellow, "  osm stopped recording into it: "+err.Error()+". /caido connect starts it again")
+		}
+	default:
+		c.caidoScope(ctx, strings.Join(f[1:], " "))
+	}
+}
+
+func (c *chat) caidoConnect(url string) {
+	cl, err := caido.New(caido.Config{URL: url})
+	if err != nil {
+		c.say(term.Red, err.Error())
+		return
+	}
+	var got *caido.Config
+	cl.Saved = func(n caido.Config) { got = &n }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		err = cl.Login(ctx, func(page, code string) {
+			c.say(term.Cyan, "Open "+page+"\nand allow osm there. The code it shows must be "+code)
+		})
+	}()
+	c.mu.Lock()
+	c.phase, c.step = "waiting for you to allow osm in Caido", 0
+	c.mu.Unlock()
+	c.wait(cancel, done)
+	c.mu.Lock()
+	c.phase = ""
+	c.mu.Unlock()
+	switch {
+	case ctx.Err() != nil || errors.Is(err, context.Canceled):
+		c.say(term.Dim, "stopped")
+		return
+	case errors.Is(err, context.DeadlineExceeded):
+		c.say(term.Red, "the code has expired: /caido connect gives a new one")
+		return
+	case err != nil:
+		c.say(term.Red, err.Error())
+		return
+	}
+	c.save(func(cfg *config.Config) { cfg.Caido = got })
+	c.extra.Caido = openCaido(c.cfg, c.o.CfgPath)
+	c.say(term.Green, "connected. The agent can read your in-scope history, and its requests and proofs show up in Caido")
+	c.caido("")
+}
+
+// caidoScope lists the user's scopes in Caido, or makes one osm's.
+func (c *chat) caidoScope(ctx context.Context, name string) {
+	ss, err := c.extra.Caido.Scopes(ctx)
+	if err != nil {
+		c.say(term.Red, err.Error())
+		return
+	}
+	if name == "" {
+		if len(ss) == 0 {
+			c.say(term.Dim, "no scopes in Caido's open project")
+		}
+		for _, s := range ss {
+			c.say(term.Plain, "  "+s.Name+": "+strings.Join(s.Allowlist, ", ")+map[bool]string{true: "  not " + strings.Join(s.Denylist, ", "), false: ""}[len(s.Denylist) > 0])
+		}
+		return
+	}
+	i := slices.IndexFunc(ss, func(s caido.Scope) bool { return strings.EqualFold(s.Name, name) })
+	if i < 0 {
+		c.say(term.Red, "Caido has no scope "+name+": /caido scope lists them")
+		return
+	}
+	list, err := scopeList(ss[i])
+	if err != nil {
+		c.say(term.Red, err.Error()+". Set the scope by hand: /scope")
+		return
+	}
+	c.setScope(list)
+}
+
+// scopeList writes a Caido scope as osm's. An entry osm can't express is an error, never a guess: a wrong one would let
+// osm out of the program's scope.
+func scopeList(s caido.Scope) (string, error) {
+	var l []string
+	for i, set := range [][]string{s.Allowlist, s.Denylist} {
+		for _, e := range set {
+			if _, err := scope.Parse(e); err != nil || strings.Contains(e, ",") || strings.HasPrefix(e, "!") {
+				return "", fmt.Errorf("osm can't take over %q from Caido's scope %s", e, s.Name)
+			}
+			l = append(l, []string{"", "!"}[i]+e)
+		}
+	}
+	sc, err := scope.Parse(strings.Join(l, ","))
+	return sc.String(), err
+}
+
+// setScope checks, saves and applies a scope.
+func (c *chat) setScope(list string) {
+	sc, err := scope.Parse(list)
+	if err != nil {
+		c.say(term.Red, err.Error())
+		return
+	}
+	c.save(func(f *config.Config) { f.Scope = sc.String() })
+	if c.eng != nil {
+		c.eng.Tools.Scope, c.eng.State.Scope = sc, sc.String()
+	}
+	c.say(term.Dim, "scope: "+c.cfg.Scope)
+}
+
+// accountFrom makes an account of the login in a request the user sent while browsing.
+func (c *chat) accountFrom(id, name string) {
+	if c.extra.Caido == nil {
+		c.say(term.Red, "that takes a login from Caido's history: /caido connect first")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r, err := c.extra.Caido.Get(ctx, strings.TrimPrefix(id, "#"))
+	if err != nil {
+		c.say(term.Red, err.Error())
+		return
+	}
+	if sc, err := scope.Parse(c.cfg.Scope); err != nil || sc.CheckURL(r.URL()) != nil {
+		c.say(term.Red, r.URL()+" is outside the scope "+c.cfg.Scope)
+		return
+	}
+	a := tools.Account{Headers: tools.LoginHeaders(r.Raw), Private: c.cfg.Accounts[name].Private, Renew: c.cfg.Accounts[name].Renew, Scope: c.cfg.Scope}
+	if len(a.Headers) == 0 {
+		c.say(term.Red, r.Method+" "+r.URL()+" carries no login (no Cookie, Authorization or token header)")
+		return
+	}
+	priv, ok := c.ask("a value only "+name+" may see, e.g. its email (Enter to skip): ", false)
+	if !ok {
+		return
+	}
+	c.setAccount(name, addPrivate(a, priv))
+}
+
+// rulesNote tells the agent what osm can't add by itself: tools other than curl.
+func rulesNote(headers map[string]string) string {
+	if len(headers) == 0 {
+		return ""
+	}
+	var l []string
+	for k, v := range headers {
+		l = append(l, k+": "+v)
+	}
+	slices.Sort(l)
+	return "\n\nThe program requires these headers on every request. curl and osm's own requests carry them; pass them to any other tool (such as -H): " + strings.Join(l, " | ")
+}
+
+// rules shows or sets what a program asks of every request: a header that says who is testing, and a rate.
+func (c *chat) rules(arg string) {
+	verb, rest, _ := strings.Cut(arg, " ")
+	rest = strings.TrimSpace(rest)
+	switch verb {
+	case "":
+	case "header":
+		k, v, ok := strings.Cut(rest, ":")
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if err := tools.CheckHeader(k, v); !ok || err != nil {
+			c.say(term.Red, "usage: /rules header X-Bug-Bounty: your-name")
+			return
+		}
+		c.save(func(f *config.Config) {
+			if f.Headers == nil {
+				f.Headers = map[string]string{}
+			}
+			f.Headers[k] = v
+		})
+	case "rate":
+		n, err := strconv.Atoi(rest)
+		if err != nil || n < 0 || n > 1000 {
+			c.say(term.Red, "usage: /rules rate N (requests a second, 0 for no limit)")
+			return
+		}
+		c.save(func(f *config.Config) { f.Rate = n })
+	case "callback":
+		f := strings.Fields(rest)
+		if len(f) == 0 || len(f) > 2 || !listenRE.MatchString(f[0]) || len(f) == 2 && !urlRE.MatchString(f[1]) {
+			c.say(term.Red, "usage: /rules callback IP:PORT [URL]. IP:PORT is where osm listens while it proves an SSRF; URL is how the target reaches it, when a tunnel is in between")
+			return
+		}
+		cb := tools.Callback{Listen: f[0]}
+		if len(f) == 2 {
+			cb.URL = f[1]
+		}
+		c.save(func(f *config.Config) { f.Callback = cb })
+	case "clear":
+		c.save(func(f *config.Config) { f.Headers, f.Rate, f.Callback = nil, 0, tools.Callback{} })
+	default:
+		c.say(term.Red, "usage: /rules [header NAME: VALUE | rate N | callback IP:PORT [URL] | clear]")
+		return
+	}
+	c.extra.Headers, c.extra.Rate, c.extra.Callback = c.cfg.Headers, c.cfg.Rate, c.cfg.Callback
+	if len(c.cfg.Headers) == 0 && c.cfg.Rate == 0 && c.cfg.Callback == (tools.Callback{}) {
+		c.say(term.Dim, "no program rules. Many programs ask for them: /rules header X-Bug-Bounty: your-name, /rules rate 5")
+		return
+	}
+	for k, v := range c.cfg.Headers {
+		c.say(term.Plain, "  every request carries "+k+": "+v)
+	}
+	if c.cfg.Rate > 0 {
+		c.say(term.Plain, fmt.Sprintf("  at most %d requests a second (for scanners: %d new connections)", c.cfg.Rate, c.cfg.Rate))
+	}
+	if cb := c.cfg.Callback; cb.Listen != "" {
+		c.say(term.Plain, "  for SSRF proofs osm listens on "+cb.Listen+" (only while one runs), and targets call "+cmp.Or(cb.URL, "http://"+cb.Listen))
+	}
+	if len(c.cfg.Headers) > 0 {
+		c.say(term.Dim, "  osm and curl add it by themselves; the agent is told to pass it to other tools")
+	}
+}

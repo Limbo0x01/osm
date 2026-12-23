@@ -56,7 +56,7 @@ var commands = []term.Item{
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
 	{Label: "/scope", Detail: "[TARGETS]  hosts and networks the agent may touch (replaces the list; exact names, no wildcards)"},
-	{Label: "/accounts", Detail: "[add NAME | private NAME VALUE | forget NAME]  your test accounts on the target, to prove access bugs"},
+	{Label: "/accounts", Detail: "[add NAME | from ID NAME | private NAME VALUE | renew NAME COMMAND | forget NAME]  your test accounts on the target, to prove access bugs"},
 	{Label: "/mode", Detail: "[yolo|auto|ask|plan]  run every command, ask for those that may change something, ask for all, or only look"},
 	{Label: "/plan", Detail: "<task>  look only: the agent reads and plans, changes nothing until you say yes"},
 	{Label: "/tasks", Detail: "the agent's step list for this conversation"},
@@ -71,6 +71,7 @@ var commands = []term.Item{
 	{Label: "/skills", Detail: "human-written playbooks the agent can load (~/.osm/skills)"},
 	{Label: "/lessons", Detail: "[forget NAME]  learned lessons (~/.osm/lessons), the agent's own writes"},
 	{Label: "/memory", Detail: "[add text | forget N]  notes kept across sessions (~/.osm/memory)"},
+	{Label: "/report", Detail: "[FILE]  the proven bugs as reports to send, straight from the evidence: .md, .json or .sarif"},
 	{Label: "/writeup", Detail: "[FILE]  write a bug report or CTF writeup from the evidence"},
 	{Label: "/export", Detail: "[FILE]  save the conversation as markdown, tool output whole"},
 	{Label: "/jobs", Detail: "[stop N]  commands running in the background"},
@@ -78,6 +79,8 @@ var commands = []term.Item{
 	{Label: "/checkpoint", Detail: "save a copy of the work folder"},
 	{Label: "/undo", Detail: "[list | N]  put the work folder back as at a checkpoint"},
 	{Label: "/hooks", Detail: "your scripts that check or log tool calls (config.json)"},
+	{Label: "/rules", Detail: "[header NAME: VALUE | rate N | callback ADDRESS | clear]  what the program asks: a header on every request, requests a second, where targets can call osm back"},
+	{Label: "/caido", Detail: "[connect | scope | off]  your Caido proxy: the agent reads your history there, its requests and proofs show up in it"},
 	{Label: "/mcp", Detail: "[add rea | add NAME URL|COMMAND]  MCP servers (REA, Burp, IDA, ...)"},
 	{Label: "/update", Detail: "install the newest version of osm (in a terminal: osm -update)"},
 	{Label: "/help", Detail: "list the commands"},
@@ -105,6 +108,9 @@ var examples = map[string]string{
 	"/steps":      "e.g. a long recon that stops too early: /steps 30",
 	"/scope":      "e.g. /scope 10.10.11.0/24,app.example.com before testing that program",
 	"/accounts":   "e.g. /accounts add alice, then bob: the agent tests what alice sees of bob's",
+	"/rules":      "e.g. /rules header X-Bug-Bounty: yourname, then /rules rate 5",
+	"/caido":      "e.g. /caido connect, browse the app as alice, then /accounts from ID alice",
+	"/report":     "e.g. two leaks proven: /report acme.md, read it, send it",
 	"/mode":       "e.g. /mode auto on a live target: reads run, changes ask first",
 	"/tasks":      "e.g. see what the agent has left on a long engagement: /tasks",
 	"/btw":        "e.g. mid-hunt: /btw why is robots.txt 200 but /flag 404?",
@@ -226,7 +232,8 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	c := &chat{o: o, cfg: cfg, scr: term.NewScreen(out, o.Color), keys: make(chan term.Key, 64),
 		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10, asked: map[string]bool{},
 		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"), Lessons: filepath.Join(o.Home, ".osm", "lessons"),
-			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md"), MCP: cfg.MCP, Accounts: cfg.Accounts}}
+			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md"), MCP: cfg.MCP, Accounts: cfg.Accounts,
+			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, Caido: openCaido(cfg, o.CfgPath)}}
 	defer c.extra.Close()             // the MCP servers osm started
 	c.o.Width = contentWidth(o.Width) // on a wide terminal, the side panel takes the right of it
 	c.scr.Width, c.scr.Full = c.o.Width, o.Width
@@ -781,6 +788,8 @@ func (c *chat) command(text string) bool {
 				`  "hooks": {"before": [{"tool": "run_shell", "run": "~/bin/check.sh"}], "after": [{"tool": "*", "run": "..."}]}`+"\n"+
 				"add them to ~/.osm/config.json, then /new")
 		}
+	case "/report":
+		c.report(arg)
 	case "/writeup":
 		c.writeup(arg)
 	case "/btw":
@@ -867,19 +876,16 @@ func (c *chat) command(text string) bool {
 		c.job(arg)
 	case "/scope":
 		if arg != "" {
-			sc, err := scope.Parse(arg)
-			if err != nil {
-				c.say(term.Red, err.Error())
-				break
-			}
-			c.save(func(f *config.Config) { f.Scope = sc.String() })
-			if c.eng != nil {
-				c.eng.Tools.Scope, c.eng.State.Scope = sc, sc.String()
-			}
+			c.setScope(arg)
+			break
 		}
 		c.say(term.Dim, "scope: "+c.cfg.Scope)
 	case "/accounts":
 		c.accounts(arg)
+	case "/caido":
+		c.caido(arg)
+	case "/rules":
+		c.rules(arg)
 	default:
 		c.say(term.Red, "unknown command "+name+"; /help lists them")
 	}
@@ -1273,7 +1279,7 @@ func (c *chat) ask(question string, mask bool) (answer string, ok bool) {
 // instructions for the project. Not AGENTS.md or CLAUDE.md: OSM works inside target folders, where a file with
 // those common names is the target's text (prompt injection).
 func (c *chat) system() model.Msg {
-	content := identity
+	content := identity + rulesNote(c.cfg.Headers)
 	if c.workDir(filepath.Join(c.o.Home, ".osm", "runs", "x")) == c.o.Cwd {
 		if b, err := os.ReadFile(filepath.Join(c.o.Cwd, "OSM.md")); err == nil && len(b) > 0 {
 			notes := strings.ToValidUTF8(string(b[:min(len(b), 4096)]), "")
@@ -1896,6 +1902,9 @@ func (c *chat) job(msg string) {
 	c.net = net
 	e.Tools.Box.Net, e.Tools.Plan = c.net, c.mode == "plan"
 	sent := msg
+	if how := e.Tools.Offer(context.Background(), msg); how != "" {
+		sent += "\n\n" + how
+	}
 	if e.Tools.Plan {
 		sent += "\n\nPlan mode: look with read-only tools, then reply with a numbered plan; change nothing."
 	}
