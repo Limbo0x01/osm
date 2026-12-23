@@ -312,8 +312,13 @@ osm listens only while it waits for the call, and uses no outside callback servi
 
 - The agent can search and read your history, only what is in the scope and with logins masked. So browse the app first:
   osm then knows the addresses your browser used.
+- Just ask: "show all projects in caido", "which hosts are in my history", "find API calls with an id in them", "open the
+  project shop", "make a replay tab of request 1234". It asks before it changes anything there (except in yolo mode), and it
+  can't delete.
+- Hosts outside the scope show by name only, never their requests.
 - What osm sends itself is recorded there. Commands the agent runs in the shell aren't.
 - A proven bug becomes a finding, with a replay tab to try it by hand.
+- Ask how anything in Caido works, too: its whole documentation is built in, and the agent looks there first.
 - The agent can't reach Caido's own port. `/caido off` disconnects.
 
 ### Modes
@@ -511,4 +516,5 @@ vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 ## License
 
 [MIT](../LICENSE). The bundled playbooks keep their sources' MIT notices in
-[`agent/skills/LICENSES`](../agent/skills/LICENSES).
+[`agent/skills/LICENSES`](../agent/skills/LICENSES). Caido's documentation is
+© Caido Labs Inc., [CC BY 4.0](../agent/internal/tools/caidodocs/NOTICE.md).

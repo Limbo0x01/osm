@@ -55,8 +55,8 @@ var commands = []term.Item{
 	{Label: "/ctf", Detail: "[URL] [description]  solve the challenge in this folder, or at URL"},
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
-	{Label: "/scope", Detail: "[TARGETS]  hosts and networks the agent may touch (replaces the list; exact names, no wildcards)"},
-	{Label: "/accounts", Detail: "[add NAME | from ID NAME | private NAME VALUE | renew NAME COMMAND | forget NAME]  your test accounts on the target, to prove access bugs"},
+	{Label: "/scope", Detail: "[TARGETS]  hosts and networks the agent may touch (replaces the list; *.acme.com for subdomains, !HOST leaves one out)"},
+	{Label: "/accounts", Detail: "[add NAME | from ID NAME | private NAME VALUE | renew NAME COMMAND | forget NAME]  your test accounts on the target, to prove access bugs; from: the login in request ID of your Caido history"},
 	{Label: "/mode", Detail: "[yolo|auto|ask|plan]  run every command, ask for those that may change something, ask for all, or only look"},
 	{Label: "/plan", Detail: "<task>  look only: the agent reads and plans, changes nothing until you say yes"},
 	{Label: "/tasks", Detail: "the agent's step list for this conversation"},
@@ -131,13 +131,17 @@ var examples = map[string]string{
 	"/exit":       "e.g. /exit or Ctrl-D; the conversation stays for /resume",
 }
 
-// identity starts a plain conversation (~30 tokens): without it the model names its base model, and runs tools
+// identity starts a plain conversation, and guide follows it: without it the model names its base model, and runs tools
 // to explore before answering a greeting or a question it can answer.
 const identity = "You are OSM, a security agent in the user's terminal. Answer directly and briefly; use tools only when the request needs them."
 
 // flagTalk: a message about flags or CTFs (/ctf's tasks are). Only such conversations get answers questioned as
 // flag claims, so a plain answer with "body{color:red}" isn't; a flag found in tool output is reported in any.
 var flagTalk = regexp.MustCompile(`(?i)\b(flags?|ctf)\b`)
+
+// portTalk: a question about what listens on this machine. Without a network the jail sees no port at all, and the
+// model takes that for the answer.
+var portTalk = regexp.MustCompile(`(?i)\b(ports?|listen(s|ing|ers?)?|localhost)\b`)
 
 var urlRE = regexp.MustCompile(`https?://[^\s'"<>]+`)
 
@@ -166,9 +170,11 @@ type chat struct {
 	answer   chan bool      // the pending call's answer channel, nil when none
 	eng      *loop.Engine   // nil until the conversation's first job
 	extra    *tools.Extra   // the loadable tools, one per session
+	news     string         // what commands changed: the model gets it with the next message (tell)
 	net      bool           // the jail has network: the conversation named an in-scope target
 	effort   string         // off|low|medium|high|xhigh
 	steps    int
+	steps0   int        // steps of the conversation before this message
 	btws     []btwEntry // side questions, in memory only: answers never join c.msgs
 	lastYank term.YankResult
 
@@ -1115,6 +1121,13 @@ func (c *chat) save(change func(*config.Config)) {
 	}
 }
 
+// tell has the model hear, with the next message, what a command changed: it doesn't see them.
+func (c *chat) tell(what string) {
+	if !strings.Contains(c.news, what) {
+		c.news = strings.TrimSpace(c.news + "\n[osm] " + what)
+	}
+}
+
 func (c *chat) modelName() string {
 	prov, id, _, _, err := c.cfg.Current()
 	switch {
@@ -1231,6 +1244,9 @@ func (c *chat) models(only string) {
 		c.save(use)
 	}
 	c.say(term.Green, "model: "+pick.Value+note)
+	if len(c.msgs) > 0 {
+		c.tell("You now run on the model " + pick.Value)
+	}
 }
 
 // pick shows a list until one item is picked (nil: Esc, or the input ended).
@@ -1279,7 +1295,7 @@ func (c *chat) ask(question string, mask bool) (answer string, ok bool) {
 // instructions for the project. Not AGENTS.md or CLAUDE.md: OSM works inside target folders, where a file with
 // those common names is the target's text (prompt injection).
 func (c *chat) system() model.Msg {
-	content := identity + rulesNote(c.cfg.Headers)
+	content := identity + "\n" + guide(c.o.Home, c.cfg.Scope, c.modelName()) + rulesNote(c.cfg.Headers)
 	if c.workDir(filepath.Join(c.o.Home, ".osm", "runs", "x")) == c.o.Cwd {
 		if b, err := os.ReadFile(filepath.Join(c.o.Cwd, "OSM.md")); err == nil && len(b) > 0 {
 			notes := strings.ToValidUTF8(string(b[:min(len(b), 4096)]), "")
@@ -1373,7 +1389,7 @@ func (c *chat) begin(task string) error {
 		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: spill, Hide: hidden(c.o.Home), Show: append(shown(c.o.Home, hidden(c.o.Home)), c.extra.Skills, c.extra.Lessons), Env: jailEnv(c.o.Home), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow, Watch: al.Watch, Extra: c.extra},
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
 		Audit: al,
-		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000, Lessons: lessonNames(c.extra.Lessons)},
+		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: 60, MaxTokens: 100000},
 		Hooks: c.cfg.Hooks,
 		Cfg:   loop.Config{Attempts: 1, Log: c.render, Delegate: true, Live: c.startLive, Agents: tools.Agents(c.agentDir()), Inbox: c.takeAdded},
 	}
@@ -1876,6 +1892,9 @@ func (c *chat) job(msg string) {
 	}
 	// sticky for the conversation: follow-up messages talk about the same target
 	net := c.net || sc.Mentions(msg)
+	if !net && portTalk.MatchString(msg) && sc.CheckURL("http://127.0.0.1/") == nil {
+		net = !config.HostTools(context.Background(), p, nil) && tools.NetJailWorks() == nil
+	}
 	if net && config.HostTools(context.Background(), p, nil) { // asked every time: the server may have restarted
 		c.say(term.Red, "not run: the model server "+p.Options.BaseURL+" was started with llama-server's --tools, so anything on this machine can run commands through it, and a network job could escape the sandbox that way. Restart it without --tools to work on URLs; messages that name no target still run.")
 		return
@@ -1905,6 +1924,10 @@ func (c *chat) job(msg string) {
 	if how := e.Tools.Offer(context.Background(), msg); how != "" {
 		sent += "\n\n" + how
 	}
+	if c.news != "" {
+		sent += "\n\n" + c.news
+		c.news = ""
+	}
 	if e.Tools.Plan {
 		sent += "\n\nPlan mode: look with read-only tools, then reply with a numbered plan; change nothing."
 	}
@@ -1914,6 +1937,11 @@ func (c *chat) job(msg string) {
 		return m.Role == "user" && flagTalk.MatchString(m.Content)
 	})
 	e.Cfg.NoFlagCheck = !flags
+	e.Sup.Lessons = nil // lessons are about targets: no hint under the answer to anything else
+	if flags || c.net {
+		e.Sup.Lessons = lessonNames(c.extra.Lessons)
+	}
+	c.steps0 = e.State.Steps
 	e.Sup.NewJob()
 	e.Audit.Write("start", map[string]any{"task": msg, "model": c.modelName()})
 	c.mu.Lock()
@@ -1935,6 +1963,9 @@ func (c *chat) job(msg string) {
 			}
 		}()
 		r.out, r.answer, r.stop, r.err = e.Turn(ctx, append(c.msgs, model.Msg{Role: "user", Content: sent}))
+		if r.err == nil && r.answer == "" && r.stop != "killed" { // out of steps or calls: the user still gets an answer
+			r.out, r.answer, _, r.err = e.LastWord(ctx, r.out, "answer my request now with what you found so far, and say what is left.")
+		}
 	}()
 	c.steer = true
 	c.wait(cancel, done)
@@ -1947,7 +1978,7 @@ func (c *chat) job(msg string) {
 	}
 	c.endReply() // a stopped reply's last partial line
 	c.mu.Lock()
-	c.say(term.Dim, fmt.Sprintf("done in %.1fs · %d steps", time.Since(t0).Seconds(), c.step))
+	c.say(term.Dim, fmt.Sprintf("done in %.1fs · %d step%s", time.Since(t0).Seconds(), c.step, map[bool]string{true: "s"}[c.step != 1]))
 	c.mu.Unlock()
 	if r.out != nil {
 		c.msgs = r.out
@@ -2291,7 +2322,7 @@ func (c *chat) render(ev loop.Event) {
 		c.mu.Lock()
 		c.spent.calls, c.spent.in, c.spent.out = c.spent.calls+1, c.spent.in+ev.Prompt, c.spent.out+ev.Gen
 		if ev.Sub == 0 { // a helper's steps and context aren't the conversation's
-			c.step, c.used, c.tps = ev.Step, ev.Prompt+ev.Gen, ev.TPS
+			c.step, c.used, c.tps = ev.Step-c.steps0, ev.Prompt+ev.Gen, ev.TPS
 		}
 		c.mu.Unlock()
 	case "tool":

@@ -2,11 +2,14 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"osm/internal/caido"
 )
@@ -51,6 +54,25 @@ func TestCaidoLive(t *testing.T) {
 	}
 	if out := tl.Call(context.Background(), "caido_read", `{"id":"`+last.ID+`"}`).Out; strings.Contains(out, "secret") {
 		t.Fatalf("a login reached the model:\n%s", out)
+	}
+	// what the guide teaches works in this Caido
+	for _, f := range regexp.MustCompile(`(?m)^- [^:\n]+: ((?:req|resp)\..*)$`).FindAllStringSubmatch(caidoGuide, -1) {
+		if _, err := cl.Search(context.Background(), f[1], 1, 0); err != nil {
+			t.Errorf("%s: %v", f[1], err)
+		}
+	}
+	name := fmt.Sprint("osm-test-", time.Now().UnixNano())
+	for _, a := range []string{`{"action":"replay_tab","name":"tab-1","id":"` + last.ID + `"}`, `{"action":"create_scope","name":"s-1","in":"*.acme.test, b.test","out":"x.acme.test"}`,
+		`{"action":"create_project","name":"` + name + `"}`} {
+		if out := tl.Call(context.Background(), "caido_do", a).Out; strings.HasPrefix(out, "(") {
+			t.Errorf("%s: %s", a, out)
+		}
+	}
+	for _, w := range append([]string{""}, caido.Lists...) {
+		out := tl.Call(context.Background(), "caido_show", `{"what":"`+w+`"}`).Out
+		if t.Logf("show %s:\n%s", w, out); strings.HasPrefix(out, "(") || w == "" && !strings.Contains(out, name+"  <- open now") {
+			t.Errorf("show %q: %s", w, out)
+		}
 	}
 	// Caido is an open proxy on loopback, which is in scope: the jail must not reach it
 	if out := tl.Call(context.Background(), "run_shell", `{"command":"curl -sS -m 5 `+addr+`/"}`).Out; !strings.Contains(out, "curl: (7)") || strings.Contains(out, "Caido") {

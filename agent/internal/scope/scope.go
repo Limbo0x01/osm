@@ -382,7 +382,7 @@ func (s Scope) CheckCommand(cmd string) error {
 		if err != nil {
 			return err
 		}
-		if h != "" { // "" = the host is a shell variable: nothing to check here
+		if h != "" && h != "[^" { // "": the host is a shell variable, nothing to check here; [^: a search pattern such as https://[^"]+
 			if err := s.checkHost(h, true); err != nil {
 				return err
 			}

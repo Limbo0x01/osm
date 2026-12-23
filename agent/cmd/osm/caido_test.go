@@ -38,6 +38,8 @@ func TestCaidoInTheChat(t *testing.T) {
 	r.waitFor(t, "not connected")
 	r.typeKeys("/caido connect " + srv.URL + "\r")
 	r.waitFor(t, "project: acme-project")
+	r.typeKeys("/caido connect " + srv.URL + "\r")
+	r.waitFor(t, "already logged in")
 	r.typeKeys("/caido scope\r")
 	r.waitFor(t, "*.acme.test  not blog.acme.test")
 	r.typeKeys("/accounts from 7 bob\r")
@@ -75,5 +77,46 @@ func TestScopeListNeverGuesses(t *testing.T) {
 		if l, err := scopeList(bad); err == nil {
 			t.Errorf("%+v became %q", bad, l)
 		}
+	}
+}
+
+// Connected without an open project: the user reads what to do, the model hears it too, and a job that runs out of steps
+// still ends with an answer.
+func TestCaidoWithoutAProject(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		switch q := string(b); {
+		case strings.Contains(q, "authenticationState"):
+			io.WriteString(w, `{"data":{"authenticationState":{"allowGuests":true}}}`)
+		case strings.Contains(q, "loginAsGuest"):
+			io.WriteString(w, `{"data":{"loginAsGuest":{"token":{"accessToken":"tok-caido-1"}}}}`)
+		case strings.Contains(q, "currentProject"):
+			io.WriteString(w, `{"data":{"runtime":{"version":"0.59.0"},"currentProject":null}}`)
+		default:
+			io.WriteString(w, `{"data":null,"errors":[{"message":"Operation error","extensions":{"CAIDO":{"code":"INTERNAL"}}}]}`)
+		}
+	}))
+	defer srv.Close()
+	search := `{"role":"assistant","content":"","tool_calls":[{"id":"1","type":"function","function":{"name":"caido_search","arguments":"{}"}}]}`
+	r := newChat(t, "", search, `{"role":"assistant","content":"Open a project in Caido first."}`, `{"role":"assistant","content":"second answer"}`)
+	r.start()
+	r.typeKeys("/steps 1\r", "/caido connect "+srv.URL+"\r")
+	r.waitFor(t, "it then works at once")
+	r.typeKeys("test the connection\r")
+	r.waitFor(t, "Open a project in Caido first.")
+	r.waitFor(t, "done in")
+	r.typeKeys("and now?\r")
+	r.waitFor(t, "second answer")
+	r.exit(t)
+	r.fake.mu.Lock()
+	defer r.fake.mu.Unlock()
+	var sent []string
+	for _, b := range r.fake.bodies {
+		j, _ := json.Marshal(b["messages"])
+		sent = append(sent, string(j))
+	}
+	const why = "no project is open in it"
+	if len(sent) != 3 || strings.Count(sent[0], why) != 1 || strings.Count(sent[1], why) != 2 || !strings.Contains(sent[1], "out of steps") || strings.Count(sent[2], why) != 2 {
+		t.Errorf("the model got %d requests: %s", len(sent), strings.Join(sent, "\n\n"))
 	}
 }

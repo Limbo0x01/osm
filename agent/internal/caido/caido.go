@@ -4,6 +4,7 @@ package caido
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -38,7 +39,9 @@ type Client struct {
 var (
 	// ErrLogin: Caido wants a (new) login.
 	ErrLogin = errors.New("Caido wants a login: /caido connect")
-	client   = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 8}, // no Proxy: it may be Caido itself
+	// ErrProject: Caido keeps its history per project, so without one nothing can be read or recorded.
+	ErrProject = errors.New("Caido is connected, but no project is open in it. The user has to open or create one in Caido's window; then it works at once, without a new /caido connect")
+	client     = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 8}, // no Proxy: it may be Caido itself
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 )
 
@@ -92,7 +95,9 @@ func (c *Client) post(ctx context.Context, token, query string, vars map[string]
 		Data   json.RawMessage
 		Errors []struct {
 			Message    string
-			Extensions struct{ CAIDO struct{ Code, Reason string } }
+			Extensions struct {
+				CAIDO struct{ Code, Reason, Message string }
+			}
 		}
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&r); err != nil {
@@ -101,8 +106,8 @@ func (c *Client) post(ctx context.Context, token, query string, vars map[string]
 	if len(r.Errors) > 0 {
 		if e := r.Errors[0]; e.Extensions.CAIDO.Code == "AUTHORIZATION" {
 			return ErrLogin
-		} else if e.Extensions.CAIDO.Reason != "" {
-			return fmt.Errorf("Caido: %s (%s)", e.Message, e.Extensions.CAIDO.Reason)
+		} else if why := cmp.Or(e.Extensions.CAIDO.Reason, e.Extensions.CAIDO.Message); why != "" {
+			return fmt.Errorf("Caido: %s (%s)", e.Message, strings.Join(strings.Fields(why), " "))
 		} else {
 			return errors.New("Caido: " + e.Message)
 		}
@@ -110,8 +115,20 @@ func (c *Client) post(ctx context.Context, token, query string, vars map[string]
 	return json.Unmarshal(r.Data, out)
 }
 
-// query is post with the login, renewed once when Caido no longer takes it.
+// query is ask, and says so when what failed is that no project is open: Caido itself only speaks of its database.
 func (c *Client) query(ctx context.Context, q string, vars map[string]any, out any) error {
+	err := c.ask(ctx, q, vars, out)
+	if err == nil || errors.Is(err, ErrLogin) || ctx.Err() != nil {
+		return err
+	}
+	if _, project, e := c.Status(ctx); e == nil && project == "" {
+		return ErrProject
+	}
+	return err
+}
+
+// ask is post with the login, renewed once when Caido no longer takes it.
+func (c *Client) ask(ctx context.Context, q string, vars map[string]any, out any) error {
 	c.mu.Lock()
 	token := c.cfg.Token
 	c.mu.Unlock()
@@ -229,7 +246,7 @@ func (c *Client) Status(ctx context.Context) (version, project string, err error
 		Runtime        struct{ Version string }
 		CurrentProject *struct{ Project struct{ Name string } }
 	}
-	if err = c.query(ctx, `{runtime{version} currentProject{project{name}}}`, nil, &r); err != nil {
+	if err = c.ask(ctx, `{runtime{version} currentProject{project{name}}}`, nil, &r); err != nil {
 		return "", "", err
 	}
 	if r.CurrentProject != nil {
@@ -327,12 +344,13 @@ func (c *Client) Get(ctx context.Context, id string) (Request, error) {
 
 // Record adds a request osm sent, with its answer, to the history and the sitemap. took: how long the answer took.
 // After a failure it stops, so a closed Caido costs a hunt nothing; Err says why, and a new login starts it again.
+// Without an open project it goes on trying: the user may open one any time.
 func (c *Client) Record(ctx context.Context, r Request, took time.Duration) (id string, err error) {
 	if c.Err() != nil {
 		return "", c.Err()
 	}
 	defer func() {
-		if err != nil && ctx.Err() == nil {
+		if err != nil && ctx.Err() == nil && !errors.Is(err, ErrProject) {
 			c.mu.Lock()
 			c.err = err
 			c.mu.Unlock()
@@ -374,16 +392,24 @@ func (c *Client) Finding(ctx context.Context, id, title, text string) error {
 	if e := f.CreateFinding.Error; e != nil {
 		return errors.New("Caido didn't take the finding: " + e.Type)
 	}
+	return c.Replay(ctx, id, "osm: "+title)
+}
+
+// Replay makes a Replay tab of request id, ready to send. Nothing is sent.
+func (c *Client) Replay(ctx context.Context, id, name string) error {
 	var s struct {
 		CreateReplaySession struct{ Session *struct{ ID string } }
 	}
 	if err := c.query(ctx, `mutation($i:CreateReplaySessionInput!){createReplaySession(input:$i){session{id}}}`,
-		map[string]any{"i": map[string]any{"kind": "HTTP", "requestSource": map[string]string{"id": id}}}, &s); err != nil || s.CreateReplaySession.Session == nil {
+		map[string]any{"i": map[string]any{"kind": "HTTP", "requestSource": map[string]string{"id": id}}}, &s); err != nil {
 		return err
+	}
+	if s.CreateReplaySession.Session == nil {
+		return fmt.Errorf("Caido made no Replay tab of request %s", id)
 	}
 	var none struct{}
 	return c.query(ctx, `mutation($i:ID!,$n:String!){renameReplaySession(id:$i,name:$n){__typename}}`,
-		map[string]any{"i": s.CreateReplaySession.Session.ID, "n": "osm: " + title}, &none)
+		map[string]any{"i": s.CreateReplaySession.Session.ID, "n": name}, &none)
 }
 
 // Scope is one of the user's scopes in Caido.

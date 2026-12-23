@@ -171,3 +171,16 @@ func TestWildcardNamesOpenNoInsideAddress(t *testing.T) {
 		t.Errorf("the user allowed that network: %q", hosts)
 	}
 }
+
+// A search pattern isn't a host; a real host next to one is still checked.
+func TestPatternsAreNoHosts(t *testing.T) {
+	s, _ := Parse("127.0.0.0/8")
+	if err := s.CheckCommand(`strings osm | grep -oE 'https://[^" ]+' | head`); err != nil {
+		t.Error(err)
+	}
+	for _, c := range []string{`grep -oE 'https://[^" ]+' x; curl http://evil.test/`, `curl 'http://[^]@evil.test/'`, `curl http://^evil.test/`} {
+		if s.CheckCommand(c) == nil {
+			t.Error("allowed:", c)
+		}
+	}
+}

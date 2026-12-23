@@ -1,7 +1,9 @@
 package tools
 
 import (
+	"cmp"
 	"context"
+	_ "embed"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -30,13 +32,22 @@ var (
 	secretRE = regexp.MustCompile(`(?i)([\w-]*(?:passw(?:or)?d|passwd|secret|token|api_?key|session_?id|otp)[\w-]*(?:"\s*:\s*"|=))[^"&\s<>]+`)
 )
 
+//go:embed caido.md
+var caidoGuide string // from Caido's documentation and its official skill (github.com/caido/skills), for these tools
+
+// caidoTalk: the text is about the user's Caido.
+var caidoTalk = regexp.MustCompile(`(?i)\bc(aido|iado)\b|\b(proxy|http) history\b|\bhttpql\b`)
+
 func (t *Tools) caidoSchemas() []string {
 	if t.Extra.Caido == nil {
 		return nil
 	}
 	return []string{
-		`{"type": "function", "function": {"name": "caido_search", "description": "List requests the user made to the targets while browsing, from their Caido proxy, newest first. Use it early: it shows the app's real addresses, ids and bodies.", "parameters": {"type": "object", "properties": {"filter": {"type": "string", "description": "HTTPQL, may be empty. e.g. req.path.cont:\"/api/\" AND req.method.eq:\"POST\", or resp.raw.cont:\"email\""}}, "required": []}}}`,
+		`{"type": "function", "function": {"name": "caido_search", "description": "List requests the user made to the targets while browsing, from their Caido proxy, newest first. Use it early: it shows the app's real addresses, ids and bodies.", "parameters": {"type": "object", "properties": {"filter": {"type": "string", "description": "HTTPQL, may be empty. e.g. req.path.cont:\"/api/\" AND req.method.eq:\"POST\", resp.code.gte:400, or resp.raw.cont:\"email\""}}, "required": []}}}`,
 		`{"type": "function", "function": {"name": "caido_read", "description": "One request from caido_search with its whole answer. Its login is hidden: to send it again use request_as or http_request.", "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}}`,
+		`{"type": "function", "function": {"name": "caido_show", "description": "List what is in the user's Caido, without what: an overview. The way to check that Caido works, and the only way to see its projects, hosts and findings.", "parameters": {"type": "object", "properties": {"what": {"type": "string", "enum": ["` + strings.Join(caido.Lists, `", "`) + `"]}}, "required": []}}}`,
+		`{"type": "function", "function": {"name": "caido_docs", "description": "Search Caido's whole documentation: how any part of it works and where it is in its window (replay, automate, intercept, workflows, match and replace, plugins, certificates, settings, errors).", "parameters": {"type": "object", "properties": {"query": {"type": "string", "description": "a few words"}}, "required": ["query"]}}}`,
+		`{"type": "function", "function": {"name": "caido_do", "description": "Change something in the user's Caido, when they ask for it.", "parameters": {"type": "object", "properties": {"action": {"type": "string", "enum": ["open_project", "create_project", "create_scope", "replay_tab"]}, "name": {"type": "string", "description": "of the project, scope or tab"}, "id": {"type": "string", "description": "replay_tab: the request"}, "in": {"type": "string", "description": "create_scope: hosts, comma-separated, e.g. *.acme.com"}, "out": {"type": "string", "description": "create_scope: hosts left out"}}, "required": ["action", "name"]}}}`,
 	}
 }
 
@@ -53,12 +64,16 @@ func (t *Tools) caidoSearch(ctx context.Context, filter string) Result {
 	start := time.Now()
 	var lines []string
 	seen := map[string]bool{}
-	outside, more := 0, false
+	outside, more := map[string]bool{}, false
 scan:
 	for p := 0; p < historyPages; p++ {
 		rs, err := t.Extra.Caido.Search(ctx, filter, historyPage, p*historyPage)
 		if err != nil {
-			return Result{Input: in, Out: "(" + err.Error() + ")"}
+			out := "(" + err.Error() + ")"
+			if strings.Contains(out, "HTTPQL") {
+				out += "\nA filter is namespace.field.operator:value, e.g. req.path.cont:\"/api/\" AND resp.code.gte:400. Text in double quotes, numbers without, and no NOT: ncont, ne, nregex."
+			}
+			return Result{Input: in, Out: out}
 		}
 		for _, r := range rs {
 			u := r.URL()
@@ -67,7 +82,7 @@ scan:
 			case r.Mine || seen[key] || filter == "" && assetRE.MatchString(r.Path):
 				continue
 			case t.Scope.CheckURL(u) != nil:
-				outside++
+				outside[r.Host] = true
 				continue
 			case len(lines) == historyLines:
 				more = true
@@ -83,14 +98,118 @@ scan:
 	out := strings.Join(lines, "\n")
 	if out == "" {
 		out = "(nothing in scope matches)"
+		if strings.TrimSpace(filter) == "" { // no filter will find more: say what is missing
+			out = "(Caido works, but its open project has no requests of the user's within osm's scope " + t.Scope.String() +
+				" yet. No filter changes that: the user has to browse the target through Caido's proxy, or widen the scope with /scope)"
+		}
 	}
 	if more {
 		out += "\n(more: narrow it with a filter)"
 	}
-	if outside > 0 {
-		out += fmt.Sprintf("\n(%d requests to hosts outside the scope are left out)", outside)
-	}
+	out += t.leftOut(outside)
 	return Result{Input: in, Out: t.Box.Limit(t.maskLogins(out), 0), Took: time.Since(start)}
+}
+
+// leftOut names the hosts a listing doesn't show, so the user can be told which to add.
+func (t *Tools) leftOut(hosts map[string]bool) string {
+	if len(hosts) == 0 {
+		return ""
+	}
+	l := sortedNames(hosts)
+	more := ""
+	if len(l) > 15 {
+		l, more = l[:15], fmt.Sprintf(" and %d more", len(l)-15)
+	}
+	return "\n(left out, not in osm's scope: " + strings.Join(l, ", ") + more + ". To add one the user types: /scope " + t.Scope.String() + ",HOST)"
+}
+
+// caidoShow lists something in Caido. Findings outside the scope are left out, as in caidoSearch; hosts show by name only.
+func (t *Tools) caidoShow(ctx context.Context, what string) Result {
+	in := strings.TrimSpace("caido " + what)
+	if r, ok := t.allowed(ctx, "caido_show", in); !ok {
+		return r
+	}
+	start := time.Now()
+	var b strings.Builder
+	whats := []string{what}
+	if what = strings.TrimSpace(what); what == "" || what == "overview" {
+		v, project, err := t.Extra.Caido.Status(ctx)
+		if err != nil {
+			return Result{Input: in, Out: "(" + err.Error() + ")"}
+		}
+		fmt.Fprintf(&b, "Caido %s is connected. Open project: %s\nosm's scope: %s\n", v, cmp.Or(project, "none, the user has to open one"), t.Scope.String())
+		if whats = []string{"projects", "hosts", "scopes", "findings", "replays"}; project == "" {
+			whats = whats[:1]
+		}
+	}
+	for _, w := range whats {
+		items, err := t.Extra.Caido.Show(ctx, w)
+		if err != nil {
+			return Result{Input: in, Out: "(" + err.Error() + ")"}
+		}
+		fmt.Fprintf(&b, "%s: %d\n", w, len(items))
+		outside := map[string]bool{}
+		for i, it := range items {
+			if i == historyLines {
+				fmt.Fprintf(&b, "  ... and %d more\n", len(items)-i)
+				break
+			}
+			note := ""
+			if it.URL != "" && t.Scope.CheckURL(it.URL) != nil {
+				if w != "hosts" {
+					u, _ := url.Parse(it.URL)
+					outside[u.Hostname()] = true
+					continue
+				}
+				note = "  (not in osm's scope)"
+			}
+			b.WriteString("  " + it.Text + note + "\n")
+		}
+		b.WriteString(strings.TrimPrefix(t.leftOut(outside)+"\n", "\n"))
+	}
+	return Result{Input: in, Out: t.Box.Limit(t.maskLogins(hideLogins(strings.TrimSpace(b.String()))), 0), Took: time.Since(start)}
+}
+
+// caidoDo changes something in Caido; nothing here deletes or sends.
+func (t *Tools) caidoDo(ctx context.Context, action, name, id, hosts, not string) Result {
+	list := func(s string) []string {
+		return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })
+	}
+	in, id := strings.TrimSpace("caido "+action+" "+name), strings.TrimPrefix(strings.TrimSpace(id), "#")
+	cl := t.Extra.Caido
+	var do func() error
+	done := ""
+	switch action {
+	case "open_project":
+		do, done = func() error { return cl.OpenProject(ctx, name) }, "opened the project "+name
+	case "create_project":
+		do, done = func() error { return cl.CreateProject(ctx, name) }, "created the project "+name+" and opened it"
+	case "create_scope":
+		in += ": " + hosts + map[bool]string{true: " not " + not}[not != ""]
+		do, done = func() error { return cl.CreateScope(ctx, name, list(hosts), list(not)) }, "created the scope "+name+" in Caido. osm's own scope is unchanged: the user takes it over with /caido scope "+name
+	case "replay_tab":
+		in += " from #" + id
+		do, done = func() error {
+			r, err := cl.Get(ctx, id)
+			if err != nil {
+				return err
+			}
+			if err := t.Scope.CheckURL(r.URL()); err != nil {
+				return err
+			}
+			return cl.Replay(ctx, id, name)
+		}, "made the Replay tab "+name+". Nothing was sent: the user presses Send there"
+	default:
+		return t.refuse(in, "no such action")
+	}
+	if r, ok := t.allowed(ctx, "caido_do", in); !ok {
+		return r
+	}
+	start := time.Now()
+	if err := do(); err != nil {
+		return Result{Input: in, Out: "(not done: " + err.Error() + ")"}
+	}
+	return Result{Input: in, Out: done, Took: time.Since(start)}
 }
 
 func (t *Tools) caidoRead(ctx context.Context, id string) Result {
