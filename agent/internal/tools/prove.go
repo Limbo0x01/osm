@@ -318,7 +318,7 @@ func (t *Tools) browse(ctx context.Context, chrome string, a Account, rawURL str
 	c, _ := json.Marshal(cookies)
 	t.pace(ctx)
 	box := t.box()
-	box.Timeout = 40 * time.Second
+	box.Timeout = 60 * time.Second
 	out, _ := box.Run(ctx, "python3", "-I", "-c", browserPy, chrome, rawURL, origin(rawURL), string(h), string(c))
 	for _, l := range strings.Split(out, "\n") {
 		if j, ok := strings.CutPrefix(l, "osm-saw "); ok {

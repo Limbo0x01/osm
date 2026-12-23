@@ -95,10 +95,13 @@ func TestProveXSS(t *testing.T) {
 	call(tl, "load", map[string]string{"name": "proofs"})
 	img := url.QueryEscape("<img src=x onerror={{osm}}>")
 	var wg sync.WaitGroup
+	few := make(chan bool, 3) // a small machine can't start them all at once
 	for path, want := range map[string]bool{"/raw": true, "/alert": true, "/dom": true, "/gone": true, "/frame": true, "/strict": true, "/boxed": false, "/escaped": false, "/csp": false, "/text": false, "/away": false} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			few <- true
+			defer func() { <-few }()
 			r := tl.proveXSS(context.Background(), anonymous, srv.URL+path+"?q="+img, "", "", "", "")
 			if r.Verdict == nil || r.Verdict.OK != want || r.Verdict.Reason == "" != want || strings.Contains(r.Verdict.Reason, "browser failed") {
 				t.Errorf("%s: %+v\n%s", path, r.Verdict, r.Out)

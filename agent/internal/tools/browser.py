@@ -76,7 +76,7 @@ def call(method, params={}, session=None, wait=10):
 
 
 try:
-    main = call("Target.createTarget", {"url": "about:blank"})["targetId"]
+    main = call("Target.createTarget", {"url": "about:blank"}, wait=30)["targetId"]  # the first start on a machine is slow
     page = call("Target.attachToTarget", {"targetId": main, "flatten": True})["sessionId"]
     call("Page.enable", session=page)
     call("Runtime.enable", session=page)
