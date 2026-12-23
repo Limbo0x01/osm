@@ -38,6 +38,8 @@ func TestCaidoInTheChat(t *testing.T) {
 	r.waitFor(t, "not connected")
 	r.typeKeys("/caido connect " + srv.URL + "\r")
 	r.waitFor(t, "project: acme-project")
+	r.typeKeys("/caido connect " + srv.URL + "\r")
+	r.waitFor(t, "already logged in")
 	r.typeKeys("/caido scope\r")
 	r.waitFor(t, "*.acme.test  not blog.acme.test")
 	r.typeKeys("/accounts from 7 bob\r")

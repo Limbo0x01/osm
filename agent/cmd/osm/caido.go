@@ -83,6 +83,16 @@ func (c *chat) caidoConnect(url string) {
 		c.say(term.Red, err.Error())
 		return
 	}
+	if old := c.extra.Caido; old != nil && old.URL() == cl.URL() && old.Err() == nil { // the login is kept: don't ask for another
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, _, err := old.Status(ctx)
+		cancel()
+		if err == nil {
+			c.say(term.Dim, "already logged in; for another Caido account, /caido off first")
+			c.caido("")
+			return
+		}
+	}
 	var got *caido.Config
 	cl.Saved = func(n caido.Config) { got = &n }
 	ctx, cancel := context.WithCancel(context.Background())
