@@ -3,7 +3,6 @@ tags: [project, offsec, ai, plan, web, bugbounty]
 date: 2026-12-19
 ---
 # Agent Build — Bug Bounty / Web Phase (buildable spec)
-> Current design and milestones: `docs/superpowers/specs/2026-12-22-bounty-design.md` (it wins where the two differ).
 
 Phase 2 of the OSM cyber agent. Overview: [[Agent Build Plan]]. Lessons: [[AI Pentest Agents Landscape]]. **Do not start until [[Agent Build — CTF Phase]] meets its exit criterion** (proven engine: evidence gate, blackboard, scope, audit, CI eval-delta).
 

@@ -12,6 +12,3 @@ osm writes these itself. After a flag passes the proof check, or a `/writeup` fi
 The two here came from local practice targets. `setup.sh` copies them to `~/.osm/lessons` so a new install
 starts with them. `/lessons` lists yours, and `/lessons forget <name>` deletes a wrong one. To share one of
 yours, copy its folder here and remove the `source:` line, which holds a path on your machine.
-
-More: [`../docs/lessons.md`](../docs/lessons.md), which covers when a lesson is offered, the merge, and the
-measured effect.

@@ -47,7 +47,7 @@ sandbox, and it works with any model: Claude, GPT, Gemini, OpenRouter, or one ru
   see [`agent/skills`](../agent/skills)). The agent loads the one that fits.
 - **It learns from its own wins.** After a proven flag or a finished report it offers to save how it got there as a
   lesson: secrets and hosts are masked first, and the next run loads it when the signs match. Two lessons ship in
-  [`agent/lessons`](../agent/lessons); how it works: [`agent/docs/lessons.md`](../agent/docs/lessons.md).
+  [`agent/lessons`](../agent/lessons).
 - **Memory between sessions**: your own playbooks, the lessons, and notes.
 - **Plugs into your tools** through MCP: [REA](https://www.npmjs.com/package/rea-agents), Burp, IDA and others.
 
@@ -67,8 +67,8 @@ the same server:
 
 On a paid API, fewer input tokens means a smaller bill. On a local model, a smaller prompt means faster answers.
 The task: an IDOR on a local practice API, with Muse Glimmer 1.5 30B on llama.cpp at medium effort. End-to-end
-time was about the same on a task this short. The method, every run, and the caveats are in
-[`agent/docs/benchmark.md`](../agent/docs/benchmark.md).
+time was about the same on a task this short. It is one
+small task, so take the numbers as a hint.
 
 ## How well it finds access bugs
 

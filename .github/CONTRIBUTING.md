@@ -61,10 +61,10 @@ once before you trust a green test run.
 | Models and providers | `agent/internal/config`, `internal/model` | presets, config file, OpenAI-compatible client |
 | Run state, audit, hooks | `agent/internal/blackboard`, `internal/audit`, `internal/hooks` | state.json, the audit log, user hook scripts |
 | MCP | `agent/internal/mcp` | the MCP client (Burp, IDA, …) |
-| Learning | `agent/internal/lessons`, `agent/lessons`, `agent/docs/lessons.md` | lessons from proven wins. Secret masking is **safety-critical** |
+| Learning | `agent/internal/lessons`, `agent/lessons` | lessons from proven wins. Secret masking is **safety-critical** |
 | Playbooks | `agent/skills` | one folder per bug or CTF class |
-| Evaluation and research | `ctf/`, `docs/`, `agent/RESEARCH_landscape.md`, `agent/PLAN*.md` | benchmarks, experiments, roadmap. The challenge sets aren't in the repo |
-| Setup, build, docs | `agent/setup.sh`, `agent/build.sh`, `.github/README.md`, `agent/docs` | install path and user docs |
+| Evaluation and research | `ctf/`, `agent/RESEARCH_landscape.md`, `agent/PLAN*.md` | benchmarks, experiments, plans. The challenge sets aren't in the repo |
+| Setup, build, docs | `agent/setup.sh`, `agent/build.sh`, `.github/README.md` | install path and user docs |
 
 ### Playbooks
 
@@ -79,7 +79,7 @@ line that says what it is and when to use it.
 
 ### Lessons
 
-Lessons are written by osm itself (see `agent/docs/lessons.md`). To share one, copy its folder to
+Lessons are written by osm itself (see `agent/lessons/README.md`). To share one, copy its folder to
 `agent/lessons/`, delete the `source:` line, and check that it has no hosts, keys or flags. It must come from a
 target you're allowed to test.
 
