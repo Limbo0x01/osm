@@ -21,7 +21,6 @@
 /agent/skills/                   @Limbo0x01
 /agent/lessons/                  @Limbo0x01
 /ctf/                            @Limbo0x01
-/docs/                           @Limbo0x01
 
 # Safety-critical: a Maintainer must review
 /agent/internal/tools/           @Limbo0x01
