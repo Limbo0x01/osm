@@ -62,6 +62,9 @@ func (n *notes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if n.stop != nil {
 			n.stop()
 		}
+	case "/lock": // changes it, and says the account is locked
+		n.note["bob"] = text
+		w.WriteHeader(423)
 	case "/form":
 		n.note["bob"] = strings.TrimPrefix(string(b), "note=")
 	case "/safe":
@@ -163,6 +166,17 @@ func TestProveChangePutsBackAfterStop(t *testing.T) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.note["bob"] != `it's "bob" & co` || !strings.Contains(r.Out, "Put back") {
+		t.Fatalf("left as %q\n%s", n.note["bob"], r.Out)
+	}
+}
+
+func TestProveChangePutsBackWhenLocked(t *testing.T) {
+	t.Parallel()
+	_, n, call := change(t)
+	r := call("/lock", "/bob", "note", `{"note":"{{osm}}"}`)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.note["bob"] != `it's "bob" & co` || !strings.Contains(r.Out, "STOPPED") {
 		t.Fatalf("left as %q\n%s", n.note["bob"], r.Out)
 	}
 }

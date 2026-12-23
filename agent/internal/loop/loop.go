@@ -238,7 +238,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			told = true
 			msgs = append(msgs, model.Msg{Role: "user", Content: fmt.Sprintf("[osm] You are near your limits: about %d replies and %d tool calls left. Start nothing new. Check or prove what you already suspect, then write your report.", left, e.Sup.CallsLeft())})
 		}
-		if left := e.Cfg.MaxSteps - step; !e.Cfg.Helper && !told && left <= huntSteps && e.hunted(st.Log()[from:]) {
+		if left := e.Cfg.MaxSteps - step; !e.Cfg.Helper && !told && left <= huntSteps && len(e.Tools.Stopped()) == 0 && e.hunted(st.Log()[from:]) {
 			told = true
 			if r := reminder(st.Log()); r != "" { // while there are steps left to act on it
 				msgs = append(msgs, model.Msg{Role: "user", Content: fmt.Sprintf("About %d replies are left. ", left) + r})
@@ -334,7 +334,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 				}
 				continue
 			}
-			if log := st.Log(); !e.Cfg.Helper && !told && e.hunted(log[from:]) {
+			if log := st.Log(); !e.Cfg.Helper && !told && len(e.Tools.Stopped()) == 0 && e.hunted(log[from:]) {
 				told = true
 				if r := reminder(log); r != "" {
 					e.Gate(m.Content, st.Task)

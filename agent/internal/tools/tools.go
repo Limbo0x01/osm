@@ -255,9 +255,13 @@ type Tools struct {
 	proved  map[string]bool   // owner and URL already proven: not replayed again
 	hosts   []string          // names under the scope's *.domains seen in answers, newest last
 	next    time.Time         // when the next request may go: Extra.Rate, or a 429
+	slow    time.Duration     // least time between requests, once a target said 429
 	loginMu sync.Mutex
 	fresh   map[string]relogin // account -> its renewed login
 	inCaido map[string]string  // requestKey -> its id in Caido's history
+
+	guardMu   sync.Mutex
+	hostsSeen map[string]*hostState // what the guard knows of each host, by hostKey
 }
 
 // Helper: the same tools for a helper: what it loads is its own; the background jobs and the record of what was
@@ -285,8 +289,8 @@ type Result struct {
 	Also                []*evidence.Verdict // more proofs of the same call
 }
 
-// Call runs one tool call; args is the JSON object string from the model. Failures are output, not errors.
-func (t *Tools) Call(ctx context.Context, name, args string) Result {
+// call runs one tool call. Failures are output, not errors.
+func (t *Tools) call(ctx context.Context, name, args string) Result {
 	var a map[string]any
 	if err := json.Unmarshal([]byte(args), &a); err != nil || a == nil {
 		return Result{Out: "arguments must be a JSON object", Input: args}
@@ -372,7 +376,9 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 		if err := t.Scope.CheckCommand(c); err != nil {
 			return t.scopeBlocked(c, err)
 		}
-		return t.run(ctx, name, c, "bash", "-c", c)
+		b := t.box()
+		b.Net = b.Net && len(t.Stopped()) == 0 // a script can reach a stopped host without naming it
+		return t.runIn(ctx, b, name, c, "bash", "-c", c)
 	case "http_request":
 		m := strings.ToUpper(str("method"))
 		if m == "" {
@@ -387,7 +393,10 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 			return t.scopeBlocked(in, err)
 		}
 		b, start := t.box(), time.Now()
-		b.Whole = func(out string) { t.record(ctx, Account{}, m, str("url"), str("body"), out, time.Since(start)) }
+		b.Whole = func(out string) {
+			t.record(ctx, Account{}, m, str("url"), str("body"), out, time.Since(start))
+			t.observe(ctx, Account{}, m, str("url"), str("body"), out)
+		}
 		return t.runIn(ctx, b, name, in, append(argv, t.programHeaders()...)...)
 	}
 	avail := "run_shell, http_request"
@@ -420,9 +429,13 @@ func (t *Tools) box() Box {
 	b.Scope = t.Scope
 	t.shared().sentMu.Lock()
 	b.Names = slices.Clone(t.shared().hosts)
+	slow := t.shared().slow
 	t.shared().sentMu.Unlock()
 	if t.Extra != nil {
 		b.Headers, b.Rate = t.Extra.Headers, t.Extra.Rate
+	}
+	if n := int(time.Second / max(slow, 1)); slow > 0 && (b.Rate == 0 || n < b.Rate) {
+		b.Rate = max(n, 1)
 	}
 	if t.Extra != nil && t.Extra.Caido != nil {
 		b.Deny = t.Extra.Caido.LocalPort()
@@ -468,6 +481,7 @@ func (t *Tools) tooFast(out string) bool {
 	defer s.sentMu.Unlock()
 	if until := time.Now().Add(wait); s.next.Before(until) {
 		s.next = until
+		s.slow = min(max(2*s.slow, 250*time.Millisecond), slowest) // and slower from here on
 	}
 	return true
 }
@@ -480,6 +494,7 @@ func (t *Tools) pace(ctx context.Context) {
 	}
 	s := t.shared()
 	s.sentMu.Lock()
+	step = max(step, s.slow)
 	at := s.next
 	if now := time.Now(); at.Before(now) {
 		at = now
@@ -529,6 +544,14 @@ var readOnlyCmds = map[string][]string{
 	"find": {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"},
 }
 
+var drasticRE = regexp.MustCompile(`(?i)https?://[^\s/]+/(?:[^\s?#]*/)?(?:create|delete|destroy|drop|purge|reboot|remove|reset|restart|shutdown|truncate|wipe|log-?_?out|sign-?_?out)[^\s/]*(?:[/?#\s]|$)`)
+
+// Drastic: a request for an address that by its name changes something, whatever the method: GET /createdb empties a
+// database. input is what Ask gets.
+func Drastic(tool, input string) bool {
+	return (tool == "http_request" || tool == "request_as") && drasticRE.MatchString(input)
+}
+
 // ReadOnly: the call only reads, so /mode auto runs it without asking. input is what Ask gets. Fails closed:
 // whatever these rules can't read asks.
 // shortcut: no shell parser; quotes aren't understood, so a ; or | inside quotes splits and the call asks.
@@ -544,9 +567,9 @@ func (t *Tools) ReadOnly(tool, input string) bool {
 		return true
 	case "http_request": // "curl -s -i -m 20 -X METHOD URL", with no body
 		f := strings.Fields(input)
-		return len(f) == 8 && (f[6] == "GET" || f[6] == "HEAD")
+		return len(f) == 8 && (f[6] == "GET" || f[6] == "HEAD") && !Drastic(tool, input)
 	case "request_as":
-		return !strings.Contains(input, "\n") && (strings.HasPrefix(input, "GET ") || strings.HasPrefix(input, "HEAD "))
+		return !strings.Contains(input, "\n") && (strings.HasPrefix(input, "GET ") || strings.HasPrefix(input, "HEAD ")) && !Drastic(tool, input)
 	case "prove_access":
 		return true
 	case "run_shell", "job_start":
@@ -557,14 +580,14 @@ func (t *Tools) ReadOnly(tool, input string) bool {
 
 // Independent: the call only reads, so it can run at the same time as others like it.
 func (t *Tools) Independent(c Call) bool {
-	var a struct{ Command, Method string }
+	var a struct{ Command, Method, URL string }
 	json.Unmarshal([]byte(c.Args), &a)
 	switch c.Name {
 	case "read", "grep", "glob", "caido_search", "caido_read", "caido_show", "caido_docs":
 		return true
 	case "http_request":
 		m := strings.ToUpper(a.Method)
-		return m == "" || m == "GET" || m == "HEAD"
+		return (m == "" || m == "GET" || m == "HEAD") && !drasticRE.MatchString(a.URL)
 	case "run_shell":
 		return readOnlyShell(a.Command)
 	}

@@ -70,6 +70,9 @@ class Chat:
                     last = time.time()
                 except OSError:
                     return
+            if b"as a lesson? y" in self.log[seen:]:
+                os.write(self.fd, b"n")
+                seen = len(self.log)
             if b"[ skip ]" in self.log[seen:]:
                 time.sleep(0.3)
                 os.write(self.fd, b"n")
@@ -202,7 +205,8 @@ def hunt(a, out):
                 os.write(chat.fd, b"\x1b")
                 chat.quiet(20, 3)
             (out / "hunt.md").write_text(said)
-            chat.send("/report r.md", 5, 1)
+            for _ in range(2):  # a question of osm's, such as saving a lesson, may take the first
+                chat.send("/report r.md", 5, 1)
             r = chat.work / "r.md"
             r = r.read_text() if r.exists() else ""
             proven = [v for f in (chat.home / ".osm/runs").glob("*/state.json") for v in json.loads(f.read_text()).get("findings") or []]

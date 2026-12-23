@@ -122,8 +122,8 @@ func (t *Tools) nuclei(ctx context.Context, urls, check, account string) Result 
 		return t.refuse(in, "nuclei has no templates yet. The user gets them by typing: !nuclei -ut")
 	}
 	rate := nucleiRate
-	if t.Extra.Rate > 0 {
-		rate = t.Extra.Rate
+	if n := t.box().Rate; n > 0 {
+		rate = n
 	}
 	argv = append(append(argv, "-rl", fmt.Sprint(rate)), pick...)
 	argv = append(argv, t.programHeaders()...)

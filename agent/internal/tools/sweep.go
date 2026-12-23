@@ -180,11 +180,23 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 			slots <- struct{}{}
 			go func(i, j int, u string) {
 				defer func() { <-slots; wg.Done() }()
-				outs[i][j], _ = t.fetch(ctx, who[j], "GET", u, "")
+				if !t.stopped(u) {
+					outs[i][j], _ = t.fetch(ctx, who[j], "GET", u, "")
+				}
 			}(i, j, u)
 		}
 	}
 	wg.Wait()
+	cut := ""
+	for i, u := range urls { // stopped half-way: what wasn't asked must not read as asked
+		if t.stopped(u) && slices.Contains(outs[i], "") {
+			cut = fmt.Sprintf("\n(%d of %d addresses were not requested: osm stopped)", len(urls)-i, len(urls))
+			if urls, outs = urls[:i], outs[:i]; i == 0 {
+				return Result{Input: in, Out: strings.TrimSpace(cut), Took: time.Since(start)}
+			}
+			break
+		}
+	}
 	for _, u := range urls {
 		for _, n := range names {
 			if t.asked == nil {
@@ -283,7 +295,7 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 		lines = foldCommon(urls, outs, lines)
 	}
 	res.Also = slices.DeleteFunc(res.Also, func(v *evidence.Verdict) bool { return v == nil })
-	res.Out = strings.Join(lines, "\n") + "\n\n" + strings.Join(samples, "\n\n") + proofs.String()
+	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String()
 	if len(urls) == 1 {
 		for _, out := range outs[0] {
 			res.Out += t.scripts(ctx, rawURL, out)

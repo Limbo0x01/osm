@@ -394,10 +394,11 @@ func (s Scope) CheckCommand(cmd string) error {
 		if m == nil {
 			break
 		}
-		inner := rest[m[0]+2 : m[1]-1] // $(...)
+		at := 2 // $(...)
 		if rest[m[0]] == '`' {
-			inner = rest[m[0]+1 : m[1]-1]
+			at = 4
 		}
+		inner := rest[m[at]:m[at+1]] // may be empty: `` in a text the command writes
 		if strings.TrimSpace(inner) != "" {
 			if err := s.CheckCommand(inner); err != nil {
 				return err

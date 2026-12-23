@@ -82,7 +82,9 @@ func (t *Tools) jobStart(ctx context.Context, command string) Result {
 		jctx, stop = t.Watch(jctx)
 		cancel = both(stop, cancel)
 	}
-	cmd := t.box().command(jctx, "bash", "-c", command)
+	b := t.box()
+	b.Net = b.Net && len(t.Stopped()) == 0
+	cmd := b.command(jctx, "bash", "-c", command)
 	cmd.Stdout, cmd.Stderr = f, f
 	if err := cmd.Start(); err != nil {
 		cancel()

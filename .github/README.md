@@ -303,6 +303,21 @@ request with a value only osm knows, looks at the owner's page, and puts the old
 
 osm listens only while it waits for the call, and uses no outside callback service.
 
+### When osm stops by itself
+
+In the chat, and in runs with test accounts, osm watches how the target answers:
+
+- **Slows down** when the target says "too many requests" (429), and stops after five in a row.
+- **Stops** when an account is reported locked, or when everything is refused, even an address that worked before.
+- **No fifth try** after four failed logins with the same user name.
+- **Asks first** before opening an address that by its name changes something, such as `/createdb` or `/users/7/delete`, even as
+  a GET. A command-line run leaves those out.
+
+It then tells you why. Look at the account and the site; your next message lets it go on. It can't see every request a script or
+a running nuclei scan makes, so set the program's limit too: `/rules rate 5`.
+
+After a hunt osm also lists what it did **not** test and why: ids it couldn't settle, addresses it only saw, ones that gave errors.
+
 ### Scan with nuclei
 
 If [nuclei](https://github.com/projectdiscovery/nuclei) is installed (its templates come with `nuclei -ut`), just ask:
