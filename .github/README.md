@@ -101,6 +101,7 @@ built, four hunts proved 8 of 12, with no false report. Name the bug class in yo
 XSS in the same hunt share its steps, and XSS then comes too short.
 
 Run it yourself: `python3 agent/bench/bench.py -n 3` (needs Docker and a model server).
+`python3 agent/bench/chat.py` checks the chat with everyday questions; `--caido PROGRAM` runs a whole hunt through a throwaway Caido.
 
 ## Requirements
 
@@ -301,6 +302,18 @@ request with a value only osm knows, looks at the owner's page, and puts the old
 ```
 
 osm listens only while it waits for the call, and uses no outside callback service.
+
+### Scan with nuclei
+
+If [nuclei](https://github.com/projectdiscovery/nuclei) is installed (its templates come with `nuclei -ut`), just ask:
+
+- "scan http://shop.test with nuclei": exposed files, panels, misconfigurations and technologies.
+- "use nuclei on http://shop.test/search?q=a": SQL injection, XSS, file reads and more in the address's parameters.
+- "check http://shop.test for CVE-2021-41773 with nuclei", or name a product: "nuclei wordpress templates on …".
+
+The scan stays in the scope, sends the program's headers, keeps its requests-a-second limit (50 if you set none), and can run
+logged in as a test account. Templates that can harm a target never run; password guessing only if you ask for it by name.
+Checks that need a public callback server are off. A match is a lead, not a proven bug: the agent has to confirm it.
 
 ### Work with Caido
 

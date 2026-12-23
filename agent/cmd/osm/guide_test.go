@@ -42,3 +42,19 @@ func TestTheModelHearsOfAChangedScope(t *testing.T) {
 		t.Errorf("sent %q", last)
 	}
 }
+
+func TestReportTalk(t *testing.T) {
+	for s, want := range map[string]bool{"make a bug report of what you found": true, "write the vulnerability report": true, "report the findings": true, "find bugs and report back": false, "read report.md": false, "open the sales report": false} {
+		if reportTalk.MatchString(s) != want {
+			t.Error(s)
+		}
+	}
+}
+
+func TestHuntTalk(t *testing.T) {
+	for s, want := range map[string]bool{"hunt for access bugs on http://x with alice and bob": true, "test it for idor": true, "what is idor": false, "write a poem": false} {
+		if (huntTalk.MatchString(s) && accessTalk.MatchString(s)) != want {
+			t.Error(s)
+		}
+	}
+}

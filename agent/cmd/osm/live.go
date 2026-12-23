@@ -24,9 +24,9 @@ type liveRun struct {
 	part       []byte   // the line being written (a progress bar rewrites it with \r)
 }
 
-// startLive is the engine's Cfg.Live: run_shell and http_request show while they run.
+// startLive is the engine's Cfg.Live: run_shell, http_request and nuclei show while they run.
 func (c *chat) startLive(call tools.Call) io.WriteCloser {
-	if call.Name != "run_shell" && call.Name != "http_request" {
+	if !slices.Contains([]string{"run_shell", "http_request", "nuclei"}, call.Name) {
 		return nil
 	}
 	l := &liveRun{c: c, tool: call.Name, args: call.Args, start: time.Now()}

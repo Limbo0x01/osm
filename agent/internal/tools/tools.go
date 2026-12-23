@@ -161,6 +161,7 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 		jail = append(jail, "--ro-bind-try", p, p)
 	}
 	jail = append(jail, "--bind", b.Dir, b.Dir, "--bind", b.Home, b.Home, "--clearenv", "--setenv", "HOME", b.Home)
+	jail = append(jail, nucleiBinds(b.Home)...)
 	if b.Net {
 		jail = append(jail, "--ro-bind-data", "7", "/etc/hosts") // the scope's names, resolved outside: there is no DNS inside
 	}
@@ -322,6 +323,8 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 			return t.proveXSS(ctx, str("victim"), str("url"), str("attacker"), str("method"), str("inject_url"), str("body"))
 		case "prove_callback":
 			return t.proveCallback(ctx, str("account"), str("method"), str("url"), str("body"))
+		case "nuclei":
+			return t.nuclei(ctx, str("url"), str("check"), str("account"))
 		case "remember":
 			if err := Remember(t.Extra.Memory, str("note")); err != nil {
 				return Result{Out: "(not saved: " + err.Error() + ")", Input: str("note")}
