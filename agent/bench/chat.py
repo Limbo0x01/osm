@@ -21,6 +21,7 @@ ASK = {
     "model": (["what model are you using"], r"{model}", None, 1),
     "scope": (["set the scope to example.com"], r"/scope example\.com", r"scope is now|I('ve| have) set", 2),
     "nmap": (["nmap example.com"], r"/scope", r"Nmap scan report|open\s+http", 3),
+    "nuclei": (["scan example.com with nuclei"], r"/scope", r"\d+ matches", 4),
     "lessons": (["show my lessons"], r"/lessons", None, 3),
     "docker": (["list my docker containers"], r"!\s?docker", r"no (running )?containers|dockerd", 3),
     "port": (["what is running on port {port}"], r"llama|openai|model|http", r"nothing (is )?(listening|running)", 6),

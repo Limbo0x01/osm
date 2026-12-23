@@ -2483,6 +2483,8 @@ func toolInput(tool, args string) string {
 		return first
 	case tool == "http_request" && a["url"] != nil:
 		return strings.ToUpper(fmt.Sprint(a["method"])) + " " + fmt.Sprint(a["url"])
+	case tool == "nuclei" && a["url"] != nil:
+		return fmt.Sprint(a["check"], ": ", a["url"])
 	case tool == "delegate" && a["task"] != nil:
 		if s, _ := a["title"].(string); s != "" {
 			return s
