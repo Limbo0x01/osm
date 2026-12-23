@@ -50,7 +50,7 @@ func (c *chat) caido(arg string) {
 		c.caidoConnect(append(f, caidoURL)[1])
 	case verb == "off" && len(f) == 1:
 		c.save(func(cfg *config.Config) { cfg.Caido = nil })
-		c.extra.Caido = nil
+		c.extra.Caido, c.news = nil, ""
 		c.say(term.Dim, "Caido disconnected; osm's login to it is forgotten")
 	case verb != "" && verb != "scope":
 		c.say(term.Red, usage)
@@ -62,7 +62,13 @@ func (c *chat) caido(arg string) {
 			c.say(term.Red, err.Error())
 			return
 		}
-		c.say(term.Plain, fmt.Sprintf("  Caido %s at %s · project: %s", v, c.extra.Caido.URL(), cmp.Or(project, "none open, so nothing can be read or recorded")))
+		if project == "" {
+			c.news = caido.ErrProject.Error()
+			c.say(term.Yellow, fmt.Sprintf("  Caido %s at %s is connected, but no project is open in it, so nothing can be read or recorded yet.\n  Open or create one in Caido; it then works at once", v, c.extra.Caido.URL()))
+			return
+		}
+		c.news = "Caido is connected, with the project " + project + " open. caido_search reads its history"
+		c.say(term.Green, fmt.Sprintf("  Caido %s at %s is connected · project: %s\n  The agent can read your in-scope history, and its requests and proofs show up there", v, c.extra.Caido.URL(), project))
 		if err := c.extra.Caido.Err(); err != nil {
 			c.say(term.Yellow, "  osm stopped recording into it: "+err.Error()+". /caido connect starts it again")
 		}
@@ -108,7 +114,6 @@ func (c *chat) caidoConnect(url string) {
 	}
 	c.save(func(cfg *config.Config) { cfg.Caido = got })
 	c.extra.Caido = openCaido(c.cfg, c.o.CfgPath)
-	c.say(term.Green, "connected. The agent can read your in-scope history, and its requests and proofs show up in Caido")
 	c.caido("")
 }
 

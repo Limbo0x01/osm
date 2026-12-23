@@ -119,6 +119,41 @@ func TestLoginAndRenewal(t *testing.T) {
 	}
 }
 
+// Without an open project Caido only says "Operation error"; osm says what to do, and records again once one is open.
+func TestNoProjectOpen(t *testing.T) {
+	open := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q struct{ Query string }
+		json.NewDecoder(r.Body).Decode(&q)
+		switch {
+		case strings.Contains(q.Query, "currentProject") && open:
+			io.WriteString(w, `{"data":{"runtime":{"version":"1"},"currentProject":{"project":{"name":"acme"}}}}`)
+		case strings.Contains(q.Query, "currentProject"):
+			io.WriteString(w, `{"data":{"runtime":{"version":"1"},"currentProject":null}}`)
+		case strings.Contains(q.Query, "requestsByOffset") || !open:
+			io.WriteString(w, `{"data":null,"errors":[{"message":"Operation error","extensions":{"CAIDO":{"code":"INTERNAL","message":"Failed\n\nCaused by:\n  0: the disk is full"}}}]}`)
+		default:
+			io.WriteString(w, `{"data":{"createRequest":{"id":"5"}}}`)
+		}
+	}))
+	defer srv.Close()
+	c, _ := New(Config{URL: srv.URL, Token: "t"})
+	ctx := context.Background()
+	if _, err := c.Search(ctx, "", 1, 0); err != ErrProject {
+		t.Error(err)
+	}
+	if _, err := c.Record(ctx, Request{}, 0); err != ErrProject || c.Err() != nil {
+		t.Error(err, c.Err())
+	}
+	open = true
+	if id, err := c.Record(ctx, Request{}, 0); id != "5" || err != nil {
+		t.Error(id, err)
+	}
+	if _, err := c.Search(ctx, "", 1, 0); err == nil || !strings.Contains(err.Error(), "Caused by: 0: the disk is full") {
+		t.Error("the reason is lost:", err)
+	}
+}
+
 func TestURL(t *testing.T) {
 	for want, r := range map[string]Request{
 		"https://a.test/x?q=1":    {Host: "a.test", Port: 443, TLS: true, Path: "/x", Query: "q=1"},

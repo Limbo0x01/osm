@@ -166,6 +166,7 @@ type chat struct {
 	answer   chan bool      // the pending call's answer channel, nil when none
 	eng      *loop.Engine   // nil until the conversation's first job
 	extra    *tools.Extra   // the loadable tools, one per session
+	news     string         // what /caido showed the user: the model gets it with the next message
 	net      bool           // the jail has network: the conversation named an in-scope target
 	effort   string         // off|low|medium|high|xhigh
 	steps    int
@@ -1905,6 +1906,10 @@ func (c *chat) job(msg string) {
 	if how := e.Tools.Offer(context.Background(), msg); how != "" {
 		sent += "\n\n" + how
 	}
+	if c.news != "" {
+		sent += "\n\n[osm] " + c.news
+		c.news = ""
+	}
 	if e.Tools.Plan {
 		sent += "\n\nPlan mode: look with read-only tools, then reply with a numbered plan; change nothing."
 	}
@@ -1935,6 +1940,9 @@ func (c *chat) job(msg string) {
 			}
 		}()
 		r.out, r.answer, r.stop, r.err = e.Turn(ctx, append(c.msgs, model.Msg{Role: "user", Content: sent}))
+		if r.err == nil && r.answer == "" && r.stop != "killed" { // out of steps or calls: the user still gets an answer
+			r.out, r.answer, _, r.err = e.LastWord(ctx, r.out, "answer my request now with what you found so far, and say what is left.")
+		}
 	}()
 	c.steer = true
 	c.wait(cancel, done)

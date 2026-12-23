@@ -35,7 +35,7 @@ func (t *Tools) caidoSchemas() []string {
 		return nil
 	}
 	return []string{
-		`{"type": "function", "function": {"name": "caido_search", "description": "List requests the user made to the targets while browsing, from their Caido proxy, newest first. Use it early: it shows the app's real addresses, ids and bodies.", "parameters": {"type": "object", "properties": {"filter": {"type": "string", "description": "HTTPQL, may be empty. e.g. req.path.cont:\"/api/\" AND req.method.eq:\"POST\", or resp.raw.cont:\"email\""}}, "required": []}}}`,
+		`{"type": "function", "function": {"name": "caido_search", "description": "List requests the user made to the targets while browsing, from their Caido proxy, newest first. Use it early: it shows the app's real addresses, ids and bodies.", "parameters": {"type": "object", "properties": {"filter": {"type": "string", "description": "HTTPQL, may be empty. e.g. req.path.cont:\"/api/\" AND req.method.eq:\"POST\", resp.code.gte:400, or resp.raw.cont:\"email\""}}, "required": []}}}`,
 		`{"type": "function", "function": {"name": "caido_read", "description": "One request from caido_search with its whole answer. Its login is hidden: to send it again use request_as or http_request.", "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}}`,
 	}
 }
@@ -83,6 +83,10 @@ scan:
 	out := strings.Join(lines, "\n")
 	if out == "" {
 		out = "(nothing in scope matches)"
+		if strings.TrimSpace(filter) == "" { // no filter will find more: say what is missing
+			out = "(Caido works, but its open project has no requests of the user's within osm's scope " + t.Scope.String() +
+				" yet. No filter changes that: the user has to browse the target through Caido's proxy, or widen the scope with /scope)"
+		}
 	}
 	if more {
 		out += "\n(more: narrow it with a filter)"

@@ -40,7 +40,7 @@ func (s *Supervisor) NewAttempt() {
 func (s *Supervisor) NewJob() {
 	s.NewAttempt()
 	s.calls, s.tokens = 0, 0
-	s.hinted = false
+	s.hinted, s.closing = false, false
 }
 
 // Close leaves room for one last reply after a cap: every call is refused.

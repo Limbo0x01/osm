@@ -224,10 +224,7 @@ func (e *Engine) help(ctx context.Context, msgs []model.Msg) (status, report str
 	}()
 	out, report, stop, err := e.Turn(ctx, msgs)
 	if err == nil && strings.TrimSpace(report) == "" && stop != "killed" { // out of steps or calls: what it found is still worth a report
-		e.Sup.Close()
-		e.Cfg.MaxSteps = 1
-		_, report, stop, err = e.Turn(ctx, append(out, model.Msg{Role: "user",
-			Content: "You are out of steps or tool calls. Call no more tools: write your report now, with what you found so far and what is left."}))
+		_, report, stop, err = e.LastWord(ctx, out, "write your report now, with what you found so far and what is left.")
 	}
 	switch {
 	case ctx.Err() != nil || stop == "killed":
@@ -240,6 +237,14 @@ func (e *Engine) help(ctx context.Context, msgs []model.Msg) (status, report str
 		report = string([]rune(report)[:tools.MaxOut]) + "\n... [report cut]"
 	}
 	return "done", report
+}
+
+// LastWord gets the reply still due from a turn that ran out of steps or calls; no tool runs any more. The next job
+// must set MaxSteps again.
+func (e *Engine) LastWord(ctx context.Context, msgs []model.Msg, ask string) (out []model.Msg, answer, stop string, err error) {
+	e.Sup.Close()
+	e.Cfg.MaxSteps = 1
+	return e.Turn(ctx, append(msgs, model.Msg{Role: "user", Content: "You are out of steps or tool calls. Call no more tools: " + ask}))
 }
 
 // delegates runs a reply's delegate calls together and returns each one's answer: the report, or for a background

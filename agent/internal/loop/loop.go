@@ -211,7 +211,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 	from, told := len(st.Log()), false // where this turn's calls start; told once: its limits (a helper), what is open (a hunt)
 	for step := 0; ; step++ {
 		if step >= e.Cfg.MaxSteps+checks+e.Sup.Blocked+woken || step >= e.Cfg.MaxSteps+6+woken {
-			e.note("[agent] step limit (%d) reached without a final answer", e.Cfg.MaxSteps)
+			e.note("[agent] step limit (%d) reached", e.Cfg.MaxSteps)
 			return msgs, "", "", nil
 		}
 		if e.Audit.Killed() || ctx.Err() != nil {
