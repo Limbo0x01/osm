@@ -22,6 +22,10 @@ const (
 	badLogins = 4  // failed logins for one user name; five is a common lockout limit
 	longWait  = 2 * time.Minute
 	slowest   = 2 * time.Second // between requests, after a target said 429 again and again
+
+	watchFirst = 2 * time.Second // into a command, osm asks for the first time whether the target still answers
+	watchEvery = 5 * time.Second
+	watchHosts = 5 // shortcut: a command's first hosts are watched; raise it when scans name more
 )
 
 type hostState struct {
@@ -35,9 +39,10 @@ type hostState struct {
 }
 
 var (
-	lockRE = regexp.MustCompile(`(?i)\baccount\b[^.<>"]{0,40}\b(locked|suspended|(temporarily|been) (blocked|disabled))\b|\btoo many (failed |invalid |incorrect |unsuccessful )?(log-?in |sign-?in |password )?(attempts|tries)\b`)
-	signRE = regexp.MustCompile(`(?i)log-?_?in|sign-?_?in|/(token|sessions?|auth(enticate)?)/?$`)
-	userRE = regexp.MustCompile(`(?i)(?:^|[&"{,\s])(?:user(?:_?name)?|e-?mail|login)"?\s*[=:]\s*"?([^&",}\s]+)`)
+	lockRE  = regexp.MustCompile(`(?i)\baccount\b[^.<>"]{0,40}\b(locked|suspended|(temporarily|been) (blocked|disabled))\b|\btoo many (failed |invalid |incorrect |unsuccessful )?(log-?in |sign-?in |password )?(attempts|tries)\b`)
+	signRE  = regexp.MustCompile(`(?i)log-?_?in|sign-?_?in|/(token|sessions?|auth(enticate)?)/?$`)
+	userRE  = regexp.MustCompile(`(?i)(?:^|[&"{,\s])(?:user(?:_?name)?|e-?mail|login)"?\s*[=:]\s*"?([^&",}\s]+)`)
+	wrongRE = regexp.MustCompile(`(?i)\b(invalid|incorrect|wrong) (user ?name|user|e-?mail|log-?in|password|credentials)\b`)
 	// answers in a shell command's output: curl -i prints them
 	answerRE = regexp.MustCompile(`(?m)^HTTP/[\d.]+ \d{3}`)
 	linkRE   = regexp.MustCompile(`https?://[^\s"'<>\\|;)]+`)
@@ -131,7 +136,7 @@ func (t *Tools) stopHost(key, why string) {
 	}
 	for _, j := range s.Jobs() {
 		if j.Running && names(j.Command, key) {
-			s.StopJob(j.ID)
+			go s.StopJob(j.ID) // it waits for the job, whose own watch may be what called this
 		}
 	}
 }
@@ -162,7 +167,7 @@ func (t *Tools) observe(ctx context.Context, a Account, method, rawURL, body, ou
 	tooMany := h.tooMany
 	if method == "POST" && signRE.MatchString(strings.SplitN(rawURL, "?", 2)[0]) {
 		if m := userRE.FindStringSubmatch(body); m != nil {
-			if slices.Contains([]string{"400", "401", "403", "422"}, st) {
+			if slices.Contains([]string{"400", "401", "403", "422"}, st) || strings.HasPrefix(st, "2") && wrongRE.MatchString(text) {
 				h.failed[m[1]]++
 			} else {
 				delete(h.failed, m[1])
@@ -173,7 +178,7 @@ func (t *Tools) observe(ctx context.Context, a Account, method, rawURL, body, ou
 	switch {
 	case strings.HasPrefix(st, "2"):
 		h.refused = 0
-		if method == "GET" {
+		if method == "GET" && !drasticRE.MatchString(rawURL) { // it gets asked for again
 			h.good, h.goodAs = rawURL, a
 		}
 	case blockLike(st):
@@ -220,11 +225,101 @@ func (t *Tools) stillThere(ctx context.Context, key, good string, as Account, an
 	if ctx.Err() != nil || !blockLike(st) {
 		return
 	}
+	t.blocked(key, good+should, st)
+}
+
+func (t *Tools) blocked(key, what, st string) {
 	got := "HTTP " + st
 	if st == "" {
 		got = "no answer"
 	}
-	t.stopHost(key, fmt.Sprintf("refuses everything, also %s%s (%s): it may have blocked this address", good, should, got))
+	t.stopHost(key, fmt.Sprintf("refuses everything, also %s (%s): it may have blocked this address", what, got))
+}
+
+// watch asks a command's targets, while it runs, for an address that worked: osm can't see what a script or a scan
+// sends. When they refuse it, the context ends, and the command with it. The caller calls end when the command is over;
+// it says why the watch ended it, or "".
+func (t *Tools) watch(ctx context.Context, command string) (_ context.Context, end func() string) {
+	if t.Extra == nil || !t.Box.Net || readOnlyShell(command) {
+		return ctx, func() string { return "" }
+	}
+	start := map[string]string{} // host -> its start page
+	for _, l := range linkRE.FindAllString(command, -1) {
+		if u, err := url.Parse(l); err == nil && t.Scope.CheckURL(l) == nil && len(start) < watchHosts {
+			start[hostKey(l)] = u.Scheme + "://" + u.Host + "/"
+		}
+	}
+	s := t.shared()
+	s.guardMu.Lock()
+	for key, h := range s.hostsSeen {
+		if u, err := url.Parse(h.good); h.good != "" && err == nil && names(command, key) && len(start) < watchHosts {
+			start[key] = u.Scheme + "://" + u.Host + "/"
+		}
+	}
+	s.guardMu.Unlock()
+	ctx, cancel := context.WithCancel(ctx)
+	why, done := "", make(chan struct{})
+	go func() {
+		defer close(done)
+		answered := map[string]bool{} // the start page did, so a refusal means something
+		for wait := watchFirst; pause(ctx, wait); wait = watchEvery {
+			for key, page := range start {
+				if why = t.shutOut(ctx, key, page, answered); why != "" {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return ctx, func() string { cancel(); <-done; return why }
+}
+
+func pause(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
+// shutOut: why a command against this host must end now, or "". One refusal proves nothing (a hiccup, a login that ran
+// out): the address is asked twice, and then the start page without a login.
+func (t *Tools) shutOut(ctx context.Context, key, page string, answered map[string]bool) string {
+	s := t.shared()
+	s.guardMu.Lock()
+	h := s.host(key)
+	good, as := h.good, h.goodAs
+	s.guardMu.Unlock()
+	known := good != "" || answered[key]
+	if good == "" {
+		good = page
+	}
+	st := ""
+	ask := func(a Account, u string) bool { // true: refused
+		a, _ = t.current(a)
+		out, _ := t.sendOnce(ctx, a, "GET", u, "")
+		st = status(out)
+		return ctx.Err() == nil && blockLike(st)
+	}
+	refused := ask(as, good)
+	if good == page && !refused && ctx.Err() == nil {
+		answered[key] = true
+	}
+	refused = refused && known && pause(ctx, watchFirst) && ask(as, good) && (good == page || ask(Account{}, page))
+	switch {
+	case ctx.Err() != nil:
+		return ""
+	case t.stopped(page): // the answer said that the account is locked, or it was one 429 too many
+	case !refused:
+		return ""
+	case st == "429":
+		t.tooFast("HTTP/1.1 429\n\n")
+		return key + " says \"too many requests\" (429). osm goes slower from now on: send fewer requests, and go on where it ended"
+	default:
+		t.blocked(key, good+", which worked before", st)
+	}
+	return key + " shut osm out"
 }
 
 // tooManyLogins: another try with this user name could lock the account.
@@ -260,12 +355,12 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 				return Result{Input: cmp.Or(a.URL, args), Out: "(not run: " + s + stopRule + ")"}
 			}
 		}
-		if t.Ask == nil && Drastic(name, a.URL) { // nobody to ask
-			return Result{Input: a.URL, Out: "(not run: by its name this address changes or deletes something, and there is nobody to ask. Leave it out and name it in your report)"}
-		}
 		if why := t.tooManyLogins(a.Method, a.URL, a.Body); why != "" {
 			return Result{Input: cmp.Or(a.URL, args), Out: "(not run: " + why + ")"}
 		}
+	}
+	if in := cmp.Or(a.URL, a.Command); t.Ask == nil && Drastic(name, in) { // nobody to ask
+		return Result{Input: in, Out: "(not run: by its name an address in it changes or deletes something, and there is nobody to ask. Leave that address out and name it in your report)"}
 	}
 	r := t.call(ctx, name, args)
 	if r.Ran && shell { // what curl -i printed

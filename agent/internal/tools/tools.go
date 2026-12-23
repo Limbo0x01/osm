@@ -530,7 +530,14 @@ func (t *Tools) runIn(ctx context.Context, b Box, name, in string, argv ...strin
 			whole(out)
 		}
 	}
+	end := func() string { return "" }
+	if name == "run_shell" && b.Net {
+		ctx, end = t.watch(ctx, in)
+	}
 	out, code := b.Run(ctx, argv...)
+	if why := end(); why != "" {
+		out += "\n\n[osm] Ended early: " + why
+	}
 	return Result{Out: out, Input: in, Ran: true, Exit: code, Took: time.Since(start)}
 }
 
@@ -544,12 +551,31 @@ var readOnlyCmds = map[string][]string{
 	"find": {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"},
 }
 
-var drasticRE = regexp.MustCompile(`(?i)https?://[^\s/]+/(?:[^\s?#]*/)?(?:create|delete|destroy|drop|purge|reboot|remove|reset|restart|shutdown|truncate|wipe|log-?_?out|sign-?_?out)[^\s/]*(?:[/?#\s]|$)`)
+const (
+	drasticWord = `(?:cancel|clear|create|deactivate|delete|destroy|disable|drop|flush|populate|purge|re-?init|reboot|remove|reset|restart|revoke|seed|shutdown|truncate|unsubscribe|wipe|log-?_?out|sign-?_?out)`
+	drasticEnd  = `(?:[/?#&\s"']|$)`
+	// a part of the path that starts with such a word, or ends with one: /createdb, /users/delete_all, /db-reset
+	drasticPath = `/(?:[^\s?#"']*/)?(?:` + drasticWord + `[^\s/]*|[^\s/?#"']*[-_]` + drasticWord + drasticEnd + `)`
+)
+
+var (
+	// and in the query: ?action=delete, ?delete=7
+	drasticRE = regexp.MustCompile(`(?i)https?://[^\s/?#]+(?:` + drasticPath + `|[^\s#]*[?&](?:(?:_?method|act|action|cmd|command|do|op|operation|task)=)?` + drasticWord + `(?:[-_]?(?:all|id|user))?(?:=|` + drasticEnd + `))`)
+	// in a script the host is often a variable: "$B/createdb", B + "/createdb"
+	varPathRE = regexp.MustCompile(`(?i)(?:^|[\s"'}]|\$\w+)` + drasticPath)
+	clientRE  = regexp.MustCompile(`(?i)\b(curl|wget|httpx?|requests|urllib|http\.client|aiohttp|fetch)\b`)
+)
 
 // Drastic: a request for an address that by its name changes something, whatever the method: GET /createdb empties a
 // database. input is what Ask gets.
 func Drastic(tool, input string) bool {
-	return (tool == "http_request" || tool == "request_as") && drasticRE.MatchString(input)
+	switch tool {
+	case "http_request", "request_as", "prove_access":
+		return drasticRE.MatchString(input)
+	case "run_shell", "job_start":
+		return clientRE.MatchString(input) && (drasticRE.MatchString(input) || varPathRE.MatchString(input))
+	}
+	return false
 }
 
 // ReadOnly: the call only reads, so /mode auto runs it without asking. input is what Ask gets. Fails closed:
@@ -571,7 +597,7 @@ func (t *Tools) ReadOnly(tool, input string) bool {
 	case "request_as":
 		return !strings.Contains(input, "\n") && (strings.HasPrefix(input, "GET ") || strings.HasPrefix(input, "HEAD ")) && !Drastic(tool, input)
 	case "prove_access":
-		return true
+		return !Drastic(tool, input)
 	case "run_shell", "job_start":
 		return readOnlyShell(input)
 	}

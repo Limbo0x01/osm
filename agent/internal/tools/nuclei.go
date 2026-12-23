@@ -141,10 +141,15 @@ func (t *Tools) nuclei(ctx context.Context, urls, check, account string) Result 
 	b.Timeout = nucleiCap
 	b.Whole = func(out string) { raw = out }
 	// loading the templates takes v3.4 a thousand threads and more; with stacks of 8 MB they run into the jail's memory limit
+	ctx, end := t.watch(ctx, urls)
 	out, code := b.Run(ctx, append([]string{"bash", "-c", `ulimit -s 512; exec "$@"`, "nuclei"}, argv...)...)
 	took := time.Since(start)
 	t.see(raw)
-	return Result{Out: t.maskLogins(b.Limit(nucleiReport(cmp.Or(raw, out), hosts, took), 0)), Input: in, Ran: true, Exit: code, Took: took}
+	report := nucleiReport(cmp.Or(raw, out), hosts, took)
+	if why := end(); why != "" {
+		report += "\n\n[osm] Ended early: " + why
+	}
+	return Result{Out: t.maskLogins(b.Limit(report, 0)), Input: in, Ran: true, Exit: code, Took: took}
 }
 
 // nucleiReport: the matches, worst first, and how much of the scan ran. Without that, a scan that failed or was cut

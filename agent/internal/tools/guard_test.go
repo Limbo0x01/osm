@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // guarded: tools with one account on a target, and how many requests it got.
@@ -126,11 +127,66 @@ func TestDrasticAddressesAsk(t *testing.T) {
 	tl := &Tools{}
 	for url, want := range map[string]bool{
 		"http://a.test/createdb": true, "http://a.test/admin/reset?all=1": true, "http://a.test/api/users/7/delete": true, "http://a.test/logout": true,
+		"http://a.test/db-reset": true, "http://a.test/a.php?action=delete&id=1": true, "http://a.test/a?x=1&delete=7": true, "http://a.test/cache/flush": true,
+		"http://a.test/o?created_after=1": false, "http://a.test/how-to-reset-it": false, "http://a.test/o?sort=created": false,
 		"http://a.test/": false, "http://a.test/orders/7": false, "http://a.test/search?q=/delete": false, "http://drop.test/a": false, "http://a.test/backdrop": false,
 	} {
 		if Drastic("request_as", "GET "+url+" as bob") != want || tl.ReadOnly("http_request", "curl -s -i -m 20 -X GET "+url) == want {
 			t.Errorf("%s: not %v", url, want)
 		}
+	}
+}
+
+func TestDrasticScriptsAsk(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"curl -s http://a.test/createdb": true, `B=http://a.test; curl "$B/api/reset"`: true, "curl ${B}/users/delete_all": true,
+		"python3 -c 'import requests; requests.get(B + \"/createdb\")'": true,
+		"curl http://a.test/orders":                                     false, "rm -r /tmp/remove-me": false, `curl "$B/orders/7?sort=created"`: false,
+	} {
+		if Drastic("run_shell", cmd) != want {
+			t.Errorf("%s: not %v", cmd, want)
+		}
+	}
+}
+
+// osm can't see a script's requests: it asks the target itself, and ends the script when it was shut out.
+func TestEndsAScriptThatGetsBlocked(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		tool string
+		code int
+		says string
+	}{{"run_shell", 403, "STOPPED"}, {"run_shell", 429, "goes slower"}, {"run_shell", 200, ""}, {"job_start", 403, "shut osm out"}} {
+		t.Run(fmt.Sprint(c.tool, c.code), func(t *testing.T) {
+			t.Parallel()
+			var scripts atomic.Int32
+			tl, u, _ := guarded(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/scan" {
+					scripts.Add(1)
+				}
+				if scripts.Load() > 0 && (c.code != 200 || r.URL.Path == "/scan") { // 200: only the script's own address is refused
+					w.WriteHeader(max(c.code, 403))
+				}
+			})
+			tl.Box.Spill = t.TempDir()
+			tl.loaded = append(tl.loaded, "job_start", "job_check")
+			get(tl, u+"/mine")
+			start := time.Now()
+			r := call(tl, c.tool, map[string]string{"command": "for i in $(seq 35); do curl -s " + u + "/scan; sleep 0.2; done; echo whole"})
+			if c.tool == "job_start" {
+				select {
+				case <-tl.job(1).done:
+				case <-time.After(9 * time.Second):
+				}
+				r = tl.jobCheck(context.Background(), 1, 0)
+			}
+			if ended := !strings.Contains(r.Out, "whole"); ended != (c.says != "") || !strings.Contains(r.Out, c.says) || ended && time.Since(start) > 7*time.Second {
+				t.Errorf("after %s: %s", time.Since(start), r.Out)
+			}
+			if got := len(tl.Stopped()) > 0; got != (c.code == 403) {
+				t.Errorf("stopped: %v", tl.Stopped())
+			}
+		})
 	}
 }
 

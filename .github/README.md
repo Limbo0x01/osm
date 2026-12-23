@@ -311,10 +311,13 @@ In the chat, and in runs with test accounts, osm watches how the target answers:
 - **Stops** when an account is reported locked, or when everything is refused, even an address that worked before.
 - **No fifth try** after four failed logins with the same user name.
 - **Asks first** before opening an address that by its name changes something, such as `/createdb` or `/users/7/delete`, even as
-  a GET. A command-line run leaves those out.
+  a GET. A command-line run leaves those out. Scripts that name such an address count too.
+- **Ends scripts, background jobs and nuclei scans** when the target shuts osm out while they run. osm can't see each of their
+  requests, so it opens a page that worked every 5 seconds and looks whether it is refused.
 
-It then tells you why. Look at the account and the site; your next message lets it go on. It can't see every request a script or
-a running nuclei scan makes, so set the program's limit too: `/rules rate 5`.
+It then tells you why. Look at the account and the site; your next message lets it go on. If the program names a limit, set it:
+`/rules rate 5` holds scripts and scans to it as well. Not seen: failed logins inside a script, and an address that changes
+something under a harmless name.
 
 After a hunt osm also lists what it did **not** test and why: ids it couldn't settle, addresses it only saw, ones that gave errors.
 
