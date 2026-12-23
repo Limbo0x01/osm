@@ -353,6 +353,8 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 			return t.caidoRead(ctx, str("id"))
 		case "caido_show":
 			return t.caidoShow(ctx, str("what"))
+		case "caido_docs":
+			return t.caidoDocs(ctx, str("query"))
 		case "caido_do":
 			return t.caidoDo(ctx, str("action"), str("name"), str("id"), str("in"), str("out"))
 		}
@@ -535,7 +537,7 @@ func (t *Tools) ReadOnly(tool, input string) bool {
 		return ok && m.tool.Annotations.ReadOnlyHint
 	}
 	switch tool {
-	case "read", "grep", "glob", "caido_search", "caido_read", "caido_show":
+	case "read", "grep", "glob", "caido_search", "caido_read", "caido_show", "caido_docs":
 		return true
 	case "http_request": // "curl -s -i -m 20 -X METHOD URL", with no body
 		f := strings.Fields(input)
@@ -555,7 +557,7 @@ func (t *Tools) Independent(c Call) bool {
 	var a struct{ Command, Method string }
 	json.Unmarshal([]byte(c.Args), &a)
 	switch c.Name {
-	case "read", "grep", "glob", "caido_search", "caido_read", "caido_show":
+	case "read", "grep", "glob", "caido_search", "caido_read", "caido_show", "caido_docs":
 		return true
 	case "http_request":
 		m := strings.ToUpper(a.Method)

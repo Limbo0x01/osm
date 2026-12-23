@@ -35,6 +35,18 @@ func TestIdenticalCallsNudgeThenStop(t *testing.T) {
 	}
 }
 
+// The same call with a new answer (a live history, a server that came up) isn't "the same result".
+func TestRepeatWithANewAnswerIsNoRepeat(t *testing.T) {
+	s := newSup(t)
+	s.After("caido_search", `{}`, "1 request")
+	if out, _ := s.After("caido_search", `{}`, "2 requests"); out != "2 requests" {
+		t.Error(out)
+	}
+	if s.Before("run_shell", sh("find / -name x")) == "" || s.Before("run_shell", sh("find / -maxdepth 2 -name x")) != "" {
+		t.Error("find / with and without a depth")
+	}
+}
+
 func TestFetchKey(t *testing.T) {
 	for _, tc := range []struct{ name, args, want string }{
 		{"http_request", `{"method":"GET","url":"http://127.0.0.1:8101/"}`, "fetch GET http://127.0.0.1:8101/"},

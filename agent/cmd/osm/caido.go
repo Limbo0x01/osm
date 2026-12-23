@@ -50,7 +50,8 @@ func (c *chat) caido(arg string) {
 		c.caidoConnect(append(f, caidoURL)[1])
 	case verb == "off" && len(f) == 1:
 		c.save(func(cfg *config.Config) { cfg.Caido = nil })
-		c.extra.Caido, c.news = nil, ""
+		c.extra.Caido = nil
+		c.tell("The user disconnected Caido")
 		c.say(term.Dim, "Caido disconnected; osm's login to it is forgotten")
 	case verb != "" && verb != "scope":
 		c.say(term.Red, usage)
@@ -63,11 +64,11 @@ func (c *chat) caido(arg string) {
 			return
 		}
 		if project == "" {
-			c.news = caido.ErrProject.Error()
+			c.tell(caido.ErrProject.Error())
 			c.say(term.Yellow, fmt.Sprintf("  Caido %s at %s is connected, but no project is open in it, so nothing can be read or recorded yet.\n  Open or create one in Caido; it then works at once", v, c.extra.Caido.URL()))
 			return
 		}
-		c.news = "Caido is connected, with the project " + project + " open. caido_search reads its history"
+		c.tell("Caido is connected, with the project " + project + " open. caido_search reads its history")
 		c.say(term.Green, fmt.Sprintf("  Caido %s at %s is connected · project: %s\n  The agent can read your in-scope history, and its requests and proofs show up there", v, c.extra.Caido.URL(), project))
 		if err := c.extra.Caido.Err(); err != nil {
 			c.say(term.Yellow, "  osm stopped recording into it: "+err.Error()+". /caido connect starts it again")
@@ -174,7 +175,7 @@ func scopeList(s caido.Scope) (string, error) {
 
 // setScope checks, saves and applies a scope.
 func (c *chat) setScope(list string) {
-	sc, err := scope.Parse(list)
+	sc, err := scope.Parse(strings.Join(strings.Fields(strings.ReplaceAll(list, ",", " ")), ",")) // people type spaces too
 	if err != nil {
 		c.say(term.Red, err.Error())
 		return
@@ -183,6 +184,7 @@ func (c *chat) setScope(list string) {
 	if c.eng != nil {
 		c.eng.Tools.Scope, c.eng.State.Scope = sc, sc.String()
 	}
+	c.tell("The user set osm's scope to " + c.cfg.Scope)
 	c.say(term.Dim, "scope: "+c.cfg.Scope)
 }
 

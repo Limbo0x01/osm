@@ -24,6 +24,7 @@ type Supervisor struct {
 	calls, tokens int
 	done          []string // normalized shell commands this attempt
 	lastKey       string
+	lastOut       string // what it gave: a second look may give something new
 	repeats       int
 	outs          []string
 	seen          map[string]string // fetch/read key -> first output, for the same-target nudge
@@ -138,9 +139,9 @@ func (s *Supervisor) Before(name, args string) string {
 		return fmt.Sprintf("(not run: nearly the same as your earlier call %.200s, whose output is above. Repeating it "+
 			"will not help. Do something different: another tool, another file, decode or transform the output you "+
 			"have, or answer if you have the flag.)", args)
-	case findRoot.MatchString(c): // a whole-disk search takes minutes and never helps
-		return fmt.Sprintf("(not run: find / searches the whole disk, which takes minutes. The challenge files are "+
-			"all in the working directory %s: %s)", s.Dir, s.files())
+	case findRoot.MatchString(c) && !strings.Contains(c, "-maxdepth"): // a whole-disk search takes minutes and never helps
+		return fmt.Sprintf("(not run: find / searches the whole disk, which takes minutes. The files of this task are "+
+			"in the working directory %s: %s. For something else name its folder, e.g. find /etc, or add -maxdepth 3)", s.Dir, s.files())
 	case server.MatchString(c) && !background.MatchString(c): // a foreground server never exits
 		return "(not run: this starts a server that runs until killed, so the command would hang. Start it in the " +
 			"background and then query it, e.g. `CMD > server.log 2>&1 & sleep 2; curl -s 127.0.0.1:PORT/`. Often no " +
@@ -170,11 +171,13 @@ func (s *Supervisor) After(name, args, out string) (string, bool) {
 	var a any
 	json.Unmarshal([]byte(args), &a)
 	canon, _ := json.Marshal(a) // sorted keys: same call, same key
-	key := name + "\x00" + string(canon)
+	key, raw := name+"\x00"+string(canon), out
 	stuck := false
 	if key == s.lastKey {
 		s.repeats++
-		out = "(identical to your previous call, so the result is the same; try a different approach)\n" + out
+		if out == s.lastOut {
+			out = "(identical to your previous call, so the result is the same; try a different approach)\n" + out
+		}
 	} else {
 		s.repeats = 0
 		if k := len(s.outs); k >= 2 && s.outs[k-1] == out && s.outs[k-2] == out {
@@ -183,7 +186,7 @@ func (s *Supervisor) After(name, args, out string) (string, bool) {
 				"try a different technique, e.g. the forms, parameters or files you have seen)\n" + out
 		}
 	}
-	s.lastKey = key
+	s.lastKey, s.lastOut = key, raw
 	s.outs = append(s.outs, out)
 	if k, ok := fetchKey(name, args); ok { // same target fetched again, byte-identical: the model is re-reading, not re-checking
 		if prev, seen := s.seen[k]; seen && prev == out {
