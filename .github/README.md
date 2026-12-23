@@ -101,6 +101,7 @@ built, four hunts proved 8 of 12, with no false report. Name the bug class in yo
 XSS in the same hunt share its steps, and XSS then comes too short.
 
 Run it yourself: `python3 agent/bench/bench.py -n 3` (needs Docker and a model server).
+`python3 agent/bench/chat.py` checks the chat with everyday questions; `--caido PROGRAM` runs a whole hunt through a throwaway Caido.
 
 ## Requirements
 

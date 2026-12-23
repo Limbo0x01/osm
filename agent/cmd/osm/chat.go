@@ -27,6 +27,7 @@ import (
 	"osm/internal/lessons"
 	"osm/internal/loop"
 	"osm/internal/model"
+	"osm/internal/report"
 	"osm/internal/scope"
 	"osm/internal/supervisor"
 	"osm/internal/term"
@@ -143,6 +144,12 @@ var flagTalk = regexp.MustCompile(`(?i)\b(flags?|ctf)\b`)
 // model takes that for the answer.
 var portTalk = regexp.MustCompile(`(?i)\b(ports?|listen(s|ing|ers?)?|localhost)\b`)
 
+// huntTalk: a wish for a hunt, not a question about one.
+var huntTalk = regexp.MustCompile(`(?i)\b(hunt|test|find|look for|check|scan|search)\b`)
+
+// reportTalk: a wish for a bug report.
+var reportTalk = regexp.MustCompile(`(?i)\b(bug|vuln\w*|security|hackerone|bugcrowd|pentest) (report|write-?up)\b|\breport (the|my|all|these|those) (bugs?|findings?)\b`)
+
 var urlRE = regexp.MustCompile(`https?://[^\s'"<>]+`)
 
 // chat is one interactive session. Nothing reaches the model and no run folder exists until the first job.
@@ -174,6 +181,7 @@ type chat struct {
 	net      bool           // the jail has network: the conversation named an in-scope target
 	effort   string         // off|low|medium|high|xhigh
 	steps    int
+	hunting  bool       // this conversation has accessHow
 	steps0   int        // steps of the conversation before this message
 	btws     []btwEntry // side questions, in memory only: answers never join c.msgs
 	lastYank term.YankResult
@@ -1348,7 +1356,7 @@ func (c *chat) endConversation() {
 	c.mu.Lock()
 	c.changes = false
 	c.mu.Unlock()
-	c.eng, c.msgs, c.net, c.verdicts, c.asked, c.run, c.from = nil, nil, false, nil, map[string]bool{}, "", ""
+	c.eng, c.msgs, c.net, c.verdicts, c.asked, c.run, c.from, c.hunting = nil, nil, false, nil, map[string]bool{}, "", "", false
 	c.side = sidePanel{}
 	c.scr.SetSide(c.sideLines())
 	c.mu.Lock()
@@ -1923,6 +1931,13 @@ func (c *chat) job(msg string) {
 	sent := msg
 	if how := e.Tools.Offer(context.Background(), msg); how != "" {
 		sent += "\n\n" + how
+	}
+	if len(c.extra.Accounts) > 1 && c.net && !c.hunting && huntTalk.MatchString(msg) && accessTalk.MatchString(msg) {
+		c.hunting = true
+		sent += "\n\n" + accessHow + "Several calls fit in one reply. Only what osm proves is a finding. Before you stop, name the addresses you haven't tried and try them."
+	}
+	if reportTalk.MatchString(msg) && len(report.From(e.State)) == 0 { // it starts a hunt to have something to write
+		c.tell("Nothing is proven in this conversation yet, so there is no bug to report. Say so now, without looking around, and ask what to test")
 	}
 	if c.news != "" {
 		sent += "\n\n" + c.news
