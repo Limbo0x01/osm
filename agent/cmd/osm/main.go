@@ -465,6 +465,7 @@ func run() int {
 			fmt.Fprintf(os.Stderr, "osm: %v\n", err)
 		}
 		wallSeconds, answer = time.Since(t0).Seconds(), eng.Answer
+		tl.Conclude(st.Task, answer)
 		fmt.Fprintf(os.Stderr, "osm: done in %.1fs (%d steps)\n", wallSeconds, st.Steps)
 		if left := eng.Coverage(before); left != "" && (len(accounts) > 0 || *reconFor != "") {
 			fmt.Fprintln(os.Stderr, term.Clean(left))

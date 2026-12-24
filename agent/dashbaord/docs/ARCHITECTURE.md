@@ -82,7 +82,7 @@ Every node and edge is `observed`, `inferred` or `hypothesis`, with a confidence
 An edge shows that its ends exist, no more: it neither confirms a node that is a hypothesis nor brings back a refuted one.
 
 | an address that a call asked for | `url`, from its host by `CONTAINS`, with the answer's `status`. Without the query |
-| what a proof tool has proven | `security_finding`, from its host by `AFFECTED_BY`. Only while a graph is open or opened later in the same session |
+| what a proof tool has proven | `security_finding`, from its host by `AFFECTED_BY`. It is kept in the map |
 
 **Live.** `graph.Live` hears of each call before and after it runs and tells an open graph: the nodes it is about beat until the job ends, and the last eight calls are listed. This is shown, never kept.
 

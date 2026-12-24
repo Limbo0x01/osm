@@ -260,6 +260,24 @@ func (d *feed) frames(m *recon.Map) (out []*frame) {
 			}
 		}
 	}
+	for _, n := range m.Memory { // what a proof tool has proven
+		a, claim := have[n.About], line(n.Text, 300)
+		if !n.Proven || a == nil || kinds[a.Kind] == "" {
+			continue
+		}
+		put("f "+a.Name+" "+claim, "", func() {
+			t, v := node(a)
+			r := record{op: opNode, conf: 100, aType: f.str("security_finding"), a: f.str(claim), source: f.str("proof"), scan: f.str(scan), stamp: uint32(max(1, n.Time.Unix()))}
+			f.recs = append(f.recs, r)
+			if n.Proof != "" {
+				p := r
+				p.op, p.b, p.rel = opProp, f.str("proof"), f.str(line(n.Proof, 1000))
+				f.recs = append(f.recs, p)
+			}
+			r.op, r.aType, r.a, r.bType, r.b, r.rel = opEdge, t, v, r.aType, r.a, f.str("AFFECTED_BY")
+			f.recs = append(f.recs, r)
+		})
+	}
 	for _, l := range m.Links {
 		from, to := have[l.From], have[l.To]
 		if from == nil || to == nil || kinds[from.Kind] == "" || kinds[to.Kind] == "" {

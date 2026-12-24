@@ -379,6 +379,7 @@ func (m *Map) About(name string) string {
 	for _, n := range a.Notes {
 		b.WriteString("\n- " + n)
 	}
+	b.WriteString(m.remembered(name))
 	n := 0
 	for _, l := range m.Links {
 		if l.From == name || l.To == name {
@@ -429,6 +430,13 @@ func (m *Map) markdown() string {
 		for _, p := range shots {
 			fmt.Fprintf(&b, "\n%s\n\n![](<%s/%s>)\n", strings.TrimSuffix(filepath.Base(p), ".png"), filepath.Base(m.Shots()), filepath.Base(p))
 		}
+	}
+	if len(m.Memory) > 0 {
+		b.WriteString("\n## What osm remembers\n")
+		for _, n := range m.Memory {
+			fmt.Fprintf(&b, "\n- %s, %s, %s: %s", n.About, n.Time.Format("2006-01-02"), map[bool]string{true: "**proven**", false: "the agent's conclusion"}[n.Proven], strings.TrimSpace(n.Text+" "+n.Proof))
+		}
+		b.WriteString("\n")
 	}
 	if n := m.networks(); len(n) > 0 {
 		b.WriteString("\n## Hosts by network\n\n- " + strings.Join(n, "\n- ") + "\n")

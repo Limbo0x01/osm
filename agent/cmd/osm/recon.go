@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"osm/internal/evidence"
 	"osm/internal/graph"
 	"osm/internal/term"
 	"osm/internal/tools"
@@ -99,18 +98,10 @@ func (c *chat) graph(target string) {
 	}
 }
 
-// tellGraph shows on an open graph what a call works on, while it runs, and what it proved.
+// tellGraph shows on an open graph what a call works on, while it runs.
 func (c *chat) tellGraph(name, args string) func(tools.Result) {
 	end := c.atWork.Begin(c.extra.Recon, name, args)
-	return func(r tools.Result) {
-		proven := map[string]string{}
-		for _, v := range append([]*evidence.Verdict{r.Verdict}, r.Also...) {
-			if v != nil && v.OK {
-				proven[v.Claim] = v.Reason
-			}
-		}
-		end(r.Out, proven)
-	}
+	return func(r tools.Result) { end(r.Out) }
 }
 
 func (c *chat) closeGraph() {

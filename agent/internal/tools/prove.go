@@ -53,7 +53,11 @@ func (t *Tools) Offer(ctx context.Context, task string) string {
 		t.guided = true
 		how = append(how, strings.TrimSpace(caidoGuide))
 	}
-	if s := t.offerRecon(ctx, task); s != "" {
+	whole := t.offerRecon(ctx, task)
+	if whole != "" {
+		how = append(how, whole)
+	}
+	if s := t.offerMemory(task); s != "" && whole == "" { // recon shows the whole map
 		how = append(how, s)
 	}
 	if s := t.offerProofs(ctx, task); s != "" {

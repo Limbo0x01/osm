@@ -1990,8 +1990,11 @@ func (c *chat) job(msg string) {
 	if how := e.Tools.Offer(context.Background(), msg); how != "" {
 		sent += "\n\n" + how
 	}
+	if e.Tools.Recalled != "" {
+		c.say(term.Dim, "from memory: "+term.Clean(e.Tools.Recalled)+" (/recon shows the map)")
+	}
 	e.Sup.MaxCalls = jobCalls
-	if e.Tools.Loaded("recon_map") {
+	if e.Tools.Loaded("recon_lookup") {
 		e.Cfg.MaxSteps = max(c.steps, reconSteps)
 		if c.extra.WholeRecon {
 			e.Sup.MaxCalls = reconCalls
@@ -2097,6 +2100,7 @@ func (c *chat) job(msg string) {
 	}
 	solved := false
 	if r.answer != "" {
+		e.Tools.Conclude(msg, r.answer)
 		solved = e.Gate(r.answer, e.State.Task) // the task: what the user typed, added during the job too
 	}
 	// stale-decay bookkeeping, once per job

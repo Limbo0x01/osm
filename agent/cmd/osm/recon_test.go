@@ -7,7 +7,9 @@ import (
 	"io"
 	"net"
 	"os"
+	"osm/internal/tools"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -90,6 +92,35 @@ func TestOnlyReconGetsTheLongLimit(t *testing.T) {
 		}
 		if got := strings.Contains(string(sent), "tool-call cap for this task is reached"); got != capped {
 			t.Errorf("%q: capped %v, want %v", msg, got, capped)
+		}
+	}
+}
+
+// What a chat learns about a target reaches the model of the next chat, without a word about recon.
+func TestNextChatRemembersTheTarget(t *testing.T) {
+	if err := tools.NetJailWorks(); err != nil {
+		t.Skip(err)
+	}
+	r := newChat(t, "", reply("", "echo a.acme.test is slow"), reply("The shop runs on old software.", ""))
+	b, _ := json.Marshal(map[string]any{"provider": map[string]any{"local": map[string]any{"options": map[string]any{"baseURL": r.fakeURL + "/v1"}}}, "scope": "*.acme.test"})
+	os.WriteFile(r.cfgPath, b, 0o600)
+	r.start()
+	r.typeKeys("test a.acme.test\r")
+	r.waitFor(t, "The shop runs on old software.")
+	r.waitFor(t, "done in")
+	r.exit(t)
+	r.fake.mu.Lock()
+	r.fake.replies, r.fake.bodies = []string{reply("I know it.", "")}, nil
+	r.fake.mu.Unlock()
+	r.start()
+	r.typeKeys("go on with a.acme.test\r")
+	r.waitFor(t, "from memory: a.acme.test")
+	r.waitFor(t, "I know it.")
+	r.exit(t)
+	sent, _ := json.Marshal(r.fake.bodies[0])
+	for _, want := range []string{"The shop runs on old software.", "echo a.acme.test is slow", `"recon_map"`} {
+		if !strings.Contains(string(sent), strings.Trim(strconv.Quote(want), `"`)) && !strings.Contains(string(sent), want) {
+			t.Errorf("the model wasn't told %q", want)
 		}
 	}
 }

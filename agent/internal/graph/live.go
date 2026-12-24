@@ -15,8 +15,7 @@ import (
 	"osm/internal/recon"
 )
 
-// Live tells an open graph what the agent does at this moment: which nodes it works on, its latest calls, and what it
-// has proven. It never holds up the agent. Without an open graph, in this osm or another, it says nothing.
+// Live tells an open graph what the agent does at this moment: which nodes it works on and its latest calls. It never holds up the agent. Without an open graph, in this osm or another, it says nothing.
 type Live struct {
 	mu    sync.Mutex
 	once  sync.Once
@@ -28,17 +27,9 @@ type Live struct {
 	shown map[int]int // call -> its line in news, counted from the start of the job
 	gone  int         // lines that news has dropped
 	n     int
-	finds []find
-	seq   uint64
 }
 
 type asset struct{ kind, name string }
-
-type find struct {
-	home, claim, proof string
-	on                 asset
-	at                 time.Time
-}
 
 const maxNews = 8
 
@@ -141,10 +132,10 @@ func about(m *recon.Map, tool, args string) (on []asset, text string) {
 	return on, tool + "  " + line(text, 110)
 }
 
-// Begin notes that a call starts. The function it returns notes how it ended, and what it has proven.
-func (l *Live) Begin(m *recon.Map, tool, args string) (end func(out string, proven map[string]string)) {
+// Begin notes that a call starts. The function it returns notes how it ended.
+func (l *Live) Begin(m *recon.Map, tool, args string) (end func(out string)) {
 	if m == nil || tool == "load" || tool == "tasks" {
-		return func(string, map[string]string) {}
+		return func(string) {}
 	}
 	on, text := about(m, tool, args)
 	l.once.Do(func() { l.kick = make(chan struct{}, 1); go l.run() })
@@ -169,7 +160,7 @@ func (l *Live) Begin(m *recon.Map, tool, args string) (end func(out string, prov
 	home := l.home
 	l.mu.Unlock()
 	l.wake()
-	return func(out string, proven map[string]string) {
+	return func(out string) {
 		l.mu.Lock()
 		delete(l.calls, id)
 		at, ok := l.shown[id]
@@ -181,13 +172,6 @@ func (l *Live) Begin(m *recon.Map, tool, args string) (end func(out string, prov
 			l.news[i] = text + "  -> " + said
 		}
 		delete(l.shown, id)
-		for c, why := range proven {
-			f := find{home: home, claim: line(c, 300), proof: line(why, 1000), at: time.Now()}
-			if len(on) > 0 {
-				f.on = on[len(on)-1] // the host, if there is one
-			}
-			l.finds = append(l.finds, f)
-		}
 		l.mu.Unlock()
 		l.wake()
 	}
@@ -211,7 +195,7 @@ func (l *Live) wake() {
 }
 
 // state is what the engine is told: see Picture::live.
-func (l *Live) state() (home, said string, finds []find) {
+func (l *Live) state() (home, said string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	on := slices.Clone(l.last)
@@ -226,34 +210,20 @@ func (l *Live) state() (home, said string, finds []find) {
 	for _, s := range l.news {
 		b.WriteString("l\t" + s + "\n")
 	}
-	for _, f := range l.finds {
-		if f.home == l.home {
-			finds = append(finds, f)
-		}
-	}
-	return l.home, b.String(), finds
+	return l.home, b.String()
 }
 
 // run passes the state on when it changes, and again to a graph that was opened later.
 func (l *Live) run() {
 	var c *conn
 	told := ""
-	producer := newProducer()
 	for {
-		home, said, finds := l.state()
+		home, said := l.state()
 		if c == nil || c.path != filepath.Join(home, "sock") {
 			if c != nil {
 				c.close()
 			}
 			c, told = &conn{path: filepath.Join(home, "sock")}, ""
-		}
-		if len(finds) > 0 {
-			l.seq++
-			if k, _, err := c.call(kindEvents, findFrame(finds).bytes(producer, l.seq)); err == nil && k != kindFail {
-				l.mu.Lock()
-				l.finds = slices.DeleteFunc(l.finds, func(f find) bool { return slices.Contains(finds, f) })
-				l.mu.Unlock()
-			}
 		}
 		if said != told || !c.open() {
 			told = ""
@@ -266,22 +236,4 @@ func (l *Live) run() {
 		case <-time.After(time.Second):
 		}
 	}
-}
-
-func findFrame(finds []find) *frame {
-	f := newFrame()
-	for _, x := range finds {
-		r := record{op: opNode, conf: 100, aType: f.str("security_finding"), a: f.str(x.claim), source: f.str("proof"), scan: f.str("agent"), stamp: uint32(x.at.Unix())}
-		f.recs = append(f.recs, r)
-		if x.proof != "" {
-			p := r
-			p.op, p.b, p.rel = opProp, f.str("proof"), f.str(x.proof)
-			f.recs = append(f.recs, p)
-		}
-		if x.on.name != "" {
-			r.op, r.aType, r.a, r.bType, r.b, r.rel = opEdge, f.str(x.on.kind), f.str(x.on.name), r.aType, r.a, f.str("AFFECTED_BY")
-			f.recs = append(f.recs, r)
-		}
-	}
-	return f
 }

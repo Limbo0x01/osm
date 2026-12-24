@@ -305,6 +305,10 @@ press `C`) to copy its name, then right-click in osm to paste it. While the agen
 listed, and pages and proven findings appear as they come. On a server without a screen it
 prints only the address, and the `ssh -L` command that makes it work on your own computer. `setup.sh` and `/update` build it.
 
+The map is also the agent's memory of a target. Name a target in any message and osm opens its map, or starts one if the target is in the scope, and
+tells the model what was tried there, what came back, what was proven and what it concluded, so a new chat goes on instead of starting over. The model
+looks up the rest itself: one asset, a word such as `nginx`, or the whole answer of an earlier call. Several osms can share a map. Targets given only as an IP address aren't remembered yet.
+
 One-shot: `osm -recon acme.test`, with `-scope` to allow looking at hosts. The method follows Jason Haddix's talk
 ["Recon like an adversary"](https://www.youtube.com/watch?v=SVfFpVig-nw).
 

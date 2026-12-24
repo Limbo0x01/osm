@@ -79,12 +79,14 @@ type Map struct {
 	Links  []Link    `json:"links"`
 	Steps  []Step    `json:"steps"`
 	Leads  []*Lead   `json:"leads"`
+	Memory []Note    `json:"memory,omitempty"`
 
 	InScope func(target string) bool `json:"-"` // the user's scope as it is now; nil = nothing is
 
 	path string
 	mu   sync.Mutex // helpers share the map
 	idx  map[string]*Asset
+	disk os.FileInfo // the file as this map last read or wrote it
 }
 
 const (
@@ -107,6 +109,7 @@ func Open(dir, target string) (*Map, error) {
 		return nil, fmt.Errorf("%q is no target: give a domain, an AS number or a company's name", target)
 	}
 	m := &Map{Target: target, path: Path(dir, target), idx: map[string]*Asset{}, Opened: time.Now().UTC()}
+	m.disk, _ = os.Stat(m.path) // before the read: a change in between is seen when it saves
 	b, err := os.ReadFile(m.path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -143,15 +146,23 @@ func (m *Map) reopen() {
 	}
 }
 
-// Save writes the map, its markdown and the files for other programs, each at once or not at all.
+// Save takes in what another osm saved meanwhile, then writes the map, its markdown and the files for other programs, each at once or not at all.
 func (m *Map) Save() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	b, err := json.MarshalIndent(m, "", " ")
+	if err := os.MkdirAll(m.Dir(), 0o700); err != nil {
+		return err
+	}
+	free, err := m.lock()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(m.Dir(), 0o700); err != nil {
+	defer free()
+	if err := m.catchUp(); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(m, "", " ")
+	if err != nil {
 		return err
 	}
 	all := map[string][]byte{m.path: b, strings.TrimSuffix(m.path, ".json") + ".md": []byte(m.markdown())}
@@ -169,7 +180,8 @@ func (m *Map) Save() error {
 			return err
 		}
 	}
-	return nil
+	m.disk, err = os.Stat(m.path)
+	return err
 }
 
 // File is where the map is saved.

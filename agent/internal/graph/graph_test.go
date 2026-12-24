@@ -156,8 +156,9 @@ func TestLive(t *testing.T) {
 		return live == 1 && strings.Contains(s, "GET https://a.acme.test/admin") && strings.Contains(s, "...")
 	})
 	m.Record("http_request", "curl -s -i -X GET https://a.acme.test/admin?token=hush", "http_request", "ok", "HTTP/2 403 \nserver: x", nil)
+	m.Keep("a.acme.test", "anybody reads /admin", "it answered", true)
 	m.Save()
-	end("HTTP/2 403 \nserver: x", map[string]string{"anybody reads /admin": "it answered"})
+	end("HTTP/2 403 \nserver: x")
 	until("the page and the finding", func(n, live uint32, s string) bool { return n == 4 && live == 2 && strings.Contains(s, "-> 403") })
 	k, b, err := c.call(2, []byte("\x05\x00\x00\x00nodes"))
 	if err != nil || k != 0x82 || !strings.Contains(string(b), `"https://a.acme.test/admin"`) || !strings.Contains(string(b), "anybody reads /admin") || strings.Contains(string(b), "hush") {

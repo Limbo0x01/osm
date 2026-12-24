@@ -281,13 +281,16 @@ type Tools struct {
 	loaded []string // loaded tools, in load order
 	guided bool     // the model has the Caido guide
 	// the model has the recon method, of the investigation that is open
-	reconTold bool
-	wrote     string              // file name of recon's last report
-	doubts    string              // what in it nobody has seen
-	look      func(string) string // stands in for lookAt in tests
-	root      *Tools              // a helper's: the main agent's tools, which hold what they share (nil = this is it)
-	jobMu     sync.Mutex
-	jobs      []*job // background jobs, id = index+1
+	reconTold   bool
+	recalled    map[string]bool     // assets whose memory this conversation has
+	Recalled    string              // those that the latest Offer told of
+	stepsBefore int                 // of the map, when the job began
+	wrote       string              // file name of recon's last report
+	doubts      string              // what in it nobody has seen
+	look        func(string) string // stands in for lookAt in tests
+	root        *Tools              // a helper's: the main agent's tools, which hold what they share (nil = this is it)
+	jobMu       sync.Mutex
+	jobs        []*job // background jobs, id = index+1
 
 	sentMu  sync.Mutex        // request_as GETs run in parallel
 	sent    []string          // requests that may have changed something: what the model posted itself proves nothing
