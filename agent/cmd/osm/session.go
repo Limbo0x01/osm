@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -209,10 +208,6 @@ func (c *chat) findings() {
 	}
 }
 
-// pentestTools: the programs /doctor looks for on PATH (commands in the jail see the host's).
-var pentestTools = []string{"curl", "nmap", "ffuf", "gobuster", "sqlmap", "nuclei", "httpx", "subfinder", "nc", "jq",
-	"python3", "git"}
-
 // doctor checks what jobs need: the model answers, its key, the jail, no kill switch left behind, a clipboard,
 // the usual tools. ✓ fine, ✗ broken, ! works with less.
 func (c *chat) doctor() {
@@ -261,17 +256,17 @@ func (c *chat) doctor() {
 		line("!", "clipboard", "no wl-copy, xclip or xsel: copies go by OSC 52 and ~/.osm/clipboard.txt only")
 	}
 	var have, miss []string
-	for _, t := range pentestTools {
-		if _, err := exec.LookPath(t); err == nil {
-			have = append(have, t)
+	for _, p := range programs {
+		if p.path() != "" {
+			have = append(have, p.name)
 		} else {
-			miss = append(miss, t)
+			miss = append(miss, p.name)
 		}
 	}
 	if len(miss) == 0 {
 		line("✓", "tools", strings.Join(have, " "))
 	} else {
-		line("!", "tools", "missing "+strings.Join(miss, " ")+" · have "+cmp.Or(strings.Join(have, " "), "none"))
+		line("!", "tools", "missing "+strings.Join(miss, " ")+" (/install-tools) · have "+cmp.Or(strings.Join(have, " "), "none"))
 	}
 }
 

@@ -134,6 +134,7 @@ cd osm/agent
 `setup.sh` installs bubblewrap, prlimit, passt and nftables if they're missing. On Ubuntu 24.04 and later it also adds the AppArmor
 rule bubblewrap needs there; this affects only bubblewrap. Then it builds osm, links it as `~/.local/bin/osm` and
 copies the bundled playbooks to `~/.osm/skills` and lessons to `~/.osm/lessons`, never over one you already have. It asks for sudo only for the system-wide parts, and it is safe to run again.
+At the end it offers to install the programs [recon](#recon) uses (subfinder, BBOT, Amass, naabu, nmap) if you miss some. `osm -install-tools` does that later.
 
 <details>
 <summary>Or by hand</summary>
@@ -271,8 +272,16 @@ server's network gives the company's registered name, that name gives its addres
 domains, networks, hosts and how each was found, with the leads still open, in `~/.osm/recon/`. Run `/recon acme.test` again next month and it goes on.
 
 - **The target sees nothing** of the lookups. They go to public services: crt.sh, Cert Spotter, CAIDA, RIPEstat, Cloudflare DNS, Shodan
-  InternetDB, Microsoft and GitHub, and through your `subfinder`. Those services do see the names osm asks about, and your address.
+  InternetDB, Microsoft and GitHub. Those services do see the names osm asks about, and your address. DNS questions go through public
+  resolvers, which pass them on to the target's name servers.
+- **Subdomains** come from [subfinder](https://github.com/projectdiscovery/subfinder), [BBOT](https://github.com/blacklanternsecurity/bbot) (passive
+  modules only) and [Amass](https://github.com/owasp-amass/amass), whichever you have, side by side. That takes up to two minutes for a domain.
+- **Something missing?** `/tools` shows it and `/install-tools` installs it: Go programs into `~/go/bin`, BBOT with `uv` or `pipx`, the rest with your
+  package manager. That one needs your password, so run `osm -install-tools` in a terminal for it. `/update-tools` updates what osm installed.
 - **Found isn't allowed.** osm looks at a host itself (`recon_probe`) only if `/scope` holds it. At the end it lists the hosts worth adding.
+- **Screenshots** of what it looked at are in `~/.osm/recon/<target>-shots/` and in the map's `.md` file (needs Chrome or Chromium).
+- **Ports** (`recon_ports`): the 1000 usual TCP ports of a few hosts that earn it, with [naabu](https://github.com/projectdiscovery/naabu), then `nmap` on the
+  open ones. In the scope only, at most 300 a second, or your `/rules rate`, and never with `-look`. Some programs forbid port scans: say so in your task.
 - **"Not clear whose" stays that way** until there is a sign: the same Microsoft tenant or organisation, their name on a network they use, or a quote
   from an answer. A bought company may be theirs and still not in the program: check its rules.
 - Better with keys: `GITHUB_TOKEN` (no rights needed) for code search, and Chaos, GitHub and Shodan keys in subfinder's own config.
@@ -505,6 +514,7 @@ typo.
 | `/caido` | connect to Caido, use one of its scopes |
 | `/update` | install the newest version of osm |
 | `/tasks`, `/findings` | the agent's task list; the flags it proved (✓) or couldn't (✗) and the files it wrote |
+| `/tools`, `/install-tools`, `/update-tools` | what the agent can use; install what is missing; update it |
 | `/status`, `/doctor` | where things stand; check the setup (model, key, sandbox, tools) |
 | `/context`, `/cost`, `/compact` | what fills the context, tokens used, shrink the history now (keeps only what was said) |
 | `/copy`, `/clip`, `/export [file]` | copy the last answer, show the last copy, save the session as markdown |

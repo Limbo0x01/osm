@@ -186,7 +186,7 @@ func (t *Tools) changed(rawURL, body string) {
 	t.shared().sentMu.Unlock()
 }
 
-func browser() (string, error) {
+func Browser() (string, error) {
 	for _, b := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser"} {
 		if p, err := exec.LookPath(b); err == nil {
 			return p, nil
@@ -236,7 +236,7 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 			return Result{Input: in, Blocked: err.Error(), Out: "(not run: " + err.Error() + ")"}
 		}
 	}
-	chrome, err := browser()
+	chrome, err := Browser()
 	if err != nil {
 		return t.refuse(in, err.Error())
 	}

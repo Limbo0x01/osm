@@ -245,11 +245,17 @@ func run() int {
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
 	ver := flag.Bool("version", false, "print the version and exit")
 	flag.BoolVar(ver, "v", false, "print the version and exit (shorthand)")
+	inst := flag.Bool("install-tools", false, "install the programs recon needs that are missing and exit; \"osm -install-tools all\" or names for others")
+	updTools := flag.Bool("update-tools", false, "update the programs osm can install and exit")
 	upd := flag.Bool("update", false, "install the newest version of osm and exit")
 	flag.Parse()
 	if *ver {
 		fmt.Println("osm " + versionString())
 		return 0
+	}
+	findTools()
+	if *inst || *updTools {
+		return toolsMain(*updTools, strings.Join(flag.Args(), " "))
 	}
 	if *upd {
 		return updateMain()

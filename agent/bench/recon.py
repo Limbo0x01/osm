@@ -181,9 +181,10 @@ def osm(a, seed):
     shutil.copytree(HERE.parent / "skills", tmp / "home/.osm/skills")
     (tmp / "bin/subfinder").write_text(f"""#!{sys.executable}
 import json, sys, urllib.request
-for x in json.load(urllib.request.urlopen("{w.base}/subfinder/" + sys.argv[sys.argv.index("-d") + 1])): print(json.dumps(x))
+for x in json.load(urllib.request.urlopen("{w.base}/subfinder/" + sys.argv[sys.argv.index("-d") + 1])): print(x["host"])
 """)
-    (tmp / "bin/subfinder").chmod(0o755)
+    for tool in "bbot", "amass": (tmp / "bin" / tool).write_text("#!/bin/sh\n")  # the real ones would look for these companies on the internet
+    for f in (tmp / "bin").iterdir(): f.chmod(0o755)
     env = {**os.environ, "HOME": str(tmp / "home"), "PATH": f"{tmp}/bin:{os.environ['PATH']}", "OSM_RECON_BASE": w.base, "GITHUB_TOKEN": "bench"}
     env.pop("XDG_CONFIG_HOME", None)
     t0 = time.time()

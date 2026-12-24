@@ -23,7 +23,7 @@ func (c *chat) answersNow(text string) bool {
 	switch cmp.Or(aliases[name], name) {
 	case "/agents":
 		return true
-	case "/help", "/status", "/cost", "/context", "/tasks", "/findings", "/jobs", "/copy", "/clip", "/doctor", "/skills",
+	case "/help", "/status", "/cost", "/context", "/tasks", "/findings", "/jobs", "/copy", "/clip", "/doctor", "/skills", "/tools",
 		"/think", "/steps", "/btw":
 		return c.steer
 	case "/mode": // plan mode is settled when a job starts

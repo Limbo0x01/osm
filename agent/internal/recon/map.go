@@ -168,6 +168,9 @@ func (m *Map) Save() error {
 // File is where the map is saved.
 func (m *Map) File() string { return m.path }
 
+// Shots is the folder with the screenshots of its hosts.
+func (m *Map) Shots() string { return strings.TrimSuffix(m.path, ".json") + "-shots" }
+
 // Get returns a copy of an asset.
 func (m *Map) Get(name string) (Asset, bool) {
 	m.mu.Lock()

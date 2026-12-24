@@ -16,7 +16,7 @@ def fds():  # Chrome reads commands on 3 and writes answers on 4
 
 
 p = subprocess.Popen([chrome, "--headless", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run",
-                      "--disable-background-networking", "--disable-sync", "--disable-extensions", "--ignore-certificate-errors",
+                      "--disable-background-networking", "--disable-sync", "--disable-extensions", "--window-size=1280,800", "--ignore-certificate-errors",
                       "--user-data-dir=" + tempfile.mkdtemp(), "--remote-debugging-pipe", "about:blank"],
                      close_fds=False, preexec_fn=fds, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 os.close(to_r), os.close(from_w)
@@ -73,7 +73,7 @@ def paused(p, session):
     q, kind, last = p["request"], p["resourceType"], time.time()
     u = q["url"]
     own = (u + "/").startswith(origin + "/")
-    drop = kind in ("Image", "Media", "Font") or kind == "Document" and not own or "/socket.io/" in u
+    drop = kind in ("Media",) + (() if crawl.get("shot") else ("Image", "Font")) or kind == "Document" and not own or "/socket.io/" in u
     if not drop and u.startswith(("http:", "https:")) and (q["method"] not in ("GET", "HEAD", "OPTIONS") or re.search(crawl["acts"], u)):
         drop = True
         if (q["method"], shape(u)) not in held_back:
@@ -135,6 +135,10 @@ def walk():
         i = send("Page.navigate", {"url": u}, page)
         until = min(end, time.time() + max(12, 25 * crawl["every"]))  # a slow rate loads slowly
         pump(until, lambda: stop or i in answers and not held and time.time() > last + 1)
+        if crawl.get("shot"):
+            if "errorText" not in answers.get(i, {}).get("result", {"errorText": ""}):
+                print("osm-shot " + call("Page.captureScreenshot", {"format": "png"}, page)["data"])
+            return
         r = call("Runtime.evaluate", {"expression": LOOK, "returnByValue": True}, page)
         pages.append(u)
         try:

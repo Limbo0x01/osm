@@ -338,7 +338,7 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 				return Result{Out: "(not saved: " + err.Error() + ")", Input: str("note")}
 			}
 			return Result{Out: "noted", Input: str("note")}
-		case "recon_lookup", "recon_probe", "recon_map", "recon_note":
+		case "recon_lookup", "recon_probe", "recon_ports", "recon_map", "recon_note":
 			return t.recon(ctx, name, str, num("id"))
 		case "job_start":
 			return t.jobStart(ctx, str("command"))

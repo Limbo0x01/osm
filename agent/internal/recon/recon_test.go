@@ -134,7 +134,7 @@ func TestOddAndLonelyNamesComeFirst(t *testing.T) {
 	host := func(n string) Fact {
 		return Fact{From: "acme.test", Rel: "subdomain", To: n + ".acme.test", Kind: "host"}
 	}
-	m.Record("recon_lookup", "subdomains acme.test", "subfinder", "ok", "x", []Fact{host("www"), host("shop"), host("jira")})
+	m.Record("recon_lookup", "subdomains acme.test", "subdomains", "ok", "x", []Fact{host("www"), host("shop"), host("jira")})
 	m.Close("subdomains", "acme.test", "ok", "", 1)
 	m.Record("recon_lookup", "github acme.test", "github", "ok", "x", []Fact{host("partnerhub"), host("shop")})
 	score := func(n string) int { a, _ := m.Get(n + ".acme.test"); s, _ := m.interest(&a); return s }
@@ -149,7 +149,7 @@ func TestSeriesSuggestNames(t *testing.T) {
 	for _, n := range []string{"api01", "api03", "shop", "shop-dev", "pay"} {
 		fs = append(fs, Fact{To: n + ".acme.test", Kind: "host"})
 	}
-	m.Record("recon_lookup", "subdomains acme.test", "subfinder", "ok", "x", fs)
+	m.Record("recon_lookup", "subdomains acme.test", "subdomains", "ok", "x", fs)
 	var got []string
 	for _, l := range m.Leads {
 		if strings.Contains(l.Why, "series") {
@@ -174,7 +174,7 @@ func TestTheMapGoesOnLater(t *testing.T) {
 	}
 	m, _ = Open(dir, "acme.test")
 	s, fresh := m.Record("recon_lookup", "certs acme.test", "certs", "ok", "x", []Fact{{From: "acme.test", Rel: "certificate names", To: "a.acme.test", Kind: "host"}})
-	_, again := m.Record("recon_lookup", "subdomains acme.test", "subfinder", "ok", "y", []Fact{{From: "acme.test", Rel: "certificate names", To: "a.acme.test", Kind: "host"}})
+	_, again := m.Record("recon_lookup", "subdomains acme.test", "subdomains", "ok", "y", []Fact{{From: "acme.test", Rel: "certificate names", To: "a.acme.test", Kind: "host"}})
 	m.Close("certs", "acme.test", "ok", "x", s)
 	m.Close("subdomains", "acme.test", "failed", "down", s+1)
 	if len(fresh) != 1 || len(again) != 0 || len(m.Links) != 1 {

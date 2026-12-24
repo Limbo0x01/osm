@@ -6,7 +6,7 @@ description: Find the address space a company owns and what runs there. Use when
 
 **Purpose.** Own address space holds what never moved to the cloud: remote access, firewalls' web pages, old servers.
 **Before.** A name, an AS number or a domain. **Output:** confirmed networks and ranges, and live services in them.
-**Tools:** `recon_lookup` asn, related, ranges, ports, dns; `recon_probe` in scope.
+**Tools:** `recon_lookup` asn, related, ranges, ports, dns; `recon_probe`, `recon_ports` in scope.
 
 ## Procedure
 1. `asn` with the company's name. A match is a candidate: "Acme" is also a bakery.
@@ -15,7 +15,7 @@ description: Find the address space a company owns and what runs there. Use when
    web servers survive that nobody turned off.
 4. `ranges`, then `ports` on parts of them: what Shodan already saw, without touching it. Start where the map shows hosts.
 5. In scope only: `recon_probe` on a /26 at a time. The names in certificates on those addresses are hosts you didn't have.
-6. In scope and needed: `nmap -sV` on the open ports only, in `run_shell`. First which ports, then what they are.
+6. In scope and worth it: `recon_ports`, a few hosts at a time. It finds the open ports first, then asks only those what they are.
 
 ## Decide
 - Cloud, CDN or hoster as holder: the network isn't theirs. Never list its other addresses.

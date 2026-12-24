@@ -247,13 +247,25 @@ func (m *Map) interest(a *Asset) (score int, why string) {
 	if n := strings.Count(sub, "."); n >= 2 { // Jason: "nested subdomains, but this is interesting"
 		score, ws = score+6, append(ws, "deeply nested")
 	}
-	if len(a.Sources) == 1 && a.Sources[0] != "subfinder" && m.asked("subdomains", Apex(a.Name)) { // Jason: "I hadn't seen it anywhere else"
+	if len(a.Sources) == 1 && a.Sources[0] != "subdomains" && m.asked("subdomains", Apex(a.Name)) { // Jason: "I hadn't seen it anywhere else"
 		score, ws = score+15, append(ws, "only "+a.Sources[0]+" knows it: the usual lists missed it")
 	}
 	if slices.ContainsFunc(a.Notes, func(n string) bool { return strings.HasPrefix(n, Ended) }) { // osm: alive, but nobody renews it
 		score, ws = score+10, append(ws, "its certificate ran out: perhaps forgotten")
 	}
 	return min(score, 95), strings.Join(ws, "; ")
+}
+
+// Rank puts the names most worth a look first.
+func (m *Map) Rank(names []string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	score := map[string]int{}
+	for _, n := range names {
+		score[n], _ = m.interest(&Asset{Name: n, Kind: "host"})
+	}
+	slices.SortStableFunc(names, func(a, b string) int { return score[b] - score[a] })
+	return names
 }
 
 // Ended starts the note about a certificate that nobody renewed.
@@ -367,6 +379,9 @@ func (m *Map) Resolved(hosts []string) {
 		}
 		if m.InScope != nil && m.InScope(h) {
 			m.lead(Lead{Do: "probe", About: h, Score: s + 5, Why: strings.TrimPrefix(why+"; alive and in scope: what is it?", "; ")})
+			if s >= 60 { // Jason: which ports first, then what they are
+				m.lead(Lead{Do: "scan", About: h, Score: s - 8, Why: "in scope: what runs there besides the web site?"})
+			}
 		} else if s >= 60 {
 			m.lead(Lead{Do: "ports", About: h, Score: s - 8, Why: strings.TrimPrefix(why+"; alive, not in scope: only what others saw", "; ")})
 		}
@@ -392,6 +407,35 @@ func (m *Map) Site(host string, signs []string) {
 			m.lead(Lead{Do: "look", About: host, Why: s.why, Score: s.score})
 			return
 		}
+	}
+}
+
+// Port is an open port and what answers there.
+type Port struct {
+	N             int
+	Name, Product string
+}
+
+func (p Port) String() string {
+	return strings.TrimSpace(fmt.Sprintf("%d %s %s", p.N, p.Name, p.Product))
+}
+
+// Open opens what the open ports of a host lead to.
+func (m *Map) Open(host string, ports []Port) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var rest []string
+	for _, p := range ports {
+		switch {
+		case p.N == 80 || p.N == 443:
+		case strings.Contains(p.Name, "http"):
+			m.lead(Lead{Do: "probe", About: fmt.Sprintf("%s:%d", host, p.N), Score: 78, Why: "a web server on an unusual port: what is it?"})
+		case p.N != 22 && p.N != 25 && p.N != 53:
+			rest = append(rest, p.String())
+		}
+	}
+	if len(rest) > 0 {
+		m.lead(Lead{Do: "look", About: host, Score: 76, Why: "open besides the web: " + strings.Join(rest[:min(len(rest), 8)], ", ") + ". Should these be reachable, and what is known about the versions?"})
 	}
 }
 

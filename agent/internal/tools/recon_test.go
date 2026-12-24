@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -195,18 +197,77 @@ func TestGitHubGivesNamesNeverContents(t *testing.T) {
 	}
 }
 
-func TestSubfinder(t *testing.T) {
+func TestSubdomainsFromEveryTool(t *testing.T) {
 	bin := t.TempDir()
-	os.WriteFile(filepath.Join(bin, "subfinder"), []byte("#!/bin/sh\necho '{\"host\":\"a.acme.test\",\"input\":\"acme.test\",\"sources\":[\"x\"]}'\necho '{\"host\":\"evil.test\"}'\n"), 0o755)
+	tool := func(name, script string) {
+		os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755)
+	}
+	tool("subfinder", "echo a.acme.test; echo evil.test")
+	tool("bbot", "echo A.acme.test; echo dev.acme.test; echo 'key k3y refused' >&2; exit 1") // what it found counts all the same
+	tool("amass", "echo 'acme.test (FQDN) --> mx_record --> mx.acme.test (FQDN)'; echo 'acme.test (FQDN) --> ns_record --> ns.other.test (FQDN)'")
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	conf := t.TempDir()
 	os.MkdirAll(filepath.Join(conf, "subfinder"), 0o755)
 	os.WriteFile(filepath.Join(conf, "subfinder", "provider-config.yaml"), []byte("chaos: []\ngithub:\n  - k3y\nshodan:\n    - k3y\n"), 0o600)
 	t.Setenv("XDG_CONFIG_HOME", conf)
-	tl := world(t, "acme.test", func(string, string, url.Values, string) (int, string) { return 404, "" })
-	r := lookup(tl, "subdomains", "www.acme.test")
-	if !strings.Contains(r.Out, "1 subdomains of acme.test") || !strings.Contains(r.Out, "no key for chaos,") || strings.Contains(r.Out, "k3y") {
+	ask := func() string {
+		return lookup(world(t, "acme.test", func(string, string, url.Values, string) (int, string) { return 404, "" }), "subdomains", "www.acme.test").Out
+	}
+	out := ask()
+	for _, w := range []string{"3 subdomains of acme.test: subfinder 1 (0 only there), bbot 2 (1 only there), amass 1 (1 only there)", "no key for chaos,", "\ndev.acme.test "} { // the one worth a look first
+		if !strings.Contains(out, w) {
+			t.Errorf("no %q in %s", w, out)
+		}
+	}
+	if strings.Contains(out, "k3y") || strings.Contains(out, "other.test") || strings.Contains(out, "evil") {
+		t.Error(out)
+	}
+	os.Remove(filepath.Join(bin, "amass"))
+	tool("bbot", "exit 1")
+	if out := ask(); !strings.Contains(out, "not installed, so names are missing: amass") || !strings.Contains(out, "did not run through: bbot") || !strings.Contains(out, "a.acme.test") {
+		t.Error(out)
+	}
+	tool("subfinder", "exit 1")
+	if out := ask(); !strings.Contains(out, "failed") {
+		t.Error("nothing ran, and it says so:", out)
+	}
+}
+
+func TestPortsStayInScopeAndNameServices(t *testing.T) {
+	needNet(t)
+	if _, err := exec.LookPath("nmap"); err != nil {
+		t.Skip("no nmap")
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:8888") // one of the usual ports
+	if err != nil {
+		t.Skip(err)
+	}
+	go http.Serve(l, http.NotFoundHandler())
+	defer l.Close()
+	tl := newTools(t, true)
+	tl.Extra = &Extra{ReconDir: t.TempDir(), Rate: 40} // the 100 usual ports
+	tl.Extra.OpenRecon("acme.test")
+	tl.load(context.Background(), "recon")
+	scan := func(s string) Result { return call(tl, "recon_ports", map[string]string{"targets": s}) }
+	if r := scan("127.0.0.1"); !strings.Contains(r.Out, "127.0.0.1 (127.0.0.1): ") || !strings.Contains(r.Out, "8888 http") || !strings.Contains(r.Out, "probe 127.0.0.1:8888") {
 		t.Error(r.Out)
+	}
+	for _, s := range []string{"8.8.8.8", "127.0.0.1 8.8.8.8", "", "127.0.0.1;id", "127.0.0.0/24", "127.0.0.1:80", "::1", "-oX", "a b c d e f g h i"} {
+		if r := scan(s); r.Ran {
+			t.Errorf("%q ran: %s", s, r.Out)
+		}
+	}
+	tl.Plan = true
+	if r := scan("127.0.0.1"); r.Blocked != "plan mode" {
+		t.Error("a read-only hunt scanned ports:", r.Out)
+	}
+}
+
+func TestOpenPorts(t *testing.T) {
+	ports, at := openPorts("osm-ip 9.9.9.9 vpn.acme.test\nosm-open 9.9.9.9:8443\nosm-open 9.9.9.9:22\n" +
+		"Host: 9.9.9.9 ()\tPorts: 22/open/tcp//ssh//OpenSSH 9.6 (protocol 2.0)/, 8443/open/tcp//ssl|http//nginx/\tIgnored State: closed\n")
+	if got := fmt.Sprint(at["vpn.acme.test"], ports["9.9.9.9"]); got != "9.9.9.9[22 ssh OpenSSH 9.6 (protocol 2.0) 8443 ssl/http nginx]" {
+		t.Error(got)
 	}
 }
 
@@ -230,6 +291,13 @@ func TestProbeStaysInScopeAndSorts(t *testing.T) {
 	for _, w := range []string{"https 200", `"Log in - Jira"`, "[panel, login]", "certificate names: example.com", "Not touched, out of scope: 8.8.8.8"} { // httptest's own certificate
 		if !strings.Contains(r.Out, w) {
 			t.Errorf("no %q in %s", w, r.Out)
+		}
+	}
+	if _, err := Browser(); err == nil {
+		png, _ := os.ReadFile(filepath.Join(tl.Extra.Recon.Shots(), strings.ReplaceAll(at, ":", "_")+".png"))
+		md, _ := os.ReadFile(strings.TrimSuffix(tl.Extra.Recon.File(), ".json") + ".md")
+		if !strings.HasPrefix(string(png), "\x89PNG") || !strings.Contains(r.Out, "1 screenshots") || !strings.Contains(string(md), "![](<acme.test-shots/") {
+			t.Errorf("no screenshot: %s", r.Out)
 		}
 	}
 	if r := probe("8.8.8.8"); r.Blocked == "" {

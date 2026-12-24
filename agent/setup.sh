@@ -62,4 +62,18 @@ case ":$PATH:" in
 *) echo "~/.local/bin is not on your PATH: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc (or ~/.zshrc)" ;;
 esac
 "$HOME/.local/bin/osm" -version
+
+# 4. the programs /recon works with: asked first, because building them takes a few minutes
+missing=
+for t in subfinder bbot amass naabu nmap; do
+	PATH="$PATH:${GOBIN:-${GOPATH:-$HOME/go}/bin}:$HOME/.local/bin" command -v $t >/dev/null || missing="$missing $t"
+done
+if [ -n "$missing" ]; then
+	a=n
+	if [ -t 0 ]; then printf "recon also uses:%s. Install now? [Y/n] " "$missing"; read -r a || a=n; fi
+	case "$a" in
+	[nN]*) echo "for recon, later: osm -install-tools (or /install-tools in the chat) installs$missing" ;;
+	*) "$HOME/.local/bin/osm" -install-tools || echo "osm itself is ready. osm -install-tools tries the rest again" ;;
+	esac
+fi
 echo "ready: cd into a work folder and run osm"
