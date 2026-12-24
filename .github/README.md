@@ -251,18 +251,64 @@ put the hosts you may test in the scope:
 ### Prove access bugs with two test accounts
 
 Give osm two accounts you own on the target. It then sends requests as either one, and proves when one can read the
-other's private data (IDOR) or when no login is needed at all:
+other's private data (IDOR) or when no login is needed at all.
+
+**1. Register two users on the target**, such as alice and bob, and fill in their profiles with values that differ. Use only
+accounts of your own, and check that the program allows them.
+
+**2. Set the scope first.** An account belongs to the scope it was added under. After a change of `/scope`, add it again.
 
 ```
 /scope app.acme.test
-/accounts add alice          asks for her login header (hidden), then a value only she may see, such as her email
+```
+
+**3. Copy each login header from your browser.** Log in as alice, open the developer tools (F12) → Network, click a request to
+the app's own host and look under Request Headers. Copy the whole line that carries the login, name included:
+`Cookie: sid=…; other=…` or `Authorization: Bearer …`. Log in as bob in a private window, so that alice stays logged in.
+
+**4. Add both.** osm asks two questions for each:
+
+```
+/accounts add alice
+  login header of alice, …: Cookie: sid=8f2c…          hidden while you type or paste
+  a value only alice may see, …: alice.k3@mail.test     Enter skips it
 /accounts add bob
+```
+
+If the app needs two headers, run `/accounts add alice` again with the second one: it is added to the first. The same header
+again replaces the old one, which is also how you put in a new login by hand.
+
+**5. Add more private values.** Without one, osm can't prove that somebody else read the account's data:
+
+```
+/accounts private bob INV-7731
+```
+
+A good value has 6 characters or more, stands in the app's answers exactly as you type it, and belongs to that account alone:
+an email, a phone number, an address, an invoice number. A user name that others can see is a bad one.
+
+**6. Check, then hunt.** `/accounts` lists them, without the logins:
+
+```
+/accounts
+  alice        Cookie · 1 private values · scope app.acme.test
+  bob          Cookie · 2 private values · scope app.acme.test
 find access-control bugs on https://app.acme.test
 ```
 
+| Command | Does |
+|---|---|
+| `/accounts` | lists your accounts: header names, number of private values, scope |
+| `/accounts add NAME` | adds an account, or gives it another or a new login header |
+| `/accounts from ID NAME` | takes the login from request ID of your Caido history ([Caido](#work-with-caido)) |
+| `/accounts private NAME VALUE` | adds a value only that account may see |
+| `/accounts renew NAME COMMAND` | your command that prints a new login header when the old one expires |
+| `/accounts forget NAME` | removes the account from osm, not from the target |
+
+Names take letters, digits, `-` and `_`, but not `all` or `anonymous`.
+
 The private values are what makes it proof: osm replays the request as the attacker, the owner and nobody, and looks for
-the owner's value in the answer. The model doesn't decide, and isn't told the values. For data that names nobody, such as
-an invoice, declare its number: `/accounts private bob INV-7731`.
+the owner's value in the answer. The model doesn't decide, and isn't told the values.
 osm checks every answer the agent gets for those values by itself, also the part the model doesn't see.
 To go fast, the agent asks for an address as every account at once, and over a range of ids (`/orders/{1-20}`, up to 30 per
 request); osm answers with a table of who can read what. When it opens a page, osm also reads the page's scripts and lists
