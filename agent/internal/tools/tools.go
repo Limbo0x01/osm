@@ -243,9 +243,11 @@ type Tools struct {
 
 	loaded []string // loaded tools, in load order
 	guided bool     // the model has the Caido guide
-	root   *Tools   // a helper's: the main agent's tools, which hold what they share (nil = this is it)
-	jobMu  sync.Mutex
-	jobs   []*job // background jobs, id = index+1
+	// the model has the recon method, of the investigation that is open
+	reconTold bool
+	root      *Tools // a helper's: the main agent's tools, which hold what they share (nil = this is it)
+	jobMu     sync.Mutex
+	jobs      []*job // background jobs, id = index+1
 
 	sentMu  sync.Mutex        // request_as GETs run in parallel
 	sent    []string          // requests that may have changed something: what the model posted itself proves nothing
@@ -336,6 +338,8 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 				return Result{Out: "(not saved: " + err.Error() + ")", Input: str("note")}
 			}
 			return Result{Out: "noted", Input: str("note")}
+		case "recon_lookup", "recon_probe", "recon_map", "recon_note":
+			return t.recon(ctx, name, str, num("id"))
 		case "job_start":
 			return t.jobStart(ctx, str("command"))
 		case "job_check":
@@ -648,7 +652,8 @@ func (t *Tools) ReadOnly(tool, input string) bool {
 		return ok && m.tool.Annotations.ReadOnlyHint
 	}
 	switch tool {
-	case "read", "grep", "glob", "caido_search", "caido_read", "caido_show", "caido_docs":
+	case "read", "grep", "glob", "caido_search", "caido_read", "caido_show", "caido_docs",
+		"recon_lookup", "recon_probe", "recon_map", "recon_note":
 		return true
 	case "http_request": // "curl -s -i -m 20 -X METHOD URL", with no body
 		f := strings.Fields(input)
@@ -668,7 +673,7 @@ func (t *Tools) Independent(c Call) bool {
 	var a struct{ Command, Method, URL string }
 	json.Unmarshal([]byte(c.Args), &a)
 	switch c.Name {
-	case "read", "grep", "glob", "caido_search", "caido_read", "caido_show", "caido_docs":
+	case "read", "grep", "glob", "caido_search", "caido_read", "caido_show", "caido_docs", "recon_lookup":
 		return true
 	case "http_request":
 		m := strings.ToUpper(a.Method)

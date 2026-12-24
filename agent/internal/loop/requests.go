@@ -257,14 +257,17 @@ func (e *Engine) Coverage(from int) string {
 	log := e.State.Log()
 	stopped := e.Tools.Stopped()
 	from = min(from, len(log))
-	if len(stopped) == 0 && !e.hunted(log[from:]) {
+	if len(stopped) == 0 && !e.hunted(log[from:]) && investigated(log[from:]) == 0 {
 		return ""
 	}
 	var s strings.Builder
 	for _, h := range stopped {
 		s.WriteString("osm stopped sending requests: " + h + ". Look at the account and the site first; your next message lets osm send again.\n")
 	}
-	if !e.hunted(log[from:]) {
+	if investigated(log[from:]) > 0 {
+		s.WriteString(e.Tools.ReconLeft())
+	}
+	if !e.hunted(log[from:]) || investigated(log[from:]) >= reconCalls {
 		return strings.TrimSpace(s.String())
 	}
 	all, settled := addresses(log), 0

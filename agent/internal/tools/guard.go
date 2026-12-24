@@ -444,6 +444,7 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 	if r.Ran && signin != "" {
 		t.countLogins(signin, user, r.Out)
 	}
+	t.reconSee(name, r)
 	if r.Ran && shell { // what curl -i printed
 		// shortcut: every answer counts for the command's first address; read curl -v's when scripts mix hosts
 		if u := linkRE.FindString(a.Command); u != "" {

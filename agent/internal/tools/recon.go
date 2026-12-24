@@ -1,0 +1,468 @@
+package tools
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"net/netip"
+	"net/url"
+	"osm/internal/recon"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Recon as an investigation: the map (internal/recon) holds what is known and what is open, recon_lookup asks public
+// sources from outside the sandbox (reconsrc.go), and recon_probe looks at what the scope allows, from inside it.
+
+const (
+	probeMost  = 64 // addresses in one recon_probe
+	probeSlots = 4
+	probeWait  = 25 * time.Second // for one address
+)
+
+// reconTalk: a wish for recon. With a target in it, osm opens that target's map.
+var reconTalk = regexp.MustCompile(`(?i)\brecon(naissance)?\b|\battack surface\b|\b(find|map|enumerate|discover|list)\b.{0,40}\b(subdomains?|assets|infrastructure)\b`)
+
+const reconHow = "This is an investigation, not a scan. osm keeps its map: what is known, how, and the open leads, best first. " +
+	"Work in rounds. Look at what the last answers changed, say in a sentence what you now suppose and what is missing, then take the " +
+	"lead that tells you most, which need not be the first. Independent lookups fit in one reply, and 20 names in one dns lookup.\n" +
+	"- recon_lookup asks public sources and never touches the target. recon_probe does, and only in the scope.\n" +
+	"- An answer opens the next question: a mail server's network gives a company name, the name gives ranges; a bought company has " +
+	"domains of its own. Names that are odd, old, for development, or known to one source only come first; the main site comes last.\n" +
+	"- \"Not clear whose\" means that: settle it with recon_note, yes with a quote from an answer as proof, no with a reason. What you only " +
+	"remember or guess (bought companies, their domains) is a claim: note it with recon_note, then check it, certs first.\n" +
+	"- A source that failed says nothing about the target. An empty answer is one.\n" +
+	"- Playbooks, one when its question comes up, not all at the start: recon-investigate, recon-ownership, recon-names, recon-triage, recon-code, recon-network.\n" +
+	"End when the open leads aren't worth it any more, each closed or named. Report: what is theirs and how you know, what stands " +
+	"out and why, what is unclear, what must be added to the scope to go on, as one /scope line: with commas, and with what is in it now, because it replaces the list."
+
+// OpenRecon opens target's map for this session.
+func (x *Extra) OpenRecon(target string) error {
+	m, err := recon.Open(x.ReconDir, target)
+	if err == nil {
+		x.Recon = m
+	}
+	return err
+}
+
+// offerRecon opens the map of the target that a wish for recon names, and loads the tools.
+func (t *Tools) offerRecon(ctx context.Context, task string) string {
+	if t.Extra == nil || t.Extra.ReconDir == "" || !reconTalk.MatchString(task) {
+		return ""
+	}
+	if ns := recon.Names(task); len(ns) > 0 {
+		if insideName.MatchString(ns[0]) { // a lab's name: no public source knows it
+			return ""
+		}
+		x := recon.Apex(ns[0])
+		if t.Extra.Recon == nil || !t.Extra.Recon.Ours(x) && !t.Extra.Recon.Known(x) {
+			if t.Extra.OpenRecon(x) != nil {
+				return ""
+			}
+			t.reconTold = false
+		}
+	}
+	if t.Extra.Recon == nil {
+		return ""
+	}
+	t.load(ctx, "recon")
+	t.scopeRecon()
+	how := t.Extra.Recon.View(2500)
+	if !t.reconTold {
+		t.reconTold = true
+		how = reconHow + "\n\n" + how
+	}
+	return how
+}
+
+// scopeRecon lets the map's rules see the scope as it is now.
+func (t *Tools) scopeRecon() {
+	sc, net := t.Scope, t.Box.Net
+	t.Extra.Recon.InScope = func(target string) bool {
+		if !net {
+			return false
+		}
+		if strings.Contains(target, "/") {
+			return sc.CheckCommand("nmap "+target) == nil
+		}
+		return sc.CheckURL("https://"+bracket(target)) == nil
+	}
+}
+
+func bracket(host string) string {
+	if a, err := netip.ParseAddr(host); err == nil && a.Is6() {
+		return "[" + host + "]"
+	}
+	return host
+}
+
+// ReconOpen: a session with a map that was used: the leads still worth something, best first.
+func (t *Tools) ReconOpen(min, most int) (leads []string, more int) {
+	if t.Extra == nil || t.Extra.Recon == nil || !t.Extra.Recon.Looked() {
+		return nil, 0
+	}
+	return t.Extra.Recon.Worth(min, most)
+}
+
+// ReconLeft tells the user, from the map, what the investigation left open and what waits for their word.
+func (t *Tools) ReconLeft() string {
+	if t.Extra == nil || t.Extra.Recon == nil {
+		return ""
+	}
+	m := t.Extra.Recon
+	t.scopeRecon()
+	s := "Recon, from osm's map: " + strings.TrimSuffix(m.File(), ".json") + ".md\n"
+	if ls, more := m.Worth(60, 5); len(ls) > 0 {
+		s += "  Still open:\n    " + strings.Join(ls, "\n    ") + "\n"
+		if more > 0 {
+			s += fmt.Sprintf("    and %d more\n", more)
+		}
+	}
+	if hs := m.Outside(8); len(hs) > 0 {
+		s += "  Worth a look, but not in the scope: " + strings.Join(hs, " ") + "\n  If the program allows them, add them with /scope. osm has not touched them.\n"
+	}
+	return s
+}
+
+// ReconView: the map for a context that lost its history; "" without one.
+func (t *Tools) ReconView(max int) string {
+	if t.Extra == nil || t.Extra.Recon == nil || !t.Loaded("recon_map") {
+		return ""
+	}
+	return t.Extra.Recon.View(max)
+}
+
+const noMap = "no investigation is open: the user starts one with /recon TARGET, or by asking for recon on a domain"
+
+func (t *Tools) recon(ctx context.Context, name string, str func(string) string, id int) Result {
+	m := t.Extra.Recon
+	if m == nil {
+		return t.refuse(name, noMap)
+	}
+	t.scopeRecon()
+	switch name {
+	case "recon_lookup":
+		return t.reconLookup(ctx, m, strings.ToLower(strings.TrimSpace(str("source"))), strings.Join(strings.Fields(str("about")), " "))
+	case "recon_probe":
+		return t.reconProbe(ctx, m, str("targets"))
+	case "recon_map":
+		about := strings.TrimSpace(str("about"))
+		if about == "" {
+			return Result{Out: m.View(MaxOut), Input: "map"}
+		}
+		if n, k := recon.Normal(about); k != "" {
+			about = n
+		}
+		return Result{Out: t.Box.Limit(m.About(about), 0), Input: about}
+	}
+	in := strings.TrimSpace(fmt.Sprintf("#%d %s %s", id, str("verdict"), cmp.Or(str("proof"), str("reason"), str("claim"))))
+	mark := m.Mark()
+	if id == 0 {
+		about := strings.TrimSpace(str("about"))
+		if n, k := recon.Normal(about); k != "" {
+			about = n
+		}
+		l, err := m.Suppose(str("claim"), about)
+		if err != nil {
+			return t.refuse(in, err.Error())
+		}
+		m.Save()
+		return Result{Out: fmt.Sprintf("noted as #%d. Check it, then close it with verdict yes and proof, or no and a reason", l.ID), Input: in}
+	}
+	if err := m.Judge(id, str("verdict"), str("proof"), str("reason")); err != nil {
+		return t.refuse(in, err.Error())
+	}
+	out := "closed"
+	if s := m.Since(mark); s != "" {
+		out += ". It opens:" + s
+	}
+	if err := m.Save(); err != nil {
+		out += "\n(the map could not be saved: " + err.Error() + ")"
+	}
+	return Result{Out: out, Input: in}
+}
+
+// reconDone puts an answer in the map and shows the model what it changed.
+func (t *Tools) reconDone(m *recon.Map, tool, in, do, about, source string, a answer, took time.Duration) Result {
+	mark := m.Mark()
+	text := t.maskLogins(strings.TrimSpace(a.text))
+	step, fresh := m.Record(tool, in, source, a.status, text, a.facts)
+	m.Close(do, about, a.status, cut(strings.SplitN(text, "\n", 2)[0], 150), step)
+	m.Resolved(a.resolved)
+	for _, h := range sortedNames(a.signs) {
+		m.Site(h, a.signs[h])
+	}
+	out := fmt.Sprintf("[step %d, %s] ", step, a.status) + t.Box.Limit(text, 0)
+	if len(fresh) > 0 {
+		n := map[string]int{}
+		for _, f := range fresh {
+			n[f.Kind]++
+		}
+		var ps []string
+		for _, k := range sortedNames(n) {
+			ps = append(ps, fmt.Sprintf("%d %s", n[k], k))
+		}
+		out += "\nNew in the map: " + strings.Join(ps, ", ")
+	}
+	if s := m.Since(mark); s != "" {
+		out += "\nThis opens:" + s
+	}
+	if err := m.Save(); err != nil {
+		out += "\n(the map could not be saved: " + err.Error() + ")"
+	}
+	return Result{Out: out, Input: in, Ran: a.status != "failed", Took: took}
+}
+
+// reconSee: what other tools print holds names too, and may be quoted as proof.
+func (t *Tools) reconSee(name string, r Result) {
+	if t.Extra.Recon == nil || !r.Ran || !t.Box.Net ||
+		!slices.Contains([]string{"run_shell", "http_request", "request_as", "crawl", "nuclei", "job_check"}, name) {
+		return
+	}
+	var fs []recon.Fact
+	for _, h := range recon.Names(r.Out) {
+		if recon.Apex(h) != h && t.Extra.Recon.Ours(h) && len(fs) < 200 {
+			fs = append(fs, recon.Fact{To: h, Kind: "host"})
+		}
+	}
+	t.scopeRecon()
+	t.Extra.Recon.Record(name, r.Input, name, "ok", r.Out, fs)
+	t.Extra.Recon.Save()
+}
+
+// probeScript looks at one address: its certificate, then its start page, over TLS if it can. The program's headers
+// come as further arguments.
+const probeScript = `h=$1 s=$2 p=$3 q=$4; shift 4
+timeout 8 openssl s_client -connect "$h:$s" ${p:+-servername "$p"} </dev/null 2>/dev/null | openssl x509 -noout -enddate -subject -ext subjectAltName 2>/dev/null
+echo "osm-probe https"
+command curl -q -g -sS -i -k -m 10 "$@" "https://$h:$s/" || { echo; echo "osm-probe http"; command curl -q -g -sS -i -m 10 "$@" "http://$h:$q/"; }`
+
+var (
+	titleRE   = regexp.MustCompile(`(?is)<title[^>]*>\s*(.*?)\s*</title>`)
+	serverRE  = regexp.MustCompile(`(?im)^server:\s*(.+?)\s*$`)
+	moveRE    = regexp.MustCompile(`(?im)^location:\s*(\S+)`)
+	certDNS   = regexp.MustCompile(`DNS:([^\s,]+)`)
+	certEnd   = regexp.MustCompile(`(?m)^notAfter=(.+)$`)
+	passField = regexp.MustCompile(`(?i)<input[^>]+type=["']?password`)
+	idpRE     = regexp.MustCompile(`(?i)okta\.com|login\.microsoftonline|auth0\.com|onelogin\.com|pingidentity|accounts\.google\.com|duosecurity`)
+	panelRE   = regexp.MustCompile(`(?i)\b(jira|confluence|jenkins|gitlab|gitea|grafana|kibana|sonarqube|nexus repository|artifactory|phpmyadmin|adminer|tomcat|weblogic|fortinet|fortigate|pan-os|globalprotect|citrix|sonicwall|pfsense|webmin|cpanel|plesk|zabbix|nagios|rabbitmq|airflow|portainer|minio)\b`)
+	listRE    = regexp.MustCompile(`(?i)<title>\s*(index of /|directory listing)`)
+	plainRE   = regexp.MustCompile(`(?i)welcome to nginx|apache2? .{0,20}default page|iis windows server|it works!|test page for`)
+	yearRE    = regexp.MustCompile(`(?i)(?:©|&copy;|\(c\)|copyright)[^<]{0,30}?((?:19|20)\d\d)(?:\s*[-–]\s*((?:19|20)\d\d))?`)
+	oldPage   = regexp.MustCompile(`(?i)<font[\s>]|<frameset|<marquee|jquery[-.]1\.\d|XHTML 1\.0|HTML 4\.01|\.swf\b`)
+)
+
+// signsOf sorts a page the way a person sorts screenshots: worth a look or not, and why.
+func signsOf(out string) (signs []string) {
+	body, st := bodyOf(out), status(out)
+	put := func(s string, ok bool) {
+		if ok {
+			signs = append(signs, s)
+		}
+	}
+	if m := moveRE.FindStringSubmatch(out); strings.HasPrefix(st, "3") && m != nil && idpRE.MatchString(m[1]) {
+		return []string{"identity provider"}
+	}
+	put("listing", listRE.MatchString(body))
+	title := ""
+	if m := titleRE.FindStringSubmatch(body); m != nil {
+		title = m[1]
+	}
+	put("panel", panelRE.MatchString(title) || regexp.MustCompile(`(?im)^x-jenkins:`).MatchString(out))
+	put("login", passField.MatchString(body))
+	old := oldPage.MatchString(body)
+	if m := yearRE.FindStringSubmatch(body); m != nil {
+		y, _ := strconv.Atoi(cmp.Or(m[2], m[1]))
+		old = old || y < time.Now().Year()-6
+	}
+	put("old", old)
+	put("default page", plainRE.MatchString(body))
+	put("error", st == "" || st >= "400")
+	return signs
+}
+
+func (t *Tools) reconProbe(ctx context.Context, m *recon.Map, targets string) Result {
+	in := "look at " + strings.Join(strings.Fields(targets), " ")
+	if !t.Box.Net {
+		return t.refuse(in, "osm has no network here: nothing of this investigation is in the scope ("+t.Scope.String()+"). The user sets it with /scope. Go on with recon_lookup")
+	}
+	var list, out []string
+	for _, w := range strings.FieldsFunc(targets, func(r rune) bool { return r == ' ' || r == ',' || r == '\n' || r == '\t' }) {
+		if u, err := url.Parse(w); err == nil && u.Host != "" {
+			w = u.Host
+		}
+		p, err := netip.ParsePrefix(w)
+		if err != nil {
+			list = append(list, strings.ToLower(w))
+			continue
+		}
+		if p.Addr().BitLen()-p.Bits() > 6 {
+			return t.refuse(in, fmt.Sprintf("%s is too large for one look: at most %d addresses, such as %s/26", w, probeMost, p.Masked().Addr()))
+		}
+		for a := p.Masked().Addr(); p.Contains(a); a = a.Next() {
+			list = append(list, a.String())
+		}
+	}
+	var why error
+	list = slices.DeleteFunc(list, func(h string) bool {
+		_, _, err := hostPort(h)
+		if err == nil {
+			err = t.Scope.CheckURL("https://" + bracket(h))
+		}
+		if err != nil {
+			why, out = err, append(out, h)
+		}
+		return err != nil
+	})
+	if len(list) == 0 && why != nil {
+		return t.scopeBlocked(in, why)
+	}
+	if len(list) == 0 || len(list) > probeMost {
+		return t.refuse(in, fmt.Sprintf("give 1 to %d hosts or addresses, or a range up to /26", probeMost))
+	}
+	if r, ok := t.allowed(ctx, "recon_probe", "GET / and the certificate of: "+strings.Join(list, " ")); !ok {
+		return r
+	}
+	start := time.Now()
+	got := make([]string, len(list))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, probeSlots)
+	for i, h := range list {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func(i int, h string) {
+			defer func() { <-slots; wg.Done() }()
+			if t.stopped("https://"+bracket(h)) || ctx.Err() != nil {
+				return
+			}
+			got[i] = t.lookAt(ctx, h)
+		}(i, h)
+	}
+	wg.Wait()
+	a := answer{status: "failed", signs: map[string][]string{}}
+	same := map[string]string{}
+	var lines, silent []string
+	for i, h := range list {
+		cert, rest, _ := strings.Cut(got[i], "osm-probe https\n")
+		page, scheme := rest, "https"
+		if _, p, ok := strings.Cut(rest, "osm-probe http\n"); ok {
+			page, scheme = p, "http"
+		}
+		page = strings.TrimSpace(page)
+		host, _, _ := hostPort(h)
+		names := certDNS.FindAllStringSubmatch(cert, -1)
+		if status(page) == "" && len(names) == 0 {
+			silent = append(silent, h)
+			continue
+		}
+		a.status = "ok"
+		line, note := h+": no page", ""
+		if st := status(page); st != "" {
+			line, note = h+": "+scheme+" "+st, scheme+" "+st
+			if x := titleRE.FindStringSubmatch(page); x != nil {
+				note += fmt.Sprintf(" %q", cut(strings.Join(strings.Fields(x[1]), " "), 80))
+			}
+			if x := serverRE.FindStringSubmatch(page); x != nil {
+				note += " (" + cut(x[1], 40) + ")"
+			}
+			if x := moveRE.FindStringSubmatch(page); x != nil {
+				note += " -> " + cut(x[1], 120)
+				for _, n := range recon.Names(x[1]) {
+					a.name(m, host, "redirects to", n, "")
+				}
+			}
+			signs := signsOf(page)
+			if len(signs) > 0 {
+				note += " [" + strings.Join(signs, ", ") + "]"
+			}
+			line = h + ": " + note
+			key := status(page) + bodyOf(page)
+			if first, ok := same[key]; ok && len(bodyOf(page)) > 100 {
+				line += ", same page as " + first
+			} else {
+				same[key], a.signs[host] = h, signs
+			}
+		}
+		if len(names) > 0 {
+			var ns []string
+			for _, n := range names {
+				ns = append(ns, n[1])
+				a.name(m, host, "certificate names", n[1], "")
+			}
+			line += "\n  certificate names: " + strings.Join(ns[:min(len(ns), 12)], ", ")
+		}
+		if e := certEnd.FindStringSubmatch(cert); e != nil {
+			if end, err := time.Parse("Jan _2 15:04:05 2006 MST", strings.TrimSpace(e[1])); err == nil && end.Before(time.Now()) {
+				line += "\n  its certificate ran out on " + end.Format("2006-01-02")
+			}
+		}
+		if n, k := recon.Normal(host); k != "" && note != "" {
+			a.facts = append(a.facts, recon.Fact{To: n, Kind: k, Note: note})
+		}
+		lines = append(lines, line)
+	}
+	if len(silent) > 0 {
+		lines = append(lines, fmt.Sprintf("No web server on 443 and 80: %s", cut(strings.Join(silent, " "), 600)))
+		if a.status == "failed" && ctx.Err() == nil {
+			a.status = "empty"
+		}
+	}
+	if len(out) > 0 {
+		lines = append(lines, "Not touched, out of scope: "+cut(strings.Join(out, " "), 400)+". The user can add them with /scope if the program allows it")
+	}
+	a.text = strings.Join(lines, "\n")
+	done := slices.DeleteFunc(strings.Fields(strings.ReplaceAll(targets, ",", " ")), func(h string) bool { return slices.Contains(out, h) })
+	return t.reconDone(m, "recon_probe", in, "probe", strings.Join(done, " "), "recon_probe", a, time.Since(start))
+}
+
+// hostPort: host and port ("" for the usual ones) of host, host:port, 1.2.3.4 or an IPv6 address.
+func hostPort(s string) (host, port string, err error) {
+	if a, err := netip.ParseAddr(strings.Trim(s, "[]")); err == nil {
+		return a.String(), "", nil
+	}
+	host, port, ok := strings.Cut(s, ":")
+	if _, k := recon.Normal(host); k == "" && host != "localhost" {
+		return "", "", fmt.Errorf("%q is no host", s)
+	}
+	if n, err := strconv.Atoi(port); ok && (err != nil || n < 1 || n > 65535) {
+		return "", "", fmt.Errorf("%q has no good port", s)
+	}
+	return host, port, nil
+}
+
+func (t *Tools) lookAt(ctx context.Context, h string) string {
+	host, port, err := hostPort(h)
+	if err != nil {
+		return ""
+	}
+	name := host
+	if _, err := netip.ParseAddr(host); err == nil {
+		name = "" // no server name for an address
+	}
+	t.pace(ctx)
+	ctx, cancel := context.WithTimeout(ctx, probeWait)
+	defer cancel()
+	box := t.box()
+	cmd := box.command(ctx, append([]string{"bash", "-c", probeScript, "probe", bracket(host), cmp.Or(port, "443"), name, cmp.Or(port, "80")}, t.programHeaders()...)...)
+	var buf Capped
+	cmd.Stdout, cmd.Stderr = &buf, nil
+	cmd.Run()
+	out := buf.String()
+	if i := strings.LastIndex(out, "HTTP/"); i >= 0 {
+		u := "https://" + bracket(host)
+		if port != "" {
+			u += ":" + port
+		}
+		_, page, _ := strings.Cut(out, "osm-probe https\n")
+		if _, p, ok := strings.Cut(page, "osm-probe http\n"); ok {
+			page = p
+		}
+		t.observe(ctx, Account{}, "GET", u+"/", "", strings.TrimSpace(page))
+		t.tooFast(strings.TrimSpace(page))
+	}
+	return out
+}
