@@ -61,7 +61,9 @@ func (c *chat) recon(arg string) {
 	c.job(reconTask(target, desc))
 }
 
-// investigations lists the saved recon maps, the one worked on last first.
+const openNow = ", open now: Enter closes it"
+
+// investigations lists the saved recon maps, the one worked on last first, and the test graph.
 func (c *chat) investigations() (items []term.Item) {
 	files, _ := filepath.Glob(filepath.Join(reconDir(c.o.Home), "*.json"))
 	when := map[string]time.Time{}
@@ -78,12 +80,16 @@ func (c *chat) investigations() (items []term.Item) {
 		when[m.Target] = st.ModTime()
 		it := term.Item{Label: term.Cut(term.Clean(m.Target), 60), Detail: fmt.Sprintf("%d found, last worked on %s", len(m.Assets), st.ModTime().Format("2006-01-02 15:04")), Value: m.Target}
 		if c.noGraph != nil && strings.EqualFold(m.Target, c.graphOf) {
-			it.Now, it.Detail = true, it.Detail+", open now: Enter closes it"
+			it.Now, it.Detail = true, it.Detail+openNow
 		}
 		items = append(items, it)
 	}
 	slices.SortFunc(items, func(a, b term.Item) int { return when[b.Value].Compare(when[a.Value]) })
-	return items
+	it := term.Item{Label: graph.Test, Detail: "a made-up graph of 1 million nodes and 5 million edges, to see how fast this computer draws", Value: graph.Test}
+	if it.Now = c.noGraph != nil && strings.EqualFold(it.Value, c.graphOf); it.Now {
+		it.Detail += openNow
+	}
+	return append(items, it)
 }
 
 // graph opens the graph of a target's map (without one: of one picked from a list), or closes the one that
@@ -97,16 +103,15 @@ func (c *chat) graph(target string) {
 		}
 	}
 	if target == "" {
-		items := c.investigations()
-		if len(items) == 0 {
-			c.say(term.Dim, "nothing to show yet: /recon acme.test starts an investigation, /graph shows it")
-			return
-		}
-		pick := c.pick(&term.List{Title: "Show the graph of", Items: items})
+		pick := c.pick(&term.List{Title: "Show the graph of", Items: c.investigations()})
 		if pick == nil {
 			return
 		}
 		target = pick.Value
+	}
+	test := strings.EqualFold(target, graph.Test)
+	if test {
+		c.say(term.Dim, "making the test graph: some seconds, and about 600 MB of memory until you close it ...")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	url, over, window := make(chan string, 1), make(chan error, 1), false
@@ -116,7 +121,7 @@ func (c *chat) graph(target string) {
 	select {
 	case u := <-url:
 		c.noGraph, c.graphOf = func() { cancel(); <-over }, target
-		if c.extra.Recon == nil || c.extra.Recon == c.viewed { // so that what the agent does from now on shows up there
+		if !test && (c.extra.Recon == nil || c.extra.Recon == c.viewed) { // so that what the agent does from now on shows up there
 			if c.extra.OpenRecon(target) == nil {
 				c.viewed = c.extra.Recon
 			}
@@ -130,6 +135,9 @@ func (c *chat) graph(target string) {
 			}
 		}
 		c.say(term.Dim, "drag a node to move it, or the picture beside it; the wheel zooms, a click shows a node's links. A right click copies its name (another one in osm pastes it) and has a menu: focus, hide, delete. F shows everything, M turns animation off for a slow computer. /graph closes it")
+		if test {
+			c.say(term.Plain, "zoom and drag, and watch the last number at the bottom right: how long a picture takes. Under 16 ms is smooth")
+		}
 	case err := <-over:
 		cancel()
 		c.say(term.Red, err.Error())

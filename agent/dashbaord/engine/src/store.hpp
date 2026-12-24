@@ -29,6 +29,7 @@ public:
         bool sync = true;       // each frame survives a power cut, not only a crash
         bool background = true; // compact and snapshot by itself
         u64 snapshot_every = 256u << 20; // bytes of log
+        bool keep = true;       // false: nothing is written, the graph ends with the engine
     };
     explicit Store(std::string dir) : Store(std::move(dir), Options()) {}
     Store(std::string dir, Options o);

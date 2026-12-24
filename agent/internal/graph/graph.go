@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -153,7 +154,7 @@ func speaks(sock string) (runs bool, pid int) {
 
 // start runs an engine on dir, unless one runs there already. One of another version is ended first: it saves the graph,
 // and the newest osm goes on with it. stop ends the one that start started.
-func start(dir string) (stop func(), err error) {
+func start(dir string, test bool) (stop func(), err error) {
 	sock := filepath.Join(dir, "sock")
 	if runs, old := speaks(sock); runs && old == 0 {
 		return func() {}, nil
@@ -176,7 +177,11 @@ func start(dir string) (stop func(), err error) {
 		return nil, err
 	}
 	var said strings.Builder
-	cmd := exec.Command(p, "serve", dir, "-")
+	args, wait := []string{"serve", dir, "-"}, 30*time.Second
+	if test {
+		args, wait = []string{"test", dir, strconv.Itoa(testNodes), "-"}, 3*time.Minute // a slow computer makes it for a while
+	}
+	cmd := exec.Command(p, args...)
 	cmd.Stderr = &said
 	alive, err := cmd.StdinPipe() // it ends when this closes, so also when osm is killed
 	if err != nil {
@@ -195,7 +200,7 @@ func start(dir string) (stop func(), err error) {
 			cmd.Process.Kill()
 		}
 	}
-	for t := time.Now(); time.Since(t) < 30*time.Second; time.Sleep(20 * time.Millisecond) {
+	for t := time.Now(); time.Since(t) < wait; time.Sleep(20 * time.Millisecond) {
 		if c, err := net.Dial("unix", sock); err == nil {
 			c.Close()
 			return stop, nil
@@ -276,15 +281,27 @@ func Tunnel(page string) string {
 	return fmt.Sprintf("ssh -N%s -L %s:127.0.0.1:%s %s@%s", port, u.Port(), u.Port(), name, host)
 }
 
+// Test is the target whose graph is made up, to see how a computer copes with a large one. It is only in memory.
+const Test = "test-your-pc"
+
+var testNodes = 1_000_000 // and five times as many edges
+
 // Show opens the graph of target, whose map lies in dir, until ctx ends: in a window if graph-view lies beside osm and
 // there is a screen, and as a page. ready gets the page's address and whether there is a window.
 func Show(ctx context.Context, dir, target string, ready func(page string, window bool)) error {
-	file := recon.Path(dir, target)
-	if _, err := os.Stat(file); err != nil {
+	file, test := recon.Path(dir, target), strings.EqualFold(target, Test)
+	if _, err := os.Stat(file); err != nil && !test {
 		return fmt.Errorf("there is no investigation of %s yet: /recon %s starts one", target, target)
 	}
 	home := folder(file)
-	stop, err := start(home)
+	if test {
+		defer func() { // after stop. Unless another osm shows it too
+			if runs, _ := speaks(filepath.Join(home, "sock")); !runs {
+				os.RemoveAll(home)
+			}
+		}()
+	}
+	stop, err := start(home, test)
 	if err != nil {
 		return err
 	}
@@ -302,7 +319,9 @@ func Show(ctx context.Context, dir, target string, ready func(page string, windo
 	defer out.close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go watch(ctx, in, file)
+	if !test {
+		go watch(ctx, in, file)
+	}
 	kept := make(chan struct{})
 	defer func() { cancel(); <-kept }() // before stop
 	go func() {                         // another osm may have started the engine, and it ends with that one
@@ -315,7 +334,7 @@ func Show(ctx context.Context, dir, target string, ready func(page string, windo
 			}
 			if c, err := net.Dial("unix", filepath.Join(home, "sock")); err == nil {
 				c.Close()
-			} else if s, err := start(home); err == nil {
+			} else if s, err := start(home, test); err == nil {
 				stop() // ours, if we had one, is gone
 				stop = s
 			}
