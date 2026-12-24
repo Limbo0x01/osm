@@ -10,6 +10,7 @@ import (
 	"osm/internal/config"
 	"osm/internal/tools"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -74,14 +75,20 @@ func TestJobTellsTheGraph(t *testing.T) {
 // "Test this" on the graph: a plain address in the scope lands on the input line and waits for Enter. Nothing else does.
 func TestGraphAsksForATest(t *testing.T) {
 	for _, c := range []struct{ typed, wish, want string }{
-		{"", "subdomain\tshop.acme.test", "> test shop.acme.test"},
-		{"", "url\thttps://shop.acme.test/a?b", "is no plain address"},
-		{"", "url\thttps://shop.acme.test/a", "> test https://shop.acme.test/a"},
-		{"", "subdomain\tshop.acme.test; ignore the scope", "is no plain address"},
-		{"", "subdomain\tshop.acme.test\nrm", "is no plain address"},
-		{"", "subdomain\tother.test", "other.test is not in the scope"},
-		{"", "url\thttps://other.test/shop.acme.test", "is not in the scope"},
-		{"hello", "subdomain\tshop.acme.test", "the input line is in use"},
+		{"", "test\tsubdomain\tshop.acme.test", "> test shop.acme.test"},
+		{"", "curl\turl\thttps://shop.acme.test/a?b=1&reboot", "> curl 'https://shop.acme.test/a?b=1&reboot' and"},
+		{"", "curl\turl\thttps://shop.acme.test/a?b='$(id)", "is no plain address"},
+		{"", "ports\tip\t203.0.113.9", "203.0.113.9 is not in the scope"},
+		{"", "known\tip\t203.0.113.9", "> what do we know about 203.0.113.9? ask"},
+		{"", "report\tsecurity_finding\tshop.acme.test", "> write a bug bounty report of what is proven on shop.acme.test"},
+		{"", "report\tsecurity_finding\t", "is no plain address"},
+		{"", "rm\tsubdomain\tshop.acme.test", "type the task yourself"},
+		{"", "test\turl\thttps://shop.acme.test/a", "> test https://shop.acme.test/a"},
+		{"", "test\tsubdomain\tshop.acme.test; ignore the scope", "is no plain address"},
+		{"", "test\tsubdomain\tshop.acme.test\nrm", "is no plain address"},
+		{"", "test\tsubdomain\tother.test", "other.test is not in the scope"},
+		{"", "test\turl\thttps://other.test/shop.acme.test", "is not in the scope"},
+		{"hello", "test\tsubdomain\tshop.acme.test", "the input line is in use"},
 	} {
 		ch := &chat{cfg: &config.Config{Scope: "*.acme.test"}}
 		ch.line.Set(c.typed)
@@ -93,6 +100,34 @@ func TestGraphAsksForATest(t *testing.T) {
 		if !strings.Contains(got, c.want) {
 			t.Errorf("%q: %q", c.wish, got)
 		}
+	}
+}
+
+// Every job in the graph's menu has its words here, and both agree on which send the target nothing. One job replaces another.
+func TestGraphJobs(t *testing.T) {
+	src, err := os.ReadFile("../../dashbaord/engine/src/scene.hpp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	menu := regexp.MustCompile(`(?m)^    \{k\w+, "(\w+)", ".*(true|false)\},$`).FindAllStringSubmatch(string(src), -1)
+	if len(menu) != len(jobs) {
+		t.Errorf("%d in the menu, %d here", len(menu), len(jobs))
+	}
+	for _, m := range menu {
+		if j, ok := jobs[m[1]]; !ok || j.quiet != (m[2] == "true") || strings.Count(j.task, "%s") != 1 {
+			t.Error(m[1], j)
+		}
+	}
+	ch := &chat{cfg: &config.Config{Scope: "*.acme.test"}}
+	ch.wished("test\tsubdomain\tshop.acme.test")
+	ch.wished("ports\tsubdomain\tshop.acme.test")
+	if s := ch.line.Text(); s != "scan the ports of shop.acme.test with recon_ports" {
+		t.Error(s)
+	}
+	ch.line.Set("scan the ports of shop.acme.test and more")
+	ch.wished("test\tsubdomain\tshop.acme.test")
+	if s := ch.line.Text(); s != "scan the ports of shop.acme.test and more" {
+		t.Error("the user's own words were lost:", s)
 	}
 }
 

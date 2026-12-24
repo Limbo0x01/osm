@@ -100,7 +100,7 @@ static bool key(int, const EmscriptenKeyboardEvent* e, void*) {
     Hand& hand = desk->hand;
     std::string k = e->key;
     if (!e->ctrlKey && !e->metaKey && !e->altKey && desk->typed(k)) { touched(); return true; }
-    if (k == "Z" || k == "S" || k == "H" || k == "A" || k == "F" || k == "M" || k == "T" || k == "W") k[0] = char(k[0] + 32);
+    if (k.size() == 1 && k[0] >= 'A' && k[0] <= 'Z') k[0] = char(k[0] + 32);
     if (k == "z" && (e->ctrlKey || e->metaKey) && !e->altKey) { desk->key(k), touched(); return true; }
     if ((k == "c" || k == "C") && !e->altKey && !e->shiftKey && !r->name().empty()) { copy_text(r->name().c_str()); return true; } // also Ctrl+C
     if (e->ctrlKey || e->metaKey || e->altKey) return false;

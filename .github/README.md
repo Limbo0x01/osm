@@ -364,14 +364,23 @@ domains, networks, hosts and how each was found, with the leads still open, in `
 nobody has shown to be theirs is see-through, what is somebody else's is dark gray. Click a node to see its links, right-click a node (or
 press `C`) to copy its name, then right-click in osm to paste it. Drag a node anywhere: what hangs on it comes along, and it stays there. The right-click menu also
 has **Focus** (only this node and what is around it), **Hide**, **Delete** and **Undo**. Delete takes a node off the graph for good; the agent's memory of it stays.
-**Test this** puts `test <that host>` on osm's input line, if it is in your `/scope`: you start it with Enter.
+The yellow lines of the menu are jobs for the agent. One puts its task on osm's input line, such as `curl shop.acme.test and show me the status, the headers and what it is`; you may change it, and start it with Enter:
+
+| Node | Jobs (and their keys) |
+|---|---|
+| host, address | test (`T`), curl (`U`), find its pages (`P`), read its JavaScript (`J`), scan with nuclei (`X`), scan its ports (`O`), what runs here and its CVEs (`V`) |
+| subdomain | also: check for a takeover (`K`) |
+| page | test, curl, JavaScript, nuclei, access control (`L`) |
+| port | test, curl, nuclei, what runs here |
+| finding | prove it again (`V`), write the report (`R`) |
+| any of these, also outside your `/scope` | what osm knows of it (`I`); of a host what shares its address (`E`), of a name its subdomains (`D`). These send the target nothing |
 
 | Key | On the graph |
 |---|---|
 | `/` | find nodes by a part of their name, such as `admin`; Enter or `N` goes to the next one, Esc ends it |
 | `1` `2` `3` `4` | only findings, live hosts, what is in scope, or what is new; the same key again, or `A`, shows all |
 | `W` | color hosts by the work done: untouched, looked at, tested with nothing proven, has a finding |
-| `T` `S` `H` `Del` `Z` | test, focus, hide, delete, undo |
+| `S` `H` `Del` `Z` | focus, hide, delete, undo |
 
 What came since you last had the graph open has a green ring; a host that lost its address or stopped answering has an orange one. "Tested" means at least 5 requests,
 or one and a conclusion of the agent; it doesn't mean safe.

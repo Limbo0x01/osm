@@ -75,6 +75,7 @@ type feed struct {
 	given  map[string]string
 	file   string                // of the map: the evidence is kept there
 	marked map[string]recon.Mark // the same for marks, which the engine forgets when it ends
+	found  map[string]string     // finding -> where it was found; nil: nobody asks
 }
 
 var kinds = map[string]string{"org": "organization", "domain": "domain", "host": "subdomain", "ip": "ip", "asn": "asn", "range": "network_range",
@@ -353,6 +354,9 @@ func (d *feed) frames(m *recon.Map) (out []*frame) {
 		a, claim := have[n.About], line(n.Text, 300)
 		if !n.Proven || a == nil || kinds[a.Kind] == "" {
 			continue
+		}
+		if d.found != nil {
+			d.found[claim] = a.Name
 		}
 		put("f "+a.Name+" "+claim, "", func() {
 			t, v := node(a)

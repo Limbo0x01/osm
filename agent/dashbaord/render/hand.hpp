@@ -80,7 +80,7 @@ struct Desk {
     }
     void lost() { node_ = false, hand.release(); } // the button went up elsewhere
     // toggles: such a key, held down, would go on and off.
-    static bool toggles(char k) { return k == 'm' || k == 'w' || k == 't' || (k >= '1' && k <= '4'); }
+    static bool toggles(char k) { return k == 'm' || k == 'w' || (k >= '1' && k <= '4') || std::any_of(std::begin(kJobs), std::end(kJobs), [&](auto& j) { return j.key[0] + 32 == k; }); }
     // key takes a letter in lower case; "" is the Delete key. It returns whether it means anything.
     bool key(std::string_view k) {
         const bool on = r.head.picked;
@@ -91,10 +91,12 @@ struct Desk {
         else if (k == "s" && on) r.act(kFocus);
         else if (k == "h" && on) r.act(kHide);
         else if (k == "" && on) r.act(kDelete);
-        else if (k == "t" && r.head.can & kTest) r.act(kTest);
         else if (k == "w") r.act(kWork);
         else if (k.size() == 1 && k[0] >= '1' && k[0] <= '4') r.act(Renderer::kFilters[k[0] - '1'].what);
-        else return false;
+        else {
+            for (auto& j : kJobs) if (k.size() == 1 && j.key[0] + 32 == k[0] && r.head.can & j.what) return r.act(j.what), true;
+            return false;
+        }
         return true;
     }
     // typed takes a key first, by its name in the browser: "/", "Enter". It returns whether the search has used it.
