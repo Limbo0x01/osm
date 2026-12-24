@@ -216,10 +216,11 @@ func (m *Map) linkedTo(name string) (out []Link) {
 }
 
 var (
-	toolRE = regexp.MustCompile(`(?i)(^|[.-])(jira|confluence|wiki|jenkins|ci|git|gitlab|gitea|svn|sonar(qube)?|nexus|artifactory|grafana|kibana|elastic|phpmyadmin|pma|airflow|argocd|vault|rancher|k8s)\d*([.-]|$)`)
+	toolRE = regexp.MustCompile(`(?i)(^|[.-])(jira|confluence|wiki|jenkins|ci|git|gitlab|gitea|svn|backstage|growthbook|sentry|prometheus|xhprof|sonar(qube)?|nexus|artifactory|grafana|kibana|elastic|phpmyadmin|pma|airflow|argocd|vault|rancher|k8s)\d*([.-]|$)`)
 	oldRE  = regexp.MustCompile(`(?i)(^|[.-])(old|legacy|backup|bak|archive|deprecated|retired|v1)\d*([.-]|$)`)
 	devRE  = regexp.MustCompile(`(?i)(^|[.-])(dev|develop|stage|stg|staging|test|testing|qa|uat|sandbox|preprod|pre|demo|beta|int)\d*([.-]|$)`)
-	ctrlRE = regexp.MustCompile(`(?i)(^|[.-])(admin|adm|manage|mgmt|console|panel|config|configure|cms|api|vpn|remote|rdp|citrix|gateway|gw|fw|firewall|login|sso|portal|intranet|internal|corp|partner|vendor)\d*([.-]|$)`)
+	inRE   = regexp.MustCompile(`(?i)(^|[.-])(internal|intranet|corp)\d*([.-]|$)`)
+	ctrlRE = regexp.MustCompile(`(?i)(^|[.-])(admin|adm|manage|mgmt|console|panel|config|configure|cms|api|vpn|remote|rdp|citrix|gateway|gw|fw|firewall|login|sso|portal|partner|vendor)\d*([.-]|$)`)
 	dullRE = regexp.MustCompile(`(?i)^(www|cdn|static|assets|img|images|media|autodiscover|autoconfig|lyncdiscover|sip|enterpriseenrollment|enterpriseregistration|mta-sts|_dmarc|links?|email|click|em\d*)\.`)
 )
 
@@ -237,6 +238,8 @@ func (m *Map) interest(a *Asset) (score int, why string) {
 		put(78, "a developers' tool by its name")
 	case oldRE.MatchString(sub):
 		put(78, "old by its name")
+	case inRE.MatchString(sub):
+		put(76, "internal by its name")
 	case devRE.MatchString(sub): // Jason: the item shop's dev server
 		put(74, "not production by its name")
 	case ctrlRE.MatchString(sub): // Jason: configuration, API, login and remote administration
@@ -247,7 +250,7 @@ func (m *Map) interest(a *Asset) (score int, why string) {
 	if n := strings.Count(sub, "."); n >= 2 { // Jason: "nested subdomains, but this is interesting"
 		score, ws = score+6, append(ws, "deeply nested")
 	}
-	if len(a.Sources) == 1 && a.Sources[0] != "subdomains" && m.asked("subdomains", Apex(a.Name)) { // Jason: "I hadn't seen it anywhere else"
+	if len(a.Sources) == 1 && a.Sources[0] != "subdomains" && a.Sources[0] != "run_shell" && m.asked("subdomains", Apex(a.Name)) { // Jason: "I hadn't seen it anywhere else"
 		score, ws = score+15, append(ws, "only "+a.Sources[0]+" knows it: the usual lists missed it")
 	}
 	if slices.ContainsFunc(a.Notes, func(n string) bool { return strings.HasPrefix(n, Ended) }) { // osm: alive, but nobody renews it
@@ -277,8 +280,9 @@ func (m *Map) asked(do, about string) bool {
 
 const (
 	batch     = 15 // names in one dns lead
-	listScore = 45 // of such a lead
-	perAnswer = 6  // hosts of one answer that get a lead of their own
+	listScore = 45 // the least such a lead gets
+	listWhy   = " are not resolved yet: which are alive, and in whose network?"
+	perAnswer = 6 // hosts of one answer that get a lead of their own
 )
 
 // hostLeads: new names are looked at first where they are interesting, the rest in lists.
@@ -332,7 +336,7 @@ func (m *Map) nextBatch(apex string) {
 			for _, h := range strings.Fields(l.About) {
 				covered[h] = true
 			}
-			if l.State == "open" && l.Score == listScore && strings.HasSuffix(l.About, "."+apex) { // one list at a time
+			if l.State == "open" && strings.HasSuffix(l.Why, listWhy) && strings.HasSuffix(l.About, "."+apex) { // one list at a time
 				return
 			}
 		}
@@ -358,8 +362,85 @@ func (m *Map) nextBatch(apex string) {
 	for _, a := range todo[:min(len(todo), batch)] {
 		names = append(names, a.Name)
 	}
-	m.lead(Lead{Do: "dns", About: strings.Join(names, " "), Score: listScore,
-		Why: fmt.Sprintf("%d names of %s are not resolved yet: which are alive, and in whose network?", len(todo), apex)})
+	m.lead(Lead{Do: "dns", About: strings.Join(names, " "), Score: m.listOf(todo), Why: fmt.Sprintf("%d names of %s"+listWhy, len(todo), apex)})
+}
+
+// listOf: a list counts nearly as much as the best name in it, so that the seventh good name isn't lost among dull ones.
+func (m *Map) listOf(best []*Asset) int {
+	s, _ := m.interest(best[0])
+	return max(listScore, s-10)
+}
+
+// Wildcard starts the note on a name for which DNS answers as for any other name there.
+const (
+	Wildcard = "any name there resolves (a wildcard)"
+	wildWhy  = " resolve like any made-up name there, so DNS can't tell which exist. Their pages and certificates can"
+	wildMost = 25
+)
+
+// Wildcards opens a look at the names in scope that DNS can't tell from made-up ones, a list at a time.
+func (m *Map) Wildcards() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.InScope == nil {
+		return
+	}
+	seen := map[string]bool{}
+	for _, s := range m.Steps {
+		if q, ok := strings.CutPrefix(s.Input, "look at "); ok {
+			for _, h := range strings.Fields(q) {
+				seen[h] = true
+			}
+		}
+	}
+	for _, l := range m.Leads {
+		if l.State == "open" && strings.HasSuffix(l.Why, wildWhy) {
+			return
+		}
+	}
+	var todo []*Asset
+	for _, a := range m.Assets {
+		if a.Kind == "host" && !seen[a.Name] && slices.Contains(a.Notes, Wildcard) && m.ours(a.Name) && m.InScope(a.Name) {
+			todo = append(todo, a)
+		}
+	}
+	if len(todo) == 0 {
+		return
+	}
+	slices.SortStableFunc(todo, func(x, y *Asset) int { a, _ := m.interest(x); b, _ := m.interest(y); return b - a })
+	var names []string
+	for _, a := range todo[:min(len(todo), wildMost)] {
+		names = append(names, a.Name)
+	}
+	m.lead(Lead{Do: "probe", About: strings.Join(names, " "), Score: m.listOf(todo), Why: fmt.Sprintf("%d names", len(todo)) + wildWhy})
+}
+
+// UnderWildcard: any name beside h answers, so that h does shows nothing.
+func (m *Map) UnderWildcard(h string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, zone, _ := strings.Cut(h, ".")
+	return slices.ContainsFunc(m.Assets, func(a *Asset) bool {
+		_, z, _ := strings.Cut(a.Name, ".")
+		return z == zone && slices.Contains(a.Notes, Wildcard)
+	})
+}
+
+// MailService: a name or a network that sends mail for its customers. Nothing of the target's runs there.
+func MailService(s string) bool { return mailRE.MatchString(s) }
+
+var mailRE = regexp.MustCompile(`(?i)sendgrid|mailgun|mailchimp|mandrill|sparkpost|postmark|mtasv\.net|exacttarget`)
+
+// mailer: a mail service answers for this host.
+func (m *Map) mailer(a *Asset) bool {
+	for _, ip := range m.linked(a.Name, "address", false) {
+		for _, as := range m.linked(ip, "in network", false) {
+			if x := m.idx[as]; x != nil && MailService(first(x.Notes)) {
+				return true
+			}
+		}
+	}
+	return slices.ContainsFunc(a.Notes, func(n string) bool { return strings.HasPrefix(n, "alias of ") && MailService(n) })
 }
 
 // Resolved opens what live hosts lead to: a look at those in scope, others' scans of the rest.
@@ -374,7 +455,7 @@ func (m *Map) Resolved(hosts []string) {
 		}
 		apexes[Apex(h)] = true
 		s, why := m.interest(a)
-		if slices.ContainsFunc(a.Notes, func(n string) bool { return strings.HasPrefix(n, "private address") }) {
+		if m.mailer(a) || slices.ContainsFunc(a.Notes, func(n string) bool { return strings.HasPrefix(n, "private address") }) {
 			continue
 		}
 		if m.InScope != nil && m.InScope(h) {
@@ -479,7 +560,7 @@ func (m *Map) patterns(apex string) {
 		}
 	}
 	for _, k := range order {
-		if x := all[k]; x.n >= 2 && x.hi-x.lo < 30 {
+		if x := all[k]; x.n >= 2 && x.hi-x.lo < 30 && k[0] != "o" { // o1, o2: a mail service's senders
 			for i := x.lo; i <= x.hi+1; i++ {
 				put(fmt.Sprintf("%s%0*d%s", k[0], x.width, i, k[1]))
 			}

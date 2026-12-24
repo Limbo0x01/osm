@@ -272,3 +272,11 @@ func TestAnotherPayloadIsAnotherTest(t *testing.T) {
 		}
 	}
 }
+
+func TestNotesCostNoCalls(t *testing.T) {
+	s := &Supervisor{MaxCalls: 1}
+	s.NewJob()
+	if s.Before("recon_note", "{}") != "" || s.Before("recon_lookup", "{}") != "" || s.Before("recon_note", "{}") != "" || s.Before("recon_lookup", "{}") == "" {
+		t.Error("a note counts, or the cap doesn't")
+	}
+}

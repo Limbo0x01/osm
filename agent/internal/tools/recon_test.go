@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"osm/internal/recon"
+	"osm/internal/scope"
 )
 
 // world stands in for the public services: path (without the query's order) -> answer, 404 for the rest.
@@ -349,5 +350,116 @@ func TestAWishForReconOpensTheMap(t *testing.T) {
 	}
 	if again := tl.Offer(context.Background(), "go on with the recon"); strings.Contains(again, "Work in rounds") || !strings.Contains(again, "Open leads") {
 		t.Error(again)
+	}
+}
+
+// A site where any name resolves and a bot check answers, as a real run met it: what exists is told by page and
+// certificate, and the rest is one line and no leads.
+func TestNamesBehindAWildcardAndABotCheck(t *testing.T) {
+	needNet(t)
+	tl := world(t, "acme.test", func(service, path string, q url.Values, body string) (int, string) {
+		if service == "cloudflare-dns.com" {
+			return dnsAnswer(q, map[string]string{"* A": "9.9.9.1"})
+		}
+		return 404, ""
+	})
+	tl.Box.Net = true
+	tl.Scope, _ = scope.Parse("*.acme.test")
+	var n atomic.Int32 // looks run side by side
+	tl.look = func(h string) string {
+		n.Add(1)
+		cert, page := "DNS:acme.test, DNS:*.acme.test", fmt.Sprintf("HTTP/2 403\r\nserver: cloudflare\r\n\r\n<title>Captcha Challenge</title>ray %d", n.Load())
+		if h == "help.acme.test" {
+			cert, page = "DNS:help.acme.test", "HTTP/2 200\r\nserver: x\r\n\r\n<title>Help</title>"
+		}
+		return cert + "\nosm-probe https\n" + page
+	}
+	m := tl.Extra.Recon
+	var fs []recon.Fact
+	for _, h := range []string{"www", "admin", "citrix", "help"} {
+		fs = append(fs, recon.Fact{From: "acme.test", Rel: "subdomain", To: h + ".acme.test", Kind: "host"})
+	}
+	m.Record("recon_lookup", "subdomains acme.test", "subdomains", "ok", "x", fs)
+	names := "www.acme.test admin.acme.test citrix.acme.test help.acme.test"
+	if r := lookup(tl, "dns", names); !strings.Contains(r.Out, "probe admin.acme.test") || !strings.Contains(r.Out, "4 names resolve like any made-up name") {
+		t.Error("no look at them opened:", r.Out)
+	}
+	r := call(tl, "recon_probe", map[string]string{"targets": names})
+	for _, w := range []string{`help.acme.test: https 200 "Help"`, `made-up name under acme.test (403 "Captcha Challenge"): www.acme.test admin.acme.test citrix.acme.test`, "A bot check answers"} {
+		if !strings.Contains(r.Out, w) {
+			t.Errorf("no %q in %s", w, r.Out)
+		}
+	}
+	if ls, _ := m.Worth(0, 50); strings.Contains(strings.Join(ls, "\n"), "answers with an error") {
+		t.Error("a bot check opened leads:", ls)
+	}
+	if n.Load() != 5 {
+		t.Error("one made-up name is enough:", n.Load())
+	}
+	if _, ok := m.Get("osm"); ok || strings.Contains(m.Table(), "\nosm-") {
+		t.Error("the made-up name became an asset")
+	}
+}
+
+func TestWhatACommandWasGivenIsNoFind(t *testing.T) {
+	needNet(t)
+	tl := newTools(t, true)
+	tl.Extra = &Extra{ReconDir: t.TempDir()}
+	tl.Extra.OpenRecon("acme.test")
+	m := tl.Extra.Recon
+	m.Record("recon_lookup", "certs acme.test", "certs", "ok", "x", []recon.Fact{{From: "acme.test", Rel: "certificate names", To: "a.acme.test", Kind: "host"}})
+	tl.reconSee("run_shell", Result{Ran: true, Input: "cat ~/recon-names.txt; getent hosts guess.acme.test", Out: "a.acme.test\n9.9.9.9 guess.acme.test\nnew.acme.test"})
+	if a, _ := m.Get("a.acme.test"); len(a.Sources) != 1 {
+		t.Error("osm's own list became a source:", a.Sources)
+	}
+	if _, ok := m.Get("guess.acme.test"); ok {
+		t.Error("a guess became a find")
+	}
+	if _, ok := m.Get("new.acme.test"); !ok {
+		t.Error("a real find was lost")
+	}
+	m.Record("recon_lookup", "dns a.acme.test", "dns", "ok", "x", []recon.Fact{{To: "a.acme.test", Kind: "host", Note: recon.Wildcard}})
+	tl.reconSee("http_request", Result{Ran: true, Input: "GET https://nobody.acme.test/", Out: "HTTP/2 403\r\n\r\nno"})
+	if _, ok := m.Get("nobody.acme.test"); ok {
+		t.Error("under a wildcard any name answers")
+	}
+}
+
+func TestOneBadNameStopsNoLookup(t *testing.T) {
+	tl := world(t, "acme.test", func(service, path string, q url.Values, body string) (int, string) {
+		if service == "cloudflare-dns.com" && strings.Contains(q.Get("name"), "stranger") {
+			t.Error("asked about a stranger")
+		}
+		return 200, `{"Status":3}`
+	})
+	names := "x.stranger.test"
+	for i := range 23 {
+		names += fmt.Sprintf(" n%d.acme.test", i)
+	}
+	r := lookup(tl, "dns", names)
+	for _, w := range []string{"n0.acme.test: no address", "x.stranger.test. Look up certs", "ask again about: n20.acme.test n21.acme.test n22.acme.test"} {
+		if !strings.Contains(r.Out, w) {
+			t.Errorf("no %q in %s", w, r.Out)
+		}
+	}
+	if r := lookup(tl, "dns", "x.stranger.test"); r.Ran {
+		t.Error(r.Out)
+	}
+}
+
+func TestReportIsSavedAndChecked(t *testing.T) {
+	tl := world(t, "acme.test", func(service, path string, q url.Values, body string) (int, string) { return 404, "" })
+	m := tl.Extra.Recon
+	m.Record("recon_lookup", "dns acme.test", "dns", "ok", "acme.test: 9.9.9.1\n  NS ian.ns.example.com", []recon.Fact{{To: "acme-uk.test", Kind: "domain"}, {To: "lost.acme.test", Kind: "host"}})
+	tl.ReconReport("NS ns1.example.com and ian.ns.example.com, 9.9.9.1 and 9.9.9.2\n/scope *.acme.test,*.acme-uk.test", "")
+	got := tl.ReconLeft()
+	for _, w := range []string{"check before you use it: ns1.example.com 9.9.9.2\n", "target's: acme-uk.test\n", "report-", "hosts.csv", "Never looked up (1): lost.acme.test"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in %s", w, got)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(m.Dir(), tl.wrote))
+	if err != nil || !strings.Contains(string(b), "Checked by osm") {
+		t.Error(err, string(b))
 	}
 }

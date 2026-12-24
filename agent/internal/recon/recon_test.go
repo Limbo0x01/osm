@@ -1,8 +1,10 @@
 package recon
 
 import (
+	"encoding/csv"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -251,5 +253,91 @@ func TestListsForOtherPrograms(t *testing.T) {
 	want := "map[names:[acme.test a.acme.test b.acme.test] ports:[a.acme.test:22 a.acme.test:8443] targets:[a.acme.test] urls:[https://a.acme.test/ http://a.acme.test:8443/]]" // nothing outside of the scope to send to
 	if got != want {
 		t.Errorf("%s\nwant %s", got, want)
+	}
+}
+
+func TestResultsAsFiles(t *testing.T) {
+	m := open(t, "acme.test")
+	m.InScope = func(h string) bool { return h == "a.acme.test" }
+	m.Record("recon_lookup", "dns", "dns", "ok", "x", []Fact{
+		{To: "a.acme.test", Kind: "host", Note: Ended + "2024-01-02"}, {From: "a.acme.test", Rel: "address", To: "9.9.9.9", Kind: "ip"},
+		{From: "9.9.9.9", Rel: "in network", To: "AS1", Kind: "asn", Note: "ONE, Inc."}, {To: "a.acme.test", Kind: "host", Note: "=1+1 formula"}})
+	m.Record("recon_probe", "x", "recon_probe", "ok", "x", []Fact{{To: "a.acme.test", Kind: "host", Note: `https 200 "Hi, you" (nginx)`}})
+	if err := m.Save(); err != nil {
+		t.Fatal(err)
+	}
+	read := func(n string) string { b, _ := os.ReadFile(filepath.Join(m.Dir(), n)); return string(b) }
+	rows, err := csv.NewReader(strings.NewReader(read("hosts.csv"))).ReadAll()
+	if err != nil || len(rows) != 3 {
+		t.Fatal(err, rows)
+	}
+	want := []string{"a.acme.test", "host", "yes", "yes", "9.9.9.9", "AS1 ONE, Inc.", `https 200 "Hi, you" (nginx)`, "", "2024-01-02", "'=1+1 formula", "dns recon_probe"}
+	if got := rows[2][:11]; !slices.Equal(got, want) {
+		t.Errorf("%q\nwant %q", got, want)
+	}
+	if read("names.txt") != "acme.test\na.acme.test\n" || read("targets.txt") != "a.acme.test\n" || !strings.HasPrefix(read("leads.csv"), "id,score,do,") {
+		t.Error(read("names.txt"), read("targets.txt"), read("leads.csv"))
+	}
+	if _, err := os.Stat(filepath.Join(m.Dir(), "ports.txt")); err == nil {
+		t.Error("an empty list needs no file")
+	}
+}
+
+// The names of a real run that sat at the end of a list while mail senders were looked at first.
+func TestInternalNamesBeforeMailSenders(t *testing.T) {
+	m := open(t, "acme.test")
+	m.InScope = func(string) bool { return true }
+	var fs []Fact
+	for _, n := range strings.Fields("a.internal-dev.dev b.internal-dev.dev c.internal-dev.dev d.internal-dev.dev beta2 dev backstage.internal-prod.prod1 shop") {
+		fs = append(fs, Fact{From: "acme.test", Rel: "subdomain", To: n + ".acme.test", Kind: "host"})
+	}
+	m.Record("recon_lookup", "subdomains acme.test", "subdomains", "ok", "x", fs)
+	top := ""
+	for _, l := range m.open() {
+		if l.Score >= 60 {
+			top += l.About + " "
+		}
+	}
+	if !strings.Contains(top, "backstage.internal-prod.prod1.acme.test") {
+		t.Error("not among the leads worth it:", top)
+	}
+	m.Record("recon_lookup", "dns o1.sg.acme.test", "dns", "ok", "x", []Fact{{To: "o1.sg.acme.test", Kind: "host"},
+		{From: "o1.sg.acme.test", Rel: "address", To: "9.9.9.9", Kind: "ip"}, {From: "9.9.9.9", Rel: "in network", To: "AS11377", Kind: "asn", Note: "SENDGRID - SendGrid, Inc."}})
+	m.Resolved([]string{"o1.sg.acme.test"})
+	for _, l := range m.open() {
+		if l.Do == "probe" {
+			t.Error("a mail sender is worth no look:", l)
+		}
+	}
+}
+
+func TestALikeNamedStrangerProvesNothing(t *testing.T) {
+	m := open(t, "acme.test")
+	m.Record("recon_lookup", "dns acme-a.test acme-b.test", "dns", "ok", "www.acme.co.uk: alias of acme.co.uk 9.9.9.9", []Fact{{To: "acme.co.uk", Kind: "domain"}, {To: "www.acme.co.uk", Kind: "host"}, {To: "acme.io", Kind: "domain"}})
+	for _, l := range m.open() {
+		if l.Do == "judge" && l.About == "acme.io" {
+			if err := m.Judge(l.ID, "yes", "www.acme.co.uk: alias of acme.co.uk", ""); err == nil {
+				t.Error("one unclear domain proved another")
+			}
+			return
+		}
+	}
+	t.Error("no question about acme.io")
+}
+
+// Real words from a real answer, and still no proof: what speaks against it, and what a neighbour's line says.
+func TestWhatIsNoProofOfOwnership(t *testing.T) {
+	m := open(t, "acme.test")
+	m.Record("recon_lookup", "tenant shopfront.test", "tenant", "ok", "shopfront.test is in Microsoft tenant 2222\nnot the tenant of acme.test: this speaks against one owner",
+		[]Fact{{From: "acme.test", Rel: "certificate names", To: "shopfront.test", Kind: "domain"}})
+	m.Record("recon_lookup", "dns acme.test shopfront.test", "dns", "ok", "acme.test: 9.9.9.1\n  MX mx.acme.test\nshopfront.test: 9.9.9.2\n  NS ns1.acme.test", nil)
+	id := m.find("judge", "shopfront.test").ID
+	for _, q := range []string{"not the tenant of acme.test", "the tenant of acme.test", "MX mx.acme.test", "MX mx.acme.test shopfront.test: 9.9.9.2"} {
+		if err := m.Judge(id, "yes", q, ""); err == nil {
+			t.Fatalf("%q was taken as proof", q)
+		}
+	}
+	if err := m.Judge(id, "yes", "shopfront.test: 9.9.9.2 NS ns1.acme.test", ""); err != nil {
+		t.Error("their own name server is a sign:", err)
 	}
 }

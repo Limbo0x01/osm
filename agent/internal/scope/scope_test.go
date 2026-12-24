@@ -107,7 +107,7 @@ func TestCommandOutOfScope(t *testing.T) {
 		"curl -x evil.com:3128 http://127.0.0.1/", // proxy host is a contacted host
 		"nmap 10.0.0.0/24", "nmap 127.0.0.1/0",    // CIDR must sit inside scope
 		"python3 -c \"import urllib.request as u; u.urlopen('http://evil.com')\"",
-		"dig @8.8.8.8 localhost",
+		"dig @8.8.8.8 localhost", "dig A evil.com", "dig +short mx evil.com",
 		"python3 - <<'EOF'\nimport urllib.request as u; u.urlopen('http://evil.com')\nEOF", // URL inside a heredoc
 		"cat <<'EOF'\nit's\nEOF\ncurl evil.com",                                            // command after the body
 	} {
@@ -182,6 +182,15 @@ func TestPatternsAreNoHosts(t *testing.T) {
 	for _, c := range []string{`grep -oE 'https://[^" ]+' x; curl http://evil.test/`, `curl 'http://[^]@evil.test/'`, `curl http://^evil.test/`} {
 		if s.CheckCommand(c) == nil {
 			t.Error("allowed:", c)
+		}
+	}
+}
+
+func TestARecordTypeIsNoHost(t *testing.T) {
+	s, _ := Parse("*.acme.test")
+	for _, c := range []string{"dig +short A www.acme.test", "dig www.acme.test CNAME", "dig IN mx www.acme.test"} {
+		if err := s.CheckCommand(c); err != nil {
+			t.Error(c, err)
 		}
 	}
 }

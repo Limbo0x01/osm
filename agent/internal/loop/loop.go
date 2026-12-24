@@ -299,8 +299,13 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 		m := rep.Msg
 		m.Content, m.Reasoning = cut(m.Content), cut(m.Reasoning)
 		var calls []tools.Call
-		for _, c := range m.ToolCalls {
-			calls = append(calls, tools.Call{Name: c.Function.Name, Args: c.Function.Arguments})
+		for i, c := range m.ToolCalls {
+			call := tools.Call{Name: c.Function.Name, Args: c.Function.Arguments}
+			if call.Args != "" && !json.Valid([]byte(call.Args)) { // the reply limit cut it. Sent back as it is, the server refuses the whole conversation
+				call.Args, call.Err = "{}", "(not run: this call was cut off or is no valid JSON. Send it again, with fewer calls in one reply)"
+				m.ToolCalls[i].Function.Arguments = call.Args
+			}
+			calls = append(calls, call)
 		}
 		if len(calls) == 0 { // the server left a <tool_call> unparsed: parse it ourselves
 			calls = tools.TextCalls(m.Content)
@@ -326,6 +331,10 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 		if len(calls) == 0 && rep.Cut && strings.TrimSpace(m.Content) == "" && checks < 2 { // cut while thinking or writing a call: no answer
 			checks++
 			msgs = append(msgs, model.Msg{Role: "user", Content: "Your last reply was cut at the length limit before it said anything. Go on, in shorter steps."})
+			continue
+		}
+		if len(calls) == 0 && strings.TrimSpace(m.Content) == "" && !final && !look && report() {
+			last()
 			continue
 		}
 		if len(calls) == 0 {
@@ -365,6 +374,18 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 					msgs = append(msgs, model.Msg{Role: "user", Content: r})
 					continue
 				}
+			}
+			if !e.Cfg.Helper && investigated(st.Log()[from:]) > 0 {
+				var seen strings.Builder
+				for _, x := range msgs {
+					if x.Role != "assistant" {
+						seen.WriteString(x.Content + "\n")
+					}
+				}
+				for _, x := range st.Log() {
+					seen.WriteString(x.Out + "\n")
+				}
+				e.Tools.ReconReport(m.Content, seen.String())
 			}
 			return msgs, m.Content, "", st.Save()
 		}
@@ -406,6 +427,10 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 		}
 		if err := st.Save(); err != nil {
 			return msgs, "", "", err
+		}
+		if e.Sup.Repeating() && !final && !look && report() { // what it found so far must not be lost
+			last()
+			continue
 		}
 		if e.Sup.Repeating() {
 			e.note("[agent] the model repeated the same call 3 times: ending this attempt")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"osm/internal/caido"
 	"osm/internal/mcp"
 	"osm/internal/recon"
@@ -30,12 +31,18 @@ type Extra struct {
 	Caido    *caido.Client          // the user's Caido; nil = not connected
 	Recon    *recon.Map             // the investigation that is open (/recon, or a wish for recon); nil = none
 	ReconDir string                 // where investigations are kept; "" = no recon
+	// WholeRecon: recon itself was asked for. A question about some hosts keeps the usual call limit and isn't sent back
+	// to the open leads, or it grows into an investigation nobody asked for.
+	WholeRecon bool
 	// ReconBase stands in for every public source of recon_lookup, in tests and benchmarks: BASE/crt.sh/...
 	ReconBase string
 	MCP       map[string]mcp.Server // config.json's servers; none starts before a load asks for its tools
 
 	// OnCall hears of each call before it runs; what it returns hears the result. nil = nobody listens.
 	OnCall func(name, args string) func(Result)
+
+	netMu sync.Mutex
+	nets  map[netip.Prefix][2]string // address ranges recon asked about: AS and holder
 
 	mu       sync.Mutex // the two maps while a job runs: helpers load and call too
 	conns    map[string]*mcp.Conn

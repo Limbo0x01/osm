@@ -75,7 +75,7 @@ func (t *Tools) reconLookup(ctx context.Context, m *recon.Map, source, about str
 	if f == nil {
 		return t.refuse(in, "source is one of "+strings.Join(sortedNames(reconSources), ", "))
 	}
-	q, why := reconQuestion(m, source, about)
+	q, left, why := reconQuestion(m, source, about)
 	if why == "" && t.maskLogins(q) != q {
 		why = "it holds a login"
 	}
@@ -102,6 +102,9 @@ func (t *Tools) reconLookup(ctx context.Context, m *recon.Map, source, about str
 		a.status, a.text = "failed", "stopped before it answered"
 	}
 	about = q
+	if left != "" {
+		a.text += "\n(" + left + ")"
+	}
 	if source == "dns" && !strings.Contains(q, " ") && recon.Apex(q) != q {
 		if ls := m.Unresolved(recon.Apex(q), 8); len(ls) > 3 {
 			a.text += "\n(one dns lookup takes 20 names. Not asked yet: " + strings.Join(ls, " ") + ")"
@@ -113,25 +116,35 @@ func (t *Tools) reconLookup(ctx context.Context, m *recon.Map, source, about str
 	return t.reconDone(m, "recon_lookup", in, source, about, source, a, time.Since(start))
 }
 
-// reconQuestion: what goes to the service for about, or why nothing does.
-func reconQuestion(m *recon.Map, source, about string) (q, why string) {
-	inside := func(n, kind string) bool {
-		switch kind {
-		case "ip":
-			a, _ := netip.ParseAddr(n)
-			return !public(a)
-		case "range":
-			p, _ := netip.ParsePrefix(n)
-			return !public(p.Addr())
-		case "host", "domain":
-			return insideName.MatchString(n)
-		}
-		return false
+// reconQuestion: what goes to the service for about, what of it doesn't, or why nothing does.
+func reconQuestion(m *recon.Map, source, about string) (q, left, why string) {
+	if source == "dns" || source == "ports" {
+		return reconList(m, source, about)
 	}
-	bad := "private and internal addresses and names are not looked up in public services"
+	q, why = reconOne(m, source, about)
+	return q, "", why
+}
+
+func reconInside(n, kind string) bool {
+	switch kind {
+	case "ip":
+		a, _ := netip.ParseAddr(n)
+		return !public(a)
+	case "range":
+		p, _ := netip.ParsePrefix(n)
+		return !public(p.Addr())
+	case "host", "domain":
+		return insideName.MatchString(n)
+	}
+	return false
+}
+
+const reconPrivate = "private and internal addresses and names are not looked up in public services"
+
+func reconOne(m *recon.Map, source, about string) (q, why string) {
 	one, kind := recon.Normal(about)
-	if inside(one, kind) {
-		return "", bad
+	if reconInside(one, kind) {
+		return "", reconPrivate
 	}
 	switch source {
 	case "asn":
@@ -175,31 +188,54 @@ func reconQuestion(m *recon.Map, source, about string) (q, why string) {
 			return "", "github takes a domain, a host name, or a repo from the map"
 		}
 	}
-	var qs []string
-	most := map[string]int{"dns": dnsMost, "ports": portsMost, "github": 1}[source]
+	if source == "github" {
+		if _, ok := m.Get(one); !ok && !m.Ours(one) && !m.Known(recon.Apex(one)) {
+			return "", one + " is not in the map and not under a domain in it: look up certs of " + recon.Apex(one) + " first, which tells whether it exists"
+		}
+		return one, ""
+	}
+	return "", source + " takes one name"
+}
+
+// reconList: names or addresses. One that can't be asked about doesn't stop the others.
+func reconList(m *recon.Map, source, about string) (q, left, why string) {
+	var qs, not, late []string
+	most := map[string]int{"dns": dnsMost, "ports": portsMost}[source]
 	for _, w := range strings.FieldsFunc(about, func(r rune) bool { return r == ' ' || r == ',' }) {
 		n, k := recon.Normal(w)
 		switch {
-		case inside(n, k):
-			return "", bad
+		case reconInside(n, k):
+			return "", "", reconPrivate
 		case k == "host" || k == "domain":
 			if _, ok := m.Get(n); !ok && !m.Ours(n) && !m.Known(recon.Apex(n)) { // the name's own server would see it
-				return "", n + " is not in the map and not under a domain in it: look up certs of " + recon.Apex(n) + " first, which tells whether it exists"
+				not = append(not, n)
+				continue
 			}
 		case source == "ports" && k == "range" && !m.Holds(strings.Split(n, "/")[0]):
-			return "", n + " is not known to be theirs: in a cloud or at a hoster it holds strangers. Ask about their hosts, or a range that ranges showed for a confirmed network"
+			return "", "", n + " is not known to be theirs: in a cloud or at a hoster it holds strangers. Ask about their hosts, or a range that ranges showed for a confirmed network"
 		case source == "ports" && (k == "ip" || k == "range"):
 		default:
-			return "", fmt.Sprintf("%s takes %s, not %q", source, map[string]string{"dns": "host names", "ports": "addresses, a range or host names"}[source], w)
+			return "", "", fmt.Sprintf("%s takes %s, not %q", source, map[string]string{"dns": "host names", "ports": "addresses, a range or host names"}[source], w)
 		}
-		if !slices.Contains(qs, n) {
+		if slices.Contains(qs, n) || slices.Contains(late, n) {
+			continue
+		}
+		if len(qs) == most {
+			late = append(late, n)
+		} else {
 			qs = append(qs, n)
 		}
 	}
-	if len(qs) == 0 || len(qs) > most {
-		return "", fmt.Sprintf("give 1 to %d of them", most)
+	if len(not) > 0 {
+		left = "not asked, because they are not in the map and not under a domain in it: " + cut(strings.Join(not, " "), 300) + ". Look up certs of the domain first, which tells whether it exists"
 	}
-	return strings.Join(qs, " "), ""
+	if len(qs) == 0 {
+		return "", "", cmp.Or(left, fmt.Sprintf("give 1 to %d of them", most))
+	}
+	if len(late) > 0 {
+		left = strings.TrimPrefix(left+fmt.Sprintf("; one lookup takes %d, so ask again about: ", most)+strings.Join(late, " "), "; ")
+	}
+	return strings.Join(qs, " "), left, ""
 }
 
 var insideName = regexp.MustCompile(`(?i)(^|\.)(local|localhost|internal|intranet|lan|home|corp|localdomain|htb|thm|home\.arpa|in-addr\.arpa|ip6\.arpa|onion)$`)
@@ -422,7 +458,17 @@ func (t *Tools) srcRanges(ctx context.Context, m *recon.Map, q string) answer {
 }
 
 // network: who announces an address.
+// RIPEstat can take 20 s, and a target's names sit in few networks: what it said holds for the whole prefix.
 func (t *Tools) network(ctx context.Context, ip string) (as, holder, prefix string, err error) {
+	x := t.Extra
+	x.netMu.Lock()
+	for p, n := range x.nets {
+		if a, err := netip.ParseAddr(ip); err == nil && p.Contains(a) {
+			x.netMu.Unlock()
+			return n[0], n[1], p.String(), nil
+		}
+	}
+	x.netMu.Unlock()
 	var r struct {
 		Data struct {
 			Resource string
@@ -438,7 +484,16 @@ func (t *Tools) network(ctx context.Context, ip string) (as, holder, prefix stri
 	if len(r.Data.ASNs) == 0 {
 		return "", "", "", nil
 	}
-	return "AS" + strconv.Itoa(r.Data.ASNs[0].ASN), r.Data.ASNs[0].Holder, r.Data.Resource, nil
+	as, holder, prefix = "AS"+strconv.Itoa(r.Data.ASNs[0].ASN), r.Data.ASNs[0].Holder, r.Data.Resource
+	if p, err := netip.ParsePrefix(prefix); err == nil {
+		x.netMu.Lock()
+		if x.nets == nil {
+			x.nets = map[netip.Prefix][2]string{}
+		}
+		x.nets[p] = [2]string{as, holder}
+		x.netMu.Unlock()
+	}
+	return as, holder, prefix, nil
 }
 
 type rr struct {
@@ -631,7 +686,7 @@ func (t *Tools) srcDNS(ctx context.Context, m *recon.Map, q string) answer {
 		}
 		return s
 	}
-	asked := map[string]bool{}
+	asked, alike := map[string]bool{}, map[string][]string{}
 	for _, n := range names {
 		f := got[n]
 		asked[n] = true
@@ -649,13 +704,19 @@ func (t *Tools) srcDNS(ctx context.Context, m *recon.Map, q string) answer {
 		default:
 			_, zone, _ := strings.Cut(n, ".")
 			if w := wild[zone]; len(w) > 0 && sameSet(w, f.ips) {
-				lines = append(lines, n+": same as any name under "+zone+" (a wildcard), so this shows nothing")
+				alike[zone] = append(alike[zone], n)
+				if _, ok := m.Get(n); ok { // a guess doesn't become an asset
+					a.facts = append(a.facts, recon.Fact{To: n, Kind: kindOf(n), Note: recon.Wildcard})
+				}
 				a.status = cmp.Or(a.status, "empty")
 				continue
 			}
 			lines = append(lines, line(n, f))
 			for _, x := range f.alias {
 				a.name(m, n, "alias of", x, "")
+			}
+			if i := slices.IndexFunc(f.alias, recon.MailService); i >= 0 {
+				a.facts = append(a.facts, recon.Fact{To: n, Kind: kindOf(n), Note: "alias of " + f.alias[i] + ", a mail service"})
 			}
 			if len(f.ips) > 0 {
 				a.resolved = append(a.resolved, n)
@@ -666,6 +727,9 @@ func (t *Tools) srcDNS(ctx context.Context, m *recon.Map, q string) answer {
 		}
 		a.facts = append(a.facts, recon.Fact{To: n, Kind: kindOf(n)})
 		a.status = "ok"
+	}
+	for _, z := range sortedNames(alike) {
+		lines = append(lines, strings.Join(alike[z], " ")+": same as any name under "+z+" (a wildcard), so DNS doesn't show whether they exist. For those in scope recon_probe can")
 	}
 	for _, n := range sortedNames(got) { // the mail servers
 		if f := got[n]; !asked[n] && !strings.HasPrefix(n, odd) && len(f.ips) > 0 {
@@ -733,7 +797,7 @@ func (t *Tools) srcCerts(ctx context.Context, m *recon.Map, q string) answer {
 		}
 	}
 	if len(last) == 0 {
-		return answer{status: "empty", text: "no certificate was ever logged for " + q + part}
+		return answer{status: "empty", text: service + " has no certificate for " + q + part}
 	}
 	a := answer{status: "ok"}
 	if kind == "" {

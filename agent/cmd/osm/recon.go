@@ -14,7 +14,12 @@ import (
 // /recon and osm -recon: open a target's investigation (internal/recon) and let the agent work on it. Asking for recon
 // in plain words does the same (tools.Offer).
 
-const reconSteps = 40 // an investigation is many small lookups
+// An investigation is many small lookups.
+const (
+	reconSteps = 40
+	reconCalls = 120
+	jobCalls   = 60 // any other job in the chat
+)
 
 func reconDir(home string) string { return filepath.Join(home, ".osm", "recon") }
 

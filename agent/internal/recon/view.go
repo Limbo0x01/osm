@@ -2,6 +2,7 @@ package recon
 
 import (
 	"cmp"
+	"encoding/csv"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -14,6 +15,10 @@ import (
 func (m *Map) Lists() map[string][]string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.lists()
+}
+
+func (m *Map) lists() map[string][]string {
 	out := map[string][]string{}
 	put := func(list, s string) {
 		if !slices.Contains(out[list], s) {
@@ -46,6 +51,134 @@ func (m *Map) Lists() map[string][]string {
 	}
 	return out
 }
+
+// Table is hosts.csv: a line per domain and host.
+func (m *Map) Table() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.table()
+}
+
+func (m *Map) table() string {
+	rows := [][]string{{"name", "kind", "theirs", "in_scope", "addresses", "networks", "answer", "open_ports", "certificate_ended", "notes", "found_by", "first_seen"}}
+	for _, a := range m.Assets {
+		if a.Kind != "host" && a.Kind != "domain" {
+			continue
+		}
+		own := map[string]string{Seed: "yes", Yes: "yes", No: "no", Maybe: "not clear"}[a.Own]
+		if a.Own == Maybe && m.ours(a.Name) {
+			own = "yes"
+		}
+		in := "no"
+		if m.InScope != nil && m.InScope(a.Name) {
+			in = "yes"
+		}
+		ips := m.linked(a.Name, "address", false)
+		var nets, pages, ports, ended, notes []string
+		for _, ip := range ips {
+			for _, as := range m.linked(ip, "in network", false) {
+				if n := strings.TrimSpace(as + " " + first(m.idx[as].Notes)); !slices.Contains(nets, n) {
+					nets = append(nets, n)
+				}
+			}
+		}
+		for _, n := range a.Notes {
+			if p, ok := strings.CutPrefix(n, OpenPorts); ok {
+				ports = append(ports, p)
+			} else if e, ok := strings.CutPrefix(n, Ended); ok {
+				ended = append(ended, e)
+			} else if pageRE.MatchString(n) {
+				pages = append(pages, n)
+			} else {
+				notes = append(notes, n)
+			}
+		}
+		rows = append(rows, []string{a.Name, a.Kind, own, in, strings.Join(ips, " "), strings.Join(nets, "; "), strings.Join(pages, "; "),
+			strings.Join(ports, "; "), strings.Join(ended, " "), strings.Join(notes, "; "), strings.Join(a.Sources, " "), a.Seen.Format("2006-01-02")})
+	}
+	return csvText(rows)
+}
+
+// csvText: a page's title can be a formula for whoever opens the table, so a cell never starts like one.
+func csvText(rows [][]string) string {
+	var b strings.Builder
+	w := csv.NewWriter(&b)
+	for _, r := range rows {
+		for i, c := range r {
+			if c != "" && strings.ContainsRune("=+-@\t\r", rune(c[0])) {
+				r[i] = "'" + c
+			}
+		}
+		w.Write(r)
+	}
+	w.Flush()
+	return b.String()
+}
+
+// files: the results as people and programs use them: tables to sort, lists with a line each. mu is held.
+func (m *Map) files() map[string]string {
+	out := map[string]string{"names.txt": "", "targets.txt": "", "ports.txt": "", "urls.txt": "", "hosts.csv": m.table()}
+	for k, l := range m.lists() {
+		out[k+".txt"] = strings.Join(l, "\n") + "\n"
+	}
+	rows := [][]string{{"id", "score", "do", "about", "why", "state", "result"}}
+	for _, l := range m.Leads {
+		rows = append(rows, []string{fmt.Sprint(l.ID), fmt.Sprint(l.Score), l.Do, l.About, l.Why, l.State, cmp.Or(l.Proof, l.Result)})
+	}
+	out["leads.csv"] = csvText(rows)
+	return out
+}
+
+// Unasked: names of theirs that no lookup and no look was about, best first.
+func (m *Map) Unasked() (out []string) {
+	m.mu.Lock()
+	asked := " "
+	for _, s := range m.Steps {
+		if s.Tool == "recon_lookup" || s.Tool == "recon_probe" || s.Tool == "recon_ports" {
+			asked += s.Input + " "
+		}
+	}
+	for _, a := range m.Assets {
+		if a.Kind == "host" && m.ours(a.Name) && !strings.Contains(asked, " "+a.Name+" ") && len(m.linked(a.Name, "address", false)) == 0 {
+			out = append(out, a.Name)
+		}
+	}
+	m.mu.Unlock()
+	return m.Rank(out)
+}
+
+// Check compares a report with what was seen: names and addresses that stand nowhere in it, and domains it would add to the
+// scope although nobody showed that they are the target's.
+func (m *Map) Check(report, seen string) (unknown, unproven []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var b strings.Builder
+	b.WriteString(seen)
+	for _, a := range m.Assets {
+		b.WriteString("\n" + a.Name)
+	}
+	for _, s := range m.Steps {
+		b.WriteString("\n" + s.Input + "\n" + s.Out)
+	}
+	seen = strings.ToLower(b.String())
+	for _, n := range append(Names(report), ipRE.FindAllString(report, -1)...) {
+		if !strings.Contains(seen, n) && !slices.Contains(unknown, n) {
+			unknown = append(unknown, n)
+		}
+	}
+	for _, l := range strings.Split(report, "\n") {
+		if _, list, ok := strings.Cut(l, "/scope "); ok {
+			for _, n := range Names(list) {
+				if x := Apex(n); !m.ours(x) && !m.ours(n) && !slices.Contains(unproven, x) && !(m.InScope != nil && m.InScope(n)) {
+					unproven = append(unproven, x)
+				}
+			}
+		}
+	}
+	return unknown, unproven
+}
+
+var ipRE = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 
 // OpenPorts starts the note about a scan: "open ports: 22 ssh OpenSSH 9.6, 443 https".
 const OpenPorts = "open ports: "
