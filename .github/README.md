@@ -318,12 +318,17 @@ In the chat, and in runs with test accounts, osm watches how the target answers:
   requests, so it opens a page that worked every 5 seconds and looks whether it is refused.
 
 It then tells you why. Look at the account and the site; your next message lets it go on. If the program names a limit, set it:
-`/rules rate 5` holds scripts and scans to it as well. Not seen: an address that changes something
-under a harmless name.
+`/rules rate 5` holds scripts and scans to it as well. An address with a harmless name counts as changing something when
+the app's API description says so (`/setup`: "Creates the database") or its link does ("Delete"). Without either, osm can't tell.
 
 **Programs that want you to stop at the first bug:** `/rules onebug`. Once a bug is proven, osm sends nothing more to that
 application, in later sessions too, and it reads a range of ids one by one up to the first leak. Found one by hand?
 `/rules done shop.test IDOR in orders`. `/rules` lists the finished ones, and `/rules clear` forgets them.
+
+**Apps built from many small scripts:** `crawl` opens the app in your Chrome or Chromium, logged in as a test account, follows
+up to 15 links and lists every address the app asks for, its forms, and what its scripts name. It only reads: anything but a
+GET is held back and listed, it clicks nothing, and it keeps to your rate and headers. An app that keeps its login in
+the browser's storage gets the account's bearer token there. Its requests don't show up in Caido.
 
 After a hunt osm also lists what it did **not** test and why: ids it couldn't settle, addresses it only saw, ones that gave errors.
 

@@ -362,20 +362,25 @@ func foldCommon(urls []string, outs [][]string, lines []string) []string {
 	return out
 }
 
-// spec lists the addresses in an OpenAPI or Swagger description, reads first; "" when out isn't one.
-func spec(out string) string {
+// changesRE: a description or an operation's name that starts with such a word: "Creates and populates the database".
+var changesRE = regexp.MustCompile(`(?i:^\W*` + drasticWord + `)(?:(?:s|es)?\b|_|[A-Z])`)
+
+// spec lists the addresses in an OpenAPI or Swagger description, reads first; "" when out isn't one. acts: the paths
+// whose GET changes something, by what is written about it.
+func spec(out string) (text string, acts []string) {
 	var d struct {
 		OpenAPI, Swagger, BasePath string
 		Paths                      map[string]map[string]json.RawMessage
 	}
 	if json.Unmarshal([]byte(bodyOf(out)), &d) != nil || d.OpenAPI+d.Swagger == "" || len(d.Paths) == 0 {
-		return ""
+		return "", nil
 	}
 	var gets, others []string
 	for p, ops := range d.Paths {
 		for m, raw := range ops {
 			var op struct {
-				Parameters []struct {
+				Summary, Description, OperationID string
+				Parameters                        []struct {
 					Name, In string
 				}
 			}
@@ -388,6 +393,11 @@ func spec(out string) string {
 			}
 			switch m = strings.ToUpper(m); m {
 			case "GET":
+				full := strings.TrimSuffix(d.BasePath, "/") + p
+				if len(full) > 1 && slices.ContainsFunc([]string{op.Summary, op.Description, op.OperationID[strings.LastIndex(op.OperationID, ".")+1:]}, changesRE.MatchString) {
+					acts, others = append(acts, full), append(others, "GET "+full)
+					continue
+				}
 				gets = append(gets, strings.TrimSuffix(d.BasePath, "/")+p+q)
 			case "POST", "PUT", "PATCH", "DELETE":
 				others = append(others, m+" "+strings.TrimSuffix(d.BasePath, "/")+p)
@@ -402,13 +412,14 @@ func spec(out string) string {
 		}
 		return strings.Join(l, "\n")
 	}
-	return "\n\n[osm] Every address in this API description, so there is no need to parse it.\nGET:\n" + list(gets) + "\nThese change something:\n" + list(others)
+	return "\n\n[osm] Every address in this API description, so there is no need to parse it.\nGET:\n" + list(gets) + "\nThese change something:\n" + list(others), acts
 }
 
 // scripts lists the API addresses in an API description or in a page's scripts, each once per agent and fetched once per
 // job; "" = nothing new.
 func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
-	if s := spec(out); s != "" {
+	if s, acts := spec(out); s != "" {
+		t.learnActs(acts)
 		if t.told[pageURL] {
 			return ""
 		}

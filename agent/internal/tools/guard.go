@@ -41,7 +41,7 @@ type hostState struct {
 var (
 	lockRE  = regexp.MustCompile(`(?i)\baccount\b[^.<>"]{0,40}\b(locked|suspended|(temporarily|been) (blocked|disabled))\b|\btoo many (failed |invalid |incorrect |unsuccessful )?(log-?in |sign-?in |password )?(attempts|tries)\b`)
 	signRE  = regexp.MustCompile(`(?i)log-?_?in|sign-?_?in|/(token|sessions?|auth(enticate)?)/?$`)
-	userRE  = regexp.MustCompile(`(?i)(?:^|[&"{,\s])(?:user(?:_?name)?|e-?mail|login)"?\s*[=:]\s*"?([^&",}\s]+)`)
+	userRE  = regexp.MustCompile(`(?i)(?:^|[&"'{,\s])(?:user(?:_?name)?|e-?mail|login)["']?\s*[=:]\s*["']?([^&"',}\s]+)`)
 	wrongRE = regexp.MustCompile(`(?i)\b(invalid|incorrect|wrong) (user ?name|user|e-?mail|log-?in|password|credentials)\b`)
 	// answers in a shell command's output: curl -i prints them
 	answerRE = regexp.MustCompile(`(?m)^HTTP/[\d.]+ \d{3}`)
@@ -371,6 +371,39 @@ func (t *Tools) tooManyLogins(method, rawURL, body string) string {
 	return ""
 }
 
+// scriptLogin: where and as whom a command logs in, by its text; "" when it doesn't.
+// shortcut: one address and one user name per command; Guesses asks before those that try several.
+func scriptLogin(command string) (signin, user string) {
+	m := userRE.FindStringSubmatch(command)
+	if m == nil || !clientRE.MatchString(command) || !passRE.MatchString(command) {
+		return "", ""
+	}
+	for _, l := range linkRE.FindAllString(command, -1) {
+		if signRE.MatchString(strings.SplitN(l, "?", 2)[0]) {
+			return l, m[1]
+		}
+	}
+	return "", ""
+}
+
+var (
+	refusedRE = regexp.MustCompile(`\b40[13]\b`) // a status printed by curl -i, -w or a script
+	welcomeRE = regexp.MustCompile(`(?i)\b(?:20[0-4]|30[23])\b|token`)
+)
+
+// countLogins adds what a command's output shows of failed logins to those osm sent itself.
+func (t *Tools) countLogins(signin, user, out string) {
+	n := max(len(refusedRE.FindAllString(out, -1)), len(wrongRE.FindAllString(out, -1)))
+	s := t.shared()
+	s.guardMu.Lock()
+	defer s.guardMu.Unlock()
+	if h := s.host(hostKey(signin)); n > 0 {
+		h.failed[user] += n
+	} else if welcomeRE.MatchString(out) {
+		delete(h.failed, user)
+	}
+}
+
 const stopRule = ". osm sends nothing more there until the user answers. Don't look for a way around it: finish now, say that the hunt was stopped and why, and what is left"
 
 // Call runs one tool call behind the guard; args is the JSON object string from the model.
@@ -380,7 +413,7 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 	}
 	var a struct{ Method, URL, Body, Command string }
 	json.Unmarshal([]byte(args), &a)
-	sends := slices.Contains([]string{"http_request", "request_as", "prove_access", "prove_change", "prove_xss", "prove_callback", "nuclei"}, name) || strings.HasPrefix(name, "mcp__")
+	sends := slices.Contains([]string{"http_request", "request_as", "prove_access", "prove_change", "prove_xss", "prove_callback", "nuclei", "crawl"}, name) || strings.HasPrefix(name, "mcp__")
 	shell := name == "run_shell" || name == "job_start"
 	before := t.Stopped()
 	if sends {
@@ -393,13 +426,24 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 			return Result{Input: cmp.Or(a.URL, args), Out: "(not run: " + why + ")"}
 		}
 	}
-	if in := cmp.Or(a.URL, a.Command); t.Ask == nil && Drastic(name, in) { // nobody to ask
+	if in := cmp.Or(a.URL, a.Command); t.Ask == nil && t.Acts(name, in) { // nobody to ask
 		return Result{Input: in, Out: "(not run: by its name an address in it changes or deletes something, and there is nobody to ask. Leave that address out and name it in your report)"}
 	}
 	if t.Ask == nil && Guesses(name, a.Command) {
 		return Result{Input: a.Command, Out: "(not run: it tries logins in a row, which could lock an account, and there is nobody to ask. Log in with single http_request calls: osm counts the failed ones. Name what you left out in your report)"}
 	}
+	signin, user := "", ""
+	if shell {
+		if signin, user = scriptLogin(a.Command); signin != "" {
+			if why := t.tooManyLogins("POST", signin, "user="+user); why != "" {
+				return Result{Input: a.Command, Out: "(not run: " + why + ")"}
+			}
+		}
+	}
 	r := t.call(ctx, name, args)
+	if r.Ran && signin != "" {
+		t.countLogins(signin, user, r.Out)
+	}
 	if r.Ran && shell { // what curl -i printed
 		// shortcut: every answer counts for the command's first address; read curl -v's when scripts mix hosts
 		if u := linkRE.FindString(a.Command); u != "" {

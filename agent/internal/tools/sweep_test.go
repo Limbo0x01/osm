@@ -136,11 +136,11 @@ func TestGrepIsFastInTheJail(t *testing.T) {
 func TestSpecIsListed(t *testing.T) {
 	doc := `{"openapi":"3.1.0","info":{"title":"x"},"paths":{"/orders/{id}":{"parameters":[{"name":"id","in":"path"}],"get":{"parameters":[{"name":"full","in":"query"},{"name":"lang","in":"query"}]},"delete":{}},"/me":{"summary":"who","get":{}}}}`
 	want := "GET:\n/me\n/orders/{id}?full=&lang=\nThese change something:\nDELETE /orders/{id}"
-	if got := spec("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + doc); !strings.HasSuffix(got, want) {
+	if got, _ := spec("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + doc); !strings.HasSuffix(got, want) {
 		t.Errorf("%q", got)
 	}
 	for _, other := range []string{"", "HTTP/1.1 200 OK\r\n\r\n{\"paths\":{\"/a\":{\"get\":{}}}}", "HTTP/1.1 200 OK\r\n\r\n[1]", "HTTP/1.1 200 OK\r\n\r\n<html>openapi"} {
-		if got := spec(other); got != "" {
+		if got, _ := spec(other); got != "" {
 			t.Errorf("%q: %q", other, got)
 		}
 	}

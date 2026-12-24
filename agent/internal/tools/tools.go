@@ -255,6 +255,7 @@ type Tools struct {
 	told    map[string]bool   // scripts whose addresses this agent has seen (its own, not shared)
 	proved  map[string]bool   // owner and URL already proven: not replayed again
 	hosts   []string          // names under the scope's *.domains seen in answers, newest last
+	acts    *regexp.Regexp    // addresses that change something, by their API description
 	next    time.Time         // when the next request may go: Extra.Rate, or a 429
 	slow    time.Duration     // least time between requests, once a target said 429
 	loginMu sync.Mutex
@@ -343,8 +344,10 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 			return t.jobStop(num("id"))
 		}
 	}
-	if len(t.accountNames()) > 0 || t.Extra != nil && t.Extra.Look && name == "request_as" {
+	if len(t.accountNames()) > 0 || t.Extra != nil && t.Extra.Look && (name == "request_as" || name == "crawl") {
 		switch name {
+		case "crawl":
+			return t.crawl(ctx, str("account"), str("url"))
 		case "request_as":
 			return t.requestAs(ctx, str("account"), str("method"), str("url"), str("body"))
 		case "prove_access":
@@ -572,12 +575,52 @@ var (
 // database. input is what Ask gets.
 func Drastic(tool, input string) bool {
 	switch tool {
-	case "http_request", "request_as", "prove_access":
+	case "http_request", "request_as", "prove_access", "crawl":
 		return drasticRE.MatchString(input)
 	case "run_shell", "job_start":
 		return clientRE.MatchString(input) && (drasticRE.MatchString(input) || varPathRE.MatchString(input))
 	}
 	return false
+}
+
+// Acts: Drastic, or an address whose API description says that a GET there changes something.
+func (t *Tools) Acts(tool, input string) bool {
+	if Drastic(tool, input) {
+		return true
+	}
+	if shell := tool == "run_shell" || tool == "job_start"; shell && !clientRE.MatchString(input) ||
+		!shell && !slices.Contains([]string{"http_request", "request_as", "prove_access", "crawl"}, tool) {
+		return false
+	}
+	re := t.described()
+	return re != nil && re.MatchString(input)
+}
+
+// described: the addresses learnAct was told of, nil for none.
+func (t *Tools) described() *regexp.Regexp {
+	s := t.shared()
+	s.sentMu.Lock()
+	defer s.sentMu.Unlock()
+	return s.acts
+}
+
+var paramPart = regexp.MustCompile(`\\\{[^/]*?\\\}`) // {id}, after QuoteMeta
+
+// learnActs notes the paths of an API description whose GET changes something, such as /setup: "Creates the database".
+func (t *Tools) learnActs(paths []string) {
+	s := t.shared()
+	s.sentMu.Lock()
+	defer s.sentMu.Unlock()
+	for _, p := range paths {
+		one := paramPart.ReplaceAllString(regexp.QuoteMeta(p), `[^/?#\s"']+`) + `/?(?:[?#&\s"']|$)`
+		if s.acts != nil {
+			if strings.Contains(s.acts.String(), one) {
+				continue
+			}
+			one = s.acts.String() + "|" + one
+		}
+		s.acts = regexp.MustCompile(one)
+	}
 }
 
 var (
@@ -609,11 +652,11 @@ func (t *Tools) ReadOnly(tool, input string) bool {
 		return true
 	case "http_request": // "curl -s -i -m 20 -X METHOD URL", with no body
 		f := strings.Fields(input)
-		return len(f) == 8 && (f[6] == "GET" || f[6] == "HEAD") && !Drastic(tool, input)
+		return len(f) == 8 && (f[6] == "GET" || f[6] == "HEAD") && !t.Acts(tool, input)
 	case "request_as":
-		return !strings.Contains(input, "\n") && (strings.HasPrefix(input, "GET ") || strings.HasPrefix(input, "HEAD ")) && !Drastic(tool, input)
-	case "prove_access":
-		return !Drastic(tool, input)
+		return !strings.Contains(input, "\n") && (strings.HasPrefix(input, "GET ") || strings.HasPrefix(input, "HEAD ")) && !t.Acts(tool, input)
+	case "prove_access", "crawl":
+		return !t.Acts(tool, input)
 	case "run_shell", "job_start":
 		return readOnlyShell(input)
 	}
@@ -629,7 +672,7 @@ func (t *Tools) Independent(c Call) bool {
 		return true
 	case "http_request":
 		m := strings.ToUpper(a.Method)
-		return (m == "" || m == "GET" || m == "HEAD") && !drasticRE.MatchString(a.URL)
+		return (m == "" || m == "GET" || m == "HEAD") && !t.Acts(c.Name, a.URL)
 	case "run_shell":
 		return readOnlyShell(a.Command)
 	}
