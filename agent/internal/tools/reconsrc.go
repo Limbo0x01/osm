@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -22,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -87,7 +87,11 @@ func (t *Tools) reconLookup(ctx context.Context, m *recon.Map, source, about str
 		return Result{Input: in, Out: fmt.Sprintf("(asked already today, step %d, %s) ", s.ID, s.Status) + t.Box.Limit(s.Out, 0)}
 	}
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	wait := 3 * time.Minute
+	if source == "subdomains" { // it may have to wait for its turn
+		wait = 10 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	a := f(t, ctx, m, q)
 	if len(a.facts) > factsMost {
@@ -771,42 +775,130 @@ func (t *Tools) srcCerts(ctx context.Context, m *recon.Map, q string) answer {
 	return a
 }
 
-// srcSubdomains runs the user's subfinder (Jason's main tool for this), which only asks its own sources.
-func (t *Tools) srcSubdomains(ctx context.Context, m *recon.Map, q string) answer {
-	ctx, cancel := context.WithTimeout(ctx, 150*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "subfinder", "-d", q, "-silent", "-oJ", "-cs", "-duc", "-timeout", "15", "-max-time", "2")
-	var out, errs bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errs
-	if err := cmd.Run(); err != nil && out.Len() == 0 {
-		if errors.Is(err, exec.ErrNotFound) {
-			return answer{status: "failed", text: "subfinder is not installed: the user can install it (github.com/projectdiscovery/subfinder). certs covers a part of it"}
-		}
-		return failed("subfinder", err)
+// nameTools list a domain's subdomains from their own sources. None of them opens a connection to the target; bbot and amass
+// also resolve what they find, through public resolvers. bbot's certificate modules stay out: certs asks those logs.
+var nameTools = []struct {
+	name string
+	args func(domain, dir string) []string
+}{
+	{"subfinder", func(d, _ string) []string {
+		return []string{"-d", d, "-silent", "-duc", "-timeout", "15", "-max-time", "2"}
+	}},
+	{"bbot", func(d, dir string) []string {
+		return []string{"-t", d, "-p", "subdomain-enum", "-rf", "passive", "-ef", "slow", "-em", "crt", "crt_db", "certspotter", "--no-deps", "-y",
+			"-c", "dns.minimal=true", "--brief", "--event-types", "DNS_NAME", "DNS_NAME_UNRESOLVED", "-o", dir}
+	}},
+	{"amass", func(d, dir string) []string {
+		return []string{"enum", "-d", d, "-timeout", "1", "-nocolor", "-dir", dir}
+	}},
+}
+
+const nameWait = 90 * time.Second // for one of them; what it found by then counts
+
+var nameSlots = make(chan struct{}, 6) // two domains at a time: bbot alone starts several processes
+
+// listNames runs one of nameTools. What it prints besides names stays here: its errors may hold the user's keys.
+func listNames(ctx context.Context, tool string, args func(domain, dir string) []string, domain string) ([]string, error) {
+	if _, err := exec.LookPath(tool); err != nil {
+		return nil, exec.ErrNotFound
 	}
-	by := map[string][]string{}
+	select {
+	case nameSlots <- struct{}{}:
+		defer func() { <-nameSlots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	dir, err := os.MkdirTemp("", "osm-names-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	ctx, cancel := context.WithTimeout(ctx, nameWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, tool, args(domain, dir)...)
+	cmd.Dir = dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGINT) } // bbot then still prints what it has
+	cmd.WaitDelay = 15 * time.Second
+	var out Capped
+	cmd.Stdout = &out
+	err = cmd.Run()
+	if cmd.Process != nil {
+		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // its helpers
+	}
+	found := map[string]bool{}
 	for _, l := range strings.Split(out.String(), "\n") {
-		var r struct {
-			Host    string
-			Source  string
-			Sources []string
+		for _, n := range recon.Names(l) {
+			if n, k := recon.Normal(n); k == "host" && recon.Apex(n) == domain {
+				found[n] = true
+			}
 		}
-		if json.Unmarshal([]byte(l), &r) != nil {
+	}
+	if len(found) > 0 || ctx.Err() == context.DeadlineExceeded { // it had its time
+		err = nil
+	}
+	return sortedNames(found), err
+}
+
+// srcSubdomains asks every tool of nameTools that is installed, at the same time (Jason runs bbot beside subfinder: each
+// has sources the other lacks).
+func (t *Tools) srcSubdomains(ctx context.Context, m *recon.Map, q string) answer {
+	got, errs := make([][]string, len(nameTools)), make([]error, len(nameTools))
+	var wg sync.WaitGroup
+	for i, x := range nameTools {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got[i], errs[i] = listNames(ctx, x.name, x.args, q)
+		}()
+	}
+	wg.Wait()
+	by := map[string][]string{}
+	var counts, absent, broken []string
+	for i, x := range nameTools {
+		switch {
+		case errors.Is(errs[i], exec.ErrNotFound):
+			absent = append(absent, x.name)
+			continue
+		case errs[i] != nil:
+			broken = append(broken, x.name)
 			continue
 		}
-		if n, k := recon.Normal(r.Host); k == "host" && recon.Apex(n) == q {
-			by[n] = append(by[n], append(r.Sources, strings.Fields(r.Source)...)...)
+		for _, n := range got[i] {
+			by[n] = append(by[n], x.name)
+		}
+	}
+	for i, x := range nameTools {
+		if errs[i] == nil {
+			alone := 0
+			for _, n := range got[i] {
+				if len(by[n]) == 1 {
+					alone++
+				}
+			}
+			counts = append(counts, fmt.Sprintf("%s %d (%d only there)", x.name, len(got[i]), alone))
 		}
 	}
 	missing := ""
+	if len(absent) > 0 {
+		missing += "\n(not installed, so names are missing: " + strings.Join(absent, ", ") + ". The user can install them with /install-tools)"
+	}
+	if len(broken) > 0 {
+		missing += "\n(did not run through: " + strings.Join(broken, ", ") + ")"
+	}
 	if ks := subfinderLacks(); len(ks) > 0 {
-		missing = "\n(subfinder has no key for " + strings.Join(ks, ", ") + ", so names are missing. The user can add free ones)"
+		missing += "\n(subfinder has no key for " + strings.Join(ks, ", ") + ", so names are missing. The user can add free ones)"
+	}
+	if len(counts) == 0 {
+		return answer{status: "failed", text: "no tool for this ran. certs covers a part of it" + missing}
 	}
 	if len(by) == 0 {
-		return answer{status: "empty", text: "subfinder's sources know no subdomain of " + q + missing}
+		return answer{status: "empty", text: strings.Join(counts, ", ") + ": no subdomain of " + q + missing}
 	}
-	a := answer{status: "ok", text: fmt.Sprintf("subfinder: %d subdomains of %s\n%s%s", len(by), q, strings.Join(sortedNames(by), " "), missing), facts: []recon.Fact{{To: q, Kind: "domain"}}}
-	for _, n := range sortedNames(by) {
+	names := m.Rank(sortedNames(by)) // the map takes the first ones
+	a := answer{status: "ok", text: fmt.Sprintf("%d subdomains of %s: %s%s\n%s", len(by), q, strings.Join(counts, ", "), missing, strings.Join(names, " ")),
+		facts: []recon.Fact{{To: q, Kind: "domain"}}}
+	for _, n := range names {
 		a.facts = append(a.facts, recon.Fact{From: q, Rel: "subdomain", To: n, Kind: "host"})
 	}
 	return a

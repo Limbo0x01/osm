@@ -20,10 +20,25 @@ const (
 const verb = `(?i)^\W*` + drasticWord + `\b`
 
 func crawlSchema(who string) []string {
-	if _, err := browser(); err != nil {
+	if _, err := Browser(); err != nil {
 		return nil
 	}
 	return []string{`{"type": "function", "function": {"name": "crawl", "description": "Open the app in a real browser, logged in as account (` + who + `), follow its links (up to ` + fmt.Sprint(crawlPages) + ` pages) and list every address its pages and scripts ask for, with forms. It only reads. Call it once early in a hunt, with the start page: it finds addresses that request_as can't see in the scripts.", "parameters": {"type": "object", "properties": {"account": {"type": "string"}, "url": {"type": "string"}}, "required": ["account", "url"]}}}`}
+}
+
+// crawlOpts: what browser.py needs to open pages and only read.
+func (t *Tools) crawlOpts(box Box, pages, seconds int) map[string]any {
+	program, _ := browserLogin(t.Extra.Headers)
+	acts := drasticRE.String()
+	if re := t.described(); re != nil {
+		acts += "|" + re.String()
+	}
+	every := 0.0
+	if box.Rate > 0 {
+		every = 1 / float64(box.Rate)
+	}
+	return map[string]any{"pages": pages, "seconds": seconds, "every": every, "program": program, "acts": acts, "verb": verb,
+		"path": pathRE.String(), "api": apiRE.String(), "asset": assetRE.String()}
 }
 
 func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
@@ -33,7 +48,7 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 	if err != nil {
 		return Result{Input: in, Blocked: err.Error(), Out: "(not run: " + err.Error() + ")"}
 	}
-	chrome, err := browser()
+	chrome, err := Browser()
 	if err != nil {
 		return t.refuse(in, err.Error())
 	}
@@ -50,19 +65,10 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 	}
 	a, _ = t.current(a)
 	headers, cookies := browserLogin(a.Headers)
-	program, more := browserLogin(t.Extra.Headers)
-	acts := drasticRE.String()
-	if re := t.described(); re != nil {
-		acts += "|" + re.String()
-	}
+	_, more := browserLogin(t.Extra.Headers)
 	box := t.box()
-	every := 0.0
-	if box.Rate > 0 {
-		every = 1 / float64(box.Rate)
-	}
 	js := func(v any) string { b, _ := json.Marshal(v); return string(b) }
-	opts := js(map[string]any{"pages": crawlPages, "seconds": crawlSeconds, "every": every, "program": program, "acts": acts, "verb": verb,
-		"path": pathRE.String(), "api": apiRE.String(), "asset": assetRE.String()})
+	opts := js(t.crawlOpts(box, crawlPages, crawlSeconds))
 	t.pace(ctx)
 	ctx, cancel := context.WithTimeout(ctx, (crawlSeconds+60)*time.Second)
 	defer cancel()

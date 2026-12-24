@@ -447,7 +447,7 @@ const (
 
 func investigated(execs []blackboard.Exec) (n int) {
 	for _, x := range execs {
-		if x.Tool == "recon_lookup" || x.Tool == "recon_probe" {
+		if x.Tool == "recon_lookup" || x.Tool == "recon_probe" || x.Tool == "recon_ports" {
 			n++
 		}
 	}

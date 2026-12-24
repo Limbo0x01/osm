@@ -41,5 +41,8 @@ func (c *chat) recon(arg string) {
 		c.say(term.Red, err.Error())
 		return
 	}
+	if ms := missing(true); len(ms) > 0 {
+		c.say(term.Yellow, "recon finds less without "+strings.Join(ms, ", ")+": /install-tools installs them")
+	}
 	c.job(reconTask(target, desc))
 }

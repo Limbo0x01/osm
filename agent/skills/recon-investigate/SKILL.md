@@ -24,6 +24,7 @@ description: Run a recon investigation of a company or domain from start to end.
 | a bought or former company | `certs` of its likely domain | old systems still running |
 | an odd domain | `github` | files that list more of them |
 | host in scope | `recon_probe` | what it is, more names in its certificate |
+| an odd or old host in scope | `recon_ports` | services besides the web site |
 
 ## Decide
 - No network by name: look at all DNS records before you conclude "all cloud". Mail often stays home when the site moves.

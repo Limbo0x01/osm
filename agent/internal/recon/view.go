@@ -3,6 +3,7 @@ package recon
 import (
 	"cmp"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -241,6 +242,12 @@ func (m *Map) markdown() string {
 		}
 		if len(ls) > 0 {
 			fmt.Fprintf(&b, "\n## %s (%d)\n\n%s\n", k[1], len(ls), strings.Join(ls, "\n"))
+		}
+	}
+	if shots, _ := filepath.Glob(filepath.Join(m.Shots(), "*.png")); len(shots) > 0 {
+		b.WriteString("\n## Screenshots\n")
+		for _, p := range shots {
+			fmt.Fprintf(&b, "\n%s\n\n![](<%s/%s>)\n", strings.TrimSuffix(filepath.Base(p), ".png"), filepath.Base(m.Shots()), filepath.Base(p))
 		}
 	}
 	if n := m.networks(); len(n) > 0 {

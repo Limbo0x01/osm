@@ -17,7 +17,7 @@ import (
 func needBrowser(t *testing.T) {
 	t.Helper()
 	needNet(t)
-	if _, err := browser(); err != nil {
+	if _, err := Browser(); err != nil {
 		t.Skip(err)
 	}
 }

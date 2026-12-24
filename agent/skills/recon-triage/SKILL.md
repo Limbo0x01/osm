@@ -5,7 +5,7 @@ description: Choose which live hosts to attack first and what to ask of an appli
 # What to look at first
 
 **Purpose.** Spend the hours where others didn't. **Before:** hosts that resolve, in the scope. **Input:** the map.
-**Output:** a ranked short list with a reason each, and where to start in each. **Tools:** `recon_probe`, `http_request`, `crawl`.
+**Output:** a ranked short list with a reason each, and where to start in each. **Tools:** `recon_probe`, `recon_ports`, `http_request`, `crawl`.
 
 ## Sort
 `recon_probe` them all, then:
@@ -31,4 +31,4 @@ account section; integrations and webhooks (`ssrf`); errors; paths and headers a
 **Done when** each live host in scope has a kind and the best five have a reason and a first question.
 **Next:** the playbook of the kind of bug the answer points at.
 
-Questions and heat map: Jason Haddix, "Recon like an adversary". The sorting by page text replaces his screenshots.
+Questions and heat map: Jason Haddix, "Recon like an adversary". osm sorts by page text; the screenshots `recon_probe` saves are for the user's own eyes.

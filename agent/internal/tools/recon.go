@@ -30,7 +30,7 @@ var reconTalk = regexp.MustCompile(`(?i)\brecon(naissance)?\b|\battack surface\b
 const reconHow = "This is an investigation, not a scan. osm keeps its map: what is known, how, and the open leads, best first. " +
 	"Work in rounds. Look at what the last answers changed, say in a sentence what you now suppose and what is missing, then take the " +
 	"lead that tells you most, which need not be the first. Independent lookups fit in one reply, and 20 names in one dns lookup.\n" +
-	"- recon_lookup asks public sources and never touches the target. recon_probe does, and only in the scope.\n" +
+	"- recon_lookup asks public sources and never touches the target. recon_probe does, and only in the scope. recon_ports (a lead \"scan\") knocks on ports there: for the few hosts that earn it.\n" +
 	"- An answer opens the next question: a mail server's network gives a company name, the name gives ranges; a bought company has " +
 	"domains of its own. Names that are odd, old, for development, or known to one source only come first; the main site comes last.\n" +
 	"- \"Not clear whose\" means that: settle it with recon_note, yes with a quote from an answer as proof, no with a reason. What you only " +
@@ -149,6 +149,8 @@ func (t *Tools) recon(ctx context.Context, name string, str func(string) string,
 		return t.reconLookup(ctx, m, strings.ToLower(strings.TrimSpace(str("source"))), strings.Join(strings.Fields(str("about")), " "))
 	case "recon_probe":
 		return t.reconProbe(ctx, m, str("targets"))
+	case "recon_ports":
+		return t.reconPorts(ctx, m, str("targets"))
 	case "recon_map":
 		about := strings.TrimSpace(str("about"))
 		if about == "" {
@@ -344,7 +346,7 @@ func (t *Tools) reconProbe(ctx context.Context, m *recon.Map, targets string) Re
 	}
 	wg.Wait()
 	a := answer{status: "failed", signs: map[string][]string{}}
-	same := map[string]string{}
+	same, shots := map[string]string{}, map[string]string{}
 	var lines, silent []string
 	for i, h := range list {
 		cert, rest, _ := strings.Cut(got[i], "osm-probe https\n")
@@ -385,6 +387,9 @@ func (t *Tools) reconProbe(ctx context.Context, m *recon.Map, targets string) Re
 				line += ", same page as " + first
 			} else {
 				same[key], a.signs[host] = h, signs
+				if len(shots) < shotsMost && !slices.Contains(signs, "error") { // a move to another site gives none
+					shots[scheme+"://"+bracket(h)+"/"] = strings.ReplaceAll(h, ":", "_") + ".png"
+				}
 			}
 		}
 		if len(names) > 0 {
@@ -410,6 +415,9 @@ func (t *Tools) reconProbe(ctx context.Context, m *recon.Map, targets string) Re
 		if a.status == "failed" && ctx.Err() == nil {
 			a.status = "empty"
 		}
+	}
+	if n := t.shoot(ctx, m.Shots(), shots); n > 0 {
+		lines = append(lines, fmt.Sprintf("%d screenshots for the user in %s", n, m.Shots()))
 	}
 	if len(out) > 0 {
 		lines = append(lines, "Not touched, out of scope: "+cut(strings.Join(out, " "), 400)+". The user can add them with /scope if the program allows it")
