@@ -15,7 +15,8 @@ struct Word { float x, y, r; u32 len : 31, dim : 1; }; // r: of its node, the te
 enum : u32 { kPick = 1, kCoarse = 2, kIfNew = 4,
     // What the user does with the picked node. It is kept, for every viewer. kMove: it goes to px, py, and what hangs on it
     // comes along; kFirst: this begins a move. kShow: nothing is hidden any more, but what was deleted stays away.
-    kMove = 8, kFirst = 16, kHide = 32, kDelete = 64, kFocus = 128, kShow = 256, kUndo = 512 };
+    kMove = 8, kFirst = 16, kHide = 32, kDelete = 64, kFocus = 128, kShow = 256, kUndo = 512,
+    kStill = 1024 }; // turns animation off, or on again: for every viewer and every graph beside this one
 struct Ask {
     double x, y, scale;  // the middle, in the layout's units, and pixels per unit
     double pixels;       // how many pixels edges may touch
@@ -39,6 +40,7 @@ struct SceneHead {
     u32 live, news;
     u32 hidden, focus; // nodes that the user has hidden; focus: all but one node and what is around it
     double cx, cy;     // the middle of what is shown; extent is from there
+    u32 still, spare;  // still: nothing is to move by itself
 };
-static_assert(sizeof(SceneHead) == 144);
-constexpr u32 kSceneMagic = 0x0353474f; // "OGS", 3. Another number for each change of these structs: internal/graph replaces an engine that has another one
+static_assert(sizeof(SceneHead) == 152);
+constexpr u32 kSceneMagic = 0x0453474f; // "OGS", 4. Another number for each change of these structs: internal/graph replaces an engine that has another one

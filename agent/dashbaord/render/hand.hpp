@@ -6,6 +6,7 @@
 
 struct Hand {
     Eye c;
+    bool still = false; // go there at once: no gliding, no smooth zoom
 
     void size(int w, int h) { c.w = std::max(1, w), c.h = std::max(1, h); }
     void press(double x, double y) { drag_ = true, moved_ = false, mx_ = x, my_ = y, dx_ = dy_ = 0; }
@@ -19,7 +20,10 @@ struct Hand {
         if (h.unit > 0) to_ = std::clamp(to_ * by, fit(h) * .5, std::max(fit(h) * 2, 28 * ui / h.unit)), ax_ = x, ay_ = y;
     }
     void rescale(double k) { c.scale *= k, to_ *= k; } // the screen has other pixels now
-    void push(double x, double y) { dx_ = -x * 30, dy_ = -y * 30; }
+    void push(double x, double y) {
+        if (still) c.x += x * 260 / c.scale, c.y += y * 260 / c.scale; // about as far as it would glide
+        else dx_ = -x * 30, dy_ = -y * 30;
+    }
     void all(const SceneHead& h) { c.x = h.cx, c.y = h.cy, dx_ = dy_ = 0, to_ = fit(h), ax_ = c.w / 2., ay_ = c.h / 2.; }
     double worldx(double x) const { return c.x + (x - c.w / 2.) / c.scale; }
     double worldy(double y) const { return c.y + (y - c.h / 2.) / c.scale; }
@@ -28,11 +32,11 @@ struct Hand {
     bool step(double dt, const SceneHead& h) {
         if (c.scale <= 0) c.scale = to_ = std::min(c.w, c.h) / 200.; // before the first scene says how large the graph is
         if (!met_ && h.extent > 0) met_ = true, all(h), c.scale = to_;
-        if (!drag_ && std::abs(dx_) + std::abs(dy_) > .3) c.x -= dx_ / c.scale, c.y -= dy_ / c.scale, dx_ *= std::exp(-7 * dt), dy_ *= std::exp(-7 * dt); // it glides on
+        if (!drag_ && !still && std::abs(dx_) + std::abs(dy_) > .3) c.x -= dx_ / c.scale, c.y -= dy_ / c.scale, dx_ *= std::exp(-7 * dt), dy_ *= std::exp(-7 * dt); // it glides on
         else if (!drag_) dx_ = dy_ = 0;
         bool zooming = std::abs(std::log(to_ / c.scale)) > .001;
         if (zooming) { // the point under the mouse stays where it is
-            double k = c.scale * std::pow(to_ / c.scale, 1 - std::exp(-12 * dt)), f = 1 / c.scale - 1 / k;
+            double k = c.scale * std::pow(to_ / c.scale, still ? 1 : 1 - std::exp(-12 * dt)), f = 1 / c.scale - 1 / k;
             c.x += (ax_ - c.w / 2.) * f, c.y += (ay_ - c.h / 2.) * f, c.scale = k;
         }
         return zooming || dx_ || dy_;
@@ -78,6 +82,7 @@ struct Desk {
         if (k == "f") hand.all(r.head);
         else if (k == "a") r.act(kShow);
         else if (k == "z") r.act(kUndo);
+        else if (k == "m") r.act(kStill);
         else if (k == "s" && on) r.act(kFocus);
         else if (k == "h" && on) r.act(kHide);
         else if (k == "" && on) r.act(kDelete);
@@ -87,6 +92,7 @@ struct Desk {
     // follow is to be called for each frame, and says whether there is something new to draw.
     bool follow(double now) {
         const bool fresh = r.follow(hand.c, now);
+        hand.still = r.still;
         if (r.to_fly()) hand.all(r.head);
         return fresh;
     }
@@ -97,9 +103,9 @@ private:
 };
 
 inline std::string note_of(const Renderer& r, double ms) {
-    char s[200], hidden[60] = "";
+    char s[230], hidden[60] = "";
     if (r.head.hidden) std::snprintf(hidden, sizeof hidden, "%s%u hidden (A shows all)   ", r.head.focus ? "focus, " : "", r.head.hidden);
-    std::snprintf(s, sizeof s, r.lost ? "the graph engine does not answer: open the graph again with /graph" : "%s%u nodes, %u edges   drawn: %llu and %llu   %.1f ms", hidden, r.head.nodes, r.head.edges,
+    std::snprintf(s, sizeof s, r.lost ? "the graph engine does not answer: open the graph again with /graph" : "%s%s%u nodes, %u edges   drawn: %llu and %llu   %.1f ms", r.still && !r.calm ? "animation off (M)   " : "", hidden, r.head.nodes, r.head.edges,
                   (unsigned long long)r.stats.spots, (unsigned long long)r.stats.lines, ms);
     return s;
 }

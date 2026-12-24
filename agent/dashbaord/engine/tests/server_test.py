@@ -57,8 +57,8 @@ def ask(scale=1.0, flags=0, version=0, picked=0, px=0, py=0):
 def scene(c, **k):
     kind, b = c.call(3, ask(**k))
     assert kind == 0x83, b
-    h = struct.unpack_from("<10I4f2Q5d2I2I2d", b)
-    return dict(same=h[1], nodes=h[7], version=h[14], size=len(b), live=h[21], news=h[22], raw=b, hidden=h[23], focus=h[24], picked=h[15], x=h[10], y=h[11])
+    h = struct.unpack_from("<10I4f2Q5d2I2I2d2I", b)
+    return dict(same=h[1], nodes=h[7], version=h[14], size=len(b), live=h[21], news=h[22], raw=b, hidden=h[23], still=h[27], focus=h[24], picked=h[15], x=h[10], y=h[11])
 
 
 # A picture while the graph grows: it follows, no viewer gets a broken one, and without news it is only a head.
@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as d:
         assert time.time() < until, s
         time.sleep(0.1)
     again = scene(c, flags=4, version=s["version"])
-    assert again["same"] == 1 and again["size"] == 144
+    assert again["same"] == 1 and again["size"] == 152
 
     # What an agent does now: shown at once, named by its node, and over when it hangs up.
     a = Client(d)
@@ -101,6 +101,29 @@ with tempfile.TemporaryDirectory() as d:
     assert scene(c, flags=4, version=now["version"])["live"] == 0
     p.send_signal(signal.SIGTERM)
     assert p.wait(20) == 0 and os.path.getsize(d + "/layout") > 4000 * 32
+
+# Without animation: at once, for every viewer, after a restart, and for the graph beside it.
+with tempfile.TemporaryDirectory() as top:
+    d = top + "/a.graph"
+    p = start(d)
+    c = Client(d)
+    assert c.call(1, frame(1, 1, [host(0)]))[0] == 0x81
+    v = scene(c)
+    assert v["still"] == 0
+    assert scene(c, flags=1024)["still"] == 1
+    s = scene(Client(d), flags=4, version=v["version"])
+    assert (s["same"], s["still"]) == (0, 1)
+    assert Client(d).call(4, b"n\tsubdomain\th0.acme.test\n")[0] == 0x81 and scene(c)["still"] == 1
+    p.send_signal(signal.SIGTERM)
+    p.wait(20)
+    for d in (d, top + "/b.graph"):
+        p = start(d)
+        c = Client(d)
+        assert scene(c)["still"] == 1, d
+        if d.endswith("b.graph"):
+            assert scene(c, flags=1024)["still"] == 0 and not os.path.exists(top + "/graph-still")
+        p.send_signal(signal.SIGTERM)
+        p.wait(20)
 
 # What the user does with a node is there for every viewer, can be undone, and is still there after a restart.
 MOVE, FIRST, HIDE, DELETE, FOCUS, SHOW, UNDO = 8, 16, 32, 64, 128, 256, 512

@@ -122,6 +122,7 @@ public:
                 if (head.picked) menu.push_back({"Hide", "H", kHide}), menu.push_back({"Delete", "Del", kDelete});
                 if (head.hidden || head.focus) menu.push_back({"Show all", "A", kShow});
                 menu.push_back({"Undo", "Z", kUndo});
+                if (!calm) menu.push_back({still ? "Animation on" : "Animation off", "M", kStill});
                 at_item = -1;
             }
             if (std::exchange(picking_, false) && grabbing_) { // now it is known what was grabbed
@@ -146,11 +147,15 @@ public:
     // name is the picked node's, whole: what a copy gives. "" without one.
     std::string name() const { return head.picked && !words_.empty() ? text_of_.substr(0, words_[0].len) : ""; }
     bool live() const { return !beats_.empty() && !lost; }
-    bool still = false; // for those who don't want things to move
+    bool still = false; // nothing moves by itself: for slow computers, and for those who don't like it
+    bool calm = false;  // the browser says so: always still
     void copied(double now) { copied_ = now; }
     bool waiting() const { return busy_; }
     // fading: the picture changes by itself. A beat needs 30 pictures a second, or 10 without a GPU.
-    bool fading(double now) const { return now - since_ < .2 || now - copied_ < 1.6 || (live() && !still && now - drawn_ > (coarse_ ? .1 : .03)); }
+    bool fading(double now) const {
+        if (still) return now >= copied_ + 1.5 && drawn_ < copied_ + 1.5; // once, to take "copied" away
+        return now - since_ < .2 || now - copied_ < 1.6 || (live() && !still && now - drawn_ > (coarse_ ? .1 : .03));
+    }
 
     void draw(const Eye& c, double now, const std::string& note = "") {
         stats = {}, drawn_ = now;
@@ -167,7 +172,7 @@ public:
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
         const Shown &s = shown_[cur_], &old = shown_[!cur_];
-        float fade = std::clamp(float((now - since_) / .18), 0.f, 1.f), dim = head.picked ? .35f : 1.f;
+        float fade = still ? 1 : std::clamp(float((now - since_) / .18), 0.f, 1.f), dim = head.picked ? .35f : 1.f;
         if (fade < 1) lines(c, old.at, old.lines, old.nlines, (1 - fade) * dim);
         lines(c, s.at, s.lines, s.nlines, fade * dim);
         lines(c, s.at, links_, head.links, 1);
@@ -225,7 +230,7 @@ private:
         u64 all = sizeof h + (u64(h.spots) + h.live) * sizeof(Spot) + (u64(h.lines) + h.links) * sizeof(Line) + u64(h.words) * sizeof(Word) + h.text;
         if (h.magic != kSceneMagic || all != s.size()) return false;
         if (h.same) return true;
-        fresh = true, head = h, since_ = moving_ ? now - .2 : now, cur_ = !cur_; // what is dragged doesn't fade in
+        fresh = true, head = h, still = calm || h.still, since_ = moving_ ? now - .2 : now, cur_ = !cur_; // what is dragged doesn't fade in
         Shown& n = shown_[cur_];
         n.at = {h.x, h.y, h.scale, 1, 1}, n.nspots = h.spots, n.nlines = h.lines;
         const char* p = s.data() + sizeof h;
