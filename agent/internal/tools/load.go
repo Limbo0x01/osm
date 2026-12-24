@@ -22,6 +22,7 @@ type Extra struct {
 	Memory   string                 // notes file
 	Accounts map[string]Account     // the user's test accounts on the target
 	Look     bool                   // a read-only hunt (-look): request_as without an account too
+	Review   bool                   // a source review (-review): only reading, and its report is what the user gets
 	Headers  map[string]string      // the program's rules: headers every request carries,
 	Rate     int                    // and how many requests a second it allows; 0 = no limit
 	Callback Callback               // where a target's server can reach osm
@@ -103,6 +104,9 @@ func groupOf(tool string) string {
 	}
 	return ""
 }
+
+// Preload has tools ready from the first reply on.
+func (t *Tools) Preload(names ...string) { t.loaded = append(t.loaded, names...) }
 
 func (t *Tools) Loaded(name string) bool { return slices.Contains(t.loaded, name) }
 

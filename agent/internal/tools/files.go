@@ -128,7 +128,7 @@ func (t *Tools) readFile(path string, offset, limit int) Result {
 			continue
 		}
 		l := fmt.Sprintf("%d\t%s\n", n, s)
-		if n >= offset+limit || used+utf8.RuneCountInString(l) > MaxOut {
+		if n >= offset+limit || used+utf8.RuneCountInString(l) > t.Box.max() {
 			out.WriteString(fmt.Sprintf("(more: offset=%d)", n))
 			break
 		}

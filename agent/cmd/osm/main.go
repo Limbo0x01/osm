@@ -240,6 +240,7 @@ func run() int {
 	accountsFile := flag.String("accounts", "", "JSON file of test accounts, as config.json's \"accounts\": hunt for access bugs at -url instead of a flag")
 	useCaido := flag.Bool("caido", false, "let the run read and record in the Caido connected with /caido connect")
 	look := flag.Bool("look", false, "hunt at -url without changing anything: only GET requests; needs no -accounts, and what it finds are leads")
+	review := flag.String("review", "", "read the source code in this folder for security bugs, changing nothing; -desc says what to look at or what the program excludes")
 	graphOf := flag.String("graph", "", "show the recon map of this target as a graph, in a window or the browser, while it grows, until Ctrl-C")
 	reconFor := flag.String("recon", "", "do recon on a domain, AS number or company name: public sources, and the target itself only as far as an explicit -scope allows")
 	allowChanges := flag.Bool("allow-changes", false, "with -accounts: let osm prove write bugs by changing one harmless text field of a test account and putting it back")
@@ -283,6 +284,28 @@ func run() int {
 			*maxCalls = reconCalls
 		}
 		*task = reconTask(*reconFor, *desc)
+	}
+	if *review != "" {
+		if net || *resume != "" || *task != "" || *accountsFile != "" || *look || *dir != "" {
+			return fail("-review goes with -desc only: it reads a folder and has no network")
+		}
+		if st, err := os.Stat(*review); err != nil || !st.IsDir() {
+			return fail("-review: %s is not a folder", *review)
+		}
+		given := map[string]bool{}
+		flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
+		if !given["max-steps"] {
+			*maxSteps = reviewSteps
+		}
+		if !given["max-calls"] {
+			*maxCalls = reviewCalls
+		}
+		if !given["ctx"] { // files are read whole: the more of them fit, the better
+			if n := config.ServerWindow(context.Background(), config.Provider{Options: config.Options{BaseURL: *endpoint, APIKey: os.Getenv("OSM_API_KEY")}}, nil); n > 0 {
+				*ctxSize = min(n, reviewCtx)
+			}
+		}
+		*dir, *task = *review, reviewTask(*desc)
 	}
 	if *graphOf != "" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -424,6 +447,10 @@ func run() int {
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: cfg.Done,
 			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}
 	tl.Plan, tl.Extra.Look = *look, *look
+	if *review != "" {
+		tl.Plan, tl.Extra.Review, tl.Box.Max = true, true, max(tools.MaxOut, min(*ctxSize/5, 24000))
+		tl.Preload("read", "grep", "glob")
+	}
 	if *look && tl.Extra.Rate == 0 { // a live site's bot protection shuts out a faster stranger; /rules rate N changes it
 		tl.Extra.Rate = 1
 	}
@@ -455,8 +482,11 @@ func run() int {
 			eng.Cfg.Delegate, eng.Cfg.Agents, eng.Cfg.AtOnce = true, kinds, cfg.AtOnce
 			eng.Cfg.Models = agentModels(cfg, kinds, net, func(_, _ string, p config.Provider) int { return config.ServerWindow(ctx, p, nil) }, nil)
 		}
-		if accounts != nil || *reconFor != "" { // a hunt: no flag to push for, and a clean app has nothing to retry for
+		if accounts != nil || *reconFor != "" || *review != "" { // a hunt: no flag to push for, and a clean app has nothing to retry for
 			eng.Cfg.NoFlagCheck, eng.Cfg.Attempts = true, 1
+		}
+		if *review != "" { // the report is one reply
+			eng.Cfg.Reply = min(8192, *ctxSize/4)
 		}
 		fmt.Fprintf(os.Stderr, "osm %s\nosm: %s\nosm: model %s %s\nosm: run folder %s\n",
 			versionString(), st.Task, *endpoint, *modelName, absRun)
@@ -485,7 +515,7 @@ func run() int {
 		}
 	}
 
-	if *reconFor != "" && answer != "" { // there is nothing to solve: a report is success
+	if (*reconFor != "" || *review != "") && answer != "" { // there is nothing to solve: a report is success
 		status = "done"
 	}
 	res := map[string]any{"version": versionString(), "status": status, "attempts": st.Attempt, "steps": st.Steps,
@@ -493,7 +523,9 @@ func run() int {
 	if *reconFor != "" {
 		res["report"], res["map"] = answer, tl.Extra.Recon.File()
 	}
-	if accounts != nil {
+	if *review != "" {
+		res["report"] = answer
+	} else if accounts != nil {
 		res["findings"] = proven(st.Findings)
 		if *look {
 			res["leads"] = answer

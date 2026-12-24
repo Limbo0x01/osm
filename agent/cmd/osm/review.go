@@ -1,0 +1,28 @@
+package main
+
+import "strings"
+
+const (
+	reviewSteps = 120
+	reviewCalls = 300
+	reviewCtx   = 128 << 10 // tokens: small models lose track beyond it
+)
+
+// reviewTask: a source review. It names the comparison that finds most access bugs, which a model reading file after
+// file doesn't make by itself, and asks it to attack its own finds.
+func reviewTask(desc string) string {
+	if desc = strings.TrimSpace(desc); desc != "" {
+		desc += "\n"
+	}
+	return "Review the source code in the working folder for security bugs that an attacker can really use, for a bug bounty. You only read.\n" + desc +
+		"1. List every way in: routes, API handlers, webhooks, callbacks, slash commands, message and file handlers, and who can call each.\n" +
+		"2. For each one, read the handler and what it calls, down to where the data is used. Write down which check runs: login, membership or " +
+		"ownership of the exact object, role, signature, state. An id that comes from the request must be checked against the caller.\n" +
+		"3. Compare handlers that do similar work. One that lacks a check its neighbours have is the best lead there is.\n" +
+		"4. Follow untrusted values to dangerous places: commands, file paths, URLs the server fetches, queries, templates, HTML, redirects, " +
+		"secrets compared or put in logs, tokens stored or shared under a key that someone else can pick.\n" +
+		"5. For every lead, try to prove yourself wrong: read the router, the middleware, the framework's defaults and every caller. Drop it if " +
+		"a check stands in the way, if only an admin can do it, or if it only hurts the attacker.\n" +
+		"Read whole files, several in one reply, and skip tests, mocks and generated code. In the report give each bug that is left: file:line, " +
+		"who the attacker is, the exact request, what they get, the lines that prove it, and how sure you are. Say \"no bugs found\" if none is left."
+}

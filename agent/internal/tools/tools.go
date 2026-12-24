@@ -4,6 +4,7 @@ package tools
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -76,6 +77,7 @@ type Box struct {
 	Headers   map[string]string // the program's: every request carries them
 	Rate      int               // new connections a second at most; 0 = no limit
 	Deny      int               // a port on this machine the jail never reaches: a proxy there would lead out of the scope
+	Max       int               // chars of an output the model sees; 0 = MaxOut
 	Whole     func(string)      // gets a command's output before it is cut
 }
 
@@ -243,21 +245,23 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	return cmd
 }
 
-// Limit cuts s to MaxOut chars for the model, saving all of it to a spill file the note names. lost: bytes
+func (b Box) max() int { return cmp.Or(b.Max, MaxOut) }
+
+// Limit cuts s to max chars for the model, saving all of it to a spill file the note names. lost: bytes
 // already dropped before s (Capped's overflow).
 func (b Box) Limit(s string, lost int) string {
 	n := utf8.RuneCountInString(s)
-	if n <= MaxOut {
+	if n <= b.max() {
 		return s
 	}
-	note := fmt.Sprintf("%d more chars truncated", n-MaxOut+lost) // ctf/env.py's wording, which the model knows
+	note := fmt.Sprintf("%d more chars truncated", n-b.max()+lost) // ctf/env.py's wording, which the model knows
 	if f, err := spillFile(b.Spill); err == nil {
 		_, err = f.WriteString(s)
 		if f.Close() == nil && err == nil {
 			note += "; all of it: " + f.Name()
 		}
 	}
-	return string([]rune(s)[:MaxOut]) + "\n... [" + note + "]"
+	return string([]rune(s)[:b.max()]) + "\n... [" + note + "]"
 }
 
 func spillFile(dir string) (*os.File, error) {
@@ -468,7 +472,7 @@ func (t *Tools) scopeBlocked(in string, err error) Result {
 // allowed asks the user (t.Ask) about a call that passed its checks; false comes with the result the model sees.
 func (t *Tools) allowed(ctx context.Context, name, in string) (Result, bool) {
 	if t.Plan && !t.ReadOnly(name, in) {
-		return Result{Input: in, Blocked: "plan mode", Out: "(not run: plan mode: only looking. Put this step in the plan or report. What works: read, grep, glob, GET requests, and shell commands made of ls, cat, head, tail, grep, find, file, stat, strings, jq and the like, without > or $().)"}, false
+		return Result{Input: in, Blocked: "plan mode", Out: "(not run: plan mode: only looking. Put this step in the plan or report. What works: read, grep, glob, GET requests, and shell commands made of ls, cat, head, tail, grep, find, sed -n 10,20p, file, stat, strings, jq and the like, without > or $().)"}, false
 	}
 	if t.Ask != nil && !t.Ask(ctx, name, in) {
 		return Result{Input: in, Blocked: "the user declined", Out: "(not run: the user declined)"}, false
@@ -774,6 +778,8 @@ var readArgs = map[string]*regexp.Regexp{
 	"uniq": regexp.MustCompile(`^-[cdiuz]+$`),
 }
 
+var linesRE = regexp.MustCompile(`^\d+(,\d+)?p$`)
+
 func readOnlyShell(input string) bool {
 	input, ok := plainShell(input)
 	if !ok {
@@ -791,6 +797,13 @@ func readOnlyShell(input string) bool {
 	for _, seg := range strings.Split(input, ";") {
 		f := strings.Fields(seg)
 		if len(f) == 0 {
+			continue
+		}
+		if f[0] == "sed" { // only sed -n 10,20p FILE: its other commands can write files and run programs
+			if len(f) < 3 || f[1] != "-n" || !linesRE.MatchString(f[2]) || slices.ContainsFunc(f[3:], func(a string) bool { return a[0] == '-' }) {
+				return false
+			}
+			ran = true
 			continue
 		}
 		banned, ok := readOnlyCmds[f[0]]

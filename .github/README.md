@@ -665,11 +665,15 @@ osm -url http://10.10.11.5 -scope 10.10.11.5 -desc "get the admin flag"    # not
 osm -url https://app.acme.test -scope app.acme.test -accounts accounts.json    # hunt for access bugs, not a flag
                                                        # add -allow-changes to let it prove write bugs too
 osm -url https://app.acme.test -scope app.acme.test -look    # no accounts yet: only read, and list what looks wrong
+osm -review ~/src/plugin -desc "attacker: an ordinary member; admins are trusted"    # read source code for security bugs
 OSM_API_KEY=sk-... osm -endpoint https://api.openai.com/v1 -model gpt-5 -dir ~/ctf/babyrev -desc "…"
 ```
 
 It prints one JSON line with the result. Exit code 0 means a flag (or, with `-accounts`, a bug) was proven, 1 means none, 2 means an error.
 `-look` sends GET requests only and proves nothing: its `leads` are places for you to check. It sends one request a second, unless `/rules rate N` says otherwise. It never walks through ids (`/orders/{1-20}`): without your own accounts those are other people's records.
+`-review` reads a folder and changes nothing: no network, only commands that read. It sees far more of each file than a normal run and always
+ends with a report. Say in `-desc` who the attacker is, what the framework already guarantees and what the program excludes: a guess about
+the framework is where its false alarms come from. Its finds are claims from reading, so reproduce each one on your own install before you report it.
 With a proven bug, the run folder also holds `report.md` and `report.sarif`. `-caido` lets the run use the
 Caido you connected in the chat. `osm -h` lists every flag. An accounts file: `{"bob": {"headers": {"Cookie": "sid=…"}, "private": ["bob@mail.test"]}}`.
 
