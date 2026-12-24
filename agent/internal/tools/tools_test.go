@@ -336,3 +336,19 @@ func TestLongPlaybookSaysWhereTheRestIs(t *testing.T) {
 		t.Fatalf("list: %q", l)
 	}
 }
+
+// A command can leave a link where osm writes next: the file it points to stays as it was.
+func TestPlaceFollowsNoLink(t *testing.T) {
+	b, mine := Box{Home: t.TempDir()}, filepath.Join(t.TempDir(), "mine")
+	os.WriteFile(mine, []byte("mine"), 0o644)
+	os.Symlink(mine, filepath.Join(b.Home, "words.txt"))
+	if err := b.place("words.txt", "new"); err != nil {
+		t.Fatal(err)
+	}
+	if old, _ := os.ReadFile(mine); string(old) != "mine" {
+		t.Errorf("written through the link: %s", old)
+	}
+	if now, _ := os.ReadFile(filepath.Join(b.Home, "words.txt")); string(now) != "new" {
+		t.Errorf("not placed: %s", now)
+	}
+}

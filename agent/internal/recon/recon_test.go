@@ -1,6 +1,7 @@
 package recon
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -236,3 +237,19 @@ func TestANetworkUnderTheGroupsName(t *testing.T) {
 }
 
 func (m *Map) interestOf(n string) int { s, _ := m.interest(m.idx[n]); return s }
+
+func TestListsForOtherPrograms(t *testing.T) {
+	m, _ := Open(t.TempDir(), "acme.test")
+	m.InScope = func(h string) bool { return h == "a.acme.test" || h == "9.9.9.9" }
+	m.Record("recon_lookup", "dns", "dns", "ok", "x", []Fact{
+		{To: "a.acme.test", Kind: "host"}, {From: "a.acme.test", Rel: "address", To: "9.9.9.9", Kind: "ip"},
+		{To: "b.acme.test", Kind: "host", Note: "https 200 \"Other\""}, {From: "b.acme.test", Rel: "address", To: "9.9.9.8", Kind: "ip"},
+		{To: "stranger.test", Kind: "domain"}})
+	m.Record("recon_probe", "x", "recon_probe", "ok", "x", []Fact{{To: "a.acme.test", Kind: "host", Note: "https 200 \"Acme\""}, {To: "a.acme.test", Kind: "host", Note: ":8443 http 401"}})
+	m.Record("recon_ports", "x", "recon_ports", "ok", "x", []Fact{{To: "a.acme.test", Kind: "host", Note: OpenPorts + "22 ssh OpenSSH 9.6 (protocol 2.0), 8443 http nginx"}})
+	got := fmt.Sprint(m.Lists())
+	want := "map[names:[acme.test a.acme.test b.acme.test] ports:[a.acme.test:22 a.acme.test:8443] targets:[a.acme.test] urls:[https://a.acme.test/ http://a.acme.test:8443/]]" // nothing outside of the scope to send to
+	if got != want {
+		t.Errorf("%s\nwant %s", got, want)
+	}
+}

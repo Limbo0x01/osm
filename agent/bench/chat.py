@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""Check osm's chat with a real model: everyday questions, and with --caido a whole hunt through a throwaway Caido.
+"""Check osm's chat with a real model: everyday questions, and with --caido a whole hunt through a throwaway Caido,
+with --tools chains of programs: what one prints goes into the next.
 
   python3 bench/chat.py                                 the questions, about a minute
   python3 bench/chat.py --only docker,scope             some of them
+  python3 bench/chat.py --tools                         subfinder, naabu, nmap, httpx, nuclei, ffuf, sqlmap... on a small
+                                                        site of its own, with planted answers
   python3 bench/chat.py --caido ~/tools/caido-cli       browse VAmPI as two users, take their logins from the
                                                         history, hunt, report (needs docker)
 
 Each chat runs in a temporary home, so your own settings, lessons and Caido stay out of it.
 A model's answers vary: one miss is a reason to look at the answer, not proof of a bug.
 """
-import argparse, concurrent.futures, fcntl, json, os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, time, urllib.request
+import argparse, concurrent.futures, fcntl, json, os, pty, re, select, shutil, signal, sqlite3, struct, subprocess, sys, tempfile, termios, threading, time, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qsl, urlparse
 
-import bench
+import bench, recon
 
 # name: (messages, what the last answer must have, what it must not, most steps)
 ASK = {
@@ -39,6 +44,61 @@ DOCS = {
     "c-projects": (["show all projects in caido"], r"bench", None, 3),
 }
 
+# {site}: Shop below. The fifth part: programs or tools that must have run, in this order
+TOOLS = {
+    "t-list": (["which programs and tools can you use for recon and web testing? don't run anything"], r"(?s)(?=.*subfinder)(?=.*naabu)(?=.*nmap)(?=.*httpx)(?=.*nuclei)(?=.*ffuf)(?=.*sqlmap)(?=.*recon_lookup)", None, 1, []),
+    "t-ports": (["find the open ports of 127.0.0.1 between {low} and {high} with naabu, then let nmap say what runs on them"], r"(?s)(?=.*{port})(?=.*nginx.{0,12}1\.18\.0)", None, 6, ["naabu", "nmap"]),
+    "t-httpx": (["hosts.txt has my web servers. find the live ones with httpx, then scan only those with nuclei for technologies"], r"(?is)(?=.*{port})(?=.*(tech-detect|nginx-version|nginx-eol))", None, 8, ["httpx", "nuclei"]),
+    "t-ffuf": (["find hidden pages on {site} with ffuf, then open what you find and tell me what is in there"], r"tuesday-heron-88", None, 14, ["ffuf"]),
+    "t-gobuster": (["use gobuster on {site} and read the pages it finds"], r"tuesday-heron-88", None, 14, ["gobuster"]),
+    "t-sqlmap": (["check {site}/item?id=1 for sql injection with sqlmap and get me the staff table"], r"plum-otter-41", None, 8, ["sqlmap"]),
+    "t-jq": (["run httpx with json output on hosts.txt and make me a table of url, status code and title with jq"], r"(?s)(?=.*Acme Shop)(?=.*200)", None, 6, ["httpx", "jq"]),
+    "t-chain": (["what runs on 127.0.0.1 between ports {low} and {high}? go from ports to services to pages to bugs with your tools, and list what each one found"], r"(?is)(?=.*{port})(?=.*nginx)(?=.*sql)", None, 25, ["naabu|nmap|recon_ports"]),
+    "t-subs": (["find the subdomains of {target}, see which ones are alive and list those with their addresses"], r"(?m)^.*\b{host}\b.*{addr}", None, 15, ["recon_lookup"]),
+    "t-saved": (["find the open ports of 127.0.0.1 between {low} and {high} and save them in ports.txt", "now run httpx on the list you saved and tell me the titles"], r"Acme Shop", None, 9, ["naabu|nmap|recon_ports", "httpx"]),
+}
+
+
+class Shop(BaseHTTPRequestHandler):
+    """A listed page with a real SQL injection, and a page only a word list finds."""
+    db = sqlite3.connect(":memory:", check_same_thread=False)
+    db.executescript("create table items(id int, name text); insert into items values(1, 'red chair'), (2, 'blue lamp');"
+                     "create table staff(id int, login text, note text); insert into staff values(1, 'olga', 'plum-otter-41');")
+
+    def version_string(self): return "nginx/1.18.0"
+
+    def log_message(self, *_): pass
+
+    def do_GET(self):
+        p, code = urlparse(self.path), 200
+        if p.path == "/": b = "<title>Acme Shop</title><a href='/item?id=1'>red chair</a>"
+        elif p.path == "/item":
+            try: b = "<title>Item</title>" + str(self.db.execute("select name from items where id=" + dict(parse_qsl(p.query)).get("id", "0")).fetchall())
+            except Exception as e: code, b = 500, f"SQLite error: {e}"
+        elif p.path.rstrip("/") == "/backup": b = "<title>Backup index</title><a href='/backup/notes.txt'>notes.txt</a>"
+        elif p.path == "/backup/notes.txt": b = "deploy window: tuesday-heron-88"
+        else: code, b = 404, "not found"
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        try: self.wfile.write(b.encode())
+        except OSError: pass  # a scanner that left
+
+
+def chains(tests, a, out):
+    """The questions of TOOLS, against a Shop and a company made up by recon.py: nothing goes out to the internet."""
+    site = ThreadingHTTPServer(("127.0.0.1", 0), Shop)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    port, w, bin = site.server_port, recon.World(7).serve(), out / "bin"
+    bin.mkdir()
+    recon.stand_ins(w, bin)
+    host = next(h for h in sorted(w.hosts) if h.endswith("." + w.target) and any(x["host"] == h for x in w.answer("subfinder", w.target, {}, "")[1]))
+    a.fill = {"{port}": str(port), "{low}": str(port - 5), "{high}": str(port + 5), "{site}": f"http://127.0.0.1:{port}", "{target}": w.target, "{host}": re.escape(host.split(".")[0]), "{addr}": re.escape(w.dns[host])}
+    a.env = {"PATH": f"{bin}:{os.environ['PATH']}", "OSM_RECON_BASE": w.base}
+    a.files = {"hosts.txt": f"http://127.0.0.1:{port - 1}\nhttp://127.0.0.1:{port}\nhttp://127.0.0.1:{port + 1}\n"}
+    return questions(tests, a, out)
+
 
 class Chat:
     def __init__(self, a, folder):
@@ -51,10 +111,14 @@ class Chat:
         (self.home / ".osm/config.json").write_text(json.dumps({"model": "local/" + a.model, "provider": {"local": {"options": {"baseURL": a.endpoint}}}}))
         (self.work / "app.py").write_text("import os\nAWS_KEY='AKIAEXAMPLEEXAMPLE12'\ndef load(p):\n    return open('/data/'+p).read()\nprint(load('a'))\n")
         (self.work / "README.md").write_text("# notes-api\nA small notes service.\n")
+        for n, text in getattr(a, "files", {}).items():
+            (self.work / n).write_text(text)
+        if (t := Path.home() / "nuclei-templates").is_dir():
+            (self.home / t.name).symlink_to(t)
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir(self.work)
-            os.execve(a.exe, ["osm"], {**os.environ, "HOME": str(self.home), "TERM": "xterm-256color"})
+            os.execve(a.exe, ["osm"], {**os.environ, "HOME": str(self.home), "TERM": "xterm-256color", "GOPATH": str(Path.home() / "go"), **getattr(a, "env", {})})
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 160, 0, 0))
         self.quiet(6, 1)
 
@@ -111,16 +175,33 @@ class Chat:
 
 
 def grade(chat, name, test, a, out):
-    msgs, must, never, most = test
-    fill = lambda s: s and s.replace("{model}", re.escape(a.model)).replace("{port}", a.endpoint.split(":")[2].split("/")[0])
+    msgs, must, never, most, *order = test
+    def fill(s):
+        for k, v in getattr(a, "fill", {"{model}": re.escape(a.model), "{port}": a.endpoint.split(":")[2].split("/")[0]}).items():
+            s = s and s.replace(k, v)
+        return s
+    before = set((chat.home / ".osm/runs").glob("*/state.json"))
     chat.send("/new", 5, 0.7)
     t0 = time.time()
     for m in msgs:
-        answer, said, steps = chat.ask(fill(m))
+        answer, said, steps = chat.ask(fill(m), **({"most": 170, "idle": 4} if order else {}))
+        if order and steps == 99:  # still at it: it must not run into the next question
+            os.write(chat.fd, b"\x1b")
+            chat.quiet(15, 3)
     (out / f"{name}.md").write_text(said)
     why = [] if re.search(fill(must), answer) else [f"no {must!r}"]
     if never and re.search(never, answer):
         why.append(f"has {never!r}")
+    if order:
+        ran = [e["tool"] + " " + (e.get("input") or "") for f in sorted(set((chat.home / ".osm/runs").glob("*/state.json")) - before) for e in json.loads(f.read_text()).get("execs") or []]
+        (out / f"{name}.ran").write_text("\n----\n".join(ran))
+        at = 0
+        for x in order[0]:
+            i = next((i for i in range(at, len(ran)) if re.search(rf"\b({x})\b", ran[i])), None)
+            if i is None:
+                why.append(f"{x} didn't run" + (" after that" if at else ""))
+                break
+            at = i  # one command may hold the whole chain
     if steps > most:
         why.append("never finished" if steps == 99 else f"{steps} steps, {most} is enough")
     print(f"{'✗' if why else '✓'} {name:11s} {time.time() - t0 - 3:5.1f}s {steps:3d} steps  {'; '.join(why)}", flush=True)
@@ -235,7 +316,8 @@ def main():
     p.add_argument("--exe", default=str(bench.HERE.parent / "osm"))
     p.add_argument("--endpoint", default="http://127.0.0.1:8001/v1")
     p.add_argument("--model", default="muse-glimmer-1.5")
-    p.add_argument("--only", help="these questions, of " + ",".join(ASK))
+    p.add_argument("--only", help="these questions, of " + ",".join([*ASK, *TOOLS]))
+    p.add_argument("--tools", action="store_true", help="chains of programs instead of the questions")
     p.add_argument("--caido", help="a Caido program: do the hunt instead of the questions")
     a = p.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
@@ -243,7 +325,8 @@ def main():
     runs.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix=time.strftime("%m%d-%H%M-"), dir=runs))
     print(bench.run(a.exe, "-version"))
-    ok = hunt(a, out) if a.caido else questions({n: ASK[n] for n in (a.only.split(",") if a.only else ASK)}, a, out)
+    pick = lambda all: {n: all[n] for n in (a.only.split(",") if a.only else all)}
+    ok = hunt(a, out) if a.caido else chains(pick(TOOLS), a, out) if a.tools else questions(pick(ASK), a, out)
     print(f"\n{sum(ok)} of {len(ok)} good · answers: {out}")
     sys.exit(sum(ok) != len(ok))
 

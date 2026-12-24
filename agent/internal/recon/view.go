@@ -4,8 +4,55 @@ import (
 	"cmp"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+)
+
+// Lists are the map's names, addresses and ports as other programs read them, a line each: names (theirs), targets (those that
+// are alive and in the scope), ports (host:port, scanned open) and urls (pages that answered).
+func (m *Map) Lists() map[string][]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string][]string{}
+	put := func(list, s string) {
+		if !slices.Contains(out[list], s) {
+			out[list] = append(out[list], s)
+		}
+	}
+	for _, a := range m.Assets {
+		if a.Kind != "host" && a.Kind != "domain" && a.Kind != "ip" {
+			continue
+		}
+		in := m.InScope != nil && m.InScope(a.Name)
+		if a.Kind != "ip" && m.ours(a.Name) {
+			put("names", a.Name)
+			if in && len(m.linked(a.Name, "address", false)) > 0 {
+				put("targets", a.Name)
+			}
+		}
+		if !in { // the other lists are for sending requests
+			continue
+		}
+		for _, n := range a.Notes {
+			if g := pageRE.FindStringSubmatch(n); g != nil {
+				put("urls", g[2]+"://"+a.Name+strings.TrimSpace(g[1])+"/")
+			} else if ps, ok := strings.CutPrefix(n, OpenPorts); ok {
+				for _, g := range portRE.FindAllStringSubmatch(ps, -1) {
+					put("ports", a.Name+":"+g[1])
+				}
+			}
+		}
+	}
+	return out
+}
+
+// OpenPorts starts the note about a scan: "open ports: 22 ssh OpenSSH 9.6, 443 https".
+const OpenPorts = "open ports: "
+
+var (
+	pageRE = regexp.MustCompile(`^(:\d+ )?(https?) \d{3}`) // ":8443 https 200 ..."
+	portRE = regexp.MustCompile(`(?:^|, )(\d{1,5})(?: |,|$)`)
 )
 
 func opens(ls []*Lead) string {

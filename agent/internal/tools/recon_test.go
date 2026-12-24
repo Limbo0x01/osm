@@ -252,6 +252,9 @@ func TestPortsStayInScopeAndNameServices(t *testing.T) {
 	if r := scan("127.0.0.1"); !strings.Contains(r.Out, "127.0.0.1 (127.0.0.1): ") || !strings.Contains(r.Out, "8888 http") || !strings.Contains(r.Out, "probe 127.0.0.1:8888") {
 		t.Error(r.Out)
 	}
+	if r := call(tl, "run_shell", map[string]string{"command": "cat ~/recon-ports.txt; grep -c . ~/words.txt"}); !strings.Contains(r.Out, "127.0.0.1:8888") || !strings.Contains(r.Out, "630") {
+		t.Error("a command must find the lists:", r.Out)
+	}
 	for _, s := range []string{"8.8.8.8", "127.0.0.1 8.8.8.8", "", "127.0.0.1;id", "127.0.0.0/24", "127.0.0.1:80", "::1", "-oX", "a b c d e f g h i"} {
 		if r := scan(s); r.Ran {
 			t.Errorf("%q ran: %s", s, r.Out)

@@ -113,6 +113,7 @@ asks far more questions and takes two to three minutes. Run it: `python3 agent/b
 
 Run it yourself: `python3 agent/bench/bench.py -n 3` (needs Docker and a model server).
 `python3 agent/bench/chat.py` checks the chat with everyday questions; `--caido PROGRAM` runs a whole hunt through a throwaway Caido.
+`--tools` gives it ten jobs in which one program's output has to go into the next, against a small local shop with planted answers.
 
 ## Requirements
 
@@ -278,6 +279,10 @@ domains, networks, hosts and how each was found, with the leads still open, in `
   modules only) and [Amass](https://github.com/owasp-amass/amass), whichever you have, side by side. That takes up to two minutes for a domain.
 - **Something missing?** `/tools` shows it and `/install-tools` installs it: Go programs into `~/go/bin`, BBOT with `uv` or `pipx`, the rest with your
   package manager. That one needs your password, so run `osm -install-tools` in a terminal for it. `/update-tools` updates what osm installed.
+- **One program feeds the next.** osm knows how to call each installed program, and that its result goes into a file for the next one: naabu's ports into nmap
+  and httpx, httpx's live servers through `jq` into nuclei. Ask in plain words: `find the live servers in hosts.txt and scan only those with nuclei`.
+  What the recon tools find is there for commands too: `~/recon-names.txt`, `~/recon-targets.txt`, `~/recon-ports.txt` and `~/recon-urls.txt` in the
+  sandbox's home. A list of common paths for ffuf and gobuster comes with osm (`~/words.txt`).
 - **Found isn't allowed.** osm looks at a host itself (`recon_probe`) only if `/scope` holds it. At the end it lists the hosts worth adding.
 - **Screenshots** of what it looked at are in `~/.osm/recon/<target>-shots/` and in the map's `.md` file (needs Chrome or Chromium).
 - **Ports** (`recon_ports`): the 1000 usual TCP ports of a few hosts that earn it, with [naabu](https://github.com/projectdiscovery/naabu), then `nmap` on the
