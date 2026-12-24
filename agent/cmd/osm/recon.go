@@ -120,7 +120,7 @@ func (c *chat) graph(target string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	url, over, window := make(chan string, 1), make(chan error, 1), false
 	go func() {
-		over <- graph.Show(ctx, reconDir(c.o.Home), target, graph.Chat{Scope: c.scopeNow, Test: c.wish}, func(u string, w bool) { window = w; url <- u })
+		over <- graph.Show(ctx, reconDir(c.o.Home), target, graph.Chat{Scope: c.scopeNow, Do: c.wish}, func(u string, w bool) { window = w; url <- u })
 	}()
 	select {
 	case u := <-url:
@@ -138,7 +138,7 @@ func (c *chat) graph(target string) {
 				c.say(term.Yellow, "osm runs on a server: first run this on your own computer and leave it open\n  "+t)
 			}
 		}
-		c.say(term.Dim, "drag a node to move it, or the picture beside it; the wheel zooms, a click shows a node's links. A right click copies its name (another one in osm pastes it) and has a menu: test it, focus, hide, delete. / finds nodes by name; 1 to 4 show only findings, live hosts, what is in scope, or what is new; W colors hosts by the work done on them. F shows everything, M turns animation off for a slow computer. /graph closes it")
+		c.say(term.Dim, "drag a node to move it, or the picture beside it; the wheel zooms, a click shows a node's links. A right click copies its name (another one in osm pastes it) and has a menu: jobs for the agent, such as curl it, find its pages or scan its ports, which go on the input line; and focus, hide, delete. / finds nodes by name; 1 to 4 show only findings, live hosts, what is in scope, or what is new; W colors hosts by the work done on them. F shows everything, M turns animation off for a slow computer. /graph closes it")
 		if test {
 			c.say(term.Plain, "zoom and drag, and watch the last number at the bottom right: how long a picture takes. Under 16 ms is smooth")
 		}
@@ -173,34 +173,61 @@ func inScope(sc scope.Scope, kind, name string) bool {
 	return sc.CheckURL(name) == nil
 }
 
-// wish: the user chose "Test this" on the graph. It goes to the key loop, like what they type.
-func (c *chat) wish(kind, name string) {
+// wish: the user chose a job on the graph. It goes to the key loop, like what they type.
+func (c *chat) wish(job, kind, name string) {
 	c.kmu.Lock()
 	defer c.kmu.Unlock()
 	if !c.shut {
 		select { // never block
-		case c.keys <- term.Key{Code: term.Wish, Text: kind + "\t" + name}:
+		case c.keys <- term.Key{Code: term.Wish, Text: job + "\t" + kind + "\t" + name}:
 		default:
 		}
 	}
 }
 
 // A node's name comes from the target: only what can be nothing but an address goes on the input line.
-var plainAddress = regexp.MustCompile(`^[A-Za-z0-9_\[][A-Za-z0-9._~:/%@+=,\[\]-]{0,300}$`)
+var plainAddress = regexp.MustCompile(`^[A-Za-z0-9_\[][A-Za-z0-9._~:/%@+=,?&\[\]-]{0,300}$`)
+
+// jobs has the words for each of kJobs in dashbaord/engine/src/scene.hpp. quiet: the target sees nothing of it.
+var jobs = map[string]struct {
+	task  string
+	quiet bool
+}{
+	"test":     {"test %s", false},
+	"curl":     {"curl %s and show me the status, the headers and what it is", false},
+	"pages":    {"find the pages, endpoints and parameters of %s: crawl it, and read robots.txt and sitemap.xml", false},
+	"scripts":  {"read the JavaScript of %s for endpoints, parameters and secrets", false},
+	"access":   {"test access control on %s: without a login, and as each test account", false},
+	"nuclei":   {"scan %s with nuclei and confirm what it reports", false},
+	"ports":    {"scan the ports of %s with recon_ports", false},
+	"runs":     {"what software and version runs on %s, and which known CVEs fit it? confirm before you claim one", false},
+	"takeover": {"check %s for a subdomain takeover: its CNAME, and whether what it points to is unclaimed. claim nothing yourself", false},
+	"prove":    {"prove the finding on %s again, as recon_map remembers it", false},
+	"report":   {"write a bug bounty report of what is proven on %s, from recon_map: steps to reproduce, impact, fix. send no requests", true},
+	"names":    {"find subdomains of %s from public sources only", true},
+	"shared":   {"what shares an address or certificate with %s? ask recon_map, send no requests", true},
+	"known":    {"what do we know about %s? ask recon_map, send no requests", true},
+}
 
 // wished puts the task on the input line, where the user reads it and starts it with Enter, or doesn't.
 func (c *chat) wished(text string) {
-	kind, name, _ := strings.Cut(text, "\t")
+	job, rest, _ := strings.Cut(text, "\t")
+	kind, name, _ := strings.Cut(rest, "\t")
+	do, known := jobs[job]
 	sc, err := scope.Parse(c.cfg.Scope)
-	switch {
-	case !plainAddress.MatchString(name):
+	switch now := strings.TrimSpace(c.line.Text()); {
+	case !known || !plainAddress.MatchString(name):
 		c.notice = "that node's name is no plain address: type the task yourself"
-	case err != nil || !inScope(sc, kind, name):
+	case !do.quiet && (err != nil || !inScope(sc, kind, name)):
 		c.notice = name + " is not in the scope: /scope changes it"
-	case c.answer != nil || c.queued || strings.TrimSpace(c.line.Text()) != "":
-		c.notice = "the graph asks to test " + name + ", but the input line is in use: clear it and ask again"
+	case c.answer != nil || c.queued || now != "" && now != c.wishedFor:
+		c.notice = "the graph has a job on " + name + ", but the input line is in use: clear it and ask again"
 	default:
-		c.line.Set("test " + name)
+		if strings.ContainsAny(name, "?&") { // a shell must not take it apart
+			name = "'" + name + "'"
+		}
+		c.wishedFor = fmt.Sprintf(do.task, name)
+		c.line.Set(c.wishedFor)
 		c.notice = "from the graph: Enter starts it, Ctrl-U clears it"
 	}
 }

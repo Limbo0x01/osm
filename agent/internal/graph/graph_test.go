@@ -292,7 +292,7 @@ func TestShow(t *testing.T) {
 	os.WriteFile(visited, nil, 0o600)
 	os.Chtimes(visited, time.Time{}, time.Now().Add(-time.Hour)) // so all of this is new
 	chat := Chat{Scope: func() (string, func(string) bool) { return "a", func(n string) bool { return n == "a.acme.test" } },
-		Test: func(kind, name string) { wished <- kind + " " + name }}
+		Do: func(job, kind, name string) { wished <- job + " " + kind + " " + name }}
 	go func() { over <- Show(ctx, dir, "acme.test", chat, func(u string, _ bool) { ready <- u }) }()
 	var url string
 	select {
@@ -346,18 +346,19 @@ func TestShow(t *testing.T) {
 		}
 		return b
 	}
-	const test, next = 1 << 16, 1 << 17
+	const test, next, names, shared, known = 1 << 16, 1 << 17, 1 << 25, 1 << 26, 1 << 27
+	const quiet = names | shared | known
 	for i := 0; binary.LittleEndian.Uint32(find("a.ac", 0)[freshAt:]) != 3; i++ {
 		if i == 100 {
 			t.Fatal("nothing is new")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if b := find("b.ac", next); binary.LittleEndian.Uint32(b[canAt:]) != 0 || !bytes.Contains(b, []byte("not in the scope")) {
+	if b := find("b.ac", next); binary.LittleEndian.Uint32(b[canAt:]) != quiet || !bytes.Contains(b, []byte("not in the scope")) {
 		t.Errorf("%q", b)
 	}
 	b := find("a.ac", next)
-	if binary.LittleEndian.Uint32(b[canAt:]) != test {
+	if can := binary.LittleEndian.Uint32(b[canAt:]); can&test == 0 || can&quiet != quiet || can>>30 != 0 {
 		t.Errorf("%q", b)
 	}
 	q := ask(0, 0, 10, test)
@@ -367,7 +368,7 @@ func TestShow(t *testing.T) {
 	}
 	select {
 	case s := <-wished:
-		if s != "subdomain a.acme.test" {
+		if s != "test subdomain a.acme.test" {
 			t.Error(s)
 		}
 	case <-time.After(5 * time.Second):

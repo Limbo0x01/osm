@@ -39,7 +39,7 @@ const (
 	kindEvents, kindAsk, kindLive, kindMark, kindWish = 1, 3, 4, 5, 6
 	kindDone, kindAnswer, kindScene, kindFail         = 0x81, 0x82, 0x83, 0xff
 
-	sceneMagic = 0x0553474f // kSceneMagic in dashbaord/engine/src/scene.hpp
+	sceneMagic = 0x0653474f // kSceneMagic in dashbaord/engine/src/scene.hpp
 
 	askSize  = 80
 	maxFind  = 64 // bytes of text to find may follow
@@ -225,13 +225,13 @@ func newProducer() uint64 {
 // Chat is what an osm with a user gives the graph and gets from it. Without one, the graph only shows.
 type Chat struct {
 	Scope func() (list string, in func(target string) bool) // as it is now; list tells whether it is another one
-	Test  func(kind, name string)                           // the user wants this node tested. Its name comes from the target
+	Do    func(job, kind, name string)                      // the user wants this done with this node. Its name comes from the target
 }
 
 // watch sends what is new in the map's file whenever recon has saved it, and passes the user's wishes on. since: the last visit.
 func watch(ctx context.Context, c *conn, file string, since time.Time, chat Chat) {
 	producer, seq := newProducer(), uint64(0)
-	d := &feed{given: map[string]string{}, file: file, marked: map[string]recon.Mark{}}
+	d := &feed{given: map[string]string{}, file: file, marked: map[string]recon.Mark{}, found: map[string]string{}}
 	var m *recon.Map
 	marked, scope := false, ""
 	var seen time.Time
@@ -274,10 +274,13 @@ func watch(ctx context.Context, c *conn, file string, since time.Time, chat Chat
 					}
 				}
 			}
-			if chat.Test != nil {
+			if chat.Do != nil {
 				if k, b, err := c.call(kindWish, nil); err == nil && k == kindAnswer {
-					if kind, name, ok := strings.Cut(string(b), "\t"); ok {
-						chat.Test(kind, name)
+					if w := strings.SplitN(string(b), "\t", 3); len(w) == 3 {
+						if w[1] == "security_finding" { // its name is a sentence: the chat gets where it was found
+							w[2] = d.found[w[2]]
+						}
+						chat.Do(w[0], w[1], w[2])
 					}
 				}
 			}

@@ -276,11 +276,11 @@ with tempfile.TemporaryDirectory() as d:
     assert scene(c, picked=ids[hosts[0]], flags=TEST)["can"] == 0, "nobody listens"
     assert c.call(6, b"") == (0x82, b""), "so it was not kept"
     s = scene(c, picked=ids[hosts[0]])
-    assert s["can"] == TEST and b"new, live, looked at, not tested" in s["raw"], s
+    assert s["can"] & TEST and s["can"] >> 30 == 0 and b"new, live, looked at, not tested" in s["raw"], s
     s = scene(c, picked=ids[hosts[2]])
-    assert s["can"] == 0 and b"not in the scope, untouched" in s["raw"]
+    assert s["can"] == 7 << 25 and b"not in the scope, untouched" in s["raw"], "only what sends the target nothing"
     scene(c, picked=ids[hosts[0]], flags=TEST)
-    assert c.call(6, b"") == (0x82, b"subdomain\t" + hosts[0].encode()) and c.call(6, b"") == (0x82, b""), "once"
+    assert c.call(6, b"") == (0x82, b"test\tsubdomain\t" + hosts[0].encode()) and c.call(6, b"") == (0x82, b""), "once"
     p.send_signal(signal.SIGTERM)
     p.wait(20)
 

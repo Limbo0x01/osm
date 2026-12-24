@@ -166,7 +166,8 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
         say(m & kNew && !(m & kMissing), "new"), say(m & kMissing, "no longer there"), say(m & kLives, "live"), say(m & kOutside, "not in the scope");
         if (m && View::is_host(type)) say(true, m & kFinding ? "has a finding" : m & kTested ? "tested, nothing proven" : m & kLooked ? "looked at, not tested" : "untouched");
         word(0, 0, 0, says);
-        if (doing.heard && !(m & kOutside) && w.status() != Status::Refuted && (View::is_host(type) || type == "url" || type == "port")) h.can = kTest;
+        const u8 on = type == "domain" ? kOnDomain : type == "subdomain" ? kOnSub : type == "ip" ? kOnIP : type == "url" ? kOnUrl : type == "port" ? kOnPort : type == "security_finding" ? kOnBug : 0;
+        if (doing.heard) for (auto& j : kJobs) if (j.on & on && (j.quiet || (!(m & kOutside) && w.status() != Status::Refuted))) h.can |= j.what;
     }
     std::vector<Spot> live;
     std::vector<u32> at_work;
@@ -310,8 +311,8 @@ void Picture::edit(const Ask& a) {
         else std::remove(still_file().c_str());
         still_seen_ = access(still_file().c_str(), F_OK) == 0;
     }
-    if (a.flags & kTest && live_.heard)
-        store_.read([&](const Graph& g) { if (u32 r = g.find(a.picked); r != kNone) wish_ = g.types.names[g.type[r]] + "\t" + std::string(g.value(r)); return 0; });
+    for (auto& j : kJobs) if (a.flags & j.what && live_.heard)
+        store_.read([&](const Graph& g) { if (u32 r = g.find(a.picked); r != kNone) wish_ = std::string(j.name) + "\t" + g.types.names[g.type[r]] + "\t" + std::string(g.value(r)); return 0; });
     const u32 what = a.flags & (kMove | kHide | kDelete | kFocus | kShow | kUndo | kWork | kOnly);
     if (!what || !view_) return;
     if (what == kUndo) {

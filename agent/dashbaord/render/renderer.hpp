@@ -122,7 +122,7 @@ public:
             found_ = right && head.picked;
             if (right) {
                 menu.clear();
-                if (head.can & kTest) menu.push_back({"Test this", "T", kTest});
+                for (auto& j : kJobs) if (head.can & j.what) menu.push_back({j.text, j.key, j.what});
                 if (head.picked && !head.focus) menu.push_back({"Focus: only this", "S", kFocus});
                 if (head.picked) menu.push_back({"Hide", "H", kHide}), menu.push_back({"Delete", "Del", kDelete});
                 if (head.hidden || head.focus) menu.push_back({"Show all", "A", kShow});
@@ -152,7 +152,7 @@ public:
         Ask q{c.x, c.y, c.scale, px, px_, py_, head.picked, head.version, c.w, c.h, wish_ | (coarse_ ? u32(kCoarse) : 0u) | (other ? 0u : u32(kIfNew)), u32(ui_ * 100 + .5f)};
         picking_ = wish_ & kPick, moving_ = wish_ & kMove, flying_ = std::exchange(fly_, kStay);
         if (find != asked_find_ && !flying_ && !find.empty()) flying_ = kToFound;
-        if (wish_ & kTest) say("osm asks you in its chat", now + 5);
+        if (wish_ & kAnyJob) say("it is on osm's input line", now + 5);
         asked_ = c, asked_px_ = px, coarse_asked_ = coarse_, wish_ = 0, busy_ = true, copying_ = std::exchange(copy_, false), asked_find_ = find;
         source_.ask(std::string(reinterpret_cast<const char*>(&q), sizeof q) + find);
         return fresh;
@@ -236,7 +236,7 @@ private:
     double gx_ = 0, gy_ = 0, tx_ = 0, ty_ = 0, ox_ = 0, oy_ = 0; // where it was grabbed, where it shall go, and the node's place from the pointer
     bool grabbing_ = false, held_ = false, want_ = false, first_ = false, picking_ = false, moving_ = false;
     Fly fly_ = kStay, flying_ = kStay, arrived_ = kStay;
-    static constexpr float kMenu = 176, kRow = 24;
+    static constexpr float kMenu = 216, kRow = 24;
     float menu_x_ = 0, menu_y_ = 0;
     std::string text_of_;
     std::vector<Glyph> glyphs_;
@@ -356,6 +356,7 @@ private:
             float x = float(head.picked_x * k + ox), y = float(head.picked_y * k + oy);
             float w = std::max({std::min(width(about[0]), 340.f), width(about[1]), width(about[2]), width(about[3]), width(hint)}) + 34, th = about[3].empty() ? 89.f : 108.f, bx = std::min(x + 22, float(c.w) - w - 8), by = std::clamp(y - 34, 8.f, std::max(8.f, float(c.h) - 48 - th - tall));
             menu_x_ = std::min(bx, std::max(4.f, float(c.w) - kMenu - 4)), menu_y_ = by + th + 2;
+            if (by + th + tall + 46 > float(c.h)) menu_x_ = bx + w + kMenu + 6 < float(c.w) ? bx + w + 2 : std::max(4.f, bx - kMenu - 2), menu_y_ = std::max(4.f, float(c.h) - 44 - tall); // beside it
             box(bx, by, w, th, 0xf0241a12), box(bx, by, 3, th, head.picked_color | 0xff000000);
             write(bx + 14, by + 7, about[0], 0xffffffff), write(bx + 14, by + 26, about[1], 0xffc8b8a8), write(bx + 14, by + 45, about[2], 0xffc8b8a8), write(bx + 14, by + 64, about[3], 0xff8fdcff, 90), write(bx + 14, by + th - 25, hint, hint == said_ ? 0xffffffff : 0xff908478);
         }
@@ -364,7 +365,7 @@ private:
             for (size_t i = 0; i < menu.size(); i++) {
                 const float y = menu_y_ + 5 + float(i) * kRow;
                 if (int(i) == at_item) box(menu_x_, y, kMenu, kRow, 0xff5a4632);
-                write(menu_x_ + 14, y + 4, menu[i].text, menu[i].what == kDelete ? 0xff8090ff : menu[i].what & head.how || menu[i].what == kTest ? 0xff8fdcff : 0xfff0e8e2);
+                write(menu_x_ + 14, y + 4, menu[i].text, menu[i].what == kDelete ? 0xff8090ff : menu[i].what & (head.how | kAnyJob) ? 0xff8fdcff : 0xfff0e8e2);
                 write(menu_x_ + kMenu - 14 - width(menu[i].key), y + 4, menu[i].key, 0xff908478);
             }
         }
@@ -378,7 +379,7 @@ private:
                 write(26, 38 + float(k) * 18, news[k], k + 1 == news.size() ? 0xfff0e8e2 : 0xffa89888, fit);
             }
         }
-        if (typing || !find.empty()) {
+        if (menu.empty() && (typing || !find.empty())) {
             const std::string left = "/ " + find + (typing ? "_" : ""), right = find.empty() ? "part of a name" : asked_find_ != find || (busy_ && flying_) ? "..." : !head.found ? "no match" :
                 std::to_string(head.found) + (head.found >= 100000 ? "+" : "") + (head.found == 1 ? " match" : " matches") + (typing ? "   Enter: the first" : "   N: the next   Esc: done");
             const float w = std::max(300.f, width(left) + width(right) + 52), x = std::max(4.f, (float(c.w) - w) / 2);

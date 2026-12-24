@@ -227,16 +227,17 @@ type chat struct {
 	again      struct{ msg, sent string }   // the last job's message, and what reached the model ("" if nothing did) (/retry)
 	live       []*liveRun                   // jailed commands running now, drawn under the history until their view replaces them
 
-	vmu      sync.Mutex // views: the job's goroutine adds them while clicks toggle them
-	views    []toolView // the conversation's tool events, expandable (Ctrl+O / Ctrl+B / Ctrl+N / click)
-	sel      int        // index into views; -1 = none yet
-	anchor   term.Pos   // where the left button went down (a drag selects from here)
-	dragging bool
-	notice   string     // the last copy's note, on the status line until the next key
-	askLine  int        // the pending question's button line in the history (its buttons take clicks)
-	turns    []int      // your messages' lines in the history, for Alt+Up / Alt+Down (under vmu, like views)
-	sideMu   sync.Mutex // /findings reads it during a job
-	side     sidePanel
+	vmu       sync.Mutex // views: the job's goroutine adds them while clicks toggle them
+	views     []toolView // the conversation's tool events, expandable (Ctrl+O / Ctrl+B / Ctrl+N / click)
+	sel       int        // index into views; -1 = none yet
+	anchor    term.Pos   // where the left button went down (a drag selects from here)
+	dragging  bool
+	notice    string     // the last copy's note, on the status line until the next key
+	wishedFor string     // the task that the graph has put on the input line: another one may replace it
+	askLine   int        // the pending question's button line in the history (its buttons take clicks)
+	turns     []int      // your messages' lines in the history, for Alt+Up / Alt+Down (under vmu, like views)
+	sideMu    sync.Mutex // /findings reads it during a job
+	side      sidePanel
 }
 
 // toolView: one tool event, kept whole for expansion. start/span locate its lines in the

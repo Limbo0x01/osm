@@ -20,9 +20,33 @@ enum : u32 { kPick = 1, kCoarse = 2, kIfNew = 4,
     kWork = 2048,    // colors say how far the work on a host is, or what a node is again
     // Only these, what hangs on them, and the way to them; the same once more: everything again.
     kFindings = 1 << 12, kAlive = 1 << 13, kScoped = 1 << 14, kNews = 1 << 15, kOnly = kFindings | kAlive | kScoped | kNews,
-    kTest = 1 << 16, // the picked node goes to the osm that feeds the graph, which asks its user
     kNext = 1 << 17, // the match after the picked node becomes the picked one
-    kNothing = 1 << 18 }; // only in an answer: the filter would leave nothing, so it hides nothing
+    kNothing = 1 << 18, // only in an answer: the filter would leave nothing, so it hides nothing
+    // Jobs for the agent on the picked node, see kJobs.
+    kTest = 1 << 16, kCurl = 1 << 19, kPages = 1 << 20, kScripts = 1 << 21, kNuclei = 1 << 22, kPorts = 1 << 23, kTakeover = 1 << 24,
+    kNames = 1 << 25, kShared = 1 << 26, kKnown = 1 << 27, kRuns = 1 << 28, kAccess = 1 << 29, kProve = 1 << 30, kReport = 1u << 31 };
+
+// A job goes by its name to the osm that feeds the graph, which puts the task on its input line: cmd/osm/recon.go has the
+// words. on: the nodes it is for. quiet: the target sees nothing of it, so it is also for what is not in the scope.
+enum : u8 { kOnDomain = 1, kOnSub = 2, kOnIP = 4, kOnUrl = 8, kOnPort = 16, kOnBug = 32, kOnName = kOnDomain | kOnSub, kOnHost = kOnName | kOnIP };
+struct Job { u32 what; const char *name, *text, *key; u8 on; bool quiet; };
+inline constexpr Job kJobs[] = {
+    {kTest, "test", "Test this", "T", kOnHost | kOnUrl | kOnPort, false},
+    {kCurl, "curl", "Curl it", "U", kOnHost | kOnUrl | kOnPort, false},
+    {kPages, "pages", "Find its pages", "P", kOnHost, false},
+    {kScripts, "scripts", "Read its JavaScript", "J", kOnHost | kOnUrl, false},
+    {kAccess, "access", "Test access control", "L", kOnUrl, false},
+    {kNuclei, "nuclei", "Scan with nuclei", "X", kOnHost | kOnUrl | kOnPort, false},
+    {kPorts, "ports", "Scan its ports", "O", kOnHost, false},
+    {kRuns, "runs", "What runs here, CVEs", "V", kOnHost | kOnPort, false},
+    {kTakeover, "takeover", "Check for takeover", "K", kOnSub, false},
+    {kProve, "prove", "Prove it again", "V", kOnBug, false},
+    {kReport, "report", "Write the report", "R", kOnBug, true},
+    {kNames, "names", "Find subdomains", "D", kOnName, true},
+    {kShared, "shared", "What shares its address", "E", kOnHost, true},
+    {kKnown, "known", "What osm knows of it", "I", kOnHost | kOnUrl | kOnPort | kOnBug, true},
+};
+inline constexpr u32 kAnyJob = [] { u32 all = 0; for (auto& j : kJobs) all |= j.what; return all; }();
 struct Ask {
     double x, y, scale;  // the middle, in the layout's units, and pixels per unit
     double pixels;       // how many pixels edges may touch
@@ -51,10 +75,10 @@ struct SceneHead {
     u32 hidden, focus; // nodes that the user has hidden; focus: all but one node and what is around it
     double cx, cy;     // the middle of what is shown; extent is from there
     u32 still, how;    // still: nothing is to move by itself; how: kWork, one of kOnly, kNothing
-    u32 found, can;    // nodes that match; can: kTest if the picked node can be tested
+    u32 found, can;    // nodes that match; can: those of kJobs that the picked node is for
     u32 fresh, missing; // since the user's last visit: new nodes, and hosts that are no longer there
     double fx, fy, freach; // all matches lie within freach of here
     u32 rings, spare; // so many of the spots, the first ones, are no nodes but lie behind them
 };
 static_assert(sizeof(SceneHead) == 200);
-constexpr u32 kSceneMagic = 0x0553474f; // "OGS", 5. Another number for each change of these structs: internal/graph replaces an engine that has another one
+constexpr u32 kSceneMagic = 0x0653474f; // "OGS", 6. Another number for each change of these structs: internal/graph replaces an engine that has another one
