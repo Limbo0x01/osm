@@ -44,7 +44,7 @@ static void synthetic(Graph& g, u32 N, u32 E) {
 // From an engine: docs/PROTOCOL.md. It connects again after a loss.
 static Source::Get engine(const std::string& dir) {
     auto fd = std::make_shared<int>(-1);
-    return [=](const Ask& a) -> std::string {
+    return [=](const std::string& ask) -> std::string {
         auto all = [&](auto f, void* p, size_t n) {
             for (auto c = static_cast<char*>(p); n;) { ssize_t k = f(*fd, c, n, MSG_NOSIGNAL); if (k <= 0) return false; c += k, n -= size_t(k); }
             return true;
@@ -58,14 +58,18 @@ static Source::Get engine(const std::string& dir) {
             *fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
             if (connect(*fd, reinterpret_cast<sockaddr*>(&at), sizeof at)) { close(*fd), *fd = -1; return ""; }
         }
-        struct { u32 len, kind; Ask ask; } m{sizeof a, 3, a};
-        static_assert(sizeof m == 88);
-        u32 h[2];
+        u32 h[2] = {u32(ask.size()), 3};
+        std::string m = std::string(reinterpret_cast<const char*>(h), sizeof h) + ask;
         std::string s;
-        if (all(send, &m, sizeof m) && all(recv, h, sizeof h) && (s.resize(h[0]), all(recv, s.data(), s.size()))) return (h[1] & 255) == 0x83 ? s : "";
+        if (all(send, m.data(), m.size()) && all(recv, h, sizeof h) && (s.resize(h[0]), all(recv, s.data(), s.size()))) return (h[1] & 255) == 0x83 ? s : "";
         close(*fd), *fd = -1;
         return "";
     };
+}
+
+// From a graph of our own, which finds nothing by name.
+static Source::Get local(const Graph& g, const View& v) {
+    return [&](const std::string& m) { Ask a; std::memcpy(&a, m.data(), sizeof a); return compose(g, v, a); };
 }
 
 static EGLConfig config(EGLDisplay d, EGLint surface) {
@@ -113,7 +117,7 @@ static int bench(const Graph& g, const View& v, const std::string& gpu, int w, i
     glBindFramebuffer(GL_FRAMEBUFFER, fb);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rb);
     auto t0 = Clock::now();
-    Source source([&](const Ask& a) { return compose(g, v, a); });
+    Source source(local(g, v));
     Renderer r(source);
     finish();
     std::printf("%s, %dx%d, ready in %.2f s\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)), w, h, since(t0));
@@ -215,10 +219,11 @@ static int window(Source::Get get) {
     Hand& hand = desk.hand;
     hand.size(1600, 950);
     double last = clock_s(), ms = 0;
-    bool dirty = true, m_down = false; // held down, M would turn the animation on and off
+    bool dirty = true;
+    char down = 0; // the last of Desk::toggles, until it is let go
     XkbSetDetectableAutoRepeat(x, True, nullptr);
     auto copy = [&](Time at) { clip = r.name(), XSetSelectionOwner(x, clipboard, win, at), r.copied(clock_s()); };
-    std::printf("%s\ndrag: a node, or the picture, wheel: zoom, click: a node and its links, right click: copy its name, and a menu, C: copy, F: everything, M: animation off or on, Q: quit\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+    std::printf("%s\ndrag: a node, or the picture, wheel: zoom, click: a node and its links, right click: copy its name, and a menu, C: copy, /: find by name, 1 to 4: only findings, live hosts, what is in scope, what is new, W: color by work done, F: everything, M: animation off or on, Q: quit\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
     for (;;) {
         while (XPending(x)) {
             XEvent e;
@@ -228,13 +233,18 @@ static int window(Source::Get get) {
             if (e.type == ConfigureNotify) hand.size(e.xconfigure.width, e.xconfigure.height);
             if (e.type == KeyPress) {
                 KeySym k = XLookupKeysym(&e.xkey, 0);
+                char typed[8];
+                const int n = XLookupString(&e.xkey, typed, sizeof typed, nullptr, nullptr);
+                const bool other = e.xkey.state & (ControlMask | Mod1Mask);
+                if (!other && desk.typed(k == XK_Escape ? "Escape" : k == XK_Return || k == XK_KP_Enter ? "Enter" : k == XK_BackSpace ? "Backspace" : k == XK_Delete ? "Delete" : std::string_view(typed, size_t(n)))) continue;
                 if (k == XK_Escape && !r.menu.empty()) { r.menu.clear(); continue; }
                 if (k == XK_q || k == XK_Escape) return 0;
                 if (k == XK_Delete) desk.key("");
-                if (const char l = char(k); k >= XK_a && k <= XK_z && !(k == XK_m && std::exchange(m_down, true))) desk.key({&l, 1});
+                if (const char l = char(k); k >= XK_a && k <= XK_z && !(Desk::toggles(l) && std::exchange(down, l) == l)) desk.key({&l, 1});
+                if (!other && n == 1 && typed[0] >= '1' && typed[0] <= '4' && std::exchange(down, typed[0]) != typed[0]) desk.key({typed, 1});
                 if (k == XK_c && !r.name().empty()) copy(e.xkey.time);
             }
-            if (e.type == KeyRelease && XLookupKeysym(&e.xkey, 0) == XK_m) m_down = false;
+            if (e.type == KeyRelease) down = 0;
             if (e.type == SelectionRequest) { // somebody pastes what was copied here
                 auto& q = e.xselectionrequest;
                 XEvent a{};
@@ -295,7 +305,7 @@ int main(int argc, char** argv) try {
     Layout l;
     l.update(g), v.build(l);
     std::printf("laid out in %.1f s\n", since(t));
-    return gpu.empty() ? window([&](const Ask& a) { return compose(g, v, a); }) : bench(g, v, gpu, w, h, shots);
+    return gpu.empty() ? window(local(g, v)) : bench(g, v, gpu, w, h, shots);
 } catch (const std::exception& e) {
     std::fprintf(stderr, "graph-view: %s\n", e.what());
     return 1;

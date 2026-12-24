@@ -185,6 +185,7 @@ func (c *chat) setScope(list string) {
 	if c.eng != nil {
 		c.eng.Tools.Scope, c.eng.State.Scope = sc, sc.String()
 	}
+	c.shareScope()
 	c.tell("The user set osm's scope to " + c.cfg.Scope)
 	c.say(term.Dim, "scope: "+c.cfg.Scope)
 }

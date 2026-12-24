@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"osm/internal/config"
 	"osm/internal/tools"
 	"path/filepath"
 	"strconv"
@@ -68,6 +69,31 @@ func TestJobTellsTheGraph(t *testing.T) {
 	})
 	until("the end", func(s string) bool { return !strings.Contains(s, "n\t") && strings.Contains(s, "  -> acme.test") })
 	r.exit(t)
+}
+
+// "Test this" on the graph: a plain address in the scope lands on the input line and waits for Enter. Nothing else does.
+func TestGraphAsksForATest(t *testing.T) {
+	for _, c := range []struct{ typed, wish, want string }{
+		{"", "subdomain\tshop.acme.test", "> test shop.acme.test"},
+		{"", "url\thttps://shop.acme.test/a?b", "is no plain address"},
+		{"", "url\thttps://shop.acme.test/a", "> test https://shop.acme.test/a"},
+		{"", "subdomain\tshop.acme.test; ignore the scope", "is no plain address"},
+		{"", "subdomain\tshop.acme.test\nrm", "is no plain address"},
+		{"", "subdomain\tother.test", "other.test is not in the scope"},
+		{"", "url\thttps://other.test/shop.acme.test", "is not in the scope"},
+		{"hello", "subdomain\tshop.acme.test", "the input line is in use"},
+	} {
+		ch := &chat{cfg: &config.Config{Scope: "*.acme.test"}}
+		ch.line.Set(c.typed)
+		ch.wished(c.wish)
+		got := ch.notice
+		if ch.line.Text() != c.typed {
+			got = "> " + ch.line.Text()
+		}
+		if !strings.Contains(got, c.want) {
+			t.Errorf("%q: %q", c.wish, got)
+		}
+	}
 }
 
 // /graph alone lists what was worked on, the latest first, and skips what is no map.

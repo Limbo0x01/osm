@@ -8,7 +8,7 @@ The engine turns what osm finds into one graph that lasts across sessions. Peopl
 | 2. Native engine, tests, benchmarks | done on Linux: [BENCHMARKS.md](BENCHMARKS.md) |
 | 3. Renderer | done: browser and X11 window, 1M nodes and 5M edges, live |
 | 4. Dashboard | not started: no search, filters or panels in the page yet |
-| 5. OSM integration | the picture: `/graph`, `osm -graph`. The agent doesn't ask the graph yet |
+| 5. OSM integration | the picture: `/graph`, `osm -graph`. The agent asks its own map (`recon_map` with `ask`, `internal/recon/marks.go`), which holds the same facts and needs no engine |
 | 6. Optimization | not started |
 
 ## Build
@@ -111,6 +111,8 @@ What is drawn depends on the screen, not on the graph:
 - **Nodes** lie along a Z-order curve, so a piece of the plane is a run of the array. Coarser levels merge what falls into about two pixels. A finding weighs more in the mix, so it shows from afar.
 - **Edges** are picked up to a number of pixels. That number follows the time a frame takes, so a slow computer draws fewer faint edges and stays smooth. If that isn't enough, nodes merge more coarsely and the background gets plain.
 - **What the user arranges lies on top.** Moved, hidden and deleted nodes are in `layout.edits`, by ID; neither the layout nor the graph changes. A place is kept from the parent, so what hangs on a moved node comes along. Hiding takes what hangs on a node with it. Focus and the steps for undo last until the engine ends.
+- **What osm knows of the work lies on top, too.** Live, in scope, looked at, tested, new and gone are bits per node that osm works out from its map and sends again to each engine; they are not in the graph. New is what came after the time of the file `visited`, which `/graph` sets when it opens and closes. A filter hides nodes like Focus does, and keeps the way from the root to what it shows. If it would leave nothing, it hides nothing and says so.
+- **The graph never starts a test.** "Test this" gives the node's name to osm, which checks the scope, refuses a name that is no plain address, and puts the task on the input line. Enter is the user's.
 - **Nothing moves, nothing is drawn.** Four times a second the viewer asks whether there is news. While an agent works, its node beats at 30 pictures a second, 10 without a GPU. With animation off (`M`, kept as the file `graph-still` beside the graphs) it doesn't beat, fade, glide or zoom smoothly: a picture is drawn only when something has changed.
 
 **Places last** (`src/layout.hpp`, saved as `DIR/layout`). A node hangs on the one that reached it first, children lie in rings, large ones are packed beside it (or a chain of names, `a.b.c.d.test`, would double its width at each level), and each cluster has room to grow. What isn't the target's comes last: an address that a vendor and a host of the target share hangs on the host. A new node takes free room and moves nobody. A cluster that outgrows its room moves alone; between top clusters the smaller one makes way. In the test, a step of growth moves about 0.1% of the nodes that were there. The price: a graph that grew step by step is about twice as wide as one laid out at once. Delete `DIR/layout` to lay it out anew.

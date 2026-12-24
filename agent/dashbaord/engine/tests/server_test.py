@@ -50,15 +50,15 @@ def host(i):
     return (2, "subdomain", f"h{i}.acme.test", "RESOLVES_TO", "ip", f"10.0.{i // 250}.{i % 250}", OBSERVED)
 
 
-def ask(scale=1.0, flags=0, version=0, picked=0, px=0, py=0):
-    return struct.pack("<6d2Q2i2I", 0, 0, scale, 1e6, px, py, picked, version, 800, 600, flags, 0)
+def ask(scale=1.0, flags=0, version=0, picked=0, px=0, py=0, find=""):
+    return struct.pack("<6d2Q2i2I", 0, 0, scale, 1e6, px, py, picked, version, 800, 600, flags, 0) + find.encode()
 
 
 def scene(c, **k):
     kind, b = c.call(3, ask(**k))
     assert kind == 0x83, b
-    h = struct.unpack_from("<10I4f2Q5d2I2I2d2I", b)
-    return dict(same=h[1], nodes=h[7], version=h[14], size=len(b), live=h[21], news=h[22], raw=b, hidden=h[23], still=h[27], focus=h[24], picked=h[15], x=h[10], y=h[11])
+    h = struct.unpack_from("<10I4f2Q5d2I2I2d6I3d2I", b)
+    return dict(same=h[1], nodes=h[7], version=h[14], size=len(b), live=h[21], news=h[22], raw=b, hidden=h[23], still=h[27], focus=h[24], picked=h[15], x=h[10], y=h[11], how=h[28], found=h[29], can=h[30], fresh=h[31], missing=h[32], reach=h[35], spots=h[2])
 
 
 # A picture while the graph grows: it follows, no viewer gets a broken one, and without news it is only a head.
@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as d:
         assert time.time() < until, s
         time.sleep(0.1)
     again = scene(c, flags=4, version=s["version"])
-    assert again["same"] == 1 and again["size"] == 152
+    assert again["same"] == 1 and again["size"] == 200
 
     # What an agent does now: shown at once, named by its node, and over when it hangs up.
     a = Client(d)
@@ -189,6 +189,8 @@ with tempfile.TemporaryDirectory() as d:
     assert c.ask("stats")["edges"] == 2
     assert [e["to_value"] for e in c.ask("edges", "state", "unverified")["edges"]] == ["Acme"]
     assert c.ask("nodes", "tpye", "ip")[0] == 0xFE
+    assert c.call(5, b"ip\t10.0.0.0\t999\n")[0] == 0xFE and c.call(5, b"nonsense")[0] == 0xFE
+    assert c.call(3, ask(find="x" * 65))[0] == 0xFE
     assert c.call(9, b"")[0] == 0xFE
     assert oct(os.stat(d).st_mode)[-3:] == "700" and oct(os.stat(d + "/sock").st_mode)[-3:] == "600"
 
@@ -230,6 +232,58 @@ with tempfile.TemporaryDirectory() as d:
     assert subprocess.run([EXE, "serve", d], capture_output=True).returncode == 1  # one engine per directory
     p.send_signal(signal.SIGTERM)
     p.wait(20)
+# Search, the filters, what osm says about nodes, and what the user wants tested.
+WORK, FINDINGS, ALIVE, SCOPED, NEWS, TEST, NEXT, NOTHING = (1 << k for k in range(11, 19))
+with tempfile.TemporaryDirectory() as d:
+    p = start(d)
+    c = Client(d)
+    hosts = [f"h{i}.acme.test" for i in range(4)]
+    assert c.call(1, frame(1, 1, [(2, "domain", "acme.test", "CONTAINS", "subdomain", h, OBSERVED) for h in hosts] + [host(i) for i in range(4)]))[0] == 0x81
+    ids = {n["value"]: int(n["id"], 16) for n in c.ask("nodes")["nodes"]}
+    assert scene(c)["nodes"] == 9
+    s = scene(c, find="H1.ACME")
+    assert (s["found"], s["nodes"]) == (1, 9) and s["reach"] > 0, s
+    assert scene(c, find="nobody")["found"] == 0 and scene(c)["found"] == 0
+    met = {scene(c, flags=NEXT, find="acme", picked=0)["picked"]}
+    for _ in range(5):
+        met.add(scene(c, flags=NEXT, find="acme", picked=s["picked"])["picked"])
+        s = scene(c, flags=NEXT, find="acme", picked=s["picked"])
+    assert len(met - {0}) == 5, "each match in turn"
+
+    s = scene(c, flags=ALIVE)
+    assert (s["nodes"], s["how"]) == (9, ALIVE | NOTHING), "a filter that leaves nothing hides nothing"
+    assert scene(c, flags=ALIVE)["how"] == 0
+    say = lambda *l: c.call(5, "".join(f"{t}\t{v}\t{b}\n" for t, v, b in l).encode())[0]
+    assert say(("subdomain", hosts[0], 1 | 2 | 8 | 64), ("subdomain", hosts[1], 2 | 64 | 128), ("subdomain", hosts[2], 4), ("subdomain", "nobody.test", 1)) == 0x81
+    s = scene(c)
+    assert (s["fresh"], s["missing"]) == (1, 1) and s["spots"] == 9 + 2, s
+    s = scene(c, flags=ALIVE)
+    assert (s["nodes"], s["hidden"], s["how"]) == (3, 6, ALIVE), "the host, its address and its domain"
+    s = scene(c, flags=SCOPED)  # another filter takes its place
+    assert (s["nodes"], s["how"]) == (5, SCOPED), s
+    assert scene(c, flags=NEWS)["nodes"] == 3
+    assert scene(c, flags=NEWS | WORK)["how"] in (0, WORK)
+    scene(c, flags=SHOW)
+    assert c.call(1, frame(1, 2, [(2, "subdomain", hosts[3], "AFFECTED_BY", "security_finding", "IDOR", OBSERVED)]))[0] == 0x81
+    until = time.time() + 5
+    while scene(c)["nodes"] != 10:
+        assert time.time() < until
+        time.sleep(0.05)
+    s = scene(c, flags=FINDINGS)
+    assert s["nodes"] == 3, "the finding, and the way to it"
+    assert scene(c, flags=SHOW)["nodes"] == 10
+
+    assert scene(c, picked=ids[hosts[0]], flags=TEST)["can"] == 0, "nobody listens"
+    assert c.call(6, b"") == (0x82, b""), "so it was not kept"
+    s = scene(c, picked=ids[hosts[0]])
+    assert s["can"] == TEST and b"new, live, looked at, not tested" in s["raw"], s
+    s = scene(c, picked=ids[hosts[2]])
+    assert s["can"] == 0 and b"not in the scope, untouched" in s["raw"]
+    scene(c, picked=ids[hosts[0]], flags=TEST)
+    assert c.call(6, b"") == (0x82, b"subdomain\t" + hosts[0].encode()) and c.call(6, b"") == (0x82, b""), "once"
+    p.send_signal(signal.SIGTERM)
+    p.wait(20)
+
 # The made-up graph is only in memory, takes new events, and ends with whoever started it, also while it is made.
 with tempfile.TemporaryDirectory() as d:
     p = subprocess.Popen([EXE, "test", d, "3000", "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)

@@ -16,7 +16,13 @@ enum : u32 { kPick = 1, kCoarse = 2, kIfNew = 4,
     // What the user does with the picked node. It is kept, for every viewer. kMove: it goes to px, py, and what hangs on it
     // comes along; kFirst: this begins a move. kShow: nothing is hidden any more, but what was deleted stays away.
     kMove = 8, kFirst = 16, kHide = 32, kDelete = 64, kFocus = 128, kShow = 256, kUndo = 512,
-    kStill = 1024 }; // turns animation off, or on again: for every viewer and every graph beside this one
+    kStill = 1024,   // turns animation off, or on again: for every viewer and every graph beside this one
+    kWork = 2048,    // colors say how far the work on a host is, or what a node is again
+    // Only these, what hangs on them, and the way to them; the same once more: everything again.
+    kFindings = 1 << 12, kAlive = 1 << 13, kScoped = 1 << 14, kNews = 1 << 15, kOnly = kFindings | kAlive | kScoped | kNews,
+    kTest = 1 << 16, // the picked node goes to the osm that feeds the graph, which asks its user
+    kNext = 1 << 17, // the match after the picked node becomes the picked one
+    kNothing = 1 << 18 }; // only in an answer: the filter would leave nothing, so it hides nothing
 struct Ask {
     double x, y, scale;  // the middle, in the layout's units, and pixels per unit
     double pixels;       // how many pixels edges may touch
@@ -26,8 +32,12 @@ struct Ask {
     u32 flags, ui; // ui: screen pixels per 100 of the size that text is meant to have; 0 = 100
 };
 static_assert(sizeof(Ask) == 80);
+constexpr u32 kMaxFind = 64; // bytes that may follow an Ask: show the nodes whose names hold them
 
-// Then spots, lines, the picked node's links, the nodes that an agent works on now, words, text. The first 3 words are
+// What osm says about a node, one byte. The picture shows it; it is not part of the graph.
+enum : u8 { kLives = 1, kInScope = 2, kOutside = 4, kLooked = 8, kTested = 16, kFinding = 32, kNew = 64, kMissing = 128 };
+
+// Then spots, lines, the picked node's links, the nodes that an agent works on now, words, text. The first 4 words are
 // about the picked node, if there is one; then come `news` lines of what the agent does.
 struct SceneHead {
     u32 magic, same; // same: nothing new, nothing follows
@@ -40,7 +50,11 @@ struct SceneHead {
     u32 live, news;
     u32 hidden, focus; // nodes that the user has hidden; focus: all but one node and what is around it
     double cx, cy;     // the middle of what is shown; extent is from there
-    u32 still, spare;  // still: nothing is to move by itself
+    u32 still, how;    // still: nothing is to move by itself; how: kWork, one of kOnly, kNothing
+    u32 found, can;    // nodes that match; can: kTest if the picked node can be tested
+    u32 fresh, missing; // since the user's last visit: new nodes, and hosts that are no longer there
+    double fx, fy, freach; // all matches lie within freach of here
+    u32 rings, spare; // so many of the spots, the first ones, are no nodes but lie behind them
 };
-static_assert(sizeof(SceneHead) == 152);
-constexpr u32 kSceneMagic = 0x0453474f; // "OGS", 4. Another number for each change of these structs: internal/graph replaces an engine that has another one
+static_assert(sizeof(SceneHead) == 200);
+constexpr u32 kSceneMagic = 0x0553474f; // "OGS", 5. Another number for each change of these structs: internal/graph replaces an engine that has another one

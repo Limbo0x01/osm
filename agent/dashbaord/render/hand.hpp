@@ -24,7 +24,10 @@ struct Hand {
         if (still) c.x += x * 260 / c.scale, c.y += y * 260 / c.scale; // about as far as it would glide
         else dx_ = -x * 30, dy_ = -y * 30;
     }
-    void all(const SceneHead& h) { c.x = h.cx, c.y = h.cy, dx_ = dy_ = 0, to_ = fit(h), ax_ = c.w / 2., ay_ = c.h / 2.; }
+    void all(const SceneHead& h) { go(h.cx, h.cy, fit(h)); }
+    void go(double x, double y, double scale) { c.x = x, c.y = y, dx_ = dy_ = 0, to_ = scale, ax_ = c.w / 2., ay_ = c.h / 2.; }
+    void found(const SceneHead& h) { go(h.fx, h.fy, std::min(c.w, c.h) * .4 / std::max(h.freach, 1.)); }
+    void picked(const SceneHead& h) { go(h.x + h.picked_x / h.scale, h.y + h.picked_y / h.scale, std::max(c.scale, std::min(c.w, c.h) * .4 / 30)); }
     double worldx(double x) const { return c.x + (x - c.w / 2.) / c.scale; }
     double worldy(double y) const { return c.y + (y - c.h / 2.) / c.scale; }
 
@@ -76,6 +79,8 @@ struct Desk {
         else if (hand.release()) r.pick(hand.worldx(x), hand.worldy(y));
     }
     void lost() { node_ = false, hand.release(); } // the button went up elsewhere
+    // toggles: such a key, held down, would go on and off.
+    static bool toggles(char k) { return k == 'm' || k == 'w' || k == 't' || (k >= '1' && k <= '4'); }
     // key takes a letter in lower case; "" is the Delete key. It returns whether it means anything.
     bool key(std::string_view k) {
         const bool on = r.head.picked;
@@ -86,14 +91,35 @@ struct Desk {
         else if (k == "s" && on) r.act(kFocus);
         else if (k == "h" && on) r.act(kHide);
         else if (k == "" && on) r.act(kDelete);
+        else if (k == "t" && r.head.can & kTest) r.act(kTest);
+        else if (k == "w") r.act(kWork);
+        else if (k.size() == 1 && k[0] >= '1' && k[0] <= '4') r.act(Renderer::kFilters[k[0] - '1'].what);
         else return false;
+        return true;
+    }
+    // typed takes a key first, by its name in the browser: "/", "Enter". It returns whether the search has used it.
+    bool typed(std::string_view k) {
+        if (!r.typing) {
+            if (k == "/") return r.menu.clear(), r.typing = true;
+            if (r.find.empty() || !r.menu.empty()) return false;
+            if (k == "Escape") return r.find.clear(), true;
+            if (k == "Enter" || k == "n" || k == "N") return r.act(kNext), true;
+            return false;
+        }
+        if (k == "Escape") r.find.clear(), r.typing = false;
+        else if (k == "Enter") { r.typing = false; if (!r.find.empty()) r.act(kNext); }
+        else if (k == "Backspace") { if (!r.find.empty()) r.find.pop_back(); }
+        else if (k.size() == 1 && k[0] >= ' ' && k[0] < 127) { if (r.find.size() < kMaxFind) r.find += k; }
+        else return k == "Delete";
         return true;
     }
     // follow is to be called for each frame, and says whether there is something new to draw.
     bool follow(double now) {
         const bool fresh = r.follow(hand.c, now);
         hand.still = r.still;
-        if (r.to_fly()) hand.all(r.head);
+        if (const auto to = r.to_fly(); to == Renderer::kToAll) hand.all(r.head);
+        else if (to == Renderer::kToFound) hand.found(r.head);
+        else if (to == Renderer::kToPicked && r.head.picked) hand.picked(r.head);
         return fresh;
     }
 
@@ -103,9 +129,17 @@ private:
 };
 
 inline std::string note_of(const Renderer& r, double ms) {
-    char s[250], hidden[60] = "";
+    char s[400], hidden[60] = "", news[80] = "";
+    std::string only;
+    for (auto& f : Renderer::kFilters)
+        if (r.head.how & f.what) only = r.head.how & kNothing ? std::string(f.none) + ", so all is shown   " : "o" + std::string(f.menu + 1) + " (" + f.key + ")   ";
+    if (r.head.fresh + r.head.missing) {
+        int n = std::snprintf(news, sizeof news, "%u new", r.head.fresh);
+        if (r.head.missing) n += std::snprintf(news + n, sizeof news - size_t(n), ", %u gone", r.head.missing);
+        std::snprintf(news + n, sizeof news - size_t(n), " since last time (4)   ");
+    }
     if (r.head.hidden) std::snprintf(hidden, sizeof hidden, "%s%u hidden (A shows all)   ", r.head.focus ? "focus, " : "", r.head.hidden);
-    std::snprintf(s, sizeof s, r.lost ? "the graph engine does not answer: open the graph again with /graph" : "%s%s%u nodes, %u edges   drawn: %llu and %llu   %.1f ms", r.calm ? "" : r.still ? "animation off (M)   " : "animation on (M)   ", hidden, r.head.nodes, r.head.edges,
+    std::snprintf(s, sizeof s, r.lost ? "the graph engine does not answer: open the graph again with /graph" : "%s%s%s%s%u nodes, %u edges   drawn: %llu and %llu   %.1f ms", r.calm ? "" : r.still ? "animation off (M)   " : "animation on (M)   ", only.c_str(), hidden, news, r.head.nodes, r.head.edges,
                   (unsigned long long)r.stats.spots, (unsigned long long)r.stats.lines, ms);
     return s;
 }

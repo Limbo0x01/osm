@@ -159,7 +159,7 @@ func TestLive(t *testing.T) {
 	defer cancel()
 	c := &conn{path: filepath.Join(folder(m.File()), "sock")}
 	defer c.close()
-	go watch(ctx, c, m.File())
+	go watch(ctx, c, m.File(), time.Time{}, Chat{})
 	until := func(what string, ok func(nodes, live uint32, text string) bool) {
 		t.Helper()
 		for begun := time.Now(); ; time.Sleep(20 * time.Millisecond) {
@@ -257,7 +257,7 @@ func TestEngineOfAnotherOsm(t *testing.T) {
 	until("the other engine", func() bool { runs, _ := speaks(sock); return runs })
 	ctx, cancel := context.WithCancel(context.Background())
 	ready, shown := make(chan bool, 1), make(chan error, 1)
-	go func() { shown <- Show(ctx, dir, "acme.test", func(string, bool) { ready <- true }) }()
+	go func() { shown <- Show(ctx, dir, "acme.test", Chat{}, func(string, bool) { ready <- true }) }()
 	<-ready
 	other.Process.Signal(os.Interrupt)
 	<-over
@@ -276,7 +276,7 @@ func TestShow(t *testing.T) {
 		t.Skip("osm-graph is not in the PATH")
 	}
 	dir := t.TempDir()
-	if err := Show(context.Background(), dir, "nobody.test", nil); err == nil || !strings.Contains(err.Error(), "/recon") {
+	if err := Show(context.Background(), dir, "nobody.test", Chat{}, nil); err == nil || !strings.Contains(err.Error(), "/recon") {
 		t.Fatal(err)
 	}
 	m, err := recon.Open(dir, "acme.test")
@@ -286,7 +286,14 @@ func TestShow(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ready, over := make(chan string, 1), make(chan error, 1)
-	go func() { over <- Show(ctx, dir, "acme.test", func(u string, _ bool) { ready <- u }) }()
+	wished := make(chan string, 1)
+	visited := filepath.Join(dir, "acme.test.graph", "visited")
+	os.MkdirAll(filepath.Dir(visited), 0o700)
+	os.WriteFile(visited, nil, 0o600)
+	os.Chtimes(visited, time.Time{}, time.Now().Add(-time.Hour)) // so all of this is new
+	chat := Chat{Scope: func() (string, func(string) bool) { return "a", func(n string) bool { return n == "a.acme.test" } },
+		Test: func(kind, name string) { wished <- kind + " " + name }}
+	go func() { over <- Show(ctx, dir, "acme.test", chat, func(u string, _ bool) { ready <- u }) }()
 	var url string
 	select {
 	case url = <-ready:
@@ -330,13 +337,50 @@ func TestShow(t *testing.T) {
 	}
 	until(3) // it grows while somebody looks
 
+	// The page finds a host by a part of its name, sees what is new, and asks for a test of what is in the scope.
+	const pick, picked, foundAt, canAt, freshAt = 48, 64, 152, 156, 160
+	find := func(name string, flags uint32) []byte {
+		code, b := get("POST", url+"scene", "", append(ask(0, 0, 10, flags), name...))
+		if code != 200 || binary.LittleEndian.Uint32(b[foundAt:]) != 1 {
+			t.Fatalf("%s: %d %q", name, code, b)
+		}
+		return b
+	}
+	const test, next = 1 << 16, 1 << 17
+	for i := 0; binary.LittleEndian.Uint32(find("a.ac", 0)[freshAt:]) != 3; i++ {
+		if i == 100 {
+			t.Fatal("nothing is new")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if b := find("b.ac", next); binary.LittleEndian.Uint32(b[canAt:]) != 0 || !bytes.Contains(b, []byte("not in the scope")) {
+		t.Errorf("%q", b)
+	}
+	b := find("a.ac", next)
+	if binary.LittleEndian.Uint32(b[canAt:]) != test {
+		t.Errorf("%q", b)
+	}
+	q := ask(0, 0, 10, test)
+	copy(q[pick:], b[picked:picked+8])
+	if code, _ := get("POST", url+"scene", "", q); code != 200 {
+		t.Fatal(code)
+	}
+	select {
+	case s := <-wished:
+		if s != "subdomain a.acme.test" {
+			t.Error(s)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the wish never came")
+	}
+
 	root := url[:strings.Index(url[7:], "/")+7]
 	for _, c := range []struct {
 		method, url, host string
 		body              []byte
 		want              int
 	}{{"GET", url, "", nil, 200}, {"GET", url + "graph.wasm", "", nil, 200}, {"GET", url, "evil.test", nil, 403}, {"POST", root + "/scene", "", ask(0, 0, 10, 0), 404},
-		{"GET", root + "/", "", nil, 404}, {"POST", url + "scene", "", []byte("x"), 400}, {"POST", url + "scene", "", ask(0, 0, math.NaN(), 0), 502}, {"GET", url + "scene", "", nil, 404}} {
+		{"GET", root + "/", "", nil, 404}, {"POST", url + "scene", "", []byte("x"), 400}, {"POST", url + "scene", "", append(ask(0, 0, 10, 0), make([]byte, 65)...), 400}, {"POST", url + "scene", "", ask(0, 0, math.NaN(), 0), 502}, {"GET", url + "scene", "", nil, 404}} {
 		if code, _ := get(c.method, c.url, c.host, c.body); code != c.want {
 			t.Errorf("%s %s host %q: %d, not %d", c.method, c.url, c.host, code, c.want)
 		}
@@ -361,7 +405,7 @@ func TestShowTheTestGraph(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ready, over := make(chan string, 1), make(chan error, 1)
-	go func() { over <- Show(ctx, dir, Test, func(u string, _ bool) { ready <- u }) }()
+	go func() { over <- Show(ctx, dir, Test, Chat{}, func(u string, _ bool) { ready <- u }) }()
 	select {
 	case u := <-ready:
 		res, err := http.Post(u+"scene", "", bytes.NewReader(ask(0, 0, 10, 0)))

@@ -40,6 +40,7 @@ const (
 	Paste
 	Newline  // Alt+Enter: a line break inside the input
 	Resize   // the window changed size: nothing to apply, only a redraw
+	Wish     // no key: something that the user chose elsewhere, in Text
 	Click    // left button press (SGR 1006): X, Y are 1-based terminal columns/rows
 	WheelUp  // mouse wheel up: scroll the scrollback (3 lines a notch)
 	WheelDn  // mouse wheel down

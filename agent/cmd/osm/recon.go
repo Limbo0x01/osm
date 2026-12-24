@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"osm/internal/graph"
+	"osm/internal/scope"
 	"osm/internal/term"
 	"osm/internal/tools"
 )
@@ -113,10 +116,11 @@ func (c *chat) graph(target string) {
 	if test {
 		c.say(term.Dim, "making the test graph: some seconds, and about 600 MB of memory until you close it ...")
 	}
+	c.shareScope()
 	ctx, cancel := context.WithCancel(context.Background())
 	url, over, window := make(chan string, 1), make(chan error, 1), false
 	go func() {
-		over <- graph.Show(ctx, reconDir(c.o.Home), target, func(u string, w bool) { window = w; url <- u })
+		over <- graph.Show(ctx, reconDir(c.o.Home), target, graph.Chat{Scope: c.scopeNow, Test: c.wish}, func(u string, w bool) { window = w; url <- u })
 	}()
 	select {
 	case u := <-url:
@@ -134,13 +138,70 @@ func (c *chat) graph(target string) {
 				c.say(term.Yellow, "osm runs on a server: first run this on your own computer and leave it open\n  "+t)
 			}
 		}
-		c.say(term.Dim, "drag a node to move it, or the picture beside it; the wheel zooms, a click shows a node's links. A right click copies its name (another one in osm pastes it) and has a menu: focus, hide, delete. F shows everything, M turns animation off for a slow computer. /graph closes it")
+		c.say(term.Dim, "drag a node to move it, or the picture beside it; the wheel zooms, a click shows a node's links. A right click copies its name (another one in osm pastes it) and has a menu: test it, focus, hide, delete. / finds nodes by name; 1 to 4 show only findings, live hosts, what is in scope, or what is new; W colors hosts by the work done on them. F shows everything, M turns animation off for a slow computer. /graph closes it")
 		if test {
 			c.say(term.Plain, "zoom and drag, and watch the last number at the bottom right: how long a picture takes. Under 16 ms is smooth")
 		}
 	case err := <-over:
 		cancel()
 		c.say(term.Red, err.Error())
+	}
+}
+
+// shareScope gives the scope, as it is now, to the graph's own goroutine.
+func (c *chat) shareScope() {
+	if sc, err := scope.Parse(c.cfg.Scope); err == nil {
+		c.shared.Store(&sc)
+	}
+}
+
+func (c *chat) scopeNow() (string, func(string) bool) {
+	sc := c.shared.Load()
+	if sc == nil {
+		return "", nil
+	}
+	return sc.String(), func(target string) bool { return inScope(*sc, "", target) }
+}
+
+func inScope(sc scope.Scope, kind, name string) bool {
+	if a, err := netip.ParseAddr(name); err == nil && a.Is6() {
+		name = "[" + name + "]"
+	}
+	if kind != "url" {
+		name = "https://" + name
+	}
+	return sc.CheckURL(name) == nil
+}
+
+// wish: the user chose "Test this" on the graph. It goes to the key loop, like what they type.
+func (c *chat) wish(kind, name string) {
+	c.kmu.Lock()
+	defer c.kmu.Unlock()
+	if !c.shut {
+		select { // never block
+		case c.keys <- term.Key{Code: term.Wish, Text: kind + "\t" + name}:
+		default:
+		}
+	}
+}
+
+// A node's name comes from the target: only what can be nothing but an address goes on the input line.
+var plainAddress = regexp.MustCompile(`^[A-Za-z0-9_\[][A-Za-z0-9._~:/%@+=,\[\]-]{0,300}$`)
+
+// wished puts the task on the input line, where the user reads it and starts it with Enter, or doesn't.
+func (c *chat) wished(text string) {
+	kind, name, _ := strings.Cut(text, "\t")
+	sc, err := scope.Parse(c.cfg.Scope)
+	switch {
+	case !plainAddress.MatchString(name):
+		c.notice = "that node's name is no plain address: type the task yourself"
+	case err != nil || !inScope(sc, kind, name):
+		c.notice = name + " is not in the scope: /scope changes it"
+	case c.answer != nil || c.queued || strings.TrimSpace(c.line.Text()) != "":
+		c.notice = "the graph asks to test " + name + ", but the input line is in use: clear it and ask again"
+	default:
+		c.line.Set("test " + name)
+		c.notice = "from the graph: Enter starts it, Ctrl-U clears it"
 	}
 }
 

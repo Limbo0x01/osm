@@ -298,6 +298,12 @@ func (t *Tools) recon(ctx context.Context, name string, str func(string) string,
 		return t.reconPorts(ctx, m, str("targets"))
 	case "recon_map":
 		about := strings.TrimSpace(str("about"))
+		if q := strings.TrimSpace(str("ask")); q != "" {
+			if n, k := recon.Normal(about); k != "" && m.Known(n) {
+				about = n
+			}
+			return Result{Out: t.Box.Limit(m.Ask(q, about), 0), Input: strings.TrimSpace(q + " " + about)}
+		}
 		if about == "" {
 			return Result{Out: m.View(MaxOut), Input: "map"}
 		}
