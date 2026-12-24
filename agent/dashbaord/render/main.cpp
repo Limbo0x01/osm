@@ -216,7 +216,7 @@ static int window(Source::Get get) {
     double last = clock_s(), ms = 0;
     bool dirty = true;
     auto copy = [&](Time at) { clip = r.name(), XSetSelectionOwner(x, clipboard, win, at), r.copied(clock_s()); };
-    std::printf("%s\ndrag: a node, or the picture, wheel: zoom, click: a node and its links, right click: copy its name, and a menu, C: copy, F: everything, Q: quit\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+    std::printf("%s\ndrag: a node, or the picture, wheel: zoom, click: a node and its links, right click: copy its name, and a menu, C: copy, F: everything, M: animation off or on, Q: quit\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
     for (;;) {
         while (XPending(x)) {
             XEvent e;

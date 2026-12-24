@@ -99,7 +99,7 @@ static bool wheel(int, const EmscriptenWheelEvent* e, void*) {
 static bool key(int, const EmscriptenKeyboardEvent* e, void*) {
     Hand& hand = desk->hand;
     std::string k = e->key;
-    if (k == "Z" || k == "S" || k == "H" || k == "A" || k == "F") k[0] = char(k[0] + 32);
+    if (k == "Z" || k == "S" || k == "H" || k == "A" || k == "F" || k == "M") k[0] = char(k[0] + 32);
     if (k == "z" && (e->ctrlKey || e->metaKey) && !e->altKey) { desk->key(k), touched(); return true; }
     if ((k == "c" || k == "C") && !e->altKey && !e->shiftKey && !r->name().empty()) { copy_text(r->name().c_str()); return true; } // also Ctrl+C
     if (e->ctrlKey || e->metaKey || e->altKey) return false;
@@ -126,7 +126,7 @@ int main() {
     emscripten_webgl_make_context_current(gl);
     r = new Renderer(source);
     desk = new Desk(*r);
-    r->still = EM_ASM_INT({ return matchMedia("(prefers-reduced-motion: reduce)").matches; });
+    r->still = r->calm = EM_ASM_INT({ return matchMedia("(prefers-reduced-motion: reduce)").matches; });
     last = emscripten_get_now() / 1000;
     resized(0, nullptr, nullptr);
     emscripten_set_resize_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, false, resized);

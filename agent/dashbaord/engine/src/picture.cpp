@@ -1,6 +1,9 @@
 #include "picture.hpp"
 
+#include <unistd.h>
+
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -36,7 +39,7 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
     const u64 version = v.version + doing.count; // both only grow, so no two pictures share it
     h.version = version, h.nodes = u32(v.spot.size()), h.edges = g.edges();
     h.x = a.x, h.y = a.y, h.scale = a.scale, h.extent = v.extent, h.unit = v.unit() / v.k;
-    h.hidden = v.hidden, h.focus = v.focus, h.cx = v.cx, h.cy = v.cy;
+    h.hidden = v.hidden, h.focus = v.focus, h.cx = v.cx, h.cy = v.cy, h.still = doing.still;
     auto bytes = [](std::string& s, const auto& items) { s.append(reinterpret_cast<const char*>(items.data()), items.size() * sizeof items[0]); };
     std::string out;
     if (a.flags & kIfNew && a.version == version) {
@@ -161,11 +164,12 @@ void Picture::live(const void* from, std::string_view lines) {
     std::lock_guard k(m_);
     from_ = from;
     if (n.nodes == live_.nodes && n.news == live_.news) return;
-    n.count = live_.count + 1, live_ = std::move(n);
+    n.count = live_.count + 1, n.still = live_.still, live_ = std::move(n);
 }
 
 // A line per change: "m ID X Y", "h ID" hidden, "d ID" deleted.
 void Picture::load_edits() {
+    live_.still = access(still_file().c_str(), F_OK) == 0;
     std::ifstream f(file_ + ".edits");
     char what;
     u64 id;
@@ -178,6 +182,7 @@ void Picture::load_edits() {
         if (what == 'm' && in >> x >> y && std::isfinite(x + y)) edits_.moved[id] = {x, y};
     }
 }
+std::string Picture::still_file() const { return (std::filesystem::absolute(file_).parent_path().parent_path() / "graph-still").string(); }
 void Picture::save_edits() {
     if (edits_saved_) return;
     const std::string to = file_ + ".edits", tmp = to + ".tmp";
@@ -193,6 +198,11 @@ void Picture::save_edits() {
 
 // edit does what the user wants with the picked node. m_ is held.
 void Picture::edit(const Ask& a) {
+    if (a.flags & kStill) {
+        live_.still = !live_.still, live_.count++;
+        if (live_.still) std::ofstream(still_file()).flush(); // if it can't be written, it holds until the engine ends
+        else std::remove(still_file().c_str());
+    }
     const u32 what = a.flags & (kMove | kHide | kDelete | kFocus | kShow | kUndo);
     if (!what || !view_) return;
     if (what == kUndo) {

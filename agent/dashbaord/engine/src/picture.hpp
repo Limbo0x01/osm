@@ -12,6 +12,7 @@ struct Live {
     std::vector<std::pair<std::string, std::string>> nodes; // type and value of what it works on
     std::vector<std::string> news;                          // its latest calls, the newest last
     u64 count = 0;                                          // of changes
+    bool still = false;                                     // the user wants no animation
 };
 
 // What the user did to the picture. Kept in a file of its own, by the nodes' IDs.
@@ -32,7 +33,7 @@ public:
     std::string answer(const Ask& a);
     // live takes lines: "n TYPE VALUE" or "l TEXT", with tabs between. from: who says it. Once they are gone, so is it.
     void live(const void* from, std::string_view lines);
-    void gone(const void* from) { if (std::lock_guard l(m_); from_ == from) from_ = nullptr, live_ = {{}, {}, live_.count + 1}; }
+    void gone(const void* from) { if (std::lock_guard l(m_); from_ == from) from_ = nullptr, live_ = {{}, {}, live_.count + 1, live_.still}; }
 
 private:
     const Store& store_;
@@ -56,6 +57,7 @@ private:
     std::shared_ptr<const View> build(u64& at, const Edits& e);
     void edit(const Ask& a);
     void load_edits();
+    std::string still_file() const; // is there: no animation. Beside the graphs, so it holds for all of them
     void save_edits();
     void save();
 };

@@ -91,7 +91,7 @@ func (c *chat) graph(target string) {
 				c.say(term.Yellow, "osm runs on a server: first run this on your own computer and leave it open\n  "+t)
 			}
 		}
-		c.say(term.Dim, "drag a node to move it, or the picture beside it; the wheel zooms, a click shows a node's links. A right click copies its name (another one in osm pastes it) and has a menu: focus, hide, delete. F shows everything. /graph closes it")
+		c.say(term.Dim, "drag a node to move it, or the picture beside it; the wheel zooms, a click shows a node's links. A right click copies its name (another one in osm pastes it) and has a menu: focus, hide, delete. F shows everything, M turns animation off for a slow computer. /graph closes it")
 	case err := <-over:
 		cancel()
 		c.say(term.Red, err.Error())
