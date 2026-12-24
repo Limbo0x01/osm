@@ -330,8 +330,16 @@ func (t *Tools) recon(ctx context.Context, name string, str func(string) string,
 		if err != nil {
 			return t.refuse(in, err.Error())
 		}
+		out := fmt.Sprintf("noted as #%d", l.ID)
+		if str("verdict") == "" {
+			out += ". Check it, then close it with verdict yes and proof, or no and a reason"
+		} else if err := m.Judge(l.ID, str("verdict"), str("proof"), str("reason")); err != nil {
+			out += ", still open: " + err.Error()
+		} else {
+			out += " and closed"
+		}
 		m.Save()
-		return Result{Out: fmt.Sprintf("noted as #%d. Check it, then close it with verdict yes and proof, or no and a reason", l.ID), Input: in}
+		return Result{Out: out, Input: in}
 	}
 	if err := m.Judge(id, str("verdict"), str("proof"), str("reason")); err != nil {
 		return t.refuse(in, err.Error())

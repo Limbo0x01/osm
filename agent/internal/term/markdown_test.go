@@ -67,12 +67,37 @@ func TestMarkdownTables(t *testing.T) {
 	if got := s.Markdown("| a | b |\n| 1 | 2 |", 8); got[0] != "| a | b |" { // 13 wide on an 8-column screen
 		t.Fatalf("too wide: %q", got)
 	}
+	got = strings.Join(s.Markdown("| host | how known |\n|---|---|\n| a.acme.test | certs and dns, twice |\n| b | x |", 32), "\n")
+	want = "┌─────────────┬────────────────┐\n" +
+		"│ host        │ how known      │\n" +
+		"├─────────────┼────────────────┤\n" +
+		"│ a.acme.test │ certs and dns, │\n" +
+		"│             │ twice          │\n" +
+		"├─────────────┼────────────────┤\n" +
+		"│ b           │ x              │\n" +
+		"└─────────────┴────────────────┘"
+	if got != want {
+		t.Fatalf("wrapped:\n%s\nwant:\n%s", got, want)
+	}
 	for _, c := range []struct {
 		text string
 		want int
 	}{{"intro\n| a |\n| 1 |", 6}, {"| a |\n| 1 |", 0}, {"intro\n| a |\nafter", 17}, {"no table", 8}} {
 		if got := TableEnd(c.text); got != c.want {
 			t.Errorf("TableEnd(%q) = %d, want %d", c.text, got, c.want)
+		}
+	}
+}
+
+// *emphasis* is italic; the stars of a scope, a glob or a product stay.
+func TestMarkdownItalics(t *testing.T) {
+	s := NewScreen(nil, true)
+	if got := s.Markdown("the *only* host (*very odd*).", 80)[0]; got != "the \x1b[3monly\x1b[0m host (\x1b[3mvery odd\x1b[0m)." {
+		t.Errorf("%q", got)
+	}
+	for _, l := range []string{"*.acme.test, *.b.test and *.web-pr.*", "2*3*4", "a * b * c", "SELECT * FROM t; ls *a*b"} {
+		if got := s.Markdown(l, 80)[0]; got != l {
+			t.Errorf("%q became %q", l, got)
 		}
 	}
 }

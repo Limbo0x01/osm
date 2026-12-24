@@ -2224,6 +2224,9 @@ func TestWordsAndCallsAreToldApart(t *testing.T) {
 	if got := c.viewLines(&c.views[0], 80)[0]; !strings.HasPrefix(got, "\x1b[31m●") {
 		t.Fatalf("a refused call isn't red: %q", got)
 	}
+	if got := c.viewLines(&toolView{tool: "recon_lookup", out: []string{"[step 60, failed] no answer"}}, 80)[0]; !strings.HasPrefix(got, "\x1b[31m●") {
+		t.Fatalf("a failed lookup isn't red: %q", got)
+	}
 	for tool, want := range map[string]string{"recon_lookup": "Recon lookup", "read": "Read", "mcp__burp__send_request": "mcp__burp__send_request"} {
 		if got := toolName(tool); got != want {
 			t.Errorf("toolName(%s) = %q", tool, got)

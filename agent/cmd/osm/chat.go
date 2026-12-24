@@ -2191,6 +2191,9 @@ const (
 	viewMaxLines  = 120 // lines shown expanded; the rest lives in state.json / the spill file
 )
 
+// failedRE: osm refused the call, or its lookup got no answer.
+var failedRE = regexp.MustCompile(`^(\(not run|\[step \d+, failed\])`)
+
 // viewLines renders one tool event: collapsed = header + first 3 lines + "+N lines"; open = up to viewMaxLines
 // and a "collapse" line. A click on its ● or on that line's ▴ toggles it. The ● is green, or red if the call failed.
 func (c *chat) viewLines(v *toolView, w int) []string {
@@ -2204,7 +2207,7 @@ func (c *chat) viewLines(v *toolView, w int) []string {
 		st, mark = term.Red, fmt.Sprintf("  ✗ exit %d · %s", r.Exit, took(r.Took))
 	case r.Ran:
 		mark = "  " + took(r.Took)
-	case len(v.out) > 0 && strings.HasPrefix(v.out[0], "(not run"):
+	case len(v.out) > 0 && failedRE.MatchString(v.out[0]):
 		st = term.Red
 	}
 	dot := s.Style(map[bool]term.Style{true: term.Marked, false: st}[v.mark], "●") + s.Style(term.Bold, " "+name)

@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 var (
@@ -22,7 +23,7 @@ type cell struct {
 // Markdown renders a model's answer for the terminal: **bold**, `code`, # headings, - bullets, > quotes, ```
 // blocks (colored by their language tag, see Highlighter), | tables | (drawn as boxes) and --- rules,
 // word-wrapped to width. Every piece goes through Style, so it is cleaned.
-// shortcut: no italics (underscores in identifiers), nested lists only by their indent, tables as written.
+// shortcut: no _italics_ (underscores in identifiers), nested lists only by their indent, tables as written.
 func (s *Screen) Markdown(text string, width int) []string {
 	var out []string
 	code := false
@@ -67,7 +68,10 @@ func (s *Screen) Markdown(text string, width int) []string {
 	return out
 }
 
-// inline splits a line into styled runes: **bold** and `code`, each only when its closing mark is on the line.
+// starRE: *emphasis*, its marks at the ends of words: *.acme.test and 2*3*4 keep their stars.
+var starRE = regexp.MustCompile(`^\*([\pL\pN](?:[^*` + "`" + `]*[\pL\pN])?)\*(?:[^\pL\pN*]|$)`)
+
+// inline splits a line into styled runes: **bold**, *italic* and `code`, each only when its closing mark is on the line.
 func inline(l string, base Style) []cell {
 	var cs []cell
 	rs := []rune(l)
@@ -88,6 +92,14 @@ func inline(l string, base Style) []cell {
 				i++
 				continue
 			}
+		case rs[i] == '*' && (i == 0 || !unicode.IsLetter(rs[i-1]) && !unicode.IsDigit(rs[i-1])):
+			if m := starRE.FindStringSubmatch(string(rs[i:])); m != nil {
+				for _, r := range m[1] {
+					cs = append(cs, cell{r, Italic})
+				}
+				i += len([]rune(m[1])) + 1
+				continue
+			}
 		}
 		st := base
 		if bold {
@@ -101,14 +113,21 @@ func inline(l string, base Style) []cell {
 // wrap breaks cells at spaces to fit width; prefix starts the first line, spaces of its width the rest.
 func (s *Screen) wrap(prefix string, cs []cell, width int) []string {
 	pw := StrWidth(prefix)
-	room := max(width-pw, 10)
-	w := func(cs []cell) int {
-		n := 0
-		for _, c := range cs {
-			n += RuneWidth(c.r)
+	lines := fold(cs, max(width-pw, 10))
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		lead := strings.Repeat(" ", pw)
+		if i == 0 {
+			lead = prefix
 		}
-		return n
+		out[i] = s.Style(Plain, lead) + s.join(l)
 	}
+	return out
+}
+
+// fold breaks cells at spaces into lines of at most room columns, at least one line.
+func fold(cs []cell, room int) [][]cell {
+	w := cellsWidth
 	var lines [][]cell
 	var cur []cell
 	for len(cs) > 0 {
@@ -141,16 +160,7 @@ func (s *Screen) wrap(prefix string, cs []cell, width int) []string {
 		}
 		cur = append(cur, word...)
 	}
-	lines = append(lines, cur)
-	out := make([]string, len(lines))
-	for i, l := range lines {
-		lead := strings.Repeat(" ", pw)
-		if i == 0 {
-			lead = prefix
-		}
-		out[i] = s.Style(Plain, lead) + s.join(l)
-	}
-	return out
+	return append(lines, cur)
 }
 
 func (s *Screen) join(cs []cell) string {
@@ -171,7 +181,8 @@ func (s *Screen) join(cs []cell) string {
 }
 
 // table draws markdown table rows as a box, each column as wide as its widest cell, the header (the rows above
-// the |---| rule) bold. Too wide for the screen, the rows are shown as written.
+// the |---| rule) bold. Too wide for the screen, the widest columns give way and their cells wrap; with no room for
+// that either, the rows are shown as written.
 func (s *Screen) table(rows []string, width int) []string {
 	var grid [][][]cell
 	head := 0
@@ -205,6 +216,11 @@ func (s *Screen) table(rows []string, width int) []string {
 	for _, w := range widths {
 		total += w + 3
 	}
+	wraps := total > width
+	for total > width && slices.Max(widths) > 10 {
+		widths[slices.Index(widths, slices.Max(widths))]--
+		total--
+	}
 	if total > width || len(widths) == 0 {
 		var out []string
 		for _, r := range rows {
@@ -221,10 +237,10 @@ func (s *Screen) table(rows []string, width int) []string {
 	}
 	out := []string{rule("┌", "┬", "┐")}
 	for k, row := range grid {
-		if k == head && head > 0 {
+		if k == head && head > 0 || wraps && k > 0 { // wrapped rows need a line between them
 			out = append(out, rule("├", "┼", "┤"))
 		}
-		line := s.Style(Dim, "│")
+		cols, high := make([][][]cell, len(widths)), 1
 		for c, w := range widths {
 			var cs []cell
 			if c < len(row) {
@@ -237,9 +253,20 @@ func (s *Screen) table(rows []string, width int) []string {
 					}
 				}
 			}
-			line += " " + s.join(cs) + strings.Repeat(" ", w-cellsWidth(cs)) + " " + s.Style(Dim, "│")
+			cols[c] = fold(cs, max(w, 2)) // 2: a wide rune fits
+			high = max(high, len(cols[c]))
 		}
-		out = append(out, line)
+		for i := range high {
+			line := s.Style(Dim, "│")
+			for c, w := range widths {
+				var cs []cell
+				if i < len(cols[c]) {
+					cs = cols[c][i]
+				}
+				line += " " + s.join(cs) + strings.Repeat(" ", max(0, w-cellsWidth(cs))) + " " + s.Style(Dim, "│")
+			}
+			out = append(out, line)
+		}
 	}
 	return append(out, rule("└", "┴", "┘"))
 }
