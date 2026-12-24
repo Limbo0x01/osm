@@ -11,7 +11,8 @@
 Shown Edits::shown(const Graph& g, const Layout& l) const {
     Shown s;
     const u32 n = u32(l.at.size());
-    for (auto& [id, to] : moved) if (u32 r = g.find(id); r < n) s.moved.push_back({r, to});
+    for (auto& [id, to] : moved) // farther than a move can go (see edit): it was made in a layout that was far too wide
+        if (u32 r = g.find(id); r < n && std::hypot(to.first, to.second) <= 23 * l.extent) s.moved.push_back({r, to});
     if (hidden.empty() && deleted.empty() && !focus) return s;
     // With a node goes what hangs on it. 1: hidden, 2: out of focus, 3: deleted.
     s.off.resize(n);

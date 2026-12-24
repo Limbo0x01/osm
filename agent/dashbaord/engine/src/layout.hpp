@@ -1,5 +1,6 @@
 // Layout says where each node lies, and keeps it there. A node hangs on the one that reached it first; its children lie
-// in rings around it. Each cluster has some room to grow. A new node takes free room and moves nobody. A cluster that
+// in rings around it. Large ones are packed beside it: with rings, each level of a chain (a.b.c.d.test) would be more than
+// twice as wide as the last. Each cluster has some room to grow. A new node takes free room and moves nobody. A cluster that
 // outgrows its room moves alone, to a place with more; at the top the smaller neighbors make way for it.
 #pragma once
 #include <algorithm>
@@ -10,7 +11,11 @@
 
 class Layout {
 public:
-    struct Place { float x, y, r, in, wide, turn; }; // from the parent; the room; the open ring: inner radius, width, angle used
+    struct Place {
+        float x, y, r, in, wide, turn; // from the parent; the room; the open ring: inner radius, width, angle used
+        float ox = 0, oy = 0;          // the middle of the room and its rings, from the node
+        void put(float cx, float cy) { x = cx - ox, y = cy - oy; } // the middle there
+    };
     std::vector<Place> at;   // by row
     std::vector<u32> up;     // the parent, kNone for a root
     std::vector<u32> order;  // parents before children
@@ -36,11 +41,13 @@ public:
         // From the domains and from what is already there, breadth first.
         std::vector<char> met(n - old);
         size_t walked = old;
+        bool gone = false; // what isn't the target's comes last: an address that both lead to hangs on the target's host
         auto add = [&](u32 i, u32 p) { met[i - old] = 1, up[i] = p, order.push_back(i); };
         const u32 holds = g.rels.find("CONTAINS");
         auto walk = [&](bool all) {
             for (; walked < order.size(); walked++)
                 for (bool in : {false, true})
+                    if (gone || !all || look[order[walked]] != 2)
                     g.each_edge(order[walked], in, [&](u32 e, u32 o) { if ((all || (!in && g.rel[e] == holds)) && o >= old && o < n && !met[o - old]) add(o, order[walked]); return true; });
         };
         for (u32 i = old; i < n; i++) if (root(types[type[i]])) add(i, kNone);
@@ -51,14 +58,17 @@ public:
         }
         walk(false), walked = old;
         // First what an edge leads to (a host's address hangs on the host, not on its network), then what only leads elsewhere.
-        for (bool in : {true, false}) {
-            for (u32 i = old; old && i < n; i++) {
-                if (met[i - old]) continue;
-                u32 p = kNone, left = 256;
-                g.each_edge(i, in, [&](u32, u32 o) { if (o < old) p = std::min(p, o); return --left > 0; });
-                if (p != kNone) add(i, p);
+        for (bool last : {false, true}) {
+            gone = last, walked = old;
+            for (bool in : {true, false}) {
+                for (u32 i = old; old && i < n; i++) {
+                    if (met[i - old]) continue;
+                    u32 p = kNone, left = 256;
+                    g.each_edge(i, in, [&](u32, u32 o) { if (o < old && (gone || look[o] != 2)) p = std::min(p, o); return --left > 0; });
+                    if (p != kNone) add(i, p);
+                }
+                walk(true);
             }
-            walk(true);
         }
         for (u32 i = old; i < n; i++) if (!met[i - old]) add(i, kNone), walk(true);
 
@@ -70,17 +80,16 @@ public:
             u32 c = order[i], p = up[c];
             if (p == kNone) fresh.push_back(c); else if (p < old) tops.push_back(c); else kids[first[p - old + 1]++] = c;
         }
-        auto by_room = [&](u32 a, u32 c) { return at[a].r != at[c].r ? at[a].r < at[c].r : a < c; };
         for (size_t i = n; i-- > old;) {
             u32 p = order[i];
             u32 *b = kids.data() + first[p - old], *e = kids.data() + first[p - old + 1];
-            std::sort(b, e, by_room);
             auto& t = types[type[p]];
-            float in = size(t, cats[type[p]]) * 1.5f, used = rings(b, u32(e - b), in, p);
-            at[p] = {0, 0, b != e ? used * 1.15f : root(t) || t == "subdomain" || t == "ip" ? in * 1.8f : in, used, 0, 0};
+            const float in = middle(p), used = arrange(b, u32(e - b), p);
+            at[p].r = b != e ? used * (used > kLarge ? 1.05f : 1.15f) : root(t) || t == "subdomain" || t == "ip" ? in * 1.8f : in, at[p].in = used;
         }
-        for (u32 c : tops) put(up[c], c);
-        std::sort(fresh.begin(), fresh.end(), [&](u32 a, u32 c) { return by_room(c, a); });
+        kids_.clear(), first_.clear();
+        for (u32 c : tops) if (!at[c].x && !at[c].y) put(up[c], c); // else it came along with another
+        std::sort(fresh.begin(), fresh.end(), [&](u32 a, u32 c) { return smaller(c, a); });
         if (roots_.empty() && fresh.size() < 100000) pack(fresh), roots_ = fresh, measure();
         else for (u32 c : fresh) roots_.push_back(c), settle(c);
         measure();
@@ -112,7 +121,7 @@ public:
                 if (!ok) break;
                 met[c] = 1;
                 const Place& p = at[c];
-                ok = std::isfinite(p.x + p.y + p.r + p.in + p.wide + p.turn) && p.r > 0;
+                ok = std::isfinite(p.x + p.y + p.r + p.in + p.wide + p.turn + p.ox + p.oy) && p.r > 0;
                 if (up[c] == kNone) roots_.push_back(c);
             }
         }
@@ -124,9 +133,58 @@ public:
 
 private:
     static constexpr float kTurn = 6.2831853f;
-    static constexpr u64 kMagic = 0x3159414c474f; // "OGLAY1"
+    static constexpr u64 kMagic = 0x3259414c474f; // "OGLAY2"
+    static constexpr float kLarge = 14; // the room of a child from which on they are packed
     std::vector<u32> roots_;
     Place sky_{};
+    std::vector<u32> kids_, first_; // the children of all, made when an update first needs them
+
+    bool smaller(u32 a, u32 c) const { return at[a].r != at[c].r ? at[a].r < at[c].r : a < c; }
+    float middle(u32 p) const { return size(types[type[p]], cats[type[p]]) * 1.5f; }
+    // arrange lays the children of p out anew and returns the radius of the whole. p's place must be set again.
+    float arrange(u32* kid, u32 n, u32 p) {
+        std::sort(kid, kid + n, [&](u32 a, u32 c) { return smaller(a, c); });
+        at[p].ox = at[p].oy = 0;
+        if (!n || at[kid[n - 1]].r <= kLarge || n > 20000) return rings(kid, n, middle(p), p);
+        std::vector<double> R{middle(p) * 1.02}, X, Y;
+        for (u32 i = n; i--;) R.push_back(at[kid[i]].r * 1.02);
+        pack(R, X, Y);
+        double x = X[1], y = Y[1], r = 0; // the middle of a circle around all: ever smaller steps to what lies farthest out
+        for (int k = 1; k <= 200; k++) {
+            size_t far = 0;
+            r = 0;
+            for (size_t i = 0; i < R.size(); i++) if (double d = std::hypot(X[i] - x, Y[i] - y) + R[i]; d > r) r = d, far = i;
+            const double d = std::hypot(X[far] - x, Y[far] - y);
+            if (k < 200 && d > 0) x += (X[far] - x) / d * (r - R[1]) / (k + 1), y += (Y[far] - y) / d * (r - R[1]) / (k + 1);
+        }
+        for (u32 i = 0; i < n; i++) at[kid[i]].put(float(X[n - i] - X[0]), float(Y[n - i] - Y[0]));
+        at[p].ox = float(x - X[0]), at[p].oy = float(y - Y[0]);
+        return float(r);
+    }
+    // tidy arranges the children of p again if they waste room: each that outgrew its place left a hole.
+    bool tidy(u32 p) {
+        if (first_.empty()) {
+            const size_t n = at.size();
+            first_.resize(n + 2), kids_.resize(n);
+            for (u32 u : up) if (u != kNone) first_[u + 2]++;
+            for (size_t i = 2; i < n + 2; i++) first_[i] += first_[i - 1];
+            for (u32 i = 0; i < n; i++) if (up[i] != kNone) kids_[first_[up[i] + 1]++] = i;
+        }
+        u32* b = kids_.data() + first_[p];
+        const u32 n = first_[p + 1] - first_[p];
+        const Place was = at[p];
+        std::vector<std::pair<u32, Place>> kids;
+        for (u32 i = 0; i < n; i++) kids.push_back({b[i], at[b[i]]});
+        const float used = arrange(b, n, p);
+        if (used * 1.5f > was.in + was.wide) {
+            for (auto& [i, q] : kids) at[i] = q;
+            at[p] = was;
+            return false;
+        }
+        at[p].in = used, at[p].wide = at[p].turn = 0;
+        at[p].put(was.x + was.ox, was.y + was.oy);
+        return true;
+    }
 
     // slot takes a piece of the open ring for a circle, or opens the next ring. No two circles of a ring overlap: each has
     // the wedge that it touches.
@@ -135,21 +193,22 @@ private:
         ring.wide = std::max(ring.wide, 2 * c.r); // nothing lies outside of it, so it can get wider
         if (ring.turn + wedge() > kTurn) ring.in += ring.wide * 1.03f, ring.wide = 2 * c.r, ring.turn = 0;
         float a = wedge(), d = ring.in + ring.wide / 2, w = float(seed * 2654435761u >> 16) / 65536 * kTurn + ring.in + ring.turn + a / 2;
-        c.x = std::cos(w) * d, c.y = std::sin(w) * d;
+        c.put(ring.ox + std::cos(w) * d, ring.oy + std::sin(w) * d);
         ring.turn += a;
     }
     void put(u32 p, u32 c) {
         for (float spare = 1.5f;; spare = 1.15f) { // little for those above, or it would add up
             Place& q = at[p];
             slot(q, at[c], p);
-            float used = q.in + q.wide;
-            if (used <= q.r) return;
-            q.r = used * spare; // so that it happens rarely
+            if (q.in + q.wide <= q.r || (tidy(p) && q.in <= q.r)) return;
+            q.r = (q.in + q.wide) * spare; // so that it happens rarely
             if (up[p] == kNone) return widen(p);
             c = p, p = up[p];
         }
     }
-    bool apart(u32 a, u32 b) const { return std::hypot(at[a].x - at[b].x, at[a].y - at[b].y) >= (at[a].r + at[b].r) * .9999f; }
+    float mx(u32 i) const { return at[i].x + at[i].ox; }
+    float my(u32 i) const { return at[i].y + at[i].oy; }
+    bool apart(u32 a, u32 b) const { return std::hypot(mx(a) - mx(b), my(a) - my(b)) >= (at[a].r + at[b].r) * .9999f; }
     void widen(u32 p) { // a root needs more room
         sky_.turn = kTurn; // it may reach into the open ring
         std::vector<u32> in_the_way;
@@ -158,7 +217,7 @@ private:
         for (u32 q : in_the_way) if (at[q].r > at[p].r) return settle(p);
         for (u32 q : in_the_way) settle(q);
     }
-    double reach(u32 p) const { return std::hypot(at[p].x, at[p].y) + at[p].r; }
+    double reach(u32 p) const { return std::hypot(mx(p), my(p)) + at[p].r; }
     void measure() {
         extent = 1;
         for (u32 p : roots_) extent = std::max(extent, reach(p));
@@ -169,18 +228,18 @@ private:
             if (sky_.turn >= kTurn || sky_.in + sky_.wide < extent * .9999) sky_ = {0, 0, 0, float(extent) * 1.01f, 0, 0};
             slot(sky_, p, 1);
         } else if (roots_.size() == 1) {
-            p.x = p.y = 0;
+            p.put(0, 0);
         } else {
             struct Try { float d, x, y; };
             std::vector<Try> all;
             for (u32 q : roots_)
                 for (int k = 0; q != c && k < 24; k++) {
-                    float w = float(k) * kTurn / 24, d = (at[q].r + p.r) * 1.02f, x = at[q].x + std::cos(w) * d, y = at[q].y + std::sin(w) * d;
+                    float w = float(k) * kTurn / 24, d = (at[q].r + p.r) * 1.02f, x = mx(q) + std::cos(w) * d, y = my(q) + std::sin(w) * d;
                     all.push_back({std::hypot(x, y) + p.r, x, y});
                 }
             std::sort(all.begin(), all.end(), [](const Try& a, const Try& b) { return a.d < b.d; });
             for (auto& t : all) { // the farthest one is always free
-                p.x = t.x, p.y = t.y;
+                p.put(t.x, t.y);
                 if (std::all_of(roots_.begin(), roots_.end(), [&](u32 q) { return q == c || apart(c, q); })) break;
             }
         }
@@ -202,7 +261,7 @@ private:
             for (; i < e; i++) {
                 float a = angle(i);
                 w += a / 2;
-                at[kid[i]].x = std::cos(w) * d, at[kid[i]].y = std::sin(w) * d;
+                at[kid[i]].put(std::cos(w) * d, std::sin(w) * d);
                 w += a / 2 + gap;
             }
             inner += 2 * big * 1.03f;
@@ -212,10 +271,10 @@ private:
 
     // pack lays circles close together, each new one where it is nearest to the middle (Wang et al. 2006, as in d3's
     // packSiblings).
-    void pack(const std::vector<u32>& c) {
-        const size_t n = c.size();
-        auto R = [&](u32 i) { return double(at[c[i]].r) * 1.04; };
-        std::vector<double> X(n), Y(n);
+    static void pack(const std::vector<double>& radius, std::vector<double>& X, std::vector<double>& Y) {
+        const size_t n = radius.size();
+        auto R = [&](u32 i) { return radius[i]; };
+        X.assign(n, 0), Y.assign(n, 0);
         std::vector<u32> next(n), prev(n);
         auto place = [&](u32 b, u32 a, u32 q) { // q touches a and b
             double dx = X[b] - X[a], dy = Y[b] - Y[a], d2 = dx * dx + dy * dy, a2 = (R(a) + R(q)) * (R(a) + R(q)), b2 = (R(b) + R(q)) * (R(b) + R(q));
@@ -260,11 +319,13 @@ private:
                 b = next[a];
             }
         }
-        double mx = 0, my = 0, area = 0;
-        for (u32 i = 0; i < n; i++) { double w = R(i) * R(i); mx += X[i] * w, my += Y[i] * w, area += w; }
-        for (u32 i = 0; i < n; i++) {
-            X[i] -= mx / area, Y[i] -= my / area;
-            at[c[i]].x = float(X[i]), at[c[i]].y = float(Y[i]);
-        }
+    }
+    void pack(const std::vector<u32>& c) { // roots
+        std::vector<double> R, X, Y;
+        for (u32 i : c) R.push_back(at[i].r * 1.04);
+        pack(R, X, Y);
+        double x = 0, y = 0, area = 0;
+        for (size_t i = 0; i < c.size(); i++) { double w = R[i] * R[i]; x += X[i] * w, y += Y[i] * w, area += w; }
+        for (size_t i = 0; i < c.size(); i++) at[c[i]].put(float(X[i] - x / area), float(Y[i] - y / area));
     }
 };

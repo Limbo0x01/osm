@@ -183,6 +183,9 @@ var ipRE = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 // OpenPorts starts the note about a scan: "open ports: 22 ssh OpenSSH 9.6, 443 https".
 const OpenPorts = "open ports: "
 
+// ShodanPorts starts the note about ports that Shodan once saw: "Shodan saw ports 80, 443".
+const ShodanPorts = "Shodan saw ports "
+
 var (
 	pageRE = regexp.MustCompile(`^(:\d+ )?(https?) \d{3}`) // ":8443 https 200 ..."
 	portRE = regexp.MustCompile(`(?:^|, )(\d{1,5})(?: |,|$)`)
