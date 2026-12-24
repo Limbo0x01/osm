@@ -33,3 +33,22 @@ jobs:
         run: go vet ./...
       - name: test
         run: go test -race -count=1 ./...
+
+  graph-engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        sanitize: ["", "address,undefined", "thread"]
+    defaults:
+      run:
+        working-directory: agent/dashbaord/engine
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq g++ cmake libsqlite3-dev
+      - run: cmake -S . -B build -DSANITIZE="${{ matrix.sanitize }}" && cmake --build build -j4
+      - run: setarch -R ctest --test-dir build -j4 --output-on-failure # -R: ThreadSanitizer needs a fixed memory layout
+      - if: matrix.sanitize == ''
+        run: build/graph-bench medium
