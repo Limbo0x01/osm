@@ -1,0 +1,378 @@
+// Package graph shows an investigation as a graph in the browser, while it goes on or afterwards. The graph itself is
+// kept and laid out by the engine, a program of its own (dashbaord/engine). This package starts it, feeds it from the
+// file that recon saves, and serves the page. Recon neither needs nor knows it.
+package graph
+
+import (
+	"context"
+	"crypto/rand"
+	"embed"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"math"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"osm/internal/recon"
+)
+
+//go:embed web
+var web embed.FS
+
+const (
+	kindEvents, kindAsk, kindLive = 1, 3, 4
+	kindDone, kindScene, kindFail = 0x81, 0x83, 0xff
+
+	sceneMagic = 0x0253474f // kSceneMagic in dashbaord/engine/src/scene.hpp
+
+	askSize  = 80
+	maxReply = 256 << 20
+)
+
+// conn is one connection to the engine. It opens itself again after a loss.
+type conn struct {
+	path string
+	mu   sync.Mutex
+	c    net.Conn
+}
+
+func (c *conn) call(kind byte, body []byte) (byte, []byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.c == nil {
+		k, err := net.Dial("unix", c.path)
+		if err != nil {
+			return 0, nil, err
+		}
+		c.c = k
+	}
+	k, b, err := c.talk(kind, body)
+	if err != nil {
+		c.c.Close()
+		c.c = nil
+	}
+	return k, b, err
+}
+
+func (c *conn) talk(kind byte, body []byte) (byte, []byte, error) {
+	c.c.SetDeadline(time.Now().Add(time.Minute))
+	h := make([]byte, 8, 8+len(body))
+	binary.LittleEndian.PutUint32(h, uint32(len(body)))
+	h[4] = kind
+	if _, err := c.c.Write(append(h, body...)); err != nil {
+		return 0, nil, err
+	}
+	if _, err := io.ReadFull(c.c, h[:8]); err != nil {
+		return 0, nil, err
+	}
+	n := binary.LittleEndian.Uint32(h)
+	if n > maxReply {
+		return 0, nil, errors.New("the engine's reply is too long")
+	}
+	b := make([]byte, n)
+	_, err := io.ReadFull(c.c, b)
+	return h[4], b, err
+}
+
+func (c *conn) open() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.c != nil }
+
+func (c *conn) close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.c != nil {
+		c.c.Close()
+		c.c = nil
+	}
+}
+
+func isFile(p string) bool { st, err := os.Stat(p); return err == nil && st.Mode().IsRegular() }
+
+// beside finds a program in osm's own folder, "" if it isn't there.
+func beside(name string) string {
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if p := filepath.Join(filepath.Dir(exe), name); err == nil && isFile(p) {
+		return p
+	}
+	return ""
+}
+
+// engine finds osm-graph: beside osm, or in the PATH.
+func engine() (string, error) {
+	if p := beside("osm-graph"); p != "" {
+		return p, nil
+	}
+	p, err := exec.LookPath("osm-graph")
+	if err != nil {
+		return "", errors.New("the graph isn't built yet: run agent/setup.sh in a terminal, in the folder you cloned osm into. It may ask for your password")
+	}
+	return p, nil
+}
+
+// speaks: an engine runs on sock. pid is its process if it is of another version, as after an update of osm while an older
+// one still has the graph open: what it sends can't be read.
+func speaks(sock string) (runs bool, pid int) {
+	c := &conn{path: sock}
+	defer c.close()
+	q := make([]byte, askSize)
+	binary.LittleEndian.PutUint64(q[16:], math.Float64bits(1)) // pixels per unit
+	binary.LittleEndian.PutUint32(q[64:], 1)
+	binary.LittleEndian.PutUint32(q[68:], 1)
+	k, b, err := c.call(kindAsk, q)
+	if err != nil || k == kindScene && len(b) > 4 && binary.LittleEndian.Uint32(b) == sceneMagic {
+		return err == nil, 0
+	}
+	if u, ok := c.c.(*net.UnixConn); ok {
+		if raw, err := u.SyscallConn(); err == nil {
+			raw.Control(func(fd uintptr) {
+				if p, err := syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED); err == nil {
+					pid = int(p.Pid)
+				}
+			})
+		}
+	}
+	return true, pid
+}
+
+// start runs an engine on dir, unless one runs there already. One of another version is ended first: it saves the graph,
+// and the newest osm goes on with it. stop ends the one that start started.
+func start(dir string) (stop func(), err error) {
+	sock := filepath.Join(dir, "sock")
+	if runs, old := speaks(sock); runs && old == 0 {
+		return func() {}, nil
+	} else if runs {
+		if exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", old)); !strings.HasPrefix(filepath.Base(exe), "osm-graph") {
+			return nil, errors.New("something else answers on " + sock)
+		}
+		syscall.Kill(old, syscall.SIGTERM)
+		for t := time.Now(); syscall.Kill(old, 0) == nil; time.Sleep(20 * time.Millisecond) {
+			if time.Since(t) > 20*time.Second {
+				return nil, errors.New("an older osm still has this graph open and its engine doesn't end: close that osm")
+			}
+		}
+	}
+	p, err := engine()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	var said strings.Builder
+	cmd := exec.Command(p, "serve", dir, "-")
+	cmd.Stderr = &said
+	alive, err := cmd.StdinPipe() // it ends when this closes, so also when osm is killed
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	over := make(chan struct{})
+	go func() { cmd.Wait(); close(over) }()
+	stop = func() {
+		alive.Close() // it saves the layout and ends
+		select {
+		case <-over:
+		case <-time.After(10 * time.Second):
+			cmd.Process.Kill()
+		}
+	}
+	for t := time.Now(); time.Since(t) < 30*time.Second; time.Sleep(20 * time.Millisecond) {
+		if c, err := net.Dial("unix", sock); err == nil {
+			c.Close()
+			return stop, nil
+		}
+		select {
+		case <-over:
+			return nil, fmt.Errorf("the graph engine ended: %s", strings.TrimSpace(said.String()))
+		default:
+		}
+	}
+	stop()
+	return nil, errors.New("the graph engine does not answer")
+}
+
+func newProducer() uint64 {
+	id := make([]byte, 8)
+	rand.Read(id)
+	return binary.LittleEndian.Uint64(id) | 1
+}
+
+// watch sends what is new in the map's file whenever recon has saved it.
+func watch(ctx context.Context, c *conn, file string) {
+	producer, seq := newProducer(), uint64(0)
+	d := &feed{given: map[string]string{}, file: file}
+	var seen time.Time
+	var size int64
+	var left [][]byte // not acknowledged yet
+	for {
+		if st, err := os.Stat(file); err == nil && len(left) == 0 && (!st.ModTime().Equal(seen) || st.Size() != size) {
+			var m recon.Map
+			if b, err := os.ReadFile(file); err == nil && json.Unmarshal(b, &m) == nil {
+				seen, size = st.ModTime(), st.Size()
+				for _, f := range d.frames(&m) {
+					seq++
+					left = append(left, f.bytes(producer, seq))
+				}
+			}
+		}
+		for len(left) > 0 {
+			k, _, err := c.call(kindEvents, left[0])
+			if err != nil || k == kindFail {
+				break // again soon; a repeat counts once
+			}
+			left = left[1:] // done; or refused, and sending it again can't help
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+// remote: nobody sits at a screen here, as on a server. A display that SSH forwards is too slow to count.
+func remote() bool {
+	return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" || os.Getenv("DISPLAY") == ""
+}
+
+// Tunnel is the command that makes the page's address work on the user's own computer when osm runs on a server, "" when
+// it isn't needed. The page itself stays closed to the network.
+func Tunnel(page string) string {
+	u, err := url.Parse(page)
+	if err != nil || !remote() {
+		return ""
+	}
+	host, port, name := "YOUR-SERVER", "", "USER"
+	if f := strings.Fields(os.Getenv("SSH_CONNECTION")); len(f) == 4 { // client, its port, server, its port
+		if ip, err := netip.ParseAddr(f[2]); err == nil && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() { // else it is behind another address
+			host = f[2]
+		}
+		if f[3] != "22" {
+			port = " -p " + f[3]
+		}
+	}
+	if me, err := user.Current(); err == nil {
+		name = me.Username
+	}
+	return fmt.Sprintf("ssh -N%s -L %s:127.0.0.1:%s %s@%s", port, u.Port(), u.Port(), name, host)
+}
+
+// Show opens the graph of target, whose map lies in dir, until ctx ends: in a window if graph-view lies beside osm and
+// there is a screen, and as a page. ready gets the page's address and whether there is a window.
+func Show(ctx context.Context, dir, target string, ready func(page string, window bool)) error {
+	file := recon.Path(dir, target)
+	if _, err := os.Stat(file); err != nil {
+		return fmt.Errorf("there is no investigation of %s yet: /recon %s starts one", target, target)
+	}
+	home := folder(file)
+	stop, err := start(home)
+	if err != nil {
+		return err
+	}
+	defer func() { stop() }()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	key := make([]byte, 16)
+	if _, err := rand.Read(key); err != nil {
+		return err
+	}
+	in, out := &conn{path: filepath.Join(home, "sock")}, &conn{path: filepath.Join(home, "sock")}
+	defer in.close()
+	defer out.close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go watch(ctx, in, file)
+	kept := make(chan struct{})
+	defer func() { cancel(); <-kept }() // before stop
+	go func() {                         // another osm may have started the engine, and it ends with that one
+		defer close(kept)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+			if c, err := net.Dial("unix", filepath.Join(home, "sock")); err == nil {
+				c.Close()
+			} else if s, err := start(home); err == nil {
+				stop() // ours, if we had one, is gone
+				stop = s
+			}
+		}
+	}()
+	path := "/" + hex.EncodeToString(key) + "/"
+	s := &http.Server{Handler: handler(l.Addr().String(), path, out), ReadHeaderTimeout: 10 * time.Second}
+	go func() { <-ctx.Done(); s.Close() }()
+	window := false
+	if p := beside("graph-view"); p != "" && !remote() {
+		w, gone := exec.CommandContext(ctx, p, home), make(chan struct{})
+		if w.Start() == nil {
+			go func() { w.Wait(); close(gone) }()
+			select { // one that can't open ends at once
+			case <-gone:
+			case <-time.After(700 * time.Millisecond):
+				window = true
+			}
+		}
+	}
+	ready("http://"+l.Addr().String()+path, window)
+	if err := s.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// handler serves the page and passes its questions on. What recon found is nobody else's business: the address holds a
+// secret, so other users of this machine and other pages can't ask, and a foreign host name (DNS rebinding) is refused.
+func handler(addr, path string, c *conn) http.Handler {
+	files, _ := fs.Sub(web, "web")
+	mux := http.NewServeMux()
+	mux.Handle(path, http.StripPrefix(path, http.FileServerFS(files)))
+	mux.HandleFunc("POST "+path+"scene", func(w http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(io.LimitReader(r.Body, askSize+1))
+		if err != nil || len(b) != askSize {
+			http.Error(w, "that is no view", http.StatusBadRequest)
+			return
+		}
+		k, out, err := c.call(kindAsk, b)
+		if err != nil || k != kindScene {
+			http.Error(w, "the engine does not answer", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Write(out)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != addr {
+			http.Error(w, "wrong host", http.StatusForbidden)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store")
+		mux.ServeHTTP(w, r)
+	})
+}

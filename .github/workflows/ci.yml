@@ -26,10 +26,29 @@ jobs:
           cache: false # standard library only: nothing to download
       - name: Install as users do (bubblewrap, AppArmor rule, build)
         # setup.sh fails if the sandbox can't run, so the sandbox tests below never skip silently
-        run: sudo apt-get update -qq && ./setup.sh
+        run: sudo apt-get update -qq && DISPLAY=:0 ./setup.sh && test -x osm-graph -a -x graph-view # DISPLAY: the window too
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: vet
         run: go vet ./...
       - name: test
-        run: go test -race -count=1 ./...
+        run: PATH="$PATH:$PWD" go test -race -count=1 ./... # PATH: osm-graph
+
+  graph-engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        sanitize: ["", "address,undefined", "thread"]
+    defaults:
+      run:
+        working-directory: agent/dashbaord/engine
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq g++ cmake libsqlite3-dev
+      - run: cmake -S . -B build -DSANITIZE="${{ matrix.sanitize }}" && cmake --build build -j4
+      - run: setarch -R ctest --test-dir build -j4 --output-on-failure # -R: ThreadSanitizer needs a fixed memory layout
+      - if: matrix.sanitize == ''
+        run: build/graph-bench medium

@@ -1,0 +1,124 @@
+// The browser's side: canvas, mouse and keys. web.sh builds it to graph.js and graph.wasm.
+#include <emscripten/html5.h>
+
+#include "hand.hpp"
+
+static Source source;
+static Renderer* r;
+static Hand hand;
+static bool dirty = true, asked = false;
+static double last, ms;
+
+static bool frame(double, void*) {
+    asked = false;
+    double now = emscripten_get_now() / 1000, dt = std::min(.05, now - last);
+    last = now;
+    bool moving = hand.step(dt, r->head);
+    bool fresh = r->follow(hand.c, now);
+    if (dirty || moving || fresh || r->fading(now)) {
+        dirty = false;
+        auto t = emscripten_get_now();
+        r->draw(hand.c, now, note_of(*r, ms));
+        u32 px;
+        glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, &px); // waits for the GPU: the only way in every browser to learn what a frame costs
+        ms = emscripten_get_now() - t;
+        r->tune(ms, 16.7);
+    }
+    if (dirty || moving || fresh || (r->live() && !r->still) || r->fading(now)) graph_wake(); // a hidden tab gets no frames, so it rests
+    return false;
+}
+
+extern "C" {
+EMSCRIPTEN_KEEPALIVE void graph_wake() { if (!asked) asked = true, emscripten_request_animation_frame(frame, nullptr); }
+EMSCRIPTEN_KEEPALIVE void graph_copied() { r->copied(emscripten_get_now() / 1000), dirty = true, graph_wake(); }
+EMSCRIPTEN_KEEPALIVE void graph_got(Source* s, const char* p, int n) { s->got(p, n), graph_wake(); }
+}
+
+// The browser draws the letters, at just the size they will have.
+EM_JS(void, draw_letters, (double ui, int w, int h, void* to, float* advance), {
+    const c = document.createElement("canvas");
+    c.width = w * 16, c.height = h * 6;
+    const x = c.getContext("2d", {willReadFrequently: true});
+    x.fillStyle = "#fff", x.textBaseline = "alphabetic";
+    x.font = 13 * ui + "px 'DejaVu Sans', Verdana, system-ui, sans-serif";
+    for (let i = 0; i < 96; i++) {
+        const l = i % 16 * w, t = (i >> 4) * h, s = String.fromCharCode(32 + i);
+        if (i == 95) x.fillRect(l, t, w, h);
+        else x.fillText(s, l + Math.round(ui), t + Math.round(13 * ui));
+        HEAPF32[(advance >> 2) + i] = i == 95 ? w : x.measureText(s).width;
+    }
+    const d = x.getImageData(0, 0, c.width, c.height).data;
+    for (let i = 0; i < d.length / 4; i++) HEAPU8[to + i] = d[4 * i + 3];
+});
+
+EM_JS(void, copy_text, (const char* s), { navigator.clipboard.writeText(UTF8ToString(s)).then(() => _graph_copied(), () => {}); });
+
+static double ratio = 0;
+static void touched() { dirty = true, graph_wake(); }
+static bool resized(int, const EmscriptenUiEvent*, void*) {
+    // One pixel of ours is one of the screen, at any zoom of the browser and on any screen.
+    double w, h, now = emscripten_get_device_pixel_ratio();
+    emscripten_get_element_css_size("#c", &w, &h);
+    hand.size(int(std::lround(w * now)), int(std::lround(h * now)));
+    emscripten_set_canvas_element_size("#c", hand.c.w, hand.c.h);
+    if (now != ratio) {
+        if (ratio) hand.rescale(now / ratio);
+        ratio = now;
+        const int lw = int(std::ceil(16 * now)), lh = int(std::ceil(18 * now));
+        std::vector<u8> px(size_t(lw * 16) * size_t(lh * 6));
+        float advance[96];
+        draw_letters(now, lw, lh, px.data(), advance);
+        r->letters(now, lw, lh, lw * 16, lh * 6, px.data(), advance);
+    }
+    touched();
+    return true;
+}
+static bool mouse(int type, const EmscriptenMouseEvent* e, void*) {
+    double x = e->clientX * ratio, y = e->clientY * ratio;
+    if (type == EMSCRIPTEN_EVENT_MOUSEDOWN && e->button == 0) hand.press(x, y);
+    else if (type == EMSCRIPTEN_EVENT_MOUSEMOVE) { if (!e->buttons) { hand.release(); return false; } hand.move(x, y); }
+    else if (type == EMSCRIPTEN_EVENT_MOUSEUP && e->button == 0 && hand.release()) r->pick(hand.worldx(x), hand.worldy(y));
+    touched();
+    return true;
+}
+static bool wheel(int, const EmscriptenWheelEvent* e, void*) {
+    double d = e->deltaY * (e->deltaMode == DOM_DELTA_PIXEL ? 1 : e->deltaMode == DOM_DELTA_LINE ? 33 : 400);
+    hand.zoom(std::exp(-std::clamp(d, -300., 300.) * .0026), e->mouse.clientX * ratio, e->mouse.clientY * ratio, r->head, ratio), touched();
+    return true;
+}
+static bool key(int, const EmscriptenKeyboardEvent* e, void*) {
+    std::string k = e->key;
+    if ((k == "c" || k == "C") && !e->altKey && !e->shiftKey && !r->name().empty()) { copy_text(r->name().c_str()); return true; } // also Ctrl+C
+    if (e->ctrlKey || e->metaKey || e->altKey) return false;
+    double x = hand.c.w / 2., y = hand.c.h / 2.;
+    if (k == "f") hand.all(r->head);
+    else if (k == "+" || k == "=") hand.zoom(1.3, x, y, r->head, ratio);
+    else if (k == "-") hand.zoom(1 / 1.3, x, y, r->head, ratio);
+    else if (k == "ArrowLeft") hand.push(-1, 0);
+    else if (k == "ArrowRight") hand.push(1, 0);
+    else if (k == "ArrowUp") hand.push(0, -1);
+    else if (k == "ArrowDown") hand.push(0, 1);
+    else return false;
+    touched();
+    return true;
+}
+
+int main() {
+    EmscriptenWebGLContextAttributes a;
+    emscripten_webgl_init_context_attributes(&a);
+    a.majorVersion = 2, a.alpha = a.depth = a.antialias = false;
+    auto gl = emscripten_webgl_create_context("#c", &a);
+    if (gl <= 0) { EM_ASM({ document.body.textContent = "This browser has no WebGL2."; }); return 1; }
+    emscripten_webgl_make_context_current(gl);
+    r = new Renderer(source);
+    r->still = EM_ASM_INT({ return matchMedia("(prefers-reduced-motion: reduce)").matches; });
+    last = emscripten_get_now() / 1000;
+    resized(0, nullptr, nullptr);
+    emscripten_set_resize_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, false, resized);
+    emscripten_set_mousedown_callback("#c", nullptr, false, mouse);
+    emscripten_set_mousemove_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, false, mouse);
+    emscripten_set_mouseup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, false, mouse);
+    emscripten_set_wheel_callback("#c", nullptr, false, wheel);
+    emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, false, key);
+    emscripten_set_interval([](void*) { graph_wake(); }, 250, nullptr); // has the graph changed? A hidden tab gets no frame, so it doesn't ask
+}

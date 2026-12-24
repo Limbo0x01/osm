@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.20)
+project(osm_graph_view CXX)
+add_subdirectory(../engine engine)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+add_compile_options(-Wall -Wextra -Wno-missing-field-initializers)
+
+find_package(X11 REQUIRED)
+find_library(EGL EGL REQUIRED)
+find_library(GLES GLESv2 REQUIRED)
+add_executable(graph-view main.cpp)
+target_link_libraries(graph-view graph X11::X11 ${EGL} ${GLES})
+
+enable_testing()

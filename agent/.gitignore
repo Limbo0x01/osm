@@ -1,4 +1,6 @@
 /osm
+/osm-graph
+/graph-view
 /.obsidian/
 __pycache__/
 *.pyc

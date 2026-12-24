@@ -1,0 +1,342 @@
+package graph
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"io"
+	"math"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"osm/internal/recon"
+)
+
+func ask(x, y, scale float64, flags uint32) []byte {
+	var b []byte
+	for _, v := range []float64{x, y, scale, 1e6, 0, 0} {
+		b = binary.LittleEndian.AppendUint64(b, math.Float64bits(v))
+	}
+	b = append(b, make([]byte, 16)...)
+	for _, v := range []uint32{800, 600, flags, 0} {
+		b = binary.LittleEndian.AppendUint32(b, v)
+	}
+	return b
+}
+
+func TestFeedGivesOnlyWhatIsNew(t *testing.T) {
+	m, err := recon.Open(t.TempDir(), "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Record("recon_lookup", "subdomains acme.test", "subfinder", "ok", "x", []recon.Fact{
+		{From: "acme.test", Rel: "subdomain", To: "a.acme.test", Kind: "host", Note: recon.OpenPorts + "22 ssh OpenSSH 9.6, 8443 http nginx"},
+		{From: "acme.test", Rel: "certificate names", To: "other.test", Kind: "domain"}, {From: "acme.test", Rel: "name matches", To: "AS64500", Kind: "asn"}})
+	d := &feed{given: map[string]string{}}
+	fs := d.frames(m)
+	if len(fs) != 1 {
+		t.Fatalf("%d frames", len(fs))
+	}
+	f := fs[0]
+	all := strings.Join(f.strs, "\n")
+	for _, w := range []string{"a.acme.test:8443", "http nginx", "CERTIFICATE_NAMES", "other.test", "acme.test step 1"} {
+		if !strings.Contains(all, w) {
+			t.Errorf("%q is missing in\n%s", w, all)
+		}
+	}
+	for _, r := range f.recs { // whose it is, nobody has shown
+		if r.op == opNode && f.strs[r.a] == "other.test" && r.state != hypothesis {
+			t.Error("other.test must be a hypothesis")
+		}
+		if r.op == opNode && f.strs[r.a] == "a.acme.test" && r.state != observed {
+			t.Error("a host under a confirmed domain is theirs")
+		}
+		if r.op == opEdge && f.strs[r.rel] == "NAME_MATCHES" && r.state != inferred {
+			t.Error("a name that matches is only inferred")
+		}
+	}
+	if fs := d.frames(m); len(fs) != 0 {
+		t.Errorf("nothing is new, and still %d records", len(fs[0].recs))
+	}
+	m.Record("recon_lookup", "dns a.acme.test", "dns", "ok", "x", []recon.Fact{{From: "a.acme.test", Rel: "address", To: "192.0.2.1", Kind: "ip"}})
+	if fs := d.frames(m); len(fs) != 1 || len(fs[0].recs) > 6 {
+		t.Errorf("one address: %+v", fs)
+	}
+}
+
+// A host hangs on the name above it, also on one that no source gave; what isn't theirs stays refuted.
+func TestFeedFollowsNames(t *testing.T) {
+	m, err := recon.Open(t.TempDir(), "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Record("recon_lookup", "subdomains acme.test", "subfinder", "ok", "x", []recon.Fact{
+		{From: "acme.test", Rel: "subdomain", To: "admin.support.acme.test", Kind: "host"}, {From: "acme.test", Rel: "subdomain", To: "support.acme.test", Kind: "host"},
+		{From: "acme.test", Rel: "certificate names", To: "admin.support.acme.test", Kind: "host"}, {From: "acme.test", Rel: "subdomain", To: "x.y.acme.test", Kind: "host"},
+		{From: "acme.test", Rel: "mail sender", To: "vendor.test", Kind: "domain"}})
+	for _, a := range m.Assets {
+		if a.Name == "vendor.test" {
+			a.Own, a.Why = recon.No, "a vendor"
+		}
+	}
+	up := map[string]string{}
+	for _, f := range (&feed{given: map[string]string{}}).frames(m) {
+		for _, r := range f.recs {
+			a, b := f.strs[r.a], f.strs[r.b]
+			if r.op == opEdge && strings.HasSuffix(b, ".acme.test") {
+				if up[b] != "" && up[b] != a {
+					t.Errorf("%s hangs on %s and on %s", b, up[b], a)
+				}
+				up[b] = a
+			}
+			if (r.op == opNode || r.op == opProp) && a == "vendor.test" && r.status != refuted {
+				t.Error("vendor.test isn't theirs")
+			}
+			if r.op == opNode && a == "y.acme.test" && r.state != inferred {
+				t.Error("no source gave y.acme.test")
+			}
+		}
+	}
+	for b, a := range map[string]string{"admin.support.acme.test": "support.acme.test", "support.acme.test": "acme.test", "x.y.acme.test": "y.acme.test", "y.acme.test": "acme.test"} {
+		if up[b] != a {
+			t.Errorf("%s hangs on %q", b, up[b])
+		}
+	}
+}
+
+// What the agent works on beats until the job ends, its calls are listed, and what it asked for and proved is there.
+func TestLive(t *testing.T) {
+	if _, err := exec.LookPath("osm-graph"); err != nil {
+		t.Skip("osm-graph is not in the PATH")
+	}
+	dir := t.TempDir()
+	m, err := recon.Open(dir, "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Record("recon_lookup", "subdomains acme.test", "subfinder", "ok", "x", []recon.Fact{{From: "acme.test", Rel: "subdomain", To: "a.acme.test", Kind: "host"}})
+	if err := m.Save(); err != nil {
+		t.Fatal(err)
+	}
+	stop, err := start(folder(m.File()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := &conn{path: filepath.Join(folder(m.File()), "sock")}
+	defer c.close()
+	go watch(ctx, c, m.File())
+	until := func(what string, ok func(nodes, live uint32, text string) bool) {
+		t.Helper()
+		for begun := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+			k, b, err := c.call(kindAsk, ask(0, 0, 10, 0))
+			if err != nil || k != kindScene {
+				t.Fatal(k, err)
+			}
+			if ok(binary.LittleEndian.Uint32(b[28:]), binary.LittleEndian.Uint32(b[112:]), string(b)) {
+				t.Logf("%s after %v", what, time.Since(begun).Round(10*time.Millisecond))
+				return
+			}
+			if time.Since(begun) > 5*time.Second {
+				t.Fatalf("not seen: %s", what)
+			}
+		}
+	}
+	until("the map", func(n, live uint32, _ string) bool { return n == 2 && live == 0 })
+	var l Live
+	end := l.Begin(m, "http_request", `{"method":"GET","url":"https://a.acme.test/admin?token=hush"}`)
+	until("the beat", func(_, live uint32, s string) bool {
+		return live == 1 && strings.Contains(s, "GET https://a.acme.test/admin") && strings.Contains(s, "...")
+	})
+	m.Record("http_request", "curl -s -i -X GET https://a.acme.test/admin?token=hush", "http_request", "ok", "HTTP/2 403 \nserver: x", nil)
+	m.Save()
+	end("HTTP/2 403 \nserver: x", map[string]string{"anybody reads /admin": "it answered"})
+	until("the page and the finding", func(n, live uint32, s string) bool { return n == 4 && live == 2 && strings.Contains(s, "-> 403") })
+	k, b, err := c.call(2, []byte("\x05\x00\x00\x00nodes"))
+	if err != nil || k != 0x82 || !strings.Contains(string(b), `"https://a.acme.test/admin"`) || !strings.Contains(string(b), "anybody reads /admin") || strings.Contains(string(b), "hush") {
+		t.Errorf("%x %s", k, b)
+	}
+	l.Idle()
+	until("the end", func(_, live uint32, _ string) bool { return live == 0 })
+}
+
+// The engine of an older osm is replaced; one that ends with the osm that started it is started again.
+func TestEngineOfAnotherOsm(t *testing.T) {
+	exe, err := exec.LookPath("osm-graph")
+	if err != nil {
+		t.Skip("osm-graph is not in the PATH")
+	}
+	dir := t.TempDir()
+	m, err := recon.Open(dir, "acme.test")
+	if err == nil {
+		err = m.Save()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An older one: the same program with another number in its answers.
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	number := binary.LittleEndian.AppendUint32(nil, sceneMagic)
+	if !bytes.Contains(b, number) {
+		t.Fatal("sceneMagic isn't the engine's kSceneMagic")
+	}
+	old := filepath.Join(t.TempDir(), "osm-graph-old")
+	os.WriteFile(old, bytes.ReplaceAll(b, number, []byte("OGS\x01")), 0o700)
+	home := folder(m.File())
+	os.MkdirAll(home, 0o700)
+	run := func(p string) (*exec.Cmd, chan struct{}) {
+		c, over := exec.Command(p, "serve", home), make(chan struct{})
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		go func() { c.Wait(); close(over) }()
+		t.Cleanup(func() { c.Process.Kill(); <-over })
+		return c, over
+	}
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for i := 0; !ok(); i++ {
+			if i == 500 {
+				t.Fatal("not seen: " + what)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	sock := filepath.Join(home, "sock")
+	_, over := run(old)
+	until("the old engine", func() bool { runs, pid := speaks(sock); return runs && pid != 0 })
+	stop, err := start(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-over
+	if runs, pid := speaks(sock); !runs || pid != 0 {
+		t.Fatal("the old engine wasn't replaced")
+	}
+	stop()
+
+	other, over := run(exe)
+	until("the other engine", func() bool { runs, _ := speaks(sock); return runs })
+	ctx, cancel := context.WithCancel(context.Background())
+	ready, shown := make(chan bool, 1), make(chan error, 1)
+	go func() { shown <- Show(ctx, dir, "acme.test", func(string, bool) { ready <- true }) }()
+	<-ready
+	other.Process.Signal(os.Interrupt)
+	<-over
+	until("an engine of our own", func() bool { runs, _ := speaks(sock); return runs })
+	cancel()
+	if err := <-shown; err != nil {
+		t.Fatal(err)
+	}
+	if runs, _ := speaks(sock); runs {
+		t.Error("our engine goes on after the graph was closed")
+	}
+}
+
+func TestShow(t *testing.T) {
+	if _, err := exec.LookPath("osm-graph"); err != nil {
+		t.Skip("osm-graph is not in the PATH")
+	}
+	dir := t.TempDir()
+	if err := Show(context.Background(), dir, "nobody.test", nil); err == nil || !strings.Contains(err.Error(), "/recon") {
+		t.Fatal(err)
+	}
+	m, err := recon.Open(dir, "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready, over := make(chan string, 1), make(chan error, 1)
+	go func() { over <- Show(ctx, dir, "acme.test", func(u string, _ bool) { ready <- u }) }()
+	var url string
+	select {
+	case url = <-ready:
+	case err := <-over:
+		t.Fatal(err)
+	}
+	get := func(method, url, host string, body []byte) (int, []byte) {
+		r, _ := http.NewRequest(method, url, bytes.NewReader(body))
+		if host != "" {
+			r.Host = host
+		}
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, b
+	}
+	nodes := func() uint32 {
+		code, b := get("POST", url+"scene", "", ask(0, 0, 10, 0))
+		if code != 200 || len(b) < 112 {
+			t.Fatalf("%d %q", code, b)
+		}
+		return binary.LittleEndian.Uint32(b[28:])
+	}
+	until := func(n uint32) {
+		t.Helper()
+		for i := 0; nodes() != n; i++ {
+			if i == 100 {
+				t.Fatalf("%d nodes, not %d", nodes(), n)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	until(1)
+	m.Record("recon_lookup", "subdomains acme.test", "subfinder", "ok", "x", []recon.Fact{{From: "acme.test", Rel: "subdomain", To: "a.acme.test", Kind: "host"},
+		{From: "acme.test", Rel: "subdomain", To: "b.acme.test", Kind: "host"}})
+	if err := m.Save(); err != nil {
+		t.Fatal(err)
+	}
+	until(3) // it grows while somebody looks
+
+	root := url[:strings.Index(url[7:], "/")+7]
+	for _, c := range []struct {
+		method, url, host string
+		body              []byte
+		want              int
+	}{{"GET", url, "", nil, 200}, {"GET", url + "graph.wasm", "", nil, 200}, {"GET", url, "evil.test", nil, 403}, {"POST", root + "/scene", "", ask(0, 0, 10, 0), 404},
+		{"GET", root + "/", "", nil, 404}, {"POST", url + "scene", "", []byte("x"), 400}, {"POST", url + "scene", "", ask(0, 0, math.NaN(), 0), 502}, {"GET", url + "scene", "", nil, 404}} {
+		if code, _ := get(c.method, c.url, c.host, c.body); code != c.want {
+			t.Errorf("%s %s host %q: %d, not %d", c.method, c.url, c.host, code, c.want)
+		}
+	}
+	cancel()
+	if err := <-over; err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "acme.test.graph", "sock")); len(left) > 0 {
+		t.Error("the engine still runs")
+	}
+}
+
+func TestTunnel(t *testing.T) {
+	const page = "http://127.0.0.1:4100/key/"
+	for _, c := range []struct{ ssh, display, want string }{
+		{"", ":0", ""}, // at home
+		{"", "", "@YOUR-SERVER"},
+		{"198.51.100.7 5000 203.0.113.9 22", "localhost:10.0", "ssh -N -L 4100:127.0.0.1:4100 "},
+		{"198.51.100.7 5000 203.0.113.9 22", "", "@203.0.113.9"},
+		{"198.51.100.7 5000 203.0.113.9 2222", "", "ssh -N -p 2222 -L 4100:"},
+		{"198.51.100.7 5000 10.0.0.4 22", "", "@YOUR-SERVER"}, // a cloud's inner address
+	} {
+		t.Setenv("SSH_CONNECTION", c.ssh)
+		t.Setenv("SSH_TTY", "")
+		t.Setenv("DISPLAY", c.display)
+		if got := Tunnel(page); !strings.Contains(got, c.want) || (c.want == "") != (got == "") {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
+}

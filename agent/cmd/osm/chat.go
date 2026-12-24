@@ -25,6 +25,7 @@ import (
 	"osm/internal/audit"
 	"osm/internal/blackboard"
 	"osm/internal/config"
+	"osm/internal/graph"
 	"osm/internal/lessons"
 	"osm/internal/loop"
 	"osm/internal/model"
@@ -56,6 +57,7 @@ var commands = []term.Item{
 	{Label: "/compact", Detail: "keep what was said, drop tool output and thinking (no tokens)"},
 	{Label: "/ctf", Detail: "[URL] [description]  solve the challenge in this folder, or at URL"},
 	{Label: "/recon", Detail: "[TARGET] [wishes]  map what belongs to a domain, AS number or \"company\" from public sources; bare: the map so far"},
+	{Label: "/graph", Detail: "[TARGET]  see a recon map as a graph, in a window or your browser, while it grows; again: closes it"},
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
 	{Label: "/scope", Detail: "[TARGETS]  hosts and networks the agent may touch (replaces the list; *.acme.com for subdomains, !HOST leaves one out)"},
@@ -95,6 +97,7 @@ var commands = []term.Item{
 
 // examples: one real use per command, shown under it by /help.
 var examples = map[string]string{
+	"/graph":         "e.g. to see how it hangs together: /graph acme.test",
 	"/recon":         "e.g. a new program: /recon acme.test, then /scope for what it allows",
 	"/models":        "e.g. a hard target needs a bigger model: /models, pick it, Enter",
 	"/connect":       "e.g. /connect openrouter, paste the key, then pick a model",
@@ -186,6 +189,8 @@ type chat struct {
 	answer   chan bool      // the pending call's answer channel, nil when none
 	eng      *loop.Engine   // nil until the conversation's first job
 	extra    *tools.Extra   // the loadable tools, one per session
+	noGraph  func()         // closes the graph that /graph opened, nil when none is
+	atWork   graph.Live     // tells the graph what the agent does
 	news     string         // what commands changed: the model gets it with the next message (tell)
 	net      bool           // the jail has network: the conversation named an in-scope target
 	effort   string         // off|low|medium|high|xhigh
@@ -258,7 +263,9 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md"), MCP: cfg.MCP, Accounts: cfg.Accounts,
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: maps.Clone(cfg.Done), ReconDir: reconDir(o.Home), ReconBase: os.Getenv("OSM_RECON_BASE"), Caido: openCaido(cfg, o.CfgPath)}}
 	c.extra.OnDone = saveDone(o.CfgPath)
-	defer c.extra.Close()             // the MCP servers osm started
+	defer c.extra.Close() // the MCP servers osm started
+	c.extra.OnCall = c.tellGraph
+	defer c.closeGraph()
 	c.o.Width = contentWidth(o.Width) // on a wide terminal, the side panel takes the right of it
 	c.scr.Width, c.scr.Full = c.o.Width, o.Width
 	c.scr.SetSide(c.sideLines())
@@ -843,6 +850,8 @@ func (c *chat) command(text string) bool {
 		c.ctf(arg)
 	case "/recon":
 		c.recon(arg)
+	case "/graph":
+		c.graph(arg)
 	case "/resume":
 		c.resume()
 	case "/compact":
@@ -2038,6 +2047,7 @@ func (c *chat) job(msg string) {
 	c.steer = true
 	c.wait(cancel, done)
 	c.steer = false
+	c.atWork.Idle()
 	if ctx.Err() != nil || r.stop == "killed" || r.err != nil || r.bug != nil { // not into a job that was stopped: back to the input line
 		if left := c.takeAdded(); left != nil {
 			c.line.Set(strings.TrimSpace(strings.Join(left, "\n") + "\n" + c.line.Text()))

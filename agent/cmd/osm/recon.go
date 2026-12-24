@@ -1,9 +1,14 @@
 package main
 
 import (
-	"osm/internal/term"
+	"context"
 	"path/filepath"
 	"strings"
+
+	"osm/internal/evidence"
+	"osm/internal/graph"
+	"osm/internal/term"
+	"osm/internal/tools"
 )
 
 // /recon and osm -recon: open a target's investigation (internal/recon) and let the agent work on it. Asking for recon
@@ -45,4 +50,67 @@ func (c *chat) recon(arg string) {
 		c.say(term.Yellow, "recon finds less without "+strings.Join(ms, ", ")+": /install-tools installs them")
 	}
 	c.job(reconTask(target, desc))
+}
+
+// graph opens the graph of a target's map (without one: of the open investigation), or closes the one that is open.
+func (c *chat) graph(target string) {
+	if c.noGraph != nil {
+		c.closeGraph()
+		if target == "" {
+			c.say(term.Dim, "the graph is closed")
+			return
+		}
+	}
+	if target == "" && c.extra.Recon != nil {
+		target = c.extra.Recon.Target
+	}
+	if target == "" {
+		c.say(term.Dim, "whose graph? /graph acme.test")
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	url, over, window := make(chan string, 1), make(chan error, 1), false
+	go func() {
+		over <- graph.Show(ctx, reconDir(c.o.Home), target, func(u string, w bool) { window = w; url <- u })
+	}()
+	select {
+	case u := <-url:
+		c.noGraph = func() { cancel(); <-over }
+		if c.extra.Recon == nil { // so that what the agent does from now on shows up there
+			c.extra.OpenRecon(target)
+		}
+		if window {
+			c.say(term.Plain, "the graph of "+term.Clean(target)+" is open in its own window. In a browser: "+u)
+		} else {
+			c.say(term.Plain, "the graph of "+term.Clean(target)+": "+u)
+			if t := graph.Tunnel(u); t != "" {
+				c.say(term.Yellow, "osm runs on a server: first run this on your own computer and leave it open\n  "+t)
+			}
+		}
+		c.say(term.Dim, "drag moves, the wheel zooms, a click shows a node's links, C copies its name, F shows everything. /graph closes it")
+	case err := <-over:
+		cancel()
+		c.say(term.Red, err.Error())
+	}
+}
+
+// tellGraph shows on an open graph what a call works on, while it runs, and what it proved.
+func (c *chat) tellGraph(name, args string) func(tools.Result) {
+	end := c.atWork.Begin(c.extra.Recon, name, args)
+	return func(r tools.Result) {
+		proven := map[string]string{}
+		for _, v := range append([]*evidence.Verdict{r.Verdict}, r.Also...) {
+			if v != nil && v.OK {
+				proven[v.Claim] = v.Reason
+			}
+		}
+		end(r.Out, proven)
+	}
+}
+
+func (c *chat) closeGraph() {
+	if c.noGraph != nil {
+		c.noGraph()
+		c.noGraph = nil
+	}
 }
