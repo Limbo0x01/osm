@@ -1215,6 +1215,7 @@ func TestParallelCallsAskOneAtATime(t *testing.T) {
 	r.waitFor(t, "mode: ask")
 	r.typeKeys("make two files\r")
 	r.waitFor(t, "[ run ]  [ skip ]  [ always ]")
+	seen := len(r.screen())
 	r.typeKeys("y")
 	exists := func(n string) bool { _, err := os.Stat(filepath.Join(r.opts.Cwd, n)); return err == nil }
 	for end := time.Now().Add(10 * time.Second); !exists("one.txt") && !exists("two.txt"); time.Sleep(20 * time.Millisecond) {
@@ -1222,7 +1223,13 @@ func TestParallelCallsAskOneAtATime(t *testing.T) {
 			t.Fatal("the first approved call never ran")
 		}
 	}
-	time.Sleep(100 * time.Millisecond) // the second question is up
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) { // a key before the second question is up goes to the input line
+		if _, after, ok := strings.Cut(r.screen()[seen:], "[ run ]"); ok && strings.Contains(after, "y / n / a?") {
+			break
+		} else if time.Now().After(end) {
+			t.Fatal("the second question never came")
+		}
+	}
 	r.typeKeys("y")
 	r.waitFor(t, "both-ok")
 	r.exit(t)
