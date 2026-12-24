@@ -2,8 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"osm/internal/graph"
 	"osm/internal/term"
@@ -56,7 +61,29 @@ func (c *chat) recon(arg string) {
 	c.job(reconTask(target, desc))
 }
 
-// graph opens the graph of a target's map (without one: of the open investigation), or closes the one that is open.
+// investigations lists the saved recon maps, the one worked on last first.
+func investigations(dir string) (items []term.Item) {
+	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	when := map[string]time.Time{}
+	for _, f := range files {
+		var m struct {
+			Target string     `json:"target"`
+			Assets []struct{} `json:"assets"`
+		}
+		st, err := os.Stat(f)
+		b, err2 := os.ReadFile(f)
+		if err != nil || err2 != nil || json.Unmarshal(b, &m) != nil || m.Target == "" {
+			continue
+		}
+		when[m.Target] = st.ModTime()
+		items = append(items, term.Item{Label: term.Cut(term.Clean(m.Target), 60), Detail: fmt.Sprintf("%d found, last worked on %s", len(m.Assets), st.ModTime().Format("2006-01-02 15:04")), Value: m.Target})
+	}
+	slices.SortFunc(items, func(a, b term.Item) int { return when[b.Value].Compare(when[a.Value]) })
+	return items
+}
+
+// graph opens the graph of a target's map (without one: of the open investigation, or of one picked from a list), or
+// closes the one that is open.
 func (c *chat) graph(target string) {
 	if c.noGraph != nil {
 		c.closeGraph()
@@ -69,8 +96,16 @@ func (c *chat) graph(target string) {
 		target = c.extra.Recon.Target
 	}
 	if target == "" {
-		c.say(term.Dim, "whose graph? /graph acme.test")
-		return
+		items := investigations(reconDir(c.o.Home))
+		if len(items) == 0 {
+			c.say(term.Dim, "nothing to show yet: /recon acme.test starts an investigation, /graph shows it")
+			return
+		}
+		pick := c.pick(&term.List{Title: "Show the graph of", Items: items})
+		if pick == nil {
+			return
+		}
+		target = pick.Value
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	url, over, window := make(chan string, 1), make(chan error, 1), false

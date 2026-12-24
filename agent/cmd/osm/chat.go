@@ -57,7 +57,7 @@ var commands = []term.Item{
 	{Label: "/compact", Detail: "keep what was said, drop tool output and thinking (no tokens)"},
 	{Label: "/ctf", Detail: "[URL] [description]  solve the challenge in this folder, or at URL"},
 	{Label: "/recon", Detail: "[TARGET] [wishes]  map what belongs to a domain, AS number or \"company\" from public sources; bare: the map so far"},
-	{Label: "/graph", Detail: "[TARGET]  see a recon map as a graph, in a window or your browser, while it grows; again: closes it"},
+	{Label: "/graph", Detail: "[TARGET]  see a recon map as a live graph; bare: pick one you worked on; again: closes it"},
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
 	{Label: "/scope", Detail: "[TARGETS]  hosts and networks the agent may touch (replaces the list; *.acme.com for subdomains, !HOST leaves one out)"},
