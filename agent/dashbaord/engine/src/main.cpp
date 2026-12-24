@@ -1,4 +1,5 @@
 // osm-graph serve DIR [-]        runs the engine on DIR/sock until SIGINT or SIGTERM; with -, also until its input ends
+// osm-graph test DIR NODES [-]   the same on a made-up graph with five times as many edges, which is only in memory
 // osm-graph query DIR OP [k=v]   asks a running engine
 #include <poll.h>
 #include <signal.h>
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include <list>
 
+#include "../bench/synthetic.hpp"
 #include "picture.hpp"
 #include "query.hpp"
 #include "store.hpp"
@@ -108,13 +110,29 @@ void talk(Store& store, Picture& picture, const Sock& c) {
     }
 }
 
-int serve(const std::string& dir, bool input) {
+int serve(const std::string& dir, bool input, u32 test = 0) {
     sigset_t stop;
     sigemptyset(&stop);
     sigaddset(&stop, SIGINT);
     sigaddset(&stop, SIGTERM);
     pthread_sigmask(SIG_BLOCK, &stop, nullptr); // before any thread starts
-    Store store(dir);
+    timespec tick{0, 0};
+    auto over = [&] { // whoever started it has gone, or stops it
+        pollfd p{input ? 0 : -1, POLLIN, 0};
+        char c;
+        return (poll(&p, 1, 0) > 0 && read(0, &c, 1) <= 0) || sigtimedwait(&stop, nullptr, &tick) > 0;
+    };
+    Store store(dir, test ? Store::Options{false, false, 0, false} : Store::Options());
+    if (test) {
+        Generator g;
+        FrameWriter w;
+        struct Over {};
+        try {
+            g.fill(test, test * 5, w, [&] { if (over()) throw Over(); g.send(store, w), w.clear(); },
+                   [&] { return store.read([](const Graph& x) { return x.edges(); }); });
+        } catch (Over) { return 0; }
+        store.compact();
+    }
     if (!store.note().empty()) std::fprintf(stderr, "osm-graph: %s\n", store.note().c_str());
     Picture picture(store, dir + "/layout");
     auto a = address(dir);
@@ -126,7 +144,6 @@ int serve(const std::string& dir, bool input) {
     std::list<Client> clients;
     std::printf("osm-graph: %s\n", a.sun_path);
     std::fflush(stdout);
-    timespec tick{0, 0};
     for (;;) {
         pollfd p[2] = {{l.fd, POLLIN, 0}, {input ? 0 : -1, POLLIN, 0}};
         int ready = poll(p, 2, 200);
@@ -177,8 +194,13 @@ int ask(const std::string& dir, int n, char** w) {
 int main(int argc, char** argv) try {
     std::string cmd = argc > 2 ? argv[1] : "";
     if (cmd == "serve" && (argc == 3 || (argc == 4 && std::string(argv[3]) == "-"))) return serve(argv[2], argc == 4);
+    if (cmd == "test" && (argc == 4 || (argc == 5 && std::string(argv[4]) == "-"))) {
+        const int n = std::atoi(argv[3]);
+        if (n < 1000 || n > 10000000) throw std::runtime_error("NODES is from 1000 to 10000000");
+        return serve(argv[2], argc == 5, u32(n));
+    }
     if (cmd == "query" && argc > 3) return ask(argv[2], argc - 3, argv + 3);
-    std::fprintf(stderr, "usage: osm-graph serve DIR [-]\n       osm-graph query DIR OP [key=value ...]\n");
+    std::fprintf(stderr, "usage: osm-graph serve DIR [-]\n       osm-graph test DIR NODES [-]\n       osm-graph query DIR OP [key=value ...]\n");
     return 2;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "osm-graph: %s\n", e.what());

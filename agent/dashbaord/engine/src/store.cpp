@@ -159,10 +159,12 @@ u64 Store::ingest(const char* p, size_t n) {
     if (auto it = graph_->producers.find(f.head.producer); it != graph_->producers.end() && f.head.seq <= it->second) return log_end_;
     if (auto e = graph_->check(f); !e.empty()) throw BadFrame(e);
     LogHead h{kLogMagic, u32(n), hash64(p, n, log_end_)};
-    log_.write(&h, sizeof h, log_end_);
-    log_.write(p, n, log_end_ + sizeof h);
+    if (opt_.keep) {
+        log_.write(&h, sizeof h, log_end_);
+        log_.write(p, n, log_end_ + sizeof h);
+    }
     try {
-        if (opt_.sync) log_.sync();
+        if (opt_.keep && opt_.sync) log_.sync();
         u64 end = log_end_ + sizeof h + n;
         {
             auto d = writing();

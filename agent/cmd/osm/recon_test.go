@@ -74,8 +74,6 @@ func TestJobTellsTheGraph(t *testing.T) {
 func TestGraphListsEarlierTargets(t *testing.T) {
 	r := newChat(t, "")
 	r.start()
-	r.typeKeys("/graph\r")
-	r.waitFor(t, "nothing to show yet")
 	dir := reconDir(r.opts.Home)
 	os.MkdirAll(dir, 0o700)
 	for i, s := range []string{`{"target":"old.test","assets":[{},{}]}`, `{"target":"new.test","assets":[{}]}`, `broken`} {
@@ -87,7 +85,7 @@ func TestGraphListsEarlierTargets(t *testing.T) {
 	for _, it := range (&chat{o: r.opts}).investigations() {
 		got = append(got, it.Value+": "+it.Detail)
 	}
-	if s := strings.Join(got, "; "); s != "new.test: 1 found, last worked on 2026-12-21 09:30; old.test: 2 found, last worked on 2026-12-20 09:30" {
+	if s := strings.Join(got, "; "); s != "new.test: 1 found, last worked on 2026-12-21 09:30; old.test: 2 found, last worked on 2026-12-20 09:30; test-your-pc: a made-up graph of 1 million nodes and 5 million edges, to see how fast this computer draws" {
 		t.Error(s)
 	}
 	r.typeKeys("/graph\r")

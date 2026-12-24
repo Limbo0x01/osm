@@ -220,4 +220,17 @@ with tempfile.TemporaryDirectory() as d:
     assert subprocess.run([EXE, "serve", d], capture_output=True).returncode == 1  # one engine per directory
     p.send_signal(signal.SIGTERM)
     p.wait(20)
+# The made-up graph is only in memory, takes new events, and ends with whoever started it, also while it is made.
+with tempfile.TemporaryDirectory() as d:
+    p = subprocess.Popen([EXE, "test", d, "3000", "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    assert "sock" in p.stdout.readline()
+    c = Client(d)
+    assert scene(c)["nodes"] == 3000 and c.ask("stats")["edges"] >= 15000
+    assert c.call(1, frame(5, 1, [host(0)]))[0] == 0x81
+    p.stdin.close()
+    assert p.wait(20) == 0 and os.path.getsize(d + "/log") == 0 and not os.path.exists(d + "/snapshot")
+    p = subprocess.Popen([EXE, "test", d, "10000000", "-"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+    time.sleep(0.3)
+    p.stdin.close()
+    assert p.wait(10) == 0
 print("ok,", sum(acked), "durable frames before the kill")

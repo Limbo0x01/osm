@@ -123,7 +123,7 @@ func TestLive(t *testing.T) {
 	if err := m.Save(); err != nil {
 		t.Fatal(err)
 	}
-	stop, err := start(folder(m.File()))
+	stop, err := start(folder(m.File()), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestEngineOfAnotherOsm(t *testing.T) {
 	sock := filepath.Join(home, "sock")
 	_, over := run(old)
 	until("the old engine", func() bool { runs, pid := speaks(sock); return runs && pid != 0 })
-	stop, err := start(home)
+	stop, err := start(home, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,6 +320,41 @@ func TestShow(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "acme.test.graph", "sock")); len(left) > 0 {
 		t.Error("the engine still runs")
+	}
+}
+
+// The test graph needs no investigation, and leaves nothing behind.
+func TestShowTheTestGraph(t *testing.T) {
+	if _, err := exec.LookPath("osm-graph"); err != nil {
+		t.Skip("osm-graph is not in the PATH")
+	}
+	defer func(n int) { testNodes = n }(testNodes)
+	testNodes = 2000
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready, over := make(chan string, 1), make(chan error, 1)
+	go func() { over <- Show(ctx, dir, Test, func(u string, _ bool) { ready <- u }) }()
+	select {
+	case u := <-ready:
+		res, err := http.Post(u+"scene", "", bytes.NewReader(ask(0, 0, 10, 0)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if len(b) < 112 || binary.LittleEndian.Uint32(b[28:]) != 2000 || binary.LittleEndian.Uint32(b[32:]) < 10000 {
+			t.Errorf("%d bytes, not a graph of 2000 nodes and 10000 edges", len(b))
+		}
+	case err := <-over:
+		t.Fatal(err)
+	}
+	cancel()
+	if err := <-over; err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) > 0 {
+		t.Error("left behind: ", left)
 	}
 }
 
