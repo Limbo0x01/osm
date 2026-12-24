@@ -84,7 +84,7 @@ func TestGraphListsEarlierTargets(t *testing.T) {
 		os.Chtimes(f, time.Time{}, time.Date(2026, 12, 20+i, 9, 30, 0, 0, time.Local))
 	}
 	var got []string
-	for _, it := range investigations(dir) {
+	for _, it := range (&chat{o: r.opts}).investigations() {
 		got = append(got, it.Value+": "+it.Detail)
 	}
 	if s := strings.Join(got, "; "); s != "new.test: 1 found, last worked on 2026-12-21 09:30; old.test: 2 found, last worked on 2026-12-20 09:30" {
@@ -95,6 +95,12 @@ func TestGraphListsEarlierTargets(t *testing.T) {
 	r.waitFor(t, "old.test")
 	r.typeKeys("\x1b[B\r") // the second: its file isn't where old.test's belongs, so the answer names the pick
 	r.waitFor(t, "there is no investigation of old.test yet")
+	r.typeKeys("/graph ") // the list is there while typing, and Enter takes the highlighted one
+	r.waitFor(t, "› new.test  1 found")
+	r.typeKeys("\x1b[B")
+	r.waitFor(t, "› old.test  2 found")
+	r.typeKeys("ew\x7f\x7fne\r")
+	r.waitFor(t, "there is no investigation of new.test yet")
 	r.exit(t)
 }
 

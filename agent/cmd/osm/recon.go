@@ -62,8 +62,8 @@ func (c *chat) recon(arg string) {
 }
 
 // investigations lists the saved recon maps, the one worked on last first.
-func investigations(dir string) (items []term.Item) {
-	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+func (c *chat) investigations() (items []term.Item) {
+	files, _ := filepath.Glob(filepath.Join(reconDir(c.o.Home), "*.json"))
 	when := map[string]time.Time{}
 	for _, f := range files {
 		var m struct {
@@ -76,27 +76,28 @@ func investigations(dir string) (items []term.Item) {
 			continue
 		}
 		when[m.Target] = st.ModTime()
-		items = append(items, term.Item{Label: term.Cut(term.Clean(m.Target), 60), Detail: fmt.Sprintf("%d found, last worked on %s", len(m.Assets), st.ModTime().Format("2006-01-02 15:04")), Value: m.Target})
+		it := term.Item{Label: term.Cut(term.Clean(m.Target), 60), Detail: fmt.Sprintf("%d found, last worked on %s", len(m.Assets), st.ModTime().Format("2006-01-02 15:04")), Value: m.Target}
+		if c.noGraph != nil && strings.EqualFold(m.Target, c.graphOf) {
+			it.Now, it.Detail = true, it.Detail+", open now: Enter closes it"
+		}
+		items = append(items, it)
 	}
 	slices.SortFunc(items, func(a, b term.Item) int { return when[b.Value].Compare(when[a.Value]) })
 	return items
 }
 
-// graph opens the graph of a target's map (without one: of the open investigation, or of one picked from a list), or
-// closes the one that is open.
+// graph opens the graph of a target's map (without one: of one picked from a list), or closes the one that
+// is open.
 func (c *chat) graph(target string) {
 	if c.noGraph != nil {
 		c.closeGraph()
-		if target == "" {
+		if target == "" || strings.EqualFold(target, c.graphOf) {
 			c.say(term.Dim, "the graph is closed")
 			return
 		}
 	}
-	if target == "" && c.extra.Recon != nil {
-		target = c.extra.Recon.Target
-	}
 	if target == "" {
-		items := investigations(reconDir(c.o.Home))
+		items := c.investigations()
 		if len(items) == 0 {
 			c.say(term.Dim, "nothing to show yet: /recon acme.test starts an investigation, /graph shows it")
 			return
@@ -114,9 +115,11 @@ func (c *chat) graph(target string) {
 	}()
 	select {
 	case u := <-url:
-		c.noGraph = func() { cancel(); <-over }
-		if c.extra.Recon == nil { // so that what the agent does from now on shows up there
-			c.extra.OpenRecon(target)
+		c.noGraph, c.graphOf = func() { cancel(); <-over }, target
+		if c.extra.Recon == nil || c.extra.Recon == c.viewed { // so that what the agent does from now on shows up there
+			if c.extra.OpenRecon(target) == nil {
+				c.viewed = c.extra.Recon
+			}
 		}
 		if window {
 			c.say(term.Plain, "the graph of "+term.Clean(target)+" is open in its own window. In a browser: "+u)

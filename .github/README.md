@@ -299,7 +299,7 @@ domains, networks, hosts and how each was found, with the leads still open, in `
   from an answer. A bought company may be theirs and still not in the program: check its rules.
 - Better with keys: `GITHUB_TOKEN` (no rights needed) for code search, and Chaos, GitHub and Shodan keys in subfinder's own config.
 
-**See it as a graph:** `/graph acme.test` (or `osm -graph acme.test`) opens a window, and prints an address for your browser. `/graph` alone lists the targets you worked on, the latest first. The graph grows while recon goes on; what
+**See it as a graph:** `/graph acme.test` (or `osm -graph acme.test`) opens a window, and prints an address for your browser. `/graph` and a space lists the targets you worked on, the latest first. The graph grows while recon goes on; what
 nobody has shown to be theirs is see-through, what is somebody else's is dark gray. Click a node to see its links, right-click a node (or
 press `C`) to copy its name, then right-click in osm to paste it. Drag a node anywhere: what hangs on it comes along, and it stays there. The right-click menu also
 has **Focus** (only this node and what is around it), **Hide**, **Delete** and **Undo**. Delete takes a node off the graph for good; the agent's memory of it stays.
