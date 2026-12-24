@@ -82,11 +82,11 @@ public:
     struct { u64 spots, lines, calls; } stats{};
 
     void pick(double x, double y, bool copy = false) { wish_ = kPick, px_ = x, py_ = y, copy_ = copy, menu.clear(), held_ = false; } // the node there, or none
-    // hit: a node is drawn at this pixel of the screen. Which one, the engine knows.
+    // hit: a node is drawn at this very pixel of the screen, or its middle is 4 away. Which one, the engine knows.
     bool hit(const Eye& c, double x, double y) const {
         const Eye& at = shown_[cur_].at;
         const double k = c.scale / at.scale, sx = (x - c.w / 2.) / k + (c.x - at.x) * at.scale, sy = (y - c.h / 2.) / k + (c.y - at.y) * at.scale;
-        return std::any_of(near_.begin(), near_.end(), [&](const Spot& s) { return std::hypot(s.x - sx, s.y - sy) * k < std::max(s.r * k, 3. * ui_) + 4 * ui_; });
+        return std::any_of(near_.begin(), near_.end(), [&](const Spot& s) { return std::hypot(s.x - sx, s.y - sy) * k < std::clamp(s.r * k, std::max(least(), 4. * ui_), 30. * ui_); });
     }
     // grab takes the node at a place, drag moves it as the pointer goes. The engine moves it, so every viewer sees it.
     void grab(double x, double y) { pick(x, y), gx_ = x, gy_ = y, grabbing_ = first_ = true, want_ = false; }
@@ -180,8 +180,7 @@ public:
         if (s.nspots) {
             glUseProgram(spot_);
             camera(spot_, c, s.at);
-            // Among few nodes, none is a mere speck.
-            glUniform4f(glGetUniformLocation(spot_, "opt"), float(c.scale / s.at.scale), head.picked ? .6f : 1.f, std::max(.75f, std::clamp(2.6f - float(s.nspots) / 2000, .75f, 2.6f) * ui_), 30 * ui_);
+            glUniform4f(glGetUniformLocation(spot_, "opt"), float(c.scale / s.at.scale), head.picked ? .6f : 1.f, float(least()), 30 * ui_);
             glBindBuffer(GL_ARRAY_BUFFER, s.spots);
             attrib(0, 3, GL_FLOAT, sizeof(Spot), 0, 0), attrib(1, 4, GL_UNSIGNED_BYTE, sizeof(Spot), 12, 0);
             glDrawArrays(GL_POINTS, 0, GLsizei(s.nspots));
@@ -221,6 +220,9 @@ private:
     std::string text_of_;
     std::vector<Glyph> glyphs_;
     float ui_ = 1, lw_ = 16, lh_ = 18, advance_[96] = {};
+
+    // least is the smallest radius that a node is drawn with, in pixels. Among few nodes, none is a mere speck.
+    double least() const { return std::max(.75, std::clamp(2.6 - shown_[cur_].nspots / 2000., .75, 2.6) * ui_); }
 
     // take shows a scene. It returns false if s is none.
     bool take(const std::string& s, double now, bool& fresh) {

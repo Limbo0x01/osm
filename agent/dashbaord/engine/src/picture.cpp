@@ -170,7 +170,7 @@ void Picture::live(const void* from, std::string_view lines) {
 
 // A line per change: "m ID X Y", "h ID" hidden, "d ID" deleted.
 void Picture::load_edits() {
-    live_.still = access(still_file().c_str(), F_OK) == 0;
+    live_.still = still_seen_ = access(still_file().c_str(), F_OK) == 0;
     std::ifstream f(file_ + ".edits");
     char what;
     u64 id;
@@ -203,6 +203,7 @@ void Picture::edit(const Ask& a) {
         live_.still = !live_.still, live_.count++;
         if (live_.still) std::ofstream(still_file()).flush(); // if it can't be written, it holds until the engine ends
         else std::remove(still_file().c_str());
+        still_seen_ = access(still_file().c_str(), F_OK) == 0;
     }
     const u32 what = a.flags & (kMove | kHide | kDelete | kFocus | kShow | kUndo);
     if (!what || !view_) return;
@@ -239,6 +240,7 @@ std::string Picture::answer(const Ask& a) {
     Live doing;
     {
         std::lock_guard l(m_);
+        if (const bool off = access(still_file().c_str(), F_OK) == 0; off != still_seen_) still_seen_ = off, live_.count += live_.still != off, live_.still = off; // also in another graph
         edit(a);
         if (!edits_saved_ && (!(a.flags & kMove) || now() - edits_saved_at_ > 1)) save_edits(); // the end of a move: with the next question
         const double idle = now() - ended_;
