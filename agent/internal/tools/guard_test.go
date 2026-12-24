@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"osm/internal/scope"
 	"time"
 )
 
@@ -112,6 +114,77 @@ func TestStopsLoginsBeforeALockout(t *testing.T) {
 	}
 }
 
+// A program may want testing of an application to end at its first bug: also after the user wrote again, and next time.
+func TestOneBugEndsTheApplication(t *testing.T) {
+	t.Parallel()
+	tl, u, n := guarded(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "bob@private.test") })
+	saved := ""
+	tl.Extra.OneBug, tl.Extra.OnDone = true, func(host, _ string) { saved = host }
+	tl.Extra.Accounts["eve"] = Account{Headers: map[string]string{"Cookie": "sid=87654321"}}
+	r := call(tl, "request_as", map[string]string{"account": "eve", "method": "GET", "url": u + "/o/{1-30}"})
+	if !strings.Contains(r.Out, "PROVEN") || !strings.Contains(r.Out, "STOPPED") || saved != strings.TrimPrefix(u, "http://") {
+		t.Fatalf("saved %q: %s", saved, r.Out)
+	}
+	if n.Load() > 5 {
+		t.Errorf("%d requests, of a range of 30", n.Load())
+	}
+	was := n.Load()
+	tl.Resume()
+	next := &Tools{Box: tl.Box, Scope: tl.Scope, Extra: &Extra{OneBug: true, Done: tl.Extra.Done, Accounts: tl.Extra.Accounts}}
+	for _, x := range []*Tools{tl, next} {
+		if get(x, u+"/a"); n.Load() != was {
+			t.Error("it went on testing")
+		}
+	}
+	next = &Tools{Extra: next.Extra}
+	if next.Scope, _ = scope.Parse("other.test"); len(next.Stopped()) > 0 {
+		t.Error("another target is stopped too")
+	}
+}
+
+// A read-only hunt needs no account, and nothing it does can submit a form.
+func TestLookOnlyReads(t *testing.T) {
+	t.Parallel()
+	tl, u, n := guarded(t, func(http.ResponseWriter, *http.Request) {})
+	tl.Plan, tl.Extra = true, &Extra{Look: true}
+	ask := func(tool, method, path string) Result {
+		return call(tl, tool, map[string]string{"account": "anonymous", "method": method, "url": u + path})
+	}
+	ask("request_as", "POST", "/lead")
+	ask("http_request", "POST", "/lead")
+	ask("request_as", "GET", "/delete/1")
+	ask("request_as", "GET", "/o/{1-3}") // walking through strangers' records
+	call(tl, "run_shell", map[string]string{"command": "curl -X POST " + u})
+	call(tl, "run_shell", map[string]string{"command": "curl -s " + u + "/o/[1-3]"})
+	if n.Load() != 0 {
+		t.Errorf("%d requests that may change something or walk through ids", n.Load())
+	}
+	if !ask("request_as", "GET", "/a").Ran || !ask("http_request", "GET", "/o/[1-3]").Ran || !ask("http_request", "GET", "/o/{1,2}").Ran || n.Load() != 3 {
+		t.Errorf("reads don't work: %d requests", n.Load())
+	}
+}
+
+// A look finds an open staff list without downloading it.
+func TestLookAsksForNoWholeList(t *testing.T) {
+	t.Parallel()
+	gets := atomic.Int32{}
+	tl, u, _ := guarded(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "HEAD" {
+			gets.Add(1)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/api/users/all" {
+			w.WriteHeader(404)
+		}
+		fmt.Fprint(w, `[{"email":"stranger@private.test"}]`)
+	})
+	tl.Plan, tl.Extra = true, &Extra{Look: true}
+	out := call(tl, "request_as", map[string]string{"account": "anonymous", "method": "GET", "url": u + "/api/{common}"}).Out
+	if gets.Load() != 0 || !strings.Contains(out, "/api/users/all  anonymous 200") || !strings.Contains(out, "only headers") || strings.Contains(out, "stranger@") {
+		t.Errorf("%d GETs\n%s", gets.Load(), out)
+	}
+}
+
 func TestNames(t *testing.T) {
 	for text, want := range map[string]bool{
 		"curl https://A.test/x": true, "a.test:443": true, "http://a.test": true, "http://a.test:80/": true,
@@ -146,6 +219,30 @@ func TestDrasticScriptsAsk(t *testing.T) {
 		if Drastic("run_shell", cmd) != want {
 			t.Errorf("%s: not %v", cmd, want)
 		}
+	}
+}
+
+func TestPasswordGuessingAsks(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"hydra -l admin -P w.txt a.test http-post-form '/login:u=^USER^'":                                             true,
+		"for p in a b c; do curl -s http://a.test/login -d \"user=admin&password=$p\"; done":                          true,
+		"python3 - <<'E'\nimport requests\nfor u, p in L:\n  requests.post(B+'/api/signin', json={'password': p})\nE": true,
+		"ffuf -w w.txt -u http://a.test/login -d 'password=FUZZ'":                                                     true,
+		"curl http://a.test/login -d 'user=bob&password=x'":                                                           false, "for i in 1 2; do curl http://a.test/orders/$i; done": false,
+		"for p in $(cat w); do echo $p | sha1sum; done # login password": false, "which hydra ffuf": false, "ffuf -w w.txt -u http://a.test/FUZZ": false,
+	} {
+		if Guesses("run_shell", cmd) != want {
+			t.Errorf("%s: not %v", cmd, want)
+		}
+	}
+	tl, u, n := guarded(t, func(http.ResponseWriter, *http.Request) {})
+	cmd := map[string]string{"command": "for p in a b; do curl -s -d password=$p " + u + "/login; done"}
+	if call(tl, "run_shell", cmd); n.Load() != 0 {
+		t.Error("it ran with nobody to ask")
+	}
+	tl.Ask = func(context.Context, string, string) bool { return true }
+	if call(tl, "run_shell", cmd); n.Load() != 2 {
+		t.Errorf("%d logins, want the 2 the user allowed", n.Load())
 	}
 }
 

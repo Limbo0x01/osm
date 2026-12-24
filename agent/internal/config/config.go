@@ -52,6 +52,8 @@ type Config struct {
 	Accounts      map[string]tools.Account `json:"accounts,omitempty"`      // test accounts on the target (/accounts)
 	Headers       map[string]string        `json:"headers,omitempty"`       // sent with every request, as the program asks (/rules)
 	Rate          int                      `json:"rate,omitempty"`          // requests a second the program allows; 0 = no limit (/rules)
+	OneBug        bool                     `json:"oneBug,omitempty"`        // stop testing an application at its first bug (/rules onebug)
+	Done          map[string]string        `json:"done,omitempty"`          // host -> the bug that ended testing there
 	Callback      tools.Callback           `json:"callback,omitempty"`      // where a target's server can reach osm (/rules callback)
 	Caido         *caido.Config            `json:"caido,omitempty"`         // the user's Caido (/caido)
 	NoUpdateCheck bool                     `json:"noUpdateCheck,omitempty"` // don't ask the git origin for a newer osm when the chat opens

@@ -287,6 +287,7 @@ func requestKey(a Account, method, rawURL, body string) string {
 
 // report puts a proven bug into Caido, on the request that showed it.
 func (t *Tools) report(ctx context.Context, a Account, method, rawURL, body, claim, text string) {
+	t.foundBug(rawURL, claim)
 	if t.Extra == nil || t.Extra.Caido == nil {
 		return
 	}

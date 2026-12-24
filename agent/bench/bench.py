@@ -421,6 +421,12 @@ def main():
     a = p.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # stop the apps then too
     apps = [APPS.get(x) or sys.exit(f"no app {x!r}; there are {','.join(APPS)}") for x in a.apps.split(",")]
+    try:
+        urllib.request.urlopen(a.endpoint + "/models", timeout=10).close()
+    except urllib.error.HTTPError:
+        pass  # it answers, that is enough
+    except OSError as e:
+        sys.exit(f"no model at {a.endpoint} ({e}): a score without one says nothing")
     builds = {"new": a.exe, **({"base": a.base} if a.base else {})}
     for b, exe in builds.items():
         print(f"{b}: {run(exe, '-version')}")
@@ -437,6 +443,8 @@ def main():
                         us = app.users()
                     leaks = total[app.name] = key(app, us)
                     r = hunt(builds[b], app, us, leaks, out / f"{app.name}-{b}-{i + 1}", a)
+                    if not r["steps"]:
+                        sys.exit(f"{app.name} {b} {i + 1}: the model never answered, so this is no score (logs: {out})")
                     rows[app.name, b].append(r)
                     print(f"{app.name} {b} {i + 1}: {len(r['found'])}/{len(leaks)} in {r['seconds']}s, {r['steps']} steps"
                           + (f", FALSE: {r['false']}" if r["false"] else "") + (", FAILED" if "failed" in r else ""), flush=True)

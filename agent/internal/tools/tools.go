@@ -19,6 +19,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"osm/internal/evidence"
@@ -342,7 +343,7 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 			return t.jobStop(num("id"))
 		}
 	}
-	if len(t.accountNames()) > 0 {
+	if len(t.accountNames()) > 0 || t.Extra != nil && t.Extra.Look && name == "request_as" {
 		switch name {
 		case "request_as":
 			return t.requestAs(ctx, str("account"), str("method"), str("url"), str("body"))
@@ -397,6 +398,7 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 			t.record(ctx, Account{}, m, str("url"), str("body"), out, time.Since(start))
 			t.observe(ctx, Account{}, m, str("url"), str("body"), out)
 		}
+		argv = append(argv, "-g") // one approved address is one request: no [1-20] or {a,b} ranges of curl's own
 		return t.runIn(ctx, b, name, in, append(argv, t.programHeaders()...)...)
 	}
 	avail := "run_shell, http_request"
@@ -546,7 +548,7 @@ var readOnlyCmds = map[string][]string{
 	"ls": nil, "cat": nil, "head": nil, "tail": nil, "strings": nil, "grep": nil, "wc": nil, "stat": nil, "pwd": nil,
 	"echo": nil, "cd": nil, "base64": nil, "base32": nil, "sha256sum": nil, "sha1sum": nil, "md5sum": nil, "od": nil,
 	"hexdump": nil, "tr": nil, "cut": nil, "rev": nil, "readelf": nil, "objdump": nil, "nm": nil, "diff": nil, "cmp": nil,
-	"id": nil, "uname": nil, "true": nil, "which": nil, "du": nil, "jq": nil,
+	"id": nil, "uname": nil, "true": nil, "which": nil, "du": nil, "jq": nil, "sort": nil, "uniq": nil,
 	"file": {"-C", "--compile"},
 	"find": {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"},
 }
@@ -563,7 +565,7 @@ var (
 	drasticRE = regexp.MustCompile(`(?i)https?://[^\s/?#]+(?:` + drasticPath + `|[^\s#]*[?&](?:(?:_?method|act|action|cmd|command|do|op|operation|task)=)?` + drasticWord + `(?:[-_]?(?:all|id|user))?(?:=|` + drasticEnd + `))`)
 	// in a script the host is often a variable: "$B/createdb", B + "/createdb"
 	varPathRE = regexp.MustCompile(`(?i)(?:^|[\s"'}]|\$\w+)` + drasticPath)
-	clientRE  = regexp.MustCompile(`(?i)\b(curl|wget|httpx?|requests|urllib|http\.client|aiohttp|fetch)\b`)
+	clientRE  = regexp.MustCompile(`(?i)\b(curl|wget|httpx?|requests|urllib|http\.client|aiohttp|fetch|ffuf|wfuzz)\b`)
 )
 
 // Drastic: a request for an address that by its name changes something, whatever the method: GET /createdb empties a
@@ -578,9 +580,23 @@ func Drastic(tool, input string) bool {
 	return false
 }
 
+var (
+	guesserRE = regexp.MustCompile(`(?i)(?:^|[\s;|&(])(?:hydra|medusa|ncrack|patator)\s[^\n;|]*-[a-zA-Z]`)
+	loopRE    = regexp.MustCompile(`(?i)\bfor\s+\(?\w+(?:\s*,\s*\w+)*\)?\s+in\b|\b(?:while|until|xargs|parallel|ffuf|wfuzz)\b`)
+	signinRE  = regexp.MustCompile(`(?i)log-?_?in\b|sign-?_?in\b|/(?:token|sessions?|auth(?:enticate)?)\b`)
+	passRE    = regexp.MustCompile(`(?i)pass(?:word|wd)?|pwd|\bpin\b|\botp\b`)
+)
+
+// Guesses: a command that by its text tries logins in a row. osm can't count the failed ones there, and a handful locks
+// an account.
+func Guesses(tool, input string) bool {
+	return (tool == "run_shell" || tool == "job_start") && (guesserRE.MatchString(input) ||
+		clientRE.MatchString(input) && loopRE.MatchString(input) && signinRE.MatchString(input) && passRE.MatchString(input))
+}
+
 // ReadOnly: the call only reads, so /mode auto runs it without asking. input is what Ask gets. Fails closed:
 // whatever these rules can't read asks.
-// shortcut: no shell parser; quotes aren't understood, so a ; or | inside quotes splits and the call asks.
+// shortcut: no shell parser, only quotes (plainShell); variables and $(…) ask.
 func (t *Tools) ReadOnly(tool, input string) bool {
 	if t.Extra != nil && strings.HasPrefix(tool, "mcp__") {
 		t.Extra.mu.Lock() // a helper may be loading some
@@ -623,9 +639,56 @@ func (t *Tools) Independent(c Call) bool {
 // noErrors: "2>/dev/null" and "2>&1" as whole words, which write nothing.
 var noErrors = regexp.MustCompile(`\s2>(/dev/null|&1)(\s|[;|]|$)`)
 
+// plainShell takes the quotes away: what stood inside them stays part of its word, with the characters that mean something
+// to a shell as "_". ok is false for what it doesn't follow: $, backquotes, comments, more lines, an open quote.
+func plainShell(in string) (out string, ok bool) {
+	var b strings.Builder
+	quote := rune(0)
+	rs := []rune(in)
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		text := quote != 0
+		switch {
+		case r == '\n' || r == '\r':
+			return "", false
+		case quote == '\'' && r != '\'': // everything is text
+		case r == quote && text:
+			quote = 0
+			continue
+		case !text && (r == '\'' || r == '"'):
+			quote = r
+			continue
+		case r == '`' || r == '$' && !(text && i+1 < len(rs) && rs[i+1] == '"'): // "x$" ends a pattern
+			return "", false
+		case r == '\\':
+			if i++; i == len(rs) || rs[i] == '\n' || rs[i] == '\r' {
+				return "", false
+			}
+			r, text = rs[i], true
+		case r == '#' && !text:
+			return "", false
+		}
+		if text && (unicode.IsSpace(r) || strings.ContainsRune("<>|;&(){}", r)) {
+			r = '_'
+		}
+		b.WriteRune(r)
+	}
+	return b.String(), quote == 0
+}
+
+// readArgs: what these may get, as each has a way to write a file: sort -o (and --compress-program runs one), uniq IN OUT.
+var readArgs = map[string]*regexp.Regexp{
+	"sort": regexp.MustCompile(`^(-[bcdfghimnrsuzCMRV]+|-k[\d,.]*[bdfgiMhnrRV]*|-t.?|[^-].*)$`),
+	"uniq": regexp.MustCompile(`^-[cdiuz]+$`),
+}
+
 func readOnlyShell(input string) bool {
+	input, ok := plainShell(input)
+	if !ok {
+		return false
+	}
 	input = noErrors.ReplaceAllString(input, " $2")
-	if strings.ContainsAny(input, "`<>\n\r") || strings.Contains(input, "$(") {
+	if strings.ContainsAny(input, "<>(){}") { // {-delete,-print} is a flag too
 		return false
 	}
 	input = strings.NewReplacer("&&", ";", "||", ";", "|", ";").Replace(input)
@@ -643,8 +706,11 @@ func readOnlyShell(input string) bool {
 			return false
 		}
 		for _, a := range f[1:] {
+			if re := readArgs[f[0]]; re != nil && !re.MatchString(a) {
+				return false
+			}
 			for _, b := range banned {
-				if a == b || strings.HasPrefix(a, b+"=") {
+				if a == b || strings.HasPrefix(a, b+"=") || len(a) > 2 && strings.HasPrefix(a, "--") && strings.HasPrefix(b, a) { // --comp is --compile
 					return false
 				}
 			}

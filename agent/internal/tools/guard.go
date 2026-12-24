@@ -96,6 +96,7 @@ func (t *Tools) Stopped() (out []string) {
 	s := t.shared()
 	s.guardMu.Lock()
 	defer s.guardMu.Unlock()
+	s.stopDone()
 	for h, st := range s.hostsSeen {
 		if st.why != "" {
 			out = append(out, h+" "+st.why)
@@ -113,10 +114,43 @@ func (t *Tools) Resume() {
 	s.hostsSeen = nil
 }
 
+// stopDone marks the applications whose bug is found; guardMu is held. Those outside the scope can't be reached anyway,
+// and must not take the network from a hunt on another target.
+func (t *Tools) stopDone() {
+	if t.Extra == nil || !t.Extra.OneBug {
+		return
+	}
+	for host, bug := range t.Extra.Done {
+		if t.Scope.CheckURL("https://"+host) == nil {
+			t.host(host).why = "has a bug already, and its program wants testing to stop there (" + bug + ")"
+		}
+	}
+}
+
+// foundBug: with OneBug, a proven bug ends all testing of that application.
+func (t *Tools) foundBug(rawURL, bug string) {
+	key := hostKey(rawURL)
+	if t.Extra == nil || !t.Extra.OneBug || key == "" {
+		return
+	}
+	s := t.shared()
+	s.guardMu.Lock()
+	if t.Extra.Done == nil {
+		t.Extra.Done = map[string]string{}
+	}
+	t.Extra.Done[key] = bug
+	s.guardMu.Unlock()
+	t.stopHost(key, "has a bug already, and its program wants testing to stop there ("+bug+")")
+	if t.Extra.OnDone != nil {
+		t.Extra.OnDone(key, bug)
+	}
+}
+
 func (t *Tools) stopped(rawURL string) bool {
 	s := t.shared()
 	s.guardMu.Lock()
 	defer s.guardMu.Unlock()
+	s.stopDone()
 	h := s.hostsSeen[hostKey(rawURL)]
 	return h != nil && h.why != ""
 }
@@ -361,6 +395,9 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 	}
 	if in := cmp.Or(a.URL, a.Command); t.Ask == nil && Drastic(name, in) { // nobody to ask
 		return Result{Input: in, Out: "(not run: by its name an address in it changes or deletes something, and there is nobody to ask. Leave that address out and name it in your report)"}
+	}
+	if t.Ask == nil && Guesses(name, a.Command) {
+		return Result{Input: a.Command, Out: "(not run: it tries logins in a row, which could lock an account, and there is nobody to ask. Log in with single http_request calls: osm counts the failed ones. Name what you left out in your report)"}
 	}
 	r := t.call(ctx, name, args)
 	if r.Ran && shell { // what curl -i printed

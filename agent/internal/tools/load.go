@@ -15,15 +15,19 @@ import (
 // starts with none of their schemas: the model asks for a group with load, so the first job's prompt stays small.
 // nil (one-shot) offers only the trained tools.
 type Extra struct {
-	Skills   string                // folder of playbooks (human-written), <name>/SKILL.md
-	Lessons  string                // folder of learned lessons (agent-written), same shape
-	Memory   string                // notes file
-	Accounts map[string]Account    // the user's test accounts on the target
-	Headers  map[string]string     // the program's rules: headers every request carries,
-	Rate     int                   // and how many requests a second it allows; 0 = no limit
-	Callback Callback              // where a target's server can reach osm
-	Caido    *caido.Client         // the user's Caido; nil = not connected
-	MCP      map[string]mcp.Server // config.json's servers; none starts before a load asks for its tools
+	Skills   string                 // folder of playbooks (human-written), <name>/SKILL.md
+	Lessons  string                 // folder of learned lessons (agent-written), same shape
+	Memory   string                 // notes file
+	Accounts map[string]Account     // the user's test accounts on the target
+	Look     bool                   // a read-only hunt (-look): request_as without an account too
+	Headers  map[string]string      // the program's rules: headers every request carries,
+	Rate     int                    // and how many requests a second it allows; 0 = no limit
+	Callback Callback               // where a target's server can reach osm
+	OneBug   bool                   // the program wants testing of an application to stop at its first bug
+	Done     map[string]string      // host -> its bug: with OneBug nothing goes there again, also after Resume
+	OnDone   func(host, bug string) // saves a new one
+	Caido    *caido.Client          // the user's Caido; nil = not connected
+	MCP      map[string]mcp.Server  // config.json's servers; none starts before a load asks for its tools
 
 	mu       sync.Mutex // the two maps while a job runs: helpers load and call too
 	conns    map[string]*mcp.Conn

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"osm/internal/evidence"
@@ -132,6 +133,9 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	if method != "GET" || body != "" {
 		return refuse("account all and a {1-20} range are for GET without a body")
 	}
+	if t.Extra.Look && len(t.accountNames()) == 0 && rangeRE.MatchString(rawURL) { // without own accounts every record found is a stranger's
+		return refuse("a read-only hunt never walks through ids: they are other people's records. Send one that can't exist, such as OSM-NOT-REAL-0")
+	}
 	urls, err := expand(rawURL)
 	if err != nil {
 		return refuse(err.Error())
@@ -169,9 +173,17 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	if r, ok := t.allowed(ctx, "request_as", in); !ok {
 		return r
 	}
+	headOnly := t.Extra.Look && len(t.accountNames()) == 0 && strings.Contains(rawURL, Common)
+	if headOnly { // an open staff list would send every stranger's record: its headers show that it's open
+		method = "HEAD"
+	}
 	start := time.Now()
 	outs := make([][]string, len(urls))
-	slots := make(chan struct{}, atOnce)
+	slots, leak := make(chan struct{}, atOnce), atomic.Int32{} // leak: the address whose answer ends the range
+	leak.Store(int32(len(urls)))
+	if t.Extra.OneBug { // one at a time, and no more of other people's records than show the bug
+		slots = make(chan struct{}, 1)
+	}
 	var wg sync.WaitGroup
 	for i, u := range urls {
 		outs[i] = make([]string, len(names))
@@ -180,8 +192,14 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 			slots <- struct{}{}
 			go func(i, j int, u string) {
 				defer func() { <-slots; wg.Done() }()
-				if !t.stopped(u) {
-					outs[i][j], _ = t.fetch(ctx, who[j], "GET", u, "")
+				if t.stopped(u) || i > int(leak.Load()) {
+					return
+				}
+				outs[i][j], _ = t.fetch(ctx, who[j], method, u, "")
+				for _, owner := range t.accountNames() {
+					if t.Extra.OneBug && owner != names[j] && leaked(t.usable(t.Extra.Accounts[owner], u), outs[i][j]) != "" {
+						leak.Store(int32(i))
+					}
 				}
 			}(i, j, u)
 		}
@@ -189,7 +207,7 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	wg.Wait()
 	cut := ""
 	for i, u := range urls { // stopped half-way: what wasn't asked must not read as asked
-		if t.stopped(u) && slices.Contains(outs[i], "") {
+		if (t.stopped(u) || i > int(leak.Load())) && slices.Contains(outs[i], "") {
 			cut = fmt.Sprintf("\n(%d of %d addresses were not requested: osm stopped)", len(urls)-i, len(urls))
 			if urls, outs = urls[:i], outs[:i]; i == 0 {
 				return Result{Input: in, Out: strings.TrimSpace(cut), Took: time.Since(start)}
@@ -258,7 +276,7 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 				}
 				samples = append(samples, "--- as "+n+": "+u+"\n"+text)
 			}
-			if p := (*Result)(nil); proved < maxProofs {
+			if p := (*Result)(nil); proved < maxProofs && !t.stopped(u) {
 				if p = t.spot(ctx, n, u, out); p != nil {
 					proved++
 					proofs.WriteString("\n\n[osm] checked:\n" + p.Out)
@@ -295,6 +313,9 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 		lines = foldCommon(urls, outs, lines)
 	}
 	res.Also = slices.DeleteFunc(res.Also, func(v *evidence.Verdict) bool { return v == nil })
+	if headOnly {
+		cut += "\n(only headers were asked for: a 200 with JSON may be an open list. Report it, and read no more than one record, with limit=1 or the like if the API has that)"
+	}
 	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String()
 	if len(urls) == 1 {
 		for _, out := range outs[0] {
@@ -304,6 +325,9 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	res.Took = time.Since(start)
 	return res
 }
+
+// sizeRE tells answers without a body (HEAD) apart.
+var sizeRE = regexp.MustCompile(`(?im)^content-(length|type):[^\r\n]*`)
 
 // foldCommon: guesses that nobody got, or that got the page this app gives for any address, are one line.
 func foldCommon(urls []string, outs [][]string, lines []string) []string {
@@ -315,7 +339,7 @@ func foldCommon(urls []string, outs [][]string, lines []string) []string {
 		}
 		for _, o := range outs[i] {
 			if k += status(o) + " "; ok {
-				k += bodyOf(o) + "\x00"
+				k += bodyOf(o) + strings.Join(sizeRE.FindAllString(o, -1), " ") + "\x00"
 			}
 		}
 		return k

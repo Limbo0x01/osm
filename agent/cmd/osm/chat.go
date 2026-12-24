@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -80,7 +81,7 @@ var commands = []term.Item{
 	{Label: "/checkpoint", Detail: "save a copy of the work folder"},
 	{Label: "/undo", Detail: "[list | N]  put the work folder back as at a checkpoint"},
 	{Label: "/hooks", Detail: "your scripts that check or log tool calls (config.json)"},
-	{Label: "/rules", Detail: "[header NAME: VALUE | rate N | callback ADDRESS | clear]  what the program asks: a header on every request, requests a second, where targets can call osm back"},
+	{Label: "/rules", Detail: "[header NAME: VALUE | rate N | onebug | done HOST BUG | callback ADDRESS | clear]  what the program asks: a header on every request, requests a second, where targets can call osm back"},
 	{Label: "/caido", Detail: "[connect | scope | off]  your Caido proxy: the agent reads your history there, its requests and proofs show up in it"},
 	{Label: "/mcp", Detail: "[add rea | add NAME URL|COMMAND]  MCP servers (REA, Burp, IDA, ...)"},
 	{Label: "/update", Detail: "install the newest version of osm (in a terminal: osm -update)"},
@@ -247,7 +248,8 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10, asked: map[string]bool{},
 		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"), Lessons: filepath.Join(o.Home, ".osm", "lessons"),
 			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md"), MCP: cfg.MCP, Accounts: cfg.Accounts,
-			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, Caido: openCaido(cfg, o.CfgPath)}}
+			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: maps.Clone(cfg.Done), Caido: openCaido(cfg, o.CfgPath)}}
+	c.extra.OnDone = saveDone(o.CfgPath)
 	defer c.extra.Close()             // the MCP servers osm started
 	c.o.Width = contentWidth(o.Width) // on a wide terminal, the side panel takes the right of it
 	c.scr.Width, c.scr.Full = c.o.Width, o.Width
@@ -1548,7 +1550,7 @@ func (c *chat) allow(ctx context.Context, tool, input string) bool {
 	c.mu.Unlock()
 	// a request as a test account that may change something on the target asks in every mode, until the user allows them
 	// for this conversation. prove_change writes to another account's data: always.
-	change := tool == "prove_change" || tools.Drastic(tool, input) || tool == "request_as" && !c.eng.Tools.ReadOnly(tool, input)
+	change := tool == "prove_change" || tools.Drastic(tool, input) || tools.Guesses(tool, input) || tool == "request_as" && !c.eng.Tools.ReadOnly(tool, input)
 	switch {
 	case change && tool == "request_as" && changes,
 		!change && (mode == "yolo" || mode == "plan"), // plan: the tools let only reads through
@@ -1581,6 +1583,9 @@ func (c *chat) allow(ctx context.Context, tool, input string) bool {
 		for _, l := range cmd[1:] {
 			lines = append(lines, "    "+c.scr.Code(sh, l, 0))
 		}
+	}
+	if tools.Guesses(tool, input) {
+		lines = append(lines, c.scr.Style(term.Dim, "  tries logins in a row: this could lock an account"))
 	}
 	at := c.scr.Print(append(lines, c.buttons(""))...)
 	c.askLine = at + len(lines) // set before the question reaches the key loop (the channel orders it)

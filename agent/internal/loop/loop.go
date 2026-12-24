@@ -81,13 +81,14 @@ func Text(w io.Writer) func(Event) {
 }
 
 type Engine struct {
-	Model *model.Client
-	Tools *tools.Tools
-	State *blackboard.State
-	Audit *audit.Log
-	Sup   *supervisor.Supervisor
-	Hooks hooks.Hooks // the user's scripts around each call
-	Cfg   Config
+	Answer string // the last attempt's final reply
+	Model  *model.Client
+	Tools  *tools.Tools
+	State  *blackboard.State
+	Audit  *audit.Log
+	Sup    *supervisor.Supervisor
+	Hooks  hooks.Hooks // the user's scripts around each call
+	Cfg    Config
 
 	crewMu sync.Mutex // a helper's fields until it ends
 	crew   []*helper  // the conversation's helpers, id = index+1; only the turn's goroutine adds
@@ -144,6 +145,7 @@ func (e *Engine) Run(ctx context.Context) (string, error) {
 			e.finish("error", err.Error())
 			return "error", err
 		}
+		e.Answer = answer
 		proven := slices.ContainsFunc(st.Findings, func(v evidence.Verdict) bool { return v.OK })
 		if stop == "killed" {
 			return e.finish("killed", "kill switch or interrupt")
@@ -212,13 +214,19 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 	st := e.State
 	p := e.params()
 	checks, lastTotal, since := 0, 0, 0
+	look := e.Tools.Extra != nil && e.Tools.Extra.Look // its report is all that comes out of it
+	final := false
 	first, woken := len(e.crew), 0 // this job's helpers; steps their reports added
 	defer func() { e.stopHelpers(first) }()
 	from, told := len(st.Log()), false // where this turn's calls start; told once: its limits (a helper), what is open (a hunt)
 	for step := 0; ; step++ {
 		if step >= e.Cfg.MaxSteps+checks+e.Sup.Blocked+woken || step >= e.Cfg.MaxSteps+6+woken {
-			e.note("[agent] step limit (%d) reached", e.Cfg.MaxSteps)
-			return msgs, "", "", nil
+			if !look || final {
+				e.note("[agent] step limit (%d) reached", e.Cfg.MaxSteps)
+				return msgs, "", "", nil
+			}
+			final, told = true, true // small models use every step they have: one more, with nothing to call
+			msgs = append(msgs, model.Msg{Role: "user", Content: "[osm] The steps are used up and there are no more tools. Write your report now, from what you have seen: each lead with its address and what the answer showed, or that there is none."})
 		}
 		if e.Audit.Killed() || ctx.Err() != nil {
 			return msgs, "", "killed", nil
@@ -234,11 +242,11 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 				msgs = append(msgs, model.Msg{Role: "user", Content: text})
 			}
 		}
-		if left := e.Cfg.MaxSteps - step; e.Cfg.Helper && !told && step > 0 && (left <= nearSteps || e.Sup.CallsLeft() <= nearCalls) {
+		if left := e.Cfg.MaxSteps - step; (e.Cfg.Helper || look) && !told && step > 0 && (left <= nearSteps || e.Sup.CallsLeft() <= nearCalls) {
 			told = true
 			msgs = append(msgs, model.Msg{Role: "user", Content: fmt.Sprintf("[osm] You are near your limits: about %d replies and %d tool calls left. Start nothing new. Check or prove what you already suspect, then write your report.", left, e.Sup.CallsLeft())})
 		}
-		if left := e.Cfg.MaxSteps - step; !e.Cfg.Helper && !told && left <= huntSteps && len(e.Tools.Stopped()) == 0 && e.hunted(st.Log()[from:]) {
+		if left := e.Cfg.MaxSteps - step; !e.Cfg.Helper && !look && !told && left <= huntSteps && len(e.Tools.Stopped()) == 0 && e.hunted(st.Log()[from:]) {
 			told = true
 			if r := reminder(st.Log()); r != "" { // while there are steps left to act on it
 				msgs = append(msgs, model.Msg{Role: "user", Content: fmt.Sprintf("About %d replies are left. ", left) + r})
@@ -264,10 +272,14 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			msgs, lastTotal, since = e.compact(msgs, true), 0, 0
 			e.note("[agent] context nearly full: old turns replaced by the state summary")
 		}
-		rep, err := e.Model.Chat(ctx, msgs, e.Schema(), p)
+		schema := e.Schema()
+		if final {
+			schema = nil
+		}
+		rep, err := e.Model.Chat(ctx, msgs, schema, p)
 		if err != nil && ctx.Err() == nil && overflowRE.MatchString(err.Error()) {
 			msgs = e.compact(msgs, false) // overflow despite the estimate: task + summary only, once
-			rep, err = e.Model.Chat(ctx, msgs, e.Schema(), p)
+			rep, err = e.Model.Chat(ctx, msgs, schema, p)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -292,6 +304,9 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			if len(calls) > 0 {
 				m.Content = tools.StripCalls(m.Content)
 			}
+		}
+		if final {
+			calls, m.ToolCalls = nil, nil
 		}
 		msgs = append(msgs, model.Msg{Role: "assistant", Content: m.Content, Reasoning: m.Reasoning, ToolCalls: m.ToolCalls})
 		lastTotal, since = rep.PromptTokens+rep.GenTokens, len(msgs)
