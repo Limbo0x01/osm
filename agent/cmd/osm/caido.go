@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -230,6 +231,18 @@ func rulesNote(headers map[string]string) string {
 	return "\n\nThe program requires these headers on every request. curl and osm's own requests carry them; pass them to any other tool (such as -H): " + strings.Join(l, " | ")
 }
 
+// saveDone: an application stays finished in every later session.
+func saveDone(path string) func(host, bug string) {
+	return func(host, bug string) {
+		config.Update(path, func(f *config.Config) {
+			if f.Done == nil {
+				f.Done = map[string]string{}
+			}
+			f.Done[host] = bug
+		})
+	}
+}
+
 // rules shows or sets what a program asks of every request: a header that says who is testing, and a rate.
 func (c *chat) rules(arg string) {
 	verb, rest, _ := strings.Cut(arg, " ")
@@ -267,14 +280,29 @@ func (c *chat) rules(arg string) {
 			cb.URL = f[1]
 		}
 		c.save(func(f *config.Config) { f.Callback = cb })
+	case "onebug":
+		c.save(func(f *config.Config) { f.OneBug = true })
+	case "done": // found by hand
+		host, bug, _ := strings.Cut(rest, " ")
+		if host == "" || strings.Contains(host, "/") {
+			c.say(term.Red, "usage: /rules done HOST BUG, e.g. /rules done shop.test IDOR in orders")
+			return
+		}
+		c.save(func(f *config.Config) { f.OneBug = true })
+		saveDone(c.o.CfgPath)(strings.ToLower(host), cmp.Or(bug, "found by hand"))
 	case "clear":
-		c.save(func(f *config.Config) { f.Headers, f.Rate, f.Callback = nil, 0, tools.Callback{} })
+		c.save(func(f *config.Config) {
+			f.Headers, f.Rate, f.Callback, f.OneBug, f.Done = nil, 0, tools.Callback{}, false, nil
+		})
 	default:
-		c.say(term.Red, "usage: /rules [header NAME: VALUE | rate N | callback IP:PORT [URL] | clear]")
+		c.say(term.Red, "usage: /rules [header NAME: VALUE | rate N | onebug | done HOST BUG | callback IP:PORT [URL] | clear]")
 		return
 	}
-	c.extra.Headers, c.extra.Rate, c.extra.Callback = c.cfg.Headers, c.cfg.Rate, c.cfg.Callback
-	if len(c.cfg.Headers) == 0 && c.cfg.Rate == 0 && c.cfg.Callback == (tools.Callback{}) {
+	if f, err := config.Load(c.o.CfgPath); err == nil { // a hunt saves what it found there
+		c.cfg.Done = f.Done
+	}
+	c.extra.Headers, c.extra.Rate, c.extra.Callback, c.extra.OneBug, c.extra.Done = c.cfg.Headers, c.cfg.Rate, c.cfg.Callback, c.cfg.OneBug, maps.Clone(c.cfg.Done)
+	if len(c.cfg.Headers) == 0 && c.cfg.Rate == 0 && !c.cfg.OneBug && c.cfg.Callback == (tools.Callback{}) {
 		c.say(term.Dim, "no program rules. Many programs ask for them: /rules header X-Bug-Bounty: your-name, /rules rate 5")
 		return
 	}
@@ -283,6 +311,17 @@ func (c *chat) rules(arg string) {
 	}
 	if c.cfg.Rate > 0 {
 		c.say(term.Plain, fmt.Sprintf("  at most %d requests a second (for scanners: %d new connections)", c.cfg.Rate, c.cfg.Rate))
+	}
+	if c.cfg.OneBug {
+		c.say(term.Plain, "  testing of an application stops at its first proven bug")
+	}
+	var done []string
+	for h, bug := range c.cfg.Done {
+		done = append(done, "  finished: "+h+": "+bug)
+	}
+	slices.Sort(done)
+	for _, l := range done {
+		c.say(term.Plain, l)
 	}
 	if cb := c.cfg.Callback; cb.Listen != "" {
 		c.say(term.Plain, "  for SSRF proofs osm listens on "+cb.Listen+" (only while one runs), and targets call "+cmp.Or(cb.URL, "http://"+cb.Listen))

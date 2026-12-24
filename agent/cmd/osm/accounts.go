@@ -165,6 +165,25 @@ func huntTask(url, desc string, as map[string]tools.Account) string {
 		"with a short summary.", url, strings.Join(names, ", "), desc)
 }
 
+// lookTask: a hunt that changes nothing and needs no account. What it finds is a lead: osm has no proof for these kinds.
+func lookTask(url, desc string) string {
+	if desc = strings.TrimSpace(desc); desc != "" {
+		desc += "\n"
+	}
+	return "Bug hunt on the live web app at " + url + ", for a bug bounty. You only look: GET requests and reading. Nothing is sent, posted, " +
+		"logged in to or changed.\n" + desc + "Start with request_as on the start page: osm lists the addresses in its scripts. Then request " +
+		"those, and look for what a stranger must not get: other people's data, internal files, keys, debug pages, error details, admin " +
+		"functions, and parameters whose value changes what the server does. Send a search or filter parameter a normal value, then the same with ' " +
+		"and with \" at its end: a server error for only one of them is a lead, and you stop there. Name every component version that the " +
+		"pages and scripts show (Telerik, Sitefinity, Next.js): an old one is a lead to look up, never to exploit. To test an address that takes an id, " +
+		"send one that can't exist, such as OSM-NOT-REAL-0, and never guess a real one: 401 or 403 means the login is checked first; \"not " +
+		"found\" or an empty answer means the id was looked up for a stranger, which is a lead, unless the scripts show that the id is a long " +
+		"secret one. Never open more than two records of anybody's data. Several " +
+		"calls fit in one reply. An address that answers normally with public content is no bug, and there may be none. When nothing is left " +
+		"to look at, reply with the leads, each with its exact address, the part of the answer that shows it, and why it matters; say " +
+		"\"no leads\" if there are none."
+}
+
 func proven(vs []evidence.Verdict) []evidence.Verdict {
 	out := []evidence.Verdict{}
 	for _, v := range vs {

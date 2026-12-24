@@ -238,6 +238,7 @@ func run() int {
 	jailHome := flag.String("home", filepath.Join(home, ".osm_ctf_home"), "folder for the jail's homes, a fresh one per run")
 	accountsFile := flag.String("accounts", "", "JSON file of test accounts, as config.json's \"accounts\": hunt for access bugs at -url instead of a flag")
 	useCaido := flag.Bool("caido", false, "let the run read and record in the Caido connected with /caido connect")
+	look := flag.Bool("look", false, "hunt at -url without changing anything: only GET requests; needs no -accounts, and what it finds are leads")
 	allowChanges := flag.Bool("allow-changes", false, "with -accounts: let osm prove write bugs by changing one harmless text field of a test account and putting it back")
 	agents := flag.Bool("agents", false, "let the model split the work between helper agents (up to 4 at a time)")
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
@@ -318,6 +319,14 @@ func run() int {
 			return fail("-accounts needs -url")
 		}
 	}
+	if *look {
+		if *url == "" || *allowChanges {
+			return fail("-look needs -url, and doesn't go with -allow-changes")
+		}
+		if accounts == nil {
+			accounts = map[string]tools.Account{}
+		}
+	}
 	absDir, _ := filepath.Abs(*dir)
 	absRun, _ := filepath.Abs(runDir)
 	if exposesHome(absDir, home) || strings.HasPrefix(absRun+"/", absDir+"/") {
@@ -331,6 +340,8 @@ func run() int {
 	if st == nil {
 		switch {
 		case *task != "":
+		case *look && len(accounts) == 0:
+			*task = lookTask(*url, *desc)
 		case accounts != nil:
 			*task = huntTask(*url, *desc, accounts)
 			if *allowChanges && strings.Contains(*task, "access-control") {
@@ -371,7 +382,12 @@ func run() int {
 		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: *url != "", Timeout: *timeout},
 		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"),
 			Memory: filepath.Join(home, ".osm", "memory", "notes.md"), MCP: map[string]mcp.Server{}, Accounts: accounts,
-			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback}, AllowChanges: *allowChanges}
+			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: cfg.Done}, AllowChanges: *allowChanges}
+	tl.Plan, tl.Extra.Look = *look, *look
+	if *look && tl.Extra.Rate == 0 { // a live site's bot protection shuts out a faster stranger; /rules rate N changes it
+		tl.Extra.Rate = 1
+	}
+	tl.Extra.OnDone = saveDone(filepath.Join(home, ".osm", "config.json"))
 	if *useCaido {
 		tl.Extra.Caido = openCaido(cfg, filepath.Join(home, ".osm", "config.json"))
 	}
@@ -380,7 +396,7 @@ func run() int {
 	}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens,
 		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons"))}
-	status := st.Status
+	status, answer := st.Status, ""
 	wallSeconds := 0.0 // seconds in eng.Run; 0 when the run was already solved
 	if status != "solved" {
 		st.Status = "running"
@@ -403,9 +419,9 @@ func run() int {
 		if status, err = eng.Run(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "osm: %v\n", err)
 		}
-		wallSeconds = time.Since(t0).Seconds()
+		wallSeconds, answer = time.Since(t0).Seconds(), eng.Answer
 		fmt.Fprintf(os.Stderr, "osm: done in %.1fs (%d steps)\n", wallSeconds, st.Steps)
-		if left := eng.Coverage(before); left != "" {
+		if left := eng.Coverage(before); left != "" && len(accounts) > 0 {
 			fmt.Fprintln(os.Stderr, term.Clean(left))
 		}
 		lessons.RecordUse(filepath.Join(home, ".osm", "lessons"), st.Execs[before:], status == "solved")
@@ -427,6 +443,9 @@ func run() int {
 		"wall_s": wallSeconds, "state": filepath.Join(absRun, "state.json"), "audit": filepath.Join(absRun, "audit.jsonl")}
 	if accounts != nil {
 		res["findings"] = proven(st.Findings)
+		if *look {
+			res["leads"] = answer
+		}
 		if fs := report.From(st); len(fs) > 0 {
 			for _, name := range []string{"report.md", "report.sarif"} {
 				b, err := report.Write(name, fs, versionString())

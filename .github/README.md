@@ -310,14 +310,20 @@ In the chat, and in runs with test accounts, osm watches how the target answers:
 - **Slows down** when the target says "too many requests" (429), and stops after five in a row.
 - **Stops** when an account is reported locked, or when everything is refused, even an address that worked before.
 - **No fifth try** after four failed logins with the same user name.
+- **Asks before a script or tool that tries logins in a row** (`hydra`, a loop over passwords), in every mode, because osm can't
+  count the failed ones there. A command-line run leaves it out.
 - **Asks first** before opening an address that by its name changes something, such as `/createdb` or `/users/7/delete`, even as
   a GET. A command-line run leaves those out. Scripts that name such an address count too.
 - **Ends scripts, background jobs and nuclei scans** when the target shuts osm out while they run. osm can't see each of their
   requests, so it opens a page that worked every 5 seconds and looks whether it is refused.
 
 It then tells you why. Look at the account and the site; your next message lets it go on. If the program names a limit, set it:
-`/rules rate 5` holds scripts and scans to it as well. Not seen: failed logins inside a script, and an address that changes
-something under a harmless name.
+`/rules rate 5` holds scripts and scans to it as well. Not seen: an address that changes something
+under a harmless name.
+
+**Programs that want you to stop at the first bug:** `/rules onebug`. Once a bug is proven, osm sends nothing more to that
+application, in later sessions too, and it reads a range of ids one by one up to the first leak. Found one by hand?
+`/rules done shop.test IDOR in orders`. `/rules` lists the finished ones, and `/rules clear` forgets them.
 
 After a hunt osm also lists what it did **not** test and why: ids it couldn't settle, addresses it only saw, ones that gave errors.
 
@@ -455,10 +461,12 @@ osm -url http://127.0.0.1:8000 -desc "login bypass"
 osm -url http://10.10.11.5 -scope 10.10.11.5 -desc "get the admin flag"    # not on this machine: give -scope
 osm -url https://app.acme.test -scope app.acme.test -accounts accounts.json    # hunt for access bugs, not a flag
                                                        # add -allow-changes to let it prove write bugs too
+osm -url https://app.acme.test -scope app.acme.test -look    # no accounts yet: only read, and list what looks wrong
 OSM_API_KEY=sk-... osm -endpoint https://api.openai.com/v1 -model gpt-5 -dir ~/ctf/babyrev -desc "…"
 ```
 
 It prints one JSON line with the result. Exit code 0 means a flag (or, with `-accounts`, a bug) was proven, 1 means none, 2 means an error.
+`-look` sends GET requests only and proves nothing: its `leads` are places for you to check. It sends one request a second, unless `/rules rate N` says otherwise. It never walks through ids (`/orders/{1-20}`): without your own accounts those are other people's records.
 With a proven bug, the run folder also holds `report.md` and `report.sarif`. `-caido` lets the run use the
 Caido you connected in the chat. `osm -h` lists every flag. An accounts file: `{"bob": {"headers": {"Cookie": "sid=…"}, "private": ["bob@mail.test"]}}`.
 

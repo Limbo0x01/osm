@@ -75,7 +75,10 @@ func (t *Tools) accountNames() []string {
 
 func (t *Tools) accountSchemas() []string {
 	names := t.accountNames()
-	if len(names) == 0 || !t.Box.Net {
+	switch {
+	case t.Box.Net && len(names) == 0 && t.Extra.Look:
+		return []string{`{"type": "function", "function": {"name": "request_as", "description": "Send a GET request. On a page, osm also lists the addresses in its scripts. {common} at its end tries the usual unlinked staff lists: /api/{common}.", "parameters": {"type": "object", "properties": {"account": {"type": "string", "enum": ["anonymous"]}, "method": {"type": "string", "enum": ["GET"]}, "url": {"type": "string"}}, "required": ["account", "method", "url"]}}}`}
+	case !t.Box.Net || len(names) == 0:
 		return nil
 	}
 	list := strings.Join(names, ", ") // accountName keeps these safe inside JSON

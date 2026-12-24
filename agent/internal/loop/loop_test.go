@@ -728,3 +728,20 @@ func TestEmptyCutReplyIsNotTheAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestALookEndsWithItsReport(t *testing.T) { // a small model calls tools until its steps are gone
+	r := newRig(t, shellCall("ls"), shellCall("ls -a"), shellCall("ls -l"), answer("Lead: /api/x lists every order."))
+	r.eng.Tools.Extra, r.eng.Cfg.MaxSteps = &tools.Extra{Look: true}, 3
+	_, got, _, err := r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "look"}})
+	if err != nil || got != "Lead: /api/x lists every order." {
+		t.Fatalf("answer %q, %v", got, err)
+	}
+	if n := len(r.fake.reqs); n != 4 || r.fake.reqs[3]["tools"] != nil || r.fake.reqs[2]["tools"] == nil {
+		t.Fatalf("%d requests; only the last one goes without tools", n)
+	}
+	r = newRig(t, shellCall("ls"), shellCall("ls -a"), shellCall("ls -l"), shellCall("ls -R"), answer("late"))
+	r.eng.Tools.Extra, r.eng.Cfg.MaxSteps = &tools.Extra{Look: true}, 3
+	if r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "look"}}); len(r.fake.reqs) != 4 {
+		t.Fatalf("a call in the last reply went on: %d requests", len(r.fake.reqs))
+	}
+}
