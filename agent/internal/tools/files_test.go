@@ -134,6 +134,13 @@ func TestReadOnly(t *testing.T) {
 		"strings bin && file bin; wc -l a":       true,
 		"find . -name '*.txt'":                   true,
 		"find . -delete":                         false,
+		"sed -n '10,20p' a.go b.go | head":       true,
+		"sed -n 5p a":                            true,
+		"sed -n '1,5w out' a":                    false,
+		"sed -n '1e id' a":                       false,
+		"sed -n 5p -i a":                         false,
+		"sed -i 5p a":                            false,
+		"sed 5p a":                               false,
 		"ls -R 2>/dev/null | head 2>&1":          true,
 		"grep -r x . 2>/dev/null || true":        true,
 		"ls 2>/dev/nullx":                        false,
@@ -211,7 +218,7 @@ func TestPlanModeOnlyLooks(t *testing.T) {
 	tl.Plan = true
 	asked := false
 	tl.Ask = func(context.Context, string, string) bool { asked = true; return true }
-	if r := tl.writeFile(ctx, "f.txt", "x"); r.Out != "(not run: plan mode: only looking. Put this step in the plan or report. What works: read, grep, glob, GET requests, and shell commands made of ls, cat, head, tail, grep, find, file, stat, strings, jq and the like, without > or $().)" || r.Blocked != "plan mode" || asked {
+	if r := tl.writeFile(ctx, "f.txt", "x"); r.Out != "(not run: plan mode: only looking. Put this step in the plan or report. What works: read, grep, glob, GET requests, and shell commands made of ls, cat, head, tail, grep, find, sed -n 10,20p, file, stat, strings, jq and the like, without > or $().)" || r.Blocked != "plan mode" || asked {
 		t.Fatalf("write in plan mode: %+v, asked %v", r, asked)
 	}
 	os.WriteFile(filepath.Join(tl.Box.Dir, "x"), []byte("hi\n"), 0o644)
@@ -240,5 +247,21 @@ func TestGrepOnTheTrimmedCRDoesNotPanic(t *testing.T) {
 	os.WriteFile(filepath.Join(tl.Box.Dir, "dos.txt"), []byte(strings.Repeat("z", 400)+"\r\n"), 0o644)
 	if r := tl.grepFiles(`\r$`, ""); !strings.HasPrefix(r.Out, "dos.txt:1: zzz") {
 		t.Fatalf("%q", r.Out)
+	}
+}
+
+func TestAReviewSeesMoreOfAFile(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.go"), []byte(strings.Repeat("0123456789\n", 600)), 0o600) // 6600 chars
+	small, big := &Tools{Box: Box{Dir: dir}}, &Tools{Box: Box{Dir: dir, Max: 24000}}
+	if out := small.readFile("a.go", 1, 600).Out; !strings.Contains(out, "(more: offset=") {
+		t.Fatal("the usual limit is gone")
+	}
+	if out := big.readFile("a.go", 1, 600).Out; !strings.Contains(out, "600\t0123456789") || strings.Contains(out, "(more:") {
+		t.Fatalf("cut at %d chars", len(out))
+	}
+	long := strings.Repeat("x", 5000)
+	if got := small.Box.Limit(long, 0); len(got) > MaxOut+60 || big.Box.Limit(long, 0) != long {
+		t.Fatal("Limit doesn't follow Max")
 	}
 }

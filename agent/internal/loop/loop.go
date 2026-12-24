@@ -214,7 +214,12 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 	st := e.State
 	p := e.params()
 	checks, lastTotal, since := 0, 0, 0
-	look := e.Tools.Extra != nil && e.Tools.Extra.Look // its report is all that comes out of it
+	review := e.Tools.Extra != nil && e.Tools.Extra.Review
+	look := review || e.Tools.Extra != nil && e.Tools.Extra.Look // its report is all that comes out of it
+	keep := min(e.Cfg.Ctx/2, clearAt)
+	if review { // a bug is often two files that don't fit together: both must still be there
+		keep = e.Cfg.Ctx / 2
+	}
 	final := false
 	first, woken := len(e.crew), 0 // this job's helpers; steps their reports added
 	defer func() { e.stopHelpers(first) }()
@@ -223,7 +228,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 	last := func() {
 		final, told = true, true // small models use every step they have: one more, with nothing to call
 		e.Sup.Close()            // a call cap reached at the same time must not take it away
-		msgs = append(msgs, model.Msg{Role: "user", Content: "[osm] The steps are used up and there are no more tools. Write your report now, from what you have seen: each lead with its address and what the answer showed, or that there is none." + e.reconEnd()})
+		msgs = append(msgs, model.Msg{Role: "user", Content: "[osm] The steps are used up and there are no more tools. Write your report now, from what you have seen: each lead with its place (address, or file and line) and what shows it, or that there is none." + e.reconEnd()})
 	}
 	for step := 0; ; step++ {
 		if step >= e.Cfg.MaxSteps+checks+e.Sup.Blocked+woken || step >= e.Cfg.MaxSteps+6+woken {
@@ -237,7 +242,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			return msgs, "", "killed", nil
 		}
 		if r := e.Sup.Stop(); r != "" {
-			if look || final || !report() {
+			if final || !report() {
 				return msgs, "", r, nil
 			}
 			last()
@@ -264,7 +269,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			msgs = append(msgs, model.Msg{Role: "user", Content: r})
 			woken++
 		}
-		if est := lastTotal + chars(msgs[since:])/2; est > min(e.Cfg.Ctx/2, clearAt) {
+		if est := lastTotal + chars(msgs[since:])/2; est > keep {
 			need := est // a batch worth the prompt cache it breaks; when the window is nearly full, anything
 			if est > e.Cfg.Ctx-e.reply() {
 				need = 1 // that beats the full compaction below, which breaks the cache too and keeps far less

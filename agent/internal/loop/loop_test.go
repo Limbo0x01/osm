@@ -745,3 +745,16 @@ func TestALookEndsWithItsReport(t *testing.T) { // a small model calls tools unt
 		t.Fatalf("a call in the last reply went on: %d requests", len(r.fake.reqs))
 	}
 }
+
+func TestAReviewEndsWithItsReport(t *testing.T) { // before, a source review that used up its steps gave nothing
+	r := newRig(t, shellCall("ls"), shellCall("ls -a"), answer("a.go:7: no owner check."))
+	r.eng.Tools.Extra, r.eng.Cfg.MaxSteps = &tools.Extra{Review: true}, 2
+	if _, got, _, err := r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "review"}}); err != nil || got != "a.go:7: no owner check." {
+		t.Fatalf("answer %q, %v", got, err)
+	}
+	r = newRig(t, shellCall("ls"), answer("a.go:7: no owner check."))
+	r.eng.Tools.Extra, r.eng.Sup.MaxCalls = &tools.Extra{Review: true}, 1
+	if _, got, stop, err := r.eng.Turn(context.Background(), []model.Msg{{Role: "user", Content: "review"}}); err != nil || got != "a.go:7: no owner check." {
+		t.Fatalf("at the call limit: answer %q, stop %q, %v", got, stop, err)
+	}
+}
