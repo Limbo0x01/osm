@@ -53,6 +53,9 @@ func (t *Tools) Offer(ctx context.Context, task string) string {
 		t.guided = true
 		how = append(how, strings.TrimSpace(caidoGuide))
 	}
+	if s := t.offerRecon(ctx, task); s != "" {
+		how = append(how, s)
+	}
 	if s := t.offerProofs(ctx, task); s != "" {
 		how = append(how, s)
 	}

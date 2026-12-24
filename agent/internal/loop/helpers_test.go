@@ -266,3 +266,56 @@ func TestHelperHandsOverItsWork(t *testing.T) {
 		}
 	}
 }
+
+func TestAnInvestigationIsRemindedOnce(t *testing.T) {
+	r := newRig(t)
+	r.eng.Tools.Extra = &tools.Extra{ReconDir: t.TempDir(), ReconBase: "http://127.0.0.1:1"} // every source is down
+	r.eng.Tools.Offer(context.Background(), "recon acme.test")
+	r.eng.Cfg.MaxSteps = 40
+	ended := 0
+	r.say(t, func(_ context.Context, chat string) string {
+		for i, s := range []string{"asn", "certs", "tenant", "ranges"} { // the last is refused
+			if !strings.Contains(chat, "call-"+s) {
+				b, _ := json.Marshal(map[string]any{"role": "assistant", "content": "call-" + s, "tool_calls": []any{map[string]any{"id": fmt.Sprint("r", i), "type": "function",
+					"function": map[string]any{"name": "recon_lookup", "arguments": `{"source":"` + s + `","about":"acme.test"}`}}}})
+				return string(b)
+			}
+		}
+		if ended++; strings.Contains(chat, "still open") != (ended > 1) {
+			t.Error("reminder at the wrong time:", ended)
+		}
+		return answer("report")
+	})
+	if ans, err := r.turn(context.Background()); ans != "report" || err != nil || ended != 2 {
+		t.Fatalf("%q %v, ended %d times", ans, err, ended)
+	}
+	if s := r.eng.Coverage(0); !strings.Contains(s, "Recon, from osm's map") {
+		t.Error(s)
+	}
+}
+
+// An investigation that uses up its calls still ends with a report, and that reply can't call anything.
+func TestAnInvestigationReportsAtTheCap(t *testing.T) {
+	r := newRig(t)
+	r.eng.Tools.Extra = &tools.Extra{ReconDir: t.TempDir(), ReconBase: "http://127.0.0.1:1"}
+	r.eng.Tools.Offer(context.Background(), "recon acme.test")
+	r.eng.State.Task, r.eng.Cfg.MaxSteps, r.eng.Sup.MaxCalls = "MAIN", 40, 5
+	n := 0
+	r.say(t, func(_ context.Context, chat string) string {
+		if strings.Contains(chat, "no more tools") {
+			return answer("report")
+		}
+		n++
+		b, _ := json.Marshal(map[string]any{"role": "assistant", "content": "", "tool_calls": []any{map[string]any{"id": fmt.Sprint("r", n), "type": "function",
+			"function": map[string]any{"name": "recon_lookup", "arguments": fmt.Sprintf(`{"source":"asn","about":"acme %d"}`, n)}}}})
+		return string(b)
+	})
+	if ans, err := r.turn(context.Background()); ans != "report" || err != nil || n != 5 {
+		t.Fatalf("%q %v after %d calls", ans, err, n)
+	}
+	n, r.eng.Cfg.MaxSteps = 100, 5 // both limits at once
+	r.eng.Sup.NewJob()
+	if ans, _ := r.turn(context.Background()); ans != "report" {
+		t.Fatalf("%q", ans)
+	}
+}

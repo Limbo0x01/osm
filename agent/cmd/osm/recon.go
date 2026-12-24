@@ -1,0 +1,45 @@
+package main
+
+import (
+	"osm/internal/term"
+	"path/filepath"
+	"strings"
+)
+
+// /recon and osm -recon: open a target's investigation (internal/recon) and let the agent work on it. Asking for recon
+// in plain words does the same (tools.Offer).
+
+const reconSteps = 40 // an investigation is many small lookups
+
+func reconDir(home string) string { return filepath.Join(home, ".osm", "recon") }
+
+func reconTask(target, desc string) string {
+	t := "Do recon on " + target + ": find what belongs to it, how you know, and what deserves a closer look."
+	if desc = strings.TrimSpace(desc); desc != "" {
+		t += " " + desc
+	}
+	return t
+}
+
+func (c *chat) recon(arg string) {
+	if arg == "" {
+		if c.extra.Recon == nil {
+			c.say(term.Dim, "no investigation is open. /recon acme.test starts one, or goes on with an earlier one")
+			return
+		}
+		c.say(term.Plain, term.Clean(c.extra.Recon.View(6000)))
+		c.say(term.Dim, "all of it: "+strings.TrimSuffix(c.extra.Recon.File(), ".json")+".md")
+		return
+	}
+	target, desc := arg, ""
+	if q, rest, ok := strings.Cut(strings.TrimPrefix(arg, `"`), `"`); ok && strings.HasPrefix(arg, `"`) { // "Acme Corp" and wishes
+		target, desc = q, rest
+	} else if f := strings.Fields(arg); strings.Contains(f[0], ".") || strings.HasPrefix(strings.ToUpper(f[0]), "AS") && len(f) > 1 && strings.Trim(f[0][2:], "0123456789") == "" {
+		target, desc = f[0], strings.TrimPrefix(arg, f[0])
+	}
+	if err := c.extra.OpenRecon(target); err != nil {
+		c.say(term.Red, err.Error())
+		return
+	}
+	c.job(reconTask(target, desc))
+}

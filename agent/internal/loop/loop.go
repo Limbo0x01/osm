@@ -218,21 +218,29 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 	final := false
 	first, woken := len(e.crew), 0 // this job's helpers; steps their reports added
 	defer func() { e.stopHelpers(first) }()
-	from, told := len(st.Log()), false // where this turn's calls start; told once: its limits (a helper), what is open (a hunt)
+	from, told := len(st.Log()), false                                                                    // where this turn's calls start; told once: its limits (a helper), what is open (a hunt)
+	report := func() bool { return look || !e.Cfg.Helper && investigated(st.Log()[from:]) >= reconCalls } // its report is what the user gets
+	last := func() {
+		final, told = true, true // small models use every step they have: one more, with nothing to call
+		e.Sup.Close()            // a call cap reached at the same time must not take it away
+		msgs = append(msgs, model.Msg{Role: "user", Content: "[osm] The steps are used up and there are no more tools. Write your report now, from what you have seen: each lead with its address and what the answer showed, or that there is none." + e.reconEnd()})
+	}
 	for step := 0; ; step++ {
 		if step >= e.Cfg.MaxSteps+checks+e.Sup.Blocked+woken || step >= e.Cfg.MaxSteps+6+woken {
-			if !look || final {
+			if !report() || final {
 				e.note("[agent] step limit (%d) reached", e.Cfg.MaxSteps)
 				return msgs, "", "", nil
 			}
-			final, told = true, true // small models use every step they have: one more, with nothing to call
-			msgs = append(msgs, model.Msg{Role: "user", Content: "[osm] The steps are used up and there are no more tools. Write your report now, from what you have seen: each lead with its address and what the answer showed, or that there is none."})
+			last()
 		}
 		if e.Audit.Killed() || ctx.Err() != nil {
 			return msgs, "", "killed", nil
 		}
 		if r := e.Sup.Stop(); r != "" {
-			return msgs, "", r, nil
+			if look || final || !report() {
+				return msgs, "", r, nil
+			}
+			last()
 		}
 		if e.Cfg.Inbox != nil && step > 0 {
 			for _, text := range e.Cfg.Inbox() {
@@ -246,10 +254,10 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			told = true
 			msgs = append(msgs, model.Msg{Role: "user", Content: fmt.Sprintf("[osm] You are near your limits: about %d replies and %d tool calls left. Start nothing new. Check or prove what you already suspect, then write your report.", left, e.Sup.CallsLeft())})
 		}
-		if left := e.Cfg.MaxSteps - step; !e.Cfg.Helper && !look && !told && left <= huntSteps && len(e.Tools.Stopped()) == 0 && e.hunted(st.Log()[from:]) {
+		if left := e.Cfg.MaxSteps - step; !e.Cfg.Helper && !look && !told && (left <= huntSteps || e.Sup.CallsLeft() <= reconNear && investigated(st.Log()[from:]) >= reconCalls) && len(e.Tools.Stopped()) == 0 && e.hunted(st.Log()[from:]) {
 			told = true
-			if r := reminder(st.Log()); r != "" { // while there are steps left to act on it
-				msgs = append(msgs, model.Msg{Role: "user", Content: fmt.Sprintf("About %d replies are left. ", left) + r})
+			if r := e.openWork(st.Log()[from:]); r != "" { // while there are steps left to act on it
+				msgs = append(msgs, model.Msg{Role: "user", Content: fmt.Sprintf("About %d replies and %d tool calls are left. ", left, e.Sup.CallsLeft()) + r})
 			}
 		}
 		if r := e.reports(first); r != "" {
@@ -351,9 +359,9 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			}
 			if log := st.Log(); !e.Cfg.Helper && !told && len(e.Tools.Stopped()) == 0 && e.hunted(log[from:]) {
 				told = true
-				if r := reminder(log); r != "" {
+				if r := e.openWork(log[from:]); r != "" {
 					e.Gate(m.Content, st.Task)
-					e.note("[agent] not finished: addresses are still untested")
+					e.note("[agent] not finished: something worth a look is still open")
 					msgs = append(msgs, model.Msg{Role: "user", Content: r})
 					continue
 				}
@@ -406,8 +414,51 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 	}
 }
 
-// hunted: these calls were a hunt with the test accounts, not one quick check.
+// openWork: what a hunt, or an investigation, would leave open if it ended now; "" for nothing.
+func (e *Engine) openWork(execs []blackboard.Exec) string {
+	if investigated(execs) < reconCalls {
+		return reminder(e.State.Log())
+	}
+	ls, more := e.Tools.ReconOpen(reconWorth, 6)
+	if len(ls) == 0 {
+		return ""
+	}
+	if more > 0 {
+		ls = append(ls, fmt.Sprintf("and %d more (recon_map)", more))
+	}
+	return "[osm] These leads are still open:\n  " + strings.Join(ls, "\n  ") + "\nTake the ones that can still change the picture. " +
+		"Close those that can't with recon_note and a reason. Then write the report."
+}
+
+// reconEnd: the map, for a report that has to be written now.
+func (e *Engine) reconEnd() string {
+	if v := e.Tools.ReconView(2500); v != "" {
+		return "\n\n" + v
+	}
+	return ""
+}
+
+// reconWorth: the score from which a lead is worth holding up the end; a list of plain names is below it.
+const (
+	reconWorth = 60
+	reconNear  = 25 // calls left when it hears what is open: they come ten at a time
+	reconCalls = 3  // lookups that make a turn an investigation
+)
+
+func investigated(execs []blackboard.Exec) (n int) {
+	for _, x := range execs {
+		if x.Tool == "recon_lookup" || x.Tool == "recon_probe" {
+			n++
+		}
+	}
+	return n
+}
+
+// hunted: these calls were a hunt with the test accounts or an investigation, not one quick check.
 func (e *Engine) hunted(execs []blackboard.Exec) bool {
+	if investigated(execs) >= reconCalls {
+		return true
+	}
 	n := 0
 	for _, x := range execs {
 		if x.Ran && (x.Tool == "request_as" || x.Tool == "prove_access" || x.Tool == "prove_change") {
@@ -604,6 +655,7 @@ func (e *Engine) setTasks(args string) tools.Result {
 // its tool results (what the model is working on right now).
 func (e *Engine) compact(msgs []model.Msg, keepLast bool) []model.Msg {
 	out := []model.Msg{{Role: "user", Content: e.State.Task + "\n\n" + e.State.Summary(summaryChars)}}
+	out[0].Content += e.reconEnd()                 // it holds more than the summary, and newer
 	if len(msgs) > 0 && msgs[0].Role == "system" { // the chat's identity line stays
 		out = append([]model.Msg{msgs[0]}, out...)
 	}

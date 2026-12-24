@@ -239,6 +239,7 @@ func run() int {
 	accountsFile := flag.String("accounts", "", "JSON file of test accounts, as config.json's \"accounts\": hunt for access bugs at -url instead of a flag")
 	useCaido := flag.Bool("caido", false, "let the run read and record in the Caido connected with /caido connect")
 	look := flag.Bool("look", false, "hunt at -url without changing anything: only GET requests; needs no -accounts, and what it finds are leads")
+	reconFor := flag.String("recon", "", "do recon on a domain, AS number or company name: public sources, and the target itself only as far as an explicit -scope allows")
 	allowChanges := flag.Bool("allow-changes", false, "with -accounts: let osm prove write bugs by changing one harmless text field of a test account and putting it back")
 	agents := flag.Bool("agents", false, "let the model split the work between helper agents (up to 4 at a time)")
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
@@ -259,6 +260,22 @@ func run() int {
 		return fail("the bubblewrap jail is not usable: run agent/setup.sh (it installs bubblewrap and prlimit, and adds " +
 			"the AppArmor rule Ubuntu 24.04 needs). Not running model commands unconfined.")
 	}
+	net := *url != ""
+	if *reconFor != "" {
+		if *url != "" || *resume != "" || *task != "" || *accountsFile != "" || *look {
+			return fail("-recon goes with -desc and -scope only; the investigation goes on by itself when you run it again")
+		}
+		given := map[string]bool{}
+		flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
+		net = given["scope"]
+		if !given["max-steps"] {
+			*maxSteps = reconSteps
+		}
+		if !given["max-calls"] {
+			*maxCalls = 120
+		}
+		*task = reconTask(*reconFor, *desc)
+	}
 	if *dir == "" && *url == "" && *task == "" && *resume == "" {
 		return chatMain(home, *kill, *jailHome, *timeout)
 	}
@@ -274,7 +291,7 @@ func run() int {
 		}
 		runDir, *dir, *scopeList = filepath.Dir(*resume), st.Assets[0], st.Scope
 		if len(st.Assets) > 1 {
-			*url = st.Assets[1]
+			*url, net = st.Assets[1], true
 		}
 	} else {
 		runDir = *out
@@ -298,7 +315,7 @@ func run() int {
 			return fail("target %s is outside -scope %s: %v", *url, sc, err)
 		}
 	}
-	if *url != "" {
+	if net {
 		if err := tools.NetJailWorks(); err != nil {
 			return fail("the network sandbox is not usable, so the target can't be reached: %v", err)
 		}
@@ -370,7 +387,7 @@ func run() int {
 	defer al.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if *url != "" && config.HostTools(ctx, config.Provider{Options: config.Options{BaseURL: *endpoint, APIKey: os.Getenv("OSM_API_KEY")}}, nil) {
+	if net && config.HostTools(ctx, config.Provider{Options: config.Options{BaseURL: *endpoint, APIKey: os.Getenv("OSM_API_KEY")}}, nil) {
 		return fail("the model server %s was started with llama-server's --tools: anything on this machine can run commands through it, so a web job could escape the sandbox. Restart it without --tools", *endpoint)
 	}
 	hide, spill := hidden(home), filepath.Join(*jailHome, "out", filepath.Base(absRun)) // the jail's own home, and long outputs, whole
@@ -379,10 +396,11 @@ func run() int {
 	}
 	defer os.RemoveAll(spill)
 	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: spill, Hide: hide, Show: append(shown(home, hide),
-		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: *url != "", Timeout: *timeout},
+		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: net, Timeout: *timeout},
 		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"),
 			Memory: filepath.Join(home, ".osm", "memory", "notes.md"), MCP: map[string]mcp.Server{}, Accounts: accounts,
-			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: cfg.Done}, AllowChanges: *allowChanges}
+			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: cfg.Done,
+			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}
 	tl.Plan, tl.Extra.Look = *look, *look
 	if *look && tl.Extra.Rate == 0 { // a live site's bot protection shuts out a faster stranger; /rules rate N changes it
 		tl.Extra.Rate = 1
@@ -390,6 +408,11 @@ func run() int {
 	tl.Extra.OnDone = saveDone(filepath.Join(home, ".osm", "config.json"))
 	if *useCaido {
 		tl.Extra.Caido = openCaido(cfg, filepath.Join(home, ".osm", "config.json"))
+	}
+	if *reconFor != "" {
+		if err := tl.Extra.OpenRecon(*reconFor); err != nil {
+			return fail("-recon: %v", err)
+		}
 	}
 	if how := tl.Offer(context.Background(), st.Task); how != "" && !strings.Contains(st.Task, how) { // -resume has it already
 		st.Task += "\n" + how
@@ -408,9 +431,9 @@ func run() int {
 		if *agents {
 			kinds := tools.Agents(filepath.Join(home, ".osm", "agents"))
 			eng.Cfg.Delegate, eng.Cfg.Agents, eng.Cfg.AtOnce = true, kinds, cfg.AtOnce
-			eng.Cfg.Models = agentModels(cfg, kinds, *url != "", func(_, _ string, p config.Provider) int { return config.ServerWindow(ctx, p, nil) }, nil)
+			eng.Cfg.Models = agentModels(cfg, kinds, net, func(_, _ string, p config.Provider) int { return config.ServerWindow(ctx, p, nil) }, nil)
 		}
-		if accounts != nil { // a hunt: no flag to push for, and a clean app has nothing to retry for
+		if accounts != nil || *reconFor != "" { // a hunt: no flag to push for, and a clean app has nothing to retry for
 			eng.Cfg.NoFlagCheck, eng.Cfg.Attempts = true, 1
 		}
 		fmt.Fprintf(os.Stderr, "osm %s\nosm: %s\nosm: model %s %s\nosm: run folder %s\n",
@@ -421,7 +444,7 @@ func run() int {
 		}
 		wallSeconds, answer = time.Since(t0).Seconds(), eng.Answer
 		fmt.Fprintf(os.Stderr, "osm: done in %.1fs (%d steps)\n", wallSeconds, st.Steps)
-		if left := eng.Coverage(before); left != "" && len(accounts) > 0 {
+		if left := eng.Coverage(before); left != "" && (len(accounts) > 0 || *reconFor != "") {
 			fmt.Fprintln(os.Stderr, term.Clean(left))
 		}
 		lessons.RecordUse(filepath.Join(home, ".osm", "lessons"), st.Execs[before:], status == "solved")
@@ -439,8 +462,14 @@ func run() int {
 		}
 	}
 
+	if *reconFor != "" && answer != "" { // there is nothing to solve: a report is success
+		status = "done"
+	}
 	res := map[string]any{"version": versionString(), "status": status, "attempts": st.Attempt, "steps": st.Steps,
 		"wall_s": wallSeconds, "state": filepath.Join(absRun, "state.json"), "audit": filepath.Join(absRun, "audit.jsonl")}
+	if *reconFor != "" {
+		res["report"], res["map"] = answer, tl.Extra.Recon.File()
+	}
 	if accounts != nil {
 		res["findings"] = proven(st.Findings)
 		if *look {
@@ -468,7 +497,7 @@ func run() int {
 	b, _ := json.Marshal(res)
 	fmt.Println(string(b))
 	switch status {
-	case "solved":
+	case "solved", "done":
 		return 0
 	case "unsolved":
 		return 1

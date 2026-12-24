@@ -10,7 +10,7 @@ loads that playbook: the first 4000 characters, plus where to read the rest and 
 | Method | bug-identification, fast-checking, encoding-transformations, waf-bypass, fuzzing, cve-exploits, dependency-confusion, denial-of-service |
 | AI targets | ai-pentest, prompt-injection |
 | Reverse engineering | rea (needs the REA MCP server: `/mcp add rea`) |
-| Recon | osint-methodology, osint-tools |
+| Recon | recon-investigate, recon-network, recon-ownership, recon-names, recon-code, recon-triage, osint-methodology, osint-tools |
 | Exploits and red team | exploit-development, shellcode, kernel-mitigations, edr-evasion, initial-access |
 | CTF | solve-challenge, ctf-web, ctf-crypto, ctf-pwn, ctf-reverse, ctf-forensics, ctf-misc, ctf-osint, ctf-malware, ctf-ai-ml, ctf-writeup |
 
@@ -30,4 +30,6 @@ Lessons are different: osm writes them itself after a proven win (see `../lesson
   [PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings) (MIT, © 2019, see
   `LICENSES/PayloadsAllTheThings.txt`) and the public references each one links. A few payloads in `ssti` credit
   HackTricks.
+- `recon-*`: written for osm after Jason Haddix's talk [Recon like an adversary](https://www.youtube.com/watch?v=SVfFpVig-nw).
+  Each says which part is his and which is ours.
 - `idor`: written for osm.

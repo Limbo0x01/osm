@@ -55,6 +55,7 @@ var commands = []term.Item{
 	{Label: "/retry", Detail: "send your last message again (after an error, a stop or a bad answer)"},
 	{Label: "/compact", Detail: "keep what was said, drop tool output and thinking (no tokens)"},
 	{Label: "/ctf", Detail: "[URL] [description]  solve the challenge in this folder, or at URL"},
+	{Label: "/recon", Detail: "[TARGET] [wishes]  map what belongs to a domain, AS number or \"company\" from public sources; bare: the map so far"},
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
 	{Label: "/scope", Detail: "[TARGETS]  hosts and networks the agent may touch (replaces the list; *.acme.com for subdomains, !HOST leaves one out)"},
@@ -91,6 +92,7 @@ var commands = []term.Item{
 
 // examples: one real use per command, shown under it by /help.
 var examples = map[string]string{
+	"/recon":      "e.g. a new program: /recon acme.test, then /scope for what it allows",
 	"/models":     "e.g. a hard target needs a bigger model: /models, pick it, Enter",
 	"/connect":    "e.g. /connect openrouter, paste the key, then pick a model",
 	"/new":        "e.g. done with one program, starting the next: /new",
@@ -248,7 +250,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10, asked: map[string]bool{},
 		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"), Lessons: filepath.Join(o.Home, ".osm", "lessons"),
 			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md"), MCP: cfg.MCP, Accounts: cfg.Accounts,
-			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: maps.Clone(cfg.Done), Caido: openCaido(cfg, o.CfgPath)}}
+			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: maps.Clone(cfg.Done), ReconDir: reconDir(o.Home), ReconBase: os.Getenv("OSM_RECON_BASE"), Caido: openCaido(cfg, o.CfgPath)}}
 	c.extra.OnDone = saveDone(o.CfgPath)
 	defer c.extra.Close()             // the MCP servers osm started
 	c.o.Width = contentWidth(o.Width) // on a wide terminal, the side panel takes the right of it
@@ -827,6 +829,8 @@ func (c *chat) command(text string) bool {
 		c.say(term.Dim, "new conversation")
 	case "/ctf":
 		c.ctf(arg)
+	case "/recon":
+		c.recon(arg)
 	case "/resume":
 		c.resume()
 	case "/compact":
@@ -1359,6 +1363,9 @@ func (c *chat) endConversation() {
 	c.changes = false
 	c.mu.Unlock()
 	c.eng, c.msgs, c.net, c.verdicts, c.asked, c.run, c.from, c.hunting = nil, nil, false, nil, map[string]bool{}, "", "", false
+	if c.extra != nil {
+		c.extra.Recon = nil // it is saved: /recon TARGET goes on with it
+	}
 	c.side = sidePanel{}
 	c.scr.SetSide(c.sideLines())
 	c.mu.Lock()
@@ -1937,6 +1944,9 @@ func (c *chat) job(msg string) {
 	if how := e.Tools.Offer(context.Background(), msg); how != "" {
 		sent += "\n\n" + how
 	}
+	if e.Tools.Loaded("recon_map") {
+		e.Cfg.MaxSteps = max(c.steps, reconSteps)
+	}
 	if len(c.extra.Accounts) > 1 && c.net && !c.hunting && huntTalk.MatchString(msg) && accessTalk.MatchString(msg) {
 		c.hunting = true
 		sent += "\n\n" + accessHow + "Several calls fit in one reply. Only what osm proves is a finding. Before you stop, name the addresses you haven't tried and try them."
@@ -2493,6 +2503,11 @@ func toolInput(tool, args string) string {
 		return first
 	case tool == "http_request" && a["url"] != nil:
 		return strings.ToUpper(fmt.Sprint(a["method"])) + " " + fmt.Sprint(a["url"])
+	case tool == "recon_lookup" && a["source"] != nil:
+		return fmt.Sprint(a["source"], ": ", a["about"])
+	case tool == "recon_map":
+		s, _ := a["about"].(string)
+		return s
 	case tool == "nuclei" && a["url"] != nil:
 		return fmt.Sprint(a["check"], ": ", a["url"])
 	case tool == "delegate" && a["task"] != nil:
@@ -2504,7 +2519,7 @@ func toolInput(tool, args string) string {
 		items, _ := a["items"].([]any)
 		return fmt.Sprintf("%d items", len(items))
 	}
-	for _, k := range []string{"path", "pattern", "name", "command", "id"} {
+	for _, k := range []string{"path", "pattern", "name", "command", "targets", "claim", "id"} {
 		if a[k] != nil {
 			return fmt.Sprint(a[k])
 		}

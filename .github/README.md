@@ -43,7 +43,7 @@ sandbox, and it works with any model: Claude, GPT, Gemini, OpenRouter, or one ru
   as colored diffs and code is highlighted. Ctrl+F searches the whole session, right-click copies, and wide
   terminals get a side panel with the agent's tasks, findings and files.
 - **Works with Caido.** The agent reads your in-scope browsing history, and its requests and proven bugs show up there.
-- **Playbooks for 87 bug and CTF classes** ship with it (SQLi, SSRF, IDOR, JWT, request smuggling, pwn, crypto…,
+- **Playbooks for 93 bug and CTF classes** ship with it (SQLi, SSRF, IDOR, JWT, request smuggling, pwn, crypto…,
   see [`agent/skills`](../agent/skills)). The agent loads the one that fits.
 - **It learns from its own wins.** After a proven flag or a finished report it offers to save how it got there as a
   lesson: secrets and hosts are masked first, and the next run loads it when the signs match. Two lessons ship in
@@ -99,6 +99,17 @@ no false report in 12 hunts, and every changed field put back.
 **XSS and SSRF** were only tried, not measured: on vuln-bank, whose three bugs of this kind were known while the feature was
 built, four hunts proved 8 of 12, with no false report. Name the bug class in your task: "look for XSS on …". Access bugs and
 XSS in the same hunt share its steps, and XSS then comes too short.
+
+**Recon** was measured on made-up companies, six runs, with every public source played by a small local server:
+
+| | Domains | Networks | Live hosts | Wrong claims |
+|---|---|---|---|---|
+| Subdomains and certificates, then DNS | 25% | 0% | 57% | 3 |
+| The same for every domain that turns up | 75% | 50% | 73% | 11 |
+| osm | 100% | 100% | 100% | 0 |
+
+We wrote these companies, around the method osm follows, so this shows that the method works and not how much it finds at a real one. osm also
+asks far more questions and takes two to three minutes. Run it: `python3 agent/bench/recon.py --runs 6`.
 
 Run it yourself: `python3 agent/bench/bench.py -n 3` (needs Docker and a model server).
 `python3 agent/bench/chat.py` checks the chat with everyday questions; `--caido PROGRAM` runs a whole hunt through a throwaway Caido.
@@ -240,13 +251,34 @@ The agent has no network until one of your messages names a target in the scope,
 `app.acme.test` or `10.10.11.5`. From then on it can reach everything in the scope, and nothing else, until `/new`.
 The firewall works by address: on a shared CDN, other sites on the same address stay reachable, so check what runs.
 
-Tools that need the open internet (subdomain search, public DNS) can't work in there. Run them yourself with `!`, then
-put the hosts you may test in the scope:
+Tools that need the open internet can't work in there. For subdomains, DNS and the like use [`/recon`](#recon), which asks public
+services from outside the sandbox, or run a tool yourself with `!`. Then put the hosts you may test in the scope:
 
 ```
 !subfinder -d acme.test -silent
 /scope app.acme.test,api.acme.test,staging.acme.test
 ```
+
+### Recon
+
+```
+/recon acme.test              # or "Acme Corp", or AS64500
+/recon                        # the map so far
+```
+
+osm investigates what belongs to a target: it looks something up, asks what the answer changes, and follows the lead that tells it most. A mail
+server's network gives the company's registered name, that name gives its address space, a sister network a firm it once bought. It keeps a map of
+domains, networks, hosts and how each was found, with the leads still open, in `~/.osm/recon/`. Run `/recon acme.test` again next month and it goes on.
+
+- **The target sees nothing** of the lookups. They go to public services: crt.sh, Cert Spotter, CAIDA, RIPEstat, Cloudflare DNS, Shodan
+  InternetDB, Microsoft and GitHub, and through your `subfinder`. Those services do see the names osm asks about, and your address.
+- **Found isn't allowed.** osm looks at a host itself (`recon_probe`) only if `/scope` holds it. At the end it lists the hosts worth adding.
+- **"Not clear whose" stays that way** until there is a sign: the same Microsoft tenant or organisation, their name on a network they use, or a quote
+  from an answer. A bought company may be theirs and still not in the program: check its rules.
+- Better with keys: `GITHUB_TOKEN` (no rights needed) for code search, and Chaos, GitHub and Shodan keys in subfinder's own config.
+
+One-shot: `osm -recon acme.test`, with `-scope` to allow looking at hosts. The method follows Jason Haddix's talk
+["Recon like an adversary"](https://www.youtube.com/watch?v=SVfFpVig-nw).
 
 ### Prove access bugs with two test accounts
 
@@ -467,6 +499,7 @@ typo.
 | `/resume`, `/retry` | continue an earlier conversation; send your last message again |
 | `/scope [targets]`, `/mode [mode]`, `/plan <task>` | what it may touch, what runs without asking, plan first |
 | `/think [level]`, `/steps [N]` | reasoning effort; tool steps per message |
+| `/recon [target]` | map what belongs to a domain, AS number or "company" from public sources; bare: the map so far |
 | `/accounts` | your test accounts on the target: `add`, `from`, `private`, `renew`, `forget` |
 | `/rules` | what the program asks for: a header, a request rate; where targets can call osm back |
 | `/caido` | connect to Caido, use one of its scopes |
@@ -542,6 +575,8 @@ Caido you connected in the chat. `osm -h` lists every flag. An accounts file: `{
   under way included: `touch ~/.osm/KILL` from any terminal.
 - **Records.** Each conversation keeps a run folder `~/.osm/runs/<time>/` with an audit log of every call,
   written before it runs (`audit.jsonl`), the agent's state and the conversation.
+- **Recon lookups** (`/recon`) leave from your machine, outside the sandbox: only to a fixed list of public services, never to the target, and only
+  with names from the investigation. Private addresses, internal names and your accounts' logins are refused.
 - **Not sandboxed:** your own `!cmd` commands, and MCP servers you add. Those run as you.
 
 ## Where things live
@@ -551,6 +586,7 @@ Caido you connected in the chat. `osm -h` lists every flag. An accounts file: `{
 | `~/.osm/config.json` | providers, keys (or `{env:NAME}` references), model, scope, test accounts, MCP servers, hooks (mode 0600) |
 | `~/.osm/runs/` | one folder per conversation: audit log, state, conversation (for `/resume`) |
 | `~/.osm/skills/<name>/SKILL.md` | playbooks: the bundled ones plus yours; the agent loads one when the bug fits (how to write one: `agent/skills/README.md`) |
+| `~/.osm/recon/` | one map per `/recon` target, as JSON and as markdown to read |
 | `~/.osm/lessons/` | lessons the agent wrote after proven wins; `/lessons` lists them, `/lessons forget <name>` deletes a wrong one |
 | `~/.osm/memory/notes.md` | notes kept across sessions (`/memory`) |
 | `~/.osm/clipboard.txt` | your last copy |

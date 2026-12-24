@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"osm/internal/caido"
 	"osm/internal/mcp"
+	"osm/internal/recon"
 	"slices"
 	"strings"
 	"sync"
@@ -27,7 +28,11 @@ type Extra struct {
 	Done     map[string]string      // host -> its bug: with OneBug nothing goes there again, also after Resume
 	OnDone   func(host, bug string) // saves a new one
 	Caido    *caido.Client          // the user's Caido; nil = not connected
-	MCP      map[string]mcp.Server  // config.json's servers; none starts before a load asks for its tools
+	Recon    *recon.Map             // the investigation that is open (/recon, or a wish for recon); nil = none
+	ReconDir string                 // where investigations are kept; "" = no recon
+	// ReconBase stands in for every public source of recon_lookup, in tests and benchmarks: BASE/crt.sh/...
+	ReconBase string
+	MCP       map[string]mcp.Server // config.json's servers; none starts before a load asks for its tools
 
 	mu       sync.Mutex // the two maps while a job runs: helpers load and call too
 	conns    map[string]*mcp.Conn
@@ -46,6 +51,7 @@ var groups = []group{
 	{"jobs", "long commands in the background", []string{"job_start", "job_check", "job_stop"}},
 	{"proofs", "prove XSS in a real browser, and SSRF or XXE by a callback to osm", []string{"prove_xss", "prove_callback"}},
 	{"nuclei", "scan with nuclei: known holes and CVEs, exposed files and panels, injection in addresses with parameters", []string{"nuclei"}},
+	{"recon", "map what belongs to a target from public sources, and look at what the scope allows", []string{"recon_lookup", "recon_probe", "recon_map", "recon_note"}},
 	{"memory", "notes from earlier sessions", []string{"remember"}},
 }
 
@@ -63,6 +69,10 @@ var schemas = map[string]string{
 	"job_start":      `{"type": "function", "function": {"name": "job_start", "description": "Start a long command (scan, brute force, server) in the background.", "parameters": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}}`,
 	"job_check":      `{"type": "function", "function": {"name": "job_check", "description": "Wait up to wait seconds (max 120) for a job, then show its status and last lines.", "parameters": {"type": "object", "properties": {"id": {"type": "integer"}, "wait": {"type": "integer"}}, "required": ["id"]}}}`,
 	"job_stop":       `{"type": "function", "function": {"name": "job_stop", "description": "Stop a background job.", "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}}}`,
+	"recon_lookup":   `{"type": "function", "function": {"name": "recon_lookup", "description": "Ask a public source; the target sees nothing. source and about: asn (company name or IP: its networks), related (AS number: networks of the same organisation), ranges (AS number), dns (up to 20 names in the map; of a domain all records), certs (domain: every name in certificate logs; or an organisation's name), subdomains (domain, slow), ports (IPs, a range or hosts: what Shodan saw), tenant (domain: the same Microsoft tenant is the same owner), github (domain, or a repo from the map: who names it).", "parameters": {"type": "object", "properties": {"source": {"type": "string", "enum": ["asn", "related", "ranges", "dns", "certs", "subdomains", "ports", "tenant", "github"]}, "about": {"type": "string"}}, "required": ["source", "about"]}}}`,
+	"recon_probe":    `{"type": "function", "function": {"name": "recon_probe", "description": "Look at hosts in the scope: status, title, server, kind of page (login, old, panel, default page...) and the names in their certificate. This touches the target. Up to 64 addresses.", "parameters": {"type": "object", "properties": {"targets": {"type": "string", "description": "hosts, host:port, IPs or a range up to /26, with spaces between"}}, "required": ["targets"]}}}`,
+	"recon_map":      `{"type": "function", "function": {"name": "recon_map", "description": "The investigation: what is known, what is unclear, and the open leads, best first. With about: everything on one asset.", "parameters": {"type": "object", "properties": {"about": {"type": "string"}}, "required": []}}}`,
+	"recon_note":     `{"type": "function", "function": {"name": "recon_note", "description": "Note a hypothesis (claim, and the asset it is about), or close lead id: verdict yes needs proof, an exact quote from an answer; no, done and drop need a reason.", "parameters": {"type": "object", "properties": {"claim": {"type": "string"}, "about": {"type": "string"}, "id": {"type": "integer"}, "verdict": {"type": "string", "enum": ["yes", "no", "done", "drop"]}, "proof": {"type": "string"}, "reason": {"type": "string"}}, "required": []}}}`,
 	"glob":           `{"type": "function", "function": {"name": "glob", "description": "List files matching a pattern; ** spans folders.", "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}}, "required": ["pattern"]}}}`,
 }
 
