@@ -68,6 +68,46 @@ func TestFeedGivesOnlyWhatIsNew(t *testing.T) {
 	}
 }
 
+// A host hangs on the name above it, also on one that no source gave; what isn't theirs stays refuted.
+func TestFeedFollowsNames(t *testing.T) {
+	m, err := recon.Open(t.TempDir(), "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Record("recon_lookup", "subdomains acme.test", "subfinder", "ok", "x", []recon.Fact{
+		{From: "acme.test", Rel: "subdomain", To: "admin.support.acme.test", Kind: "host"}, {From: "acme.test", Rel: "subdomain", To: "support.acme.test", Kind: "host"},
+		{From: "acme.test", Rel: "certificate names", To: "admin.support.acme.test", Kind: "host"}, {From: "acme.test", Rel: "subdomain", To: "x.y.acme.test", Kind: "host"},
+		{From: "acme.test", Rel: "mail sender", To: "vendor.test", Kind: "domain"}})
+	for _, a := range m.Assets {
+		if a.Name == "vendor.test" {
+			a.Own, a.Why = recon.No, "a vendor"
+		}
+	}
+	up := map[string]string{}
+	for _, f := range (&feed{given: map[string]string{}}).frames(m) {
+		for _, r := range f.recs {
+			a, b := f.strs[r.a], f.strs[r.b]
+			if r.op == opEdge && strings.HasSuffix(b, ".acme.test") {
+				if up[b] != "" && up[b] != a {
+					t.Errorf("%s hangs on %s and on %s", b, up[b], a)
+				}
+				up[b] = a
+			}
+			if (r.op == opNode || r.op == opProp) && a == "vendor.test" && r.status != refuted {
+				t.Error("vendor.test isn't theirs")
+			}
+			if r.op == opNode && a == "y.acme.test" && r.state != inferred {
+				t.Error("no source gave y.acme.test")
+			}
+		}
+	}
+	for b, a := range map[string]string{"admin.support.acme.test": "support.acme.test", "support.acme.test": "acme.test", "x.y.acme.test": "y.acme.test", "y.acme.test": "acme.test"} {
+		if up[b] != a {
+			t.Errorf("%s hangs on %q", b, up[b])
+		}
+	}
+}
+
 func TestShow(t *testing.T) {
 	if _, err := exec.LookPath("osm-graph"); err != nil {
 		t.Skip("osm-graph is not in the PATH")
@@ -142,7 +182,7 @@ func TestShow(t *testing.T) {
 	if err := <-over; err != nil {
 		t.Fatal(err)
 	}
-	if left, _ := filepath.Glob(filepath.Join(dir, "acme.test-graph", "sock")); len(left) > 0 {
+	if left, _ := filepath.Glob(filepath.Join(dir, "acme.test.graph", "sock")); len(left) > 0 {
 		t.Error("the engine still runs")
 	}
 }

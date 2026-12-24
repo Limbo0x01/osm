@@ -30,6 +30,7 @@ static bool frame(double, void*) {
 
 extern "C" {
 EMSCRIPTEN_KEEPALIVE void graph_wake() { if (!asked) asked = true, emscripten_request_animation_frame(frame, nullptr); }
+EMSCRIPTEN_KEEPALIVE void graph_copied() { r->copied(emscripten_get_now() / 1000), dirty = true, graph_wake(); }
 EMSCRIPTEN_KEEPALIVE void graph_got(Source* s, const char* p, int n) { s->got(p, n), graph_wake(); }
 }
 
@@ -49,6 +50,8 @@ EM_JS(void, draw_letters, (double ui, int w, int h, void* to, float* advance), {
     const d = x.getImageData(0, 0, c.width, c.height).data;
     for (let i = 0; i < d.length / 4; i++) HEAPU8[to + i] = d[4 * i + 3];
 });
+
+EM_JS(void, copy_text, (const char* s), { navigator.clipboard.writeText(UTF8ToString(s)).then(() => _graph_copied(), () => {}); });
 
 static double ratio = 0;
 static void touched() { dirty = true, graph_wake(); }
@@ -84,8 +87,9 @@ static bool wheel(int, const EmscriptenWheelEvent* e, void*) {
     return true;
 }
 static bool key(int, const EmscriptenKeyboardEvent* e, void*) {
-    if (e->ctrlKey || e->metaKey || e->altKey) return false;
     std::string k = e->key;
+    if ((k == "c" || k == "C") && !e->altKey && !e->shiftKey && !r->name().empty()) { copy_text(r->name().c_str()); return true; } // also Ctrl+C
+    if (e->ctrlKey || e->metaKey || e->altKey) return false;
     double x = hand.c.w / 2., y = hand.c.h / 2.;
     if (k == "f") hand.all(r->head);
     else if (k == "+" || k == "=") hand.zoom(1.3, x, y, r->head, ratio);

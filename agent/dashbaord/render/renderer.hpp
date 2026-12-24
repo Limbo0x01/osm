@@ -97,8 +97,11 @@ public:
         source_.ask(q);
         return fresh;
     }
+    // name is the picked node's, whole: what a copy gives. "" without one.
+    std::string name() const { return head.picked && !words_.empty() ? text_of_.substr(0, words_[0].len) : ""; }
+    void copied(double now) { copied_ = now; }
     bool waiting() const { return busy_; }
-    bool fading(double now) const { return now - since_ < .2; }
+    bool fading(double now) const { return now - since_ < .2 || now - copied_ < 1.6; }
 
     void draw(const Eye& c, double now, const std::string& note = "") {
         stats = {};
@@ -130,7 +133,7 @@ public:
             glDrawArrays(GL_POINTS, 0, GLsizei(s.nspots));
             stats.spots = s.nspots, stats.calls++;
         }
-        words(c, s.at, note);
+        words(c, s.at, note, now - copied_ < 1.5 ? "copied" : "C copies the name");
     }
 
 private:
@@ -142,7 +145,7 @@ private:
     int cur_ = 0;
     bool coarse_ = false, coarse_asked_ = false, busy_ = false;
     u32 wish_ = 0;
-    double px_ = 0, py_ = 0, since_ = 0, heard_ = 0, load_ = .5, asked_px_ = 0;
+    double px_ = 0, py_ = 0, since_ = 0, heard_ = 0, copied_ = -9, load_ = .5, asked_px_ = 0;
     Eye asked_;
     std::vector<Word> words_;
     std::string text_of_;
@@ -226,9 +229,9 @@ private:
         return x;
     }
     float width(std::string_view s) const { float w = 0; for (unsigned char c : s) w += advance_[c >= 32 && c < 127 ? c - 32 : '?' - 32]; return w; }
-    void box(float x, float y, float w, float h, u32 color) { glyphs_.push_back({x * ui_, y * ui_, 15 * lw_ + 2, 5 * lh_ + 2, color, w * ui_, h * ui_}); } // from inside the full block
+    void box(float x, float y, float w, float h, u32 color) { glyphs_.push_back({x * ui_, y * ui_, 15 * lw_, 5 * lh_, color, w * ui_, h * ui_}); } // the full block
 
-    void words(const Eye& eye, const Eye& at, const std::string& note) { // counts in units of ui_ pixels
+    void words(const Eye& eye, const Eye& at, const std::string& note, const char* hint) { // counts in units of ui_ pixels
         glyphs_.clear();
         const Eye c{eye.x, eye.y, eye.scale / ui_, int(float(eye.w) / ui_), int(float(eye.h) / ui_)};
         const double k = c.scale / at.scale, ox = (at.x - c.x) * c.scale + c.w / 2., oy = (at.y - c.y) * c.scale + c.h / 2.;
@@ -240,17 +243,17 @@ private:
             if (head.picked && i < 3) { about[i++] = s; continue; }
             float w = width(s), lx = float(l.x * k + ox) - w / 2, ly = float(l.y * k + oy) + std::clamp(float(l.r * k), 1.f, 30.f) + 4;
             if (lx > float(c.w) || lx + w < 0 || ly > float(c.h) || ly < -18) continue;
-            write(lx + 1, ly + 1, s, 0xd0080402);
-            write(lx, ly, s, head.picked ? 0x70f0e8e2 : 0xf0f0e8e2);
+            if (!l.dim) write(lx + 1, ly + 1, s, 0xd0080402);
+            write(lx, ly, s, l.dim ? 0x90a09488 : head.picked ? 0x70f0e8e2 : 0xf0f0e8e2);
         }
         if (head.picked) {
             float x = float(head.picked_x * k + ox), y = float(head.picked_y * k + oy);
-            float w = std::max({std::min(width(about[0]), 340.f), width(about[1]), width(about[2])}) + 34, bx = std::min(x + 22, float(c.w) - w - 8), by = std::clamp(y - 34, 8.f, std::max(8.f, float(c.h) - 118));
-            box(bx, by, w, 70, 0xf0241a12), box(bx, by, 3, 70, head.picked_color | 0xff000000);
-            write(bx + 14, by + 7, about[0], 0xffffffff), write(bx + 14, by + 26, about[1], 0xffc8b8a8), write(bx + 14, by + 45, about[2], 0xffc8b8a8);
+            float w = std::max({std::min(width(about[0]), 340.f), width(about[1]), width(about[2]), width("C copies the name")}) + 34, bx = std::min(x + 22, float(c.w) - w - 8), by = std::clamp(y - 34, 8.f, std::max(8.f, float(c.h) - 137));
+            box(bx, by, w, 89, 0xf0241a12), box(bx, by, 3, 89, head.picked_color | 0xff000000);
+            write(bx + 14, by + 7, about[0], 0xffffffff), write(bx + 14, by + 26, about[1], 0xffc8b8a8), write(bx + 14, by + 45, about[2], 0xffc8b8a8), write(bx + 14, by + 64, hint, 0xff908478);
         }
         if (!note.empty()) {
-            static const std::pair<const char*, u32> legend[] = {{"domain", 0x22d3ee}, {"subdomain", 0x2dd4bf}, {"address", 0x3b82f6}, {"port, service", 0xa855f7}, {"url, endpoint", 0x6d83b8}, {"technology", 0x94a3b8}, {"finding", 0xff3b5c}};
+            static const std::pair<const char*, u32> legend[] = {{"domain", 0x22d3ee}, {"subdomain", 0x2dd4bf}, {"address", 0x3b82f6}, {"port, service", 0xa855f7}, {"url, endpoint", 0x6d83b8}, {"technology", 0x94a3b8}, {"finding", 0xff3b5c}, {"not theirs", 0x4a5262}};
             float x = 16, y = float(c.h) - 32;
             box(0, y - 8, float(c.w), 40, 0xb0120c08);
             for (auto& [n, k] : legend) box(x, y + 5, 9, 9, (k >> 16 | (k & 0xff00) | (k & 255) << 16 | 0xff000000)), x = write(x + 15, y, n, 0xffc8b8a8) + 18;

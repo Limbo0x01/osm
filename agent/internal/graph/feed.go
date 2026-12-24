@@ -114,6 +114,12 @@ func standing(a, domain *recon.Asset) (status, state, conf byte) {
 	return active, hypothesis, 40
 }
 
+// above is the name that a host's name hangs on: a.b.test -> b.test.
+func above(name string) string {
+	_, up, _ := strings.Cut(name, ".")
+	return up
+}
+
 func (d *feed) frames(m *recon.Map) (out []*frame) {
 	f := newFrame()
 	// put adds records unless the same was given before. They stay in one frame.
@@ -151,10 +157,43 @@ func (d *feed) frames(m *recon.Map) (out []*frame) {
 			r := record{op: opNode, status: status, state: state, conf: conf, aType: t, a: v, source: f.str(source), scan: f.str(scan), stamp: stamp}
 			f.recs = append(f.recs, r)
 			if a.Why != "" {
-				r.op, r.status, r.b, r.rel = opProp, 0, f.str("whose"), f.str(a.Own+": "+a.Why)
+				r.op, r.b, r.rel = opProp, f.str("whose"), f.str(a.Own+": "+a.Why)
 				f.recs = append(f.recs, r)
 			}
 		})
+	}
+	// Hosts hang on each other as their names do: test, b.test, a.b.test. A name between that no source gave must exist
+	// all the same, so it is inferred. It is there from the start: a host found later moves nobody.
+	domain := func(a *recon.Asset) *recon.Asset {
+		if p := have[recon.Apex(a.Name)]; a.Kind == "host" && p != nil && p.Kind == "domain" && p != a {
+			return p
+		}
+		return nil
+	}
+	for _, a := range m.Assets {
+		p := domain(a)
+		if p == nil {
+			continue
+		}
+		for n := above(a.Name); n != p.Name; n = above(n) {
+			if have[n] != nil {
+				continue
+			}
+			status, state, conf := standing(p, nil)
+			if status == active && state == observed {
+				state = inferred
+			}
+			put("t "+n, fmt.Sprint(status, state), func() {
+				f.recs = append(f.recs, record{op: opNode, status: status, state: state, conf: conf, aType: f.str("subdomain"), a: f.str(n), source: f.str("name"), scan: f.str(scan), stamp: uint32(max(1, a.Seen.Unix()))})
+			})
+		}
+	}
+	// parent gives the node that a host hangs on.
+	parent := func(n string, p *recon.Asset) (t, v uint32) {
+		if up := above(n); up != p.Name {
+			return f.str("subdomain"), f.str(up)
+		}
+		return node(p)
 	}
 	// Then the edges: a node that an edge brings along would count as observed.
 	for _, a := range m.Assets {
@@ -162,12 +201,13 @@ func (d *feed) frames(m *recon.Map) (out []*frame) {
 			continue
 		}
 		stamp := uint32(max(1, a.Seen.Unix()))
-		if p := have[recon.Apex(a.Name)]; a.Kind == "host" && p != nil && p.Kind == "domain" { // that is so by its name
-			put("n "+a.Name, "", func() {
-				pt, pv := node(p)
-				t, v := node(a)
-				f.recs = append(f.recs, record{op: opEdge, conf: 100, aType: pt, a: pv, bType: t, b: v, rel: f.str("CONTAINS"), source: f.str("name"), scan: f.str(scan), stamp: stamp})
-			})
+		if p := domain(a); p != nil {
+			for n := a.Name; n != p.Name; n = above(n) {
+				put("n "+n, "", func() {
+					pt, pv := parent(n, p)
+					f.recs = append(f.recs, record{op: opEdge, conf: 100, aType: pt, a: pv, bType: f.str("subdomain"), b: f.str(n), rel: f.str("CONTAINS"), source: f.str("name"), scan: f.str(scan), stamp: stamp})
+				})
+			}
 		}
 		for _, n := range a.Notes {
 			ports, ok := strings.CutPrefix(n, recon.OpenPorts)
@@ -196,6 +236,9 @@ func (d *feed) frames(m *recon.Map) (out []*frame) {
 		if from == nil || to == nil || kinds[from.Kind] == "" || kinds[to.Kind] == "" {
 			continue
 		}
+		if l.Rel == "certificate names" && (strings.HasSuffix(l.To, "."+l.From) || strings.HasSuffix(l.From, "."+l.To)) {
+			continue // the names say so already, and the line would run past the hosts between
+		}
 		put("l "+l.From+"\x00"+l.Rel+"\x00"+l.To, "", func() {
 			ev, stamp, source := "", start, ""
 			if l.Step > 0 && l.Step <= len(m.Steps) {
@@ -207,6 +250,9 @@ func (d *feed) frames(m *recon.Map) (out []*frame) {
 			f.recs = append(f.recs, record{op: opEdgeType, a: rel, stamp: stamp}) // no harm if it is known
 			ft, fv := node(from)
 			tt, tv := node(to)
+			if p := domain(to); l.Rel == "subdomain" && p == from {
+				ft, fv = parent(to.Name, p)
+			}
 			state, conf := byte(observed), byte(90)
 			if weak[l.Rel] {
 				state, conf = inferred, 60

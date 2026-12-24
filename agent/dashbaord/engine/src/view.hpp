@@ -29,6 +29,7 @@ struct Scene { // picked for a camera; good for views near it
 class View {
 public:
     static constexpr int kLevels = 14, kFirst = 5;
+    static constexpr u32 kGone = 0x9656473f; // dark gray, in the scene's order of bytes
     static constexpr double kGrow = .25; // how much more than the screen a scene covers, on each side
     // By rank, the place on the curve.
     std::vector<Spot> spot;
@@ -40,7 +41,7 @@ public:
     Level level[kLevels];
     std::vector<u32> by_length, by_cluster, sample; // ranks, longest edge to the parent first; ranks, largest first; edges, shuffled
 
-    static u32 rgb(u32 hex, u32 a = 255) { return (hex >> 16 & 255) | (hex & 0xff00) | (hex & 255) << 16 | a << 24; }
+    static constexpr u32 rgb(u32 hex, u32 a = 255) { return (hex >> 16 & 255) | (hex & 0xff00) | (hex & 255) << 16 | a << 24; }
     static u32 color_of(std::string_view type, std::string_view cat) {
         if (type == "domain" || type == "organization") return rgb(0x22d3ee);
         if (type == "subdomain") return rgb(0x2dd4bf);
@@ -77,7 +78,7 @@ public:
         for (u32 i = 0; i < n; i++) {
             u32 o = row[i], t = a.type[o], p = a.up[o];
             // What nobody has proven is see-through, and what is gone is gray.
-            u32 c = a.look[o] == 2 ? rgb(0x3f4756, 150) : a.look[o] ? (color[t] & 0xffffff) | 110u << 24 : color[t];
+            u32 c = a.look[o] == 2 ? kGone : a.look[o] ? (color[t] & 0xffffff) | 110u << 24 : color[t];
             spot[i] = {float(x[o] * k + .5), float(y[o] * k + .5), float(size[t] * k), c};
             cluster[i] = float(a.at[o].r * k);
             faint[i] = u8(255 * std::min(1.f, 6 / std::sqrt(float(p == kNone ? 0 : kin[p]) + 1)));

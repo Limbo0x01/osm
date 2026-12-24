@@ -16,6 +16,7 @@
 // After ours: Xlib has macros called Status and None.
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
@@ -197,6 +198,9 @@ static int window(Source::Get get) {
     Window win = XCreateWindow(x, DefaultRootWindow(x), 0, 0, 1600, 950, 0, vi->depth, InputOutput, vi->visual, CWColormap | CWEventMask, &at);
     XStoreName(x, win, "OSM graph");
     Atom gone = XInternAtom(x, "WM_DELETE_WINDOW", False);
+    const Atom clipboard = XInternAtom(x, "CLIPBOARD", False), targets = XInternAtom(x, "TARGETS", False), utf8 = XInternAtom(x, "UTF8_STRING", False);
+    XSetErrorHandler([](Display*, XErrorEvent*) { return 0; }); // the one who pastes may be gone by now
+    std::string clip;
     XSetWMProtocols(x, win, &gone, 1);
     XMapWindow(x, win);
     EGLSurface s = eglCreateWindowSurface(d, cfg, EGLNativeWindowType(win), nullptr);
@@ -209,7 +213,7 @@ static int window(Source::Get get) {
     hand.size(1600, 950);
     double last = clock_s(), ms = 0;
     bool dirty = true;
-    std::printf("%s\ndrag: move, wheel: zoom, click: a node and its links, F: everything, Q: quit\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+    std::printf("%s\ndrag: move, wheel: zoom, click: a node and its links, C: copy its name, F: everything, Q: quit\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
     for (;;) {
         while (XPending(x)) {
             XEvent e;
@@ -221,6 +225,17 @@ static int window(Source::Get get) {
                 KeySym k = XLookupKeysym(&e.xkey, 0);
                 if (k == XK_q || k == XK_Escape) return 0;
                 if (k == XK_f) hand.all(r.head);
+                if (k == XK_c && !r.name().empty()) clip = r.name(), XSetSelectionOwner(x, clipboard, win, e.xkey.time), r.copied(clock_s());
+            }
+            if (e.type == SelectionRequest) { // somebody pastes what was copied here
+                auto& q = e.xselectionrequest;
+                XEvent a{};
+                a.xselection = {SelectionNotify, 0, False, x, q.requestor, q.selection, q.target, q.property ? q.property : q.target, q.time};
+                Atom can[] = {targets, utf8, XA_STRING};
+                if (q.target == targets) XChangeProperty(x, q.requestor, a.xselection.property, XA_ATOM, 32, PropModeReplace, reinterpret_cast<u8*>(can), 3);
+                else if (q.target == utf8 || q.target == XA_STRING) XChangeProperty(x, q.requestor, a.xselection.property, q.target, 8, PropModeReplace, reinterpret_cast<const u8*>(clip.data()), int(clip.size()));
+                else a.xselection.property = 0;
+                XSendEvent(x, q.requestor, False, 0, &a);
             }
             if (e.type == ButtonPress && e.xbutton.button == 1) hand.press(e.xbutton.x, e.xbutton.y);
             if (e.type == ButtonPress && (e.xbutton.button == 4 || e.xbutton.button == 5)) hand.zoom(e.xbutton.button == 4 ? 1.3 : 1 / 1.3, e.xbutton.x, e.xbutton.y, r.head);

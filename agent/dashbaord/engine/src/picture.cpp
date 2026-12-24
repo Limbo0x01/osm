@@ -42,7 +42,7 @@ std::string compose(const Graph& g, const View& v, const Ask& a) {
 
     std::vector<Word> words;
     std::string text;
-    auto word = [&](float x, float y, float r, std::string_view t) { words.push_back({x, y, r, u32(t.size())}), text += t; };
+    auto word = [&](float x, float y, float r, std::string_view t, bool dim = false) { words.push_back({x, y, r, u32(t.size()) & 0x7fffffff, dim}), text += t; };
     std::vector<Line> links;
     u32 at = kNone;
     if (a.flags & kPick) at = v.pick(c, (a.px - a.x) * a.scale + a.w / 2., (a.py - a.y) * a.scale + a.h / 2.);
@@ -67,11 +67,11 @@ std::string compose(const Graph& g, const View& v, const Ask& a) {
         }
         static const char *states[] = {"observed", "inferred", "hypothesis", "?"}, *status[] = {"", "removed, ", "refuted, ", ""};
         const Prov& w = g.nprov[row];
-        word(0, 0, 0, g.value(row).substr(0, 200));
+        word(0, 0, 0, g.value(row));
         word(0, 0, 0, g.types.names[g.type[row]] + ", " + status[int(w.status())] + states[int(w.state())] + " " + std::to_string(w.conf) + "%");
         word(0, 0, 0, "from " + g.sources.names[w.source] + ", " + std::to_string(all) + (all == 1 ? " link" : " links"));
     }
-    for (auto& q : s.labels) word(px(q.x, c.x), px(q.y, c.y), float(q.r * c.scale), g.value(v.row[q.rank]).substr(0, 32));
+    for (auto& q : s.labels) word(px(q.x, c.x), px(q.y, c.y), float(q.r * c.scale), g.value(v.row[q.rank]).substr(0, 32), v.spot[q.rank].color == View::kGone);
 
     h.spots = u32(spots.size()), h.lines = u32(s.lines.size()), h.links = u32(links.size()), h.words = u32(words.size()), h.text = u32(text.size());
     h.ms = float((now() - t) * 1000);

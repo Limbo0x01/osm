@@ -65,7 +65,7 @@ Every node and edge is `observed`, `inferred` or `hypothesis`, with a confidence
 
 ## How osm connects
 
-`internal/graph` in Go. `Show` starts `osm-graph serve DIR -` on `~/.osm/recon/TARGET-graph/`, reads the map file that recon saves, once a second if it has changed, and sends what is new. The agent and `internal/recon` know nothing of it: it works while a job runs, in another terminal, and for old investigations. The engine ends with osm, also when osm is killed.
+`internal/graph` in Go. `Show` starts `osm-graph serve DIR -` on `~/.osm/recon/TARGET.graph/`, reads the map file that recon saves, once a second if it has changed, and sends what is new. The agent and `internal/recon` know nothing of it: it works while a job runs, in another terminal, and for old investigations. The engine ends with osm, also when osm is killed.
 
 | osm | Graph |
 |---|---|
@@ -73,6 +73,8 @@ Every node and edge is `observed`, `inferred` or `hypothesis`, with a confidence
 | `Own`: seed and yes, maybe, no | the node: observed, **hypothesis**, refuted; the reason is its property `whose` |
 | `address`; `subdomain`, `announces`; `in network` | `RESOLVES_TO`; `CONTAINS`; `BELONGS_TO`, observed |
 | `name matches`, `shares a certificate with`, `same organisation as`, `organisation in the certificate of` | a type of that name (`NAME_MATCHES`), **inferred** |
+| a host's name | `CONTAINS` from the name above it: `test` → `b.test` → `a.b.test`. A name between that no source gave is added, **inferred** |
+| `certificate names` between a name and one below it | not sent: the names say so |
 | any other relation | a type of that name (`CERTIFICATE_NAMES`), observed |
 | "open ports: 443 https nginx" | `port` nodes, `HOSTS`, and the property `service` |
 | `Step` | an evidence that points to the step in the map file |

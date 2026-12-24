@@ -37,12 +37,19 @@ public:
         std::vector<char> met(n - old);
         size_t walked = old;
         auto add = [&](u32 i, u32 p) { met[i - old] = 1, up[i] = p, order.push_back(i); };
-        auto walk = [&] {
+        const u32 holds = g.rels.find("CONTAINS");
+        auto walk = [&](bool all) {
             for (; walked < order.size(); walked++)
                 for (bool in : {false, true})
-                    g.each_edge(order[walked], in, [&](u32, u32 o) { if (o >= old && o < n && !met[o - old]) add(o, order[walked]); return true; });
+                    g.each_edge(order[walked], in, [&](u32 e, u32 o) { if ((all || (!in && g.rel[e] == holds)) && o >= old && o < n && !met[o - old]) add(o, order[walked]); return true; });
         };
         for (u32 i = old; i < n; i++) if (root(types[type[i]])) add(i, kNone);
+        // What contains a node is its parent, whatever else leads there.
+        for (u32 i = old; old && i < n; i++) {
+            u32 left = 256;
+            if (!met[i - old]) g.each_edge(i, true, [&](u32 e, u32 o) { if (o < old && g.rel[e] == holds) { add(i, o); return false; } return --left > 0; });
+        }
+        walk(false), walked = old;
         // First what an edge leads to (a host's address hangs on the host, not on its network), then what only leads elsewhere.
         for (bool in : {true, false}) {
             for (u32 i = old; old && i < n; i++) {
@@ -51,9 +58,9 @@ public:
                 g.each_edge(i, in, [&](u32, u32 o) { if (o < old) p = std::min(p, o); return --left > 0; });
                 if (p != kNone) add(i, p);
             }
-            walk();
+            walk(true);
         }
-        for (u32 i = old; i < n; i++) if (!met[i - old]) add(i, kNone), walk();
+        for (u32 i = old; i < n; i++) if (!met[i - old]) add(i, kNone), walk(true);
 
         // The new clusters from the leaves up, each as a whole; then put them where they belong.
         std::vector<u32> first(size_t(n - old) + 2), kids(n - old), tops, fresh;

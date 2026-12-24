@@ -10,7 +10,7 @@ using u64 = uint64_t;
 
 struct Spot { float x, y, r; u32 color; };          // color: 0xAABBGGRR
 struct Line { float x0, y0, x1, y1; u32 c0, c1; };
-struct Word { float x, y, r; u32 len; };            // r: of its node, the text goes below
+struct Word { float x, y, r; u32 len : 31, dim : 1; }; // r: of its node, the text goes below; dim: of something that isn't theirs
 
 enum : u32 { kPick = 1, kCoarse = 2, kIfNew = 4 };
 struct Ask {

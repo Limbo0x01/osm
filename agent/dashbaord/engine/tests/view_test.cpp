@@ -40,6 +40,7 @@ static void grows() {
             std::string h = "h" + std::to_string(hosts), d = "d" + std::to_string(rnd() % 3 ? 0 : rnd() % (round / 4 + 1));
             edge(dom, d, has, sub, h);
             edge(sub, h, res, ip, "own" + h), edge(ip, "own" + h, w.str("BELONGS_TO"), w.str("asn"), "AS1"); // a hub that all addresses lead to
+            if (hosts > 9 && rnd() % 4 == 0) edge(dom, "d0", w.str("RELATED_TO"), sub, "h" + std::to_string(hosts + 1)), edge(dom, d, has, sub, "h" + std::to_string(hosts + 1)), hosts++;
             if (hosts > 9) edge(sub, "h" + std::to_string(rnd() % hosts), res, ip, "ip" + std::to_string(rnd() % 3000)); // of a host that is there already
         }
         if (!w.records()) continue;
@@ -55,6 +56,8 @@ static void grows() {
         for (size_t i = 0; i < before.size(); i++) m += before[i].x != l.at[i].x || before[i].y != l.at[i].y;
         moved += m, could += before.size(), worst = std::max(worst, m);
         if (round % 40 == 0) check_rooms(l);
+        for (u32 e = 0; round % 40 == 0 && e < g.edges(); e++) // a host lies at what contains it, whatever else leads there
+            if (g.rels.names[g.rel[e]] == "CONTAINS") CHECK(l.up[g.dst[e]] == g.src[e]);
         if (round == 200) { // and over a restart
             l.save(file, g.id[g.nodes() - 1]);
             Layout again;

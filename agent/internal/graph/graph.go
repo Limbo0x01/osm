@@ -238,7 +238,7 @@ func Show(ctx context.Context, dir, target string, ready func(page string, windo
 	if _, err := os.Stat(file); err != nil {
 		return fmt.Errorf("there is no investigation of %s yet: /recon %s starts one", target, target)
 	}
-	home := strings.TrimSuffix(file, ".json") + "-graph"
+	home := strings.TrimSuffix(file, ".json") + ".graph"
 	stop, err := start(home)
 	if err != nil {
 		return err
