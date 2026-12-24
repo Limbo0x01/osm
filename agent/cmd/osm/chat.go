@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -181,23 +182,24 @@ type chat struct {
 	run  string      // its run folder ("" until the first job)
 	from string      // the saved conversation it was resumed from, if any
 
-	stopKey  string         // what stopped the last job: Esc, Ctrl-C or the input ending
-	mode     string         // /mode: yolo, auto, ask or plan
-	before   string         // the mode plan mode returns to
-	asks     chan chan bool // a job's call waiting for the user's answer (job goroutine -> wait)
-	askMu    sync.Mutex     // one call asks at a time (a parallel batch asks from several goroutines)
-	askTool  string         // what the pending question is about
-	changes  bool           // request_as may change things on the target without asking, for this conversation
-	answer   chan bool      // the pending call's answer channel, nil when none
-	eng      *loop.Engine   // nil until the conversation's first job
-	extra    *tools.Extra   // the loadable tools, one per session
-	noGraph  func()         // closes the graph that /graph opened, nil when none is
-	graphOf  string         // whose graph that is
-	viewed   *recon.Map     // the investigation that /graph opened, not the user or the agent
-	atWork   graph.Live     // tells the graph what the agent does
-	news     string         // what commands changed: the model gets it with the next message (tell)
-	net      bool           // the jail has network: the conversation named an in-scope target
-	effort   string         // off|low|medium|high|xhigh
+	stopKey  string                      // what stopped the last job: Esc, Ctrl-C or the input ending
+	mode     string                      // /mode: yolo, auto, ask or plan
+	before   string                      // the mode plan mode returns to
+	asks     chan chan bool              // a job's call waiting for the user's answer (job goroutine -> wait)
+	askMu    sync.Mutex                  // one call asks at a time (a parallel batch asks from several goroutines)
+	askTool  string                      // what the pending question is about
+	changes  bool                        // request_as may change things on the target without asking, for this conversation
+	answer   chan bool                   // the pending call's answer channel, nil when none
+	eng      *loop.Engine                // nil until the conversation's first job
+	extra    *tools.Extra                // the loadable tools, one per session
+	noGraph  func()                      // closes the graph that /graph opened, nil when none is
+	graphOf  string                      // whose graph that is
+	viewed   *recon.Map                  // the investigation that /graph opened, not the user or the agent
+	atWork   graph.Live                  // tells the graph what the agent does
+	shared   atomic.Pointer[scope.Scope] // the scope, for the graph
+	news     string                      // what commands changed: the model gets it with the next message (tell)
+	net      bool                        // the jail has network: the conversation named an in-scope target
+	effort   string                      // off|low|medium|high|xhigh
 	steps    int
 	hunting  bool       // this conversation has accessHow
 	steps0   int        // steps of the conversation before this message
@@ -394,6 +396,11 @@ func (c *chat) prompt() (text string, ok bool) {
 				armed = true
 				c.scr.Print(c.scr.Style(term.Dim, "(Ctrl-C again to quit)"))
 			}
+			c.drawPrompt()
+			continue
+		}
+		if k.Code == term.Wish {
+			c.wished(k.Text)
 			c.drawPrompt()
 			continue
 		}
@@ -1547,6 +1554,8 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 				c.stopKey = map[bool]string{true: "Ctrl-C", false: "Esc"}[k.Code == term.CtrlC]
 				c.decide(false)
 				cancel()
+			case k.Code == term.Wish:
+				c.wished(k.Text)
 			case c.answer != nil && k.Code == term.Rune && strings.ContainsRune("yna", k.Rune):
 				c.answerWith(k.Rune)
 			case c.answer != nil && k.Code == term.Click && c.buttonAt(k.X, k.Y) != 0:
@@ -2613,7 +2622,8 @@ func toolInput(tool, args string) string {
 		return fmt.Sprint(a["source"], ": ", a["about"])
 	case tool == "recon_map":
 		s, _ := a["about"].(string)
-		return s
+		q, _ := a["ask"].(string)
+		return strings.TrimSpace(q + " " + s)
 	case tool == "nuclei" && a["url"] != nil:
 		return fmt.Sprint(a["check"], ": ", a["url"])
 	case tool == "delegate" && a["task"] != nil:

@@ -3,7 +3,6 @@ package graph
 import (
 	"encoding/json"
 	"fmt"
-	"net/netip"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -115,16 +114,7 @@ func about(m *recon.Map, tool, args string) (on []asset, text string) {
 			}
 		}
 	}
-	names := recon.Names(all)
-	for _, w := range strings.FieldsFunc(all, func(r rune) bool { return strings.ContainsRune(" \t\n,;'\"/()", r) }) {
-		if ap, err := netip.ParseAddrPort(w); err == nil {
-			w = ap.Addr().String()
-		}
-		if _, err := netip.ParseAddr(w); err == nil {
-			names = append(names, w)
-		}
-	}
-	for _, n := range names {
+	for _, n := range append(recon.Names(all), recon.Addresses(all)...) {
 		if x, ok := m.Get(n); ok && x.Own != recon.No {
 			put(kinds[x.Kind], x.Name)
 		}

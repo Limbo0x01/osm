@@ -19,7 +19,7 @@ namespace {
 
 // A message: this head, then len bytes.
 struct Head { u32 len; u8 kind, zero[3]; };
-enum : u8 { kEvents = 1, kQuery = 2, kAsk = 3, kLive = 4, kDone = 0x81, kAnswer = 0x82, kScene = 0x83, kRefused = 0xfe, kFailed = 0xff };
+enum : u8 { kEvents = 1, kQuery = 2, kAsk = 3, kLive = 4, kMark = 5, kWish = 6, kDone = 0x81, kAnswer = 0x82, kScene = 0x83, kRefused = 0xfe, kFailed = 0xff };
 constexpr size_t kMaxQuery = 1 << 20, kMaxClients = 64;
 
 struct Sock {
@@ -81,12 +81,12 @@ void talk(Store& store, Picture& picture, const Sock& c) {
     struct Bye { Picture& p; const void* who; ~Bye() { p.gone(who); } } bye{picture, &c};
     std::vector<u64> buf; // aligned for the frame
     for (Head h; c.get(&h, sizeof h);) {
-        if (h.kind < kEvents || h.kind > kLive || h.len > (h.kind == kEvents ? kMaxFrame : kMaxQuery)) {
+        if (h.kind < kEvents || h.kind > kWish || h.len > (h.kind == kEvents ? kMaxFrame : kMaxQuery)) {
             c.put(kRefused, "unknown or too large message");
             return;
         }
         std::string out;
-        u8 kind = h.kind == kEvents || h.kind == kLive ? kDone : h.kind == kQuery ? kAnswer : kScene;
+        u8 kind = h.kind == kEvents || h.kind == kLive || h.kind == kMark ? kDone : h.kind == kAsk ? kScene : kAnswer;
         try {
             buf.resize(h.len / 8 + 1);
             if (!c.get(buf.data(), h.len)) return;
@@ -95,10 +95,14 @@ void talk(Store& store, Picture& picture, const Sock& c) {
                 u64 at = store.ingest(p, h.len);
                 out.assign(reinterpret_cast<const char*>(&at), sizeof at);
             } else if (h.kind == kAsk) {
-                if (h.len != sizeof(Ask)) throw std::invalid_argument("that is no view");
-                out = picture.answer(*reinterpret_cast<const Ask*>(p));
+                if (h.len < sizeof(Ask) || h.len > sizeof(Ask) + kMaxFind) throw std::invalid_argument("that is no view");
+                out = picture.answer(*reinterpret_cast<const Ask*>(p), {p + sizeof(Ask), h.len - sizeof(Ask)});
             } else if (h.kind == kLive) {
                 picture.live(&c, {p, h.len});
+            } else if (h.kind == kMark) {
+                picture.mark({p, h.len});
+            } else if (h.kind == kWish) {
+                out = picture.wish();
             } else {
                 out = answer(store, {p, h.len});
             }

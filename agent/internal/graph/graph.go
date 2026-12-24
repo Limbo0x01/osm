@@ -36,12 +36,13 @@ import (
 var web embed.FS
 
 const (
-	kindEvents, kindAsk, kindLive = 1, 3, 4
-	kindDone, kindScene, kindFail = 0x81, 0x83, 0xff
+	kindEvents, kindAsk, kindLive, kindMark, kindWish = 1, 3, 4, 5, 6
+	kindDone, kindAnswer, kindScene, kindFail         = 0x81, 0x82, 0x83, 0xff
 
-	sceneMagic = 0x0453474f // kSceneMagic in dashbaord/engine/src/scene.hpp
+	sceneMagic = 0x0553474f // kSceneMagic in dashbaord/engine/src/scene.hpp
 
 	askSize  = 80
+	maxFind  = 64 // bytes of text to find may follow
 	maxReply = 256 << 20
 )
 
@@ -221,19 +222,27 @@ func newProducer() uint64 {
 	return binary.LittleEndian.Uint64(id) | 1
 }
 
-// watch sends what is new in the map's file whenever recon has saved it.
-func watch(ctx context.Context, c *conn, file string) {
+// Chat is what an osm with a user gives the graph and gets from it. Without one, the graph only shows.
+type Chat struct {
+	Scope func() (list string, in func(target string) bool) // as it is now; list tells whether it is another one
+	Test  func(kind, name string)                           // the user wants this node tested. Its name comes from the target
+}
+
+// watch sends what is new in the map's file whenever recon has saved it, and passes the user's wishes on. since: the last visit.
+func watch(ctx context.Context, c *conn, file string, since time.Time, chat Chat) {
 	producer, seq := newProducer(), uint64(0)
-	d := &feed{given: map[string]string{}, file: file}
+	d := &feed{given: map[string]string{}, file: file, marked: map[string]recon.Mark{}}
+	var m *recon.Map
+	marked, scope := false, ""
 	var seen time.Time
 	var size int64
 	var left [][]byte // not acknowledged yet
 	for {
 		if st, err := os.Stat(file); err == nil && len(left) == 0 && (!st.ModTime().Equal(seen) || st.Size() != size) {
-			var m recon.Map
-			if b, err := os.ReadFile(file); err == nil && json.Unmarshal(b, &m) == nil {
-				seen, size = st.ModTime(), st.Size()
-				for _, f := range d.frames(&m) {
+			var now recon.Map
+			if b, err := os.ReadFile(file); err == nil && json.Unmarshal(b, &now) == nil {
+				seen, size, m, marked = st.ModTime(), st.Size(), &now, false
+				for _, f := range d.frames(m) {
 					seq++
 					left = append(left, f.bytes(producer, seq))
 				}
@@ -245,6 +254,33 @@ func watch(ctx context.Context, c *conn, file string) {
 				break // again soon; a repeat counts once
 			}
 			left = left[1:] // done; or refused, and sending it again can't help
+		}
+		if m != nil && len(left) == 0 {
+			var in func(string) bool
+			if chat.Scope != nil {
+				var list string
+				if list, in = chat.Scope(); list != scope {
+					scope, marked = list, false
+				}
+			}
+			if !c.open() { // perhaps another engine, which knows none
+				d.marked, marked = map[string]recon.Mark{}, false
+			}
+			if !marked {
+				marked = true
+				for _, b := range d.marks(m, since, in) {
+					if _, _, err := c.call(kindMark, b); err != nil {
+						break // the connection is closed now, so all come again
+					}
+				}
+			}
+			if chat.Test != nil {
+				if k, b, err := c.call(kindWish, nil); err == nil && k == kindAnswer {
+					if kind, name, ok := strings.Cut(string(b), "\t"); ok {
+						chat.Test(kind, name)
+					}
+				}
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -288,7 +324,7 @@ var testNodes = 1_000_000 // and five times as many edges
 
 // Show opens the graph of target, whose map lies in dir, until ctx ends: in a window if graph-view lies beside osm and
 // there is a screen, and as a page. ready gets the page's address and whether there is a window.
-func Show(ctx context.Context, dir, target string, ready func(page string, window bool)) error {
+func Show(ctx context.Context, dir, target string, chat Chat, ready func(page string, window bool)) error {
 	file, test := recon.Path(dir, target), strings.EqualFold(target, Test)
 	if _, err := os.Stat(file); err != nil && !test {
 		return fmt.Errorf("there is no investigation of %s yet: /recon %s starts one", target, target)
@@ -320,7 +356,15 @@ func Show(ctx context.Context, dir, target string, ready func(page string, windo
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if !test {
-		go watch(ctx, in, file)
+		seen := filepath.Join(home, "visited") // its time is that of the last visit
+		var since time.Time
+		if st, err := os.Stat(seen); err == nil {
+			since = st.ModTime()
+		}
+		visit := func() { os.WriteFile(seen, nil, 0o600); os.Chtimes(seen, time.Time{}, time.Now()) }
+		visit()
+		defer visit() // what came while it was open has been seen
+		go watch(ctx, in, file, since, chat)
 	}
 	kept := make(chan struct{})
 	defer func() { cancel(); <-kept }() // before stop
@@ -369,8 +413,8 @@ func handler(addr, path string, c *conn) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle(path, http.StripPrefix(path, http.FileServerFS(files)))
 	mux.HandleFunc("POST "+path+"scene", func(w http.ResponseWriter, r *http.Request) {
-		b, err := io.ReadAll(io.LimitReader(r.Body, askSize+1))
-		if err != nil || len(b) != askSize {
+		b, err := io.ReadAll(io.LimitReader(r.Body, askSize+maxFind+1))
+		if err != nil || len(b) < askSize || len(b) > askSize+maxFind {
 			http.Error(w, "that is no view", http.StatusBadRequest)
 			return
 		}

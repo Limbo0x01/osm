@@ -91,8 +91,12 @@ public:
     // grab takes the node at a place, drag moves it as the pointer goes. The engine moves it, so every viewer sees it.
     void grab(double x, double y) { pick(x, y), gx_ = x, gy_ = y, grabbing_ = first_ = true, want_ = false; }
     void drag(double x, double y) { tx_ = x, ty_ = y, want_ = true; }
-    void act(u32 what) { wish_ = what, px_ = py_ = 0, copy_ = false, want_ = held_ = false, menu.clear(), fly_ = what & (kFocus | kShow); }
-    bool to_fly() { return std::exchange(arrived_, false); } // all that is shown is another part of the graph now
+    void act(u32 what) { wish_ = what, px_ = py_ = 0, copy_ = false, want_ = held_ = false, menu.clear(), fly_ = what & (kFocus | kShow | kOnly) ? kToAll : what & kNext ? kToPicked : kStay; }
+    enum Fly { kStay, kToAll, kToFound, kToPicked };
+    Fly to_fly() { return std::exchange(arrived_, kStay); } // what there is to look at now is elsewhere
+
+    std::string find;    // the nodes whose names hold this are shown, among the others
+    bool typing = false; // the keys go there
 
     // The menu of the picked node, or of none: open while it has items. A place on it is in pixels of the screen.
     struct Item { const char *text, *key; u32 what; };
@@ -118,9 +122,14 @@ public:
             found_ = right && head.picked;
             if (right) {
                 menu.clear();
+                if (head.can & kTest) menu.push_back({"Test this", "T", kTest});
                 if (head.picked && !head.focus) menu.push_back({"Focus: only this", "S", kFocus});
                 if (head.picked) menu.push_back({"Hide", "H", kHide}), menu.push_back({"Delete", "Del", kDelete});
                 if (head.hidden || head.focus) menu.push_back({"Show all", "A", kShow});
+                if (!head.picked) {
+                    for (auto& f : kFilters) menu.push_back({f.menu, f.key, f.what});
+                    menu.push_back({"Color by work done", "W", kWork});
+                }
                 menu.push_back({"Undo", "Z", kUndo});
                 if (!calm) menu.push_back({still ? "Animation on" : "Animation off", "M", kStill});
                 at_item = -1;
@@ -129,19 +138,23 @@ public:
                 grabbing_ = false, held_ = !lost && head.picked;
                 ox_ = head.x + head.picked_x / head.scale - gx_, oy_ = head.y + head.picked_y / head.scale - gy_;
             }
-            arrived_ = std::exchange(flying_, false) && !lost;
+            arrived_ = lost ? kStay : flying_;
+            flying_ = kStay;
+            if (arrived_ == kToFound && !head.found) arrived_ = kStay;
         }
         if (busy_ || (lost && now - heard_ < 1)) return fresh;
         if (want_ && held_ && !wish_) wish_ = kMove | (std::exchange(first_, false) ? u32(kFirst) : 0u), px_ = tx_ + ox_, py_ = ty_ + oy_, want_ = false;
         const Eye& a = asked_;
         bool far = a.w != c.w || a.h != c.h || std::abs(std::log(a.scale / c.scale)) > .14 || std::abs(a.x - c.x) * c.scale > c.w * .12 || std::abs(a.y - c.y) * c.scale > c.h * .12;
         double px = quality * std::min(double(c.w) * c.h, std::max(3e5, std::pow(c.scale * head.extent * 2, 2) * .8)); // of the graph's own area, if that is smaller
-        bool other = far || !since_ || px < asked_px_ * .7 || px > asked_px_ * 1.6 || coarse_ != coarse_asked_ || wish_;
+        bool other = far || !since_ || px < asked_px_ * .7 || px > asked_px_ * 1.6 || coarse_ != coarse_asked_ || wish_ || find != asked_find_;
         if (!other && now - heard_ < .25) return fresh;
         Ask q{c.x, c.y, c.scale, px, px_, py_, head.picked, head.version, c.w, c.h, wish_ | (coarse_ ? u32(kCoarse) : 0u) | (other ? 0u : u32(kIfNew)), u32(ui_ * 100 + .5f)};
-        picking_ = wish_ & kPick, moving_ = wish_ & kMove, flying_ = std::exchange(fly_, false);
-        asked_ = c, asked_px_ = px, coarse_asked_ = coarse_, wish_ = 0, busy_ = true, copying_ = std::exchange(copy_, false);
-        source_.ask(q);
+        picking_ = wish_ & kPick, moving_ = wish_ & kMove, flying_ = std::exchange(fly_, kStay);
+        if (find != asked_find_ && !flying_ && !find.empty()) flying_ = kToFound;
+        if (wish_ & kTest) say("osm asks you in its chat", now + 5);
+        asked_ = c, asked_px_ = px, coarse_asked_ = coarse_, wish_ = 0, busy_ = true, copying_ = std::exchange(copy_, false), asked_find_ = find;
+        source_.ask(std::string(reinterpret_cast<const char*>(&q), sizeof q) + find);
         return fresh;
     }
     // name is the picked node's, whole: what a copy gives. "" without one.
@@ -149,12 +162,12 @@ public:
     bool live() const { return !beats_.empty() && !lost; }
     bool still = false; // nothing moves by itself: for slow computers, and for those who don't like it
     bool calm = false;  // the browser says so: always still
-    void copied(double now) { copied_ = now; }
+    void copied(double now) { say("copied", now + 1.5); }
     bool waiting() const { return busy_; }
     // fading: the picture changes by itself. A beat needs 30 pictures a second, or 10 without a GPU.
     bool fading(double now) const {
-        if (still) return now >= copied_ + 1.5 && drawn_ < copied_ + 1.5; // once, to take "copied" away
-        return now - since_ < .2 || now - copied_ < 1.6 || (live() && !still && now - drawn_ > (coarse_ ? .1 : .03));
+        if (still) return now >= until_ && drawn_ < until_; // once, to take what was said away
+        return now - since_ < .2 || now < until_ + .1 || (live() && !still && now - drawn_ > (coarse_ ? .1 : .03));
     }
 
     void draw(const Eye& c, double now, const std::string& note = "") {
@@ -198,8 +211,12 @@ public:
                 stats.calls++;
             }
         }
-        words(c, s.at, note, now - copied_ < 1.5 ? "copied" : "C copies the name");
+        words(c, s.at, note, now < until_ ? said_ : "C copies the name");
     }
+
+    struct Filter { const char *menu, *key, *none; u32 what; };
+    static constexpr Filter kFilters[] = {{"Only findings", "1", "no findings yet", kFindings}, {"Only live hosts", "2", "no host is known to be live", kAlive},
+                                          {"Only in scope", "3", "nothing here is in the scope", kScoped}, {"Only new", "4", "nothing is new", kNews}};
 
 private:
     struct Glyph { float x, y, u, v; u32 color; float w, h; };
@@ -210,12 +227,16 @@ private:
     int cur_ = 0;
     bool coarse_ = false, coarse_asked_ = false, busy_ = false, copy_ = false, copying_ = false, found_ = false;
     u32 wish_ = 0;
-    double px_ = 0, py_ = 0, since_ = 0, heard_ = 0, copied_ = -9, drawn_ = 0, load_ = .5, asked_px_ = 0;
+    std::string asked_find_;
+    const char* said_ = ""; // beside the picked node, until then
+    void say(const char* s, double until) { said_ = s, until_ = until; }
+    double px_ = 0, py_ = 0, since_ = 0, heard_ = 0, until_ = -9, drawn_ = 0, load_ = .5, asked_px_ = 0;
     Eye asked_;
     std::vector<Word> words_;
     std::vector<Spot> beats_, near_; // near_: what is drawn, if it is few enough to grab one
     double gx_ = 0, gy_ = 0, tx_ = 0, ty_ = 0, ox_ = 0, oy_ = 0; // where it was grabbed, where it shall go, and the node's place from the pointer
-    bool grabbing_ = false, held_ = false, want_ = false, first_ = false, picking_ = false, moving_ = false, fly_ = false, flying_ = false, arrived_ = false;
+    bool grabbing_ = false, held_ = false, want_ = false, first_ = false, picking_ = false, moving_ = false;
+    Fly fly_ = kStay, flying_ = kStay, arrived_ = kStay;
     static constexpr float kMenu = 176, kRow = 24;
     float menu_x_ = 0, menu_y_ = 0;
     std::string text_of_;
@@ -310,9 +331,9 @@ private:
         glyphs_.clear();
         const Eye c{eye.x, eye.y, eye.scale / ui_, int(float(eye.w) / ui_), int(float(eye.h) / ui_)};
         const double k = c.scale / at.scale, ox = (at.x - c.x) * c.scale + c.w / 2., oy = (at.y - c.y) * c.scale + c.h / 2.;
-        std::string_view rest = text_of_, about[3];
+        std::string_view rest = text_of_, about[4];
         size_t i = 0, n = 0;
-        const size_t first = head.picked ? 3 : 0;
+        const size_t first = head.picked ? 4 : 0;
         std::vector<std::string_view> news;
         for (auto& l : words_) {
             auto s = rest.substr(0, l.len);
@@ -324,23 +345,23 @@ private:
             float w = width(s), lx = float(l.x * k + ox) - w / 2, ly = float(l.y * k + oy) + std::clamp(float(l.r * k), 1.f, 30.f) + 4;
             if (lx > float(c.w) || lx + w < 0 || ly > float(c.h) || ly < -18) continue;
             if (!l.dim) write(lx + 1, ly + 1, s, 0xd0080402);
-            write(lx, ly, s, at_work ? 0xff8fdcff : l.dim ? 0x90a09488 : head.picked ? 0x70f0e8e2 : 0xf0f0e8e2);
+            write(lx, ly, s, at_work ? 0xff8fdcff : l.dim ? 0x90a09488 : head.picked && !head.found ? 0x70f0e8e2 : 0xf0f0e8e2);
         }
         const float tall = menu.empty() ? 0 : float(menu.size()) * kRow + 10;
         menu_x_ = std::clamp(float(menu_at_x) / ui_, 4.f, std::max(4.f, float(c.w) - kMenu - 4)), menu_y_ = std::clamp(float(menu_at_y) / ui_, 4.f, std::max(4.f, float(c.h) - tall - 44));
         if (head.picked) {
             float x = float(head.picked_x * k + ox), y = float(head.picked_y * k + oy);
-            float w = std::max({std::min(width(about[0]), 340.f), width(about[1]), width(about[2]), width("C copies the name")}) + 34, bx = std::min(x + 22, float(c.w) - w - 8), by = std::clamp(y - 34, 8.f, std::max(8.f, float(c.h) - 137 - tall));
-            menu_x_ = std::min(bx, std::max(4.f, float(c.w) - kMenu - 4)), menu_y_ = by + 91;
-            box(bx, by, w, 89, 0xf0241a12), box(bx, by, 3, 89, head.picked_color | 0xff000000);
-            write(bx + 14, by + 7, about[0], 0xffffffff), write(bx + 14, by + 26, about[1], 0xffc8b8a8), write(bx + 14, by + 45, about[2], 0xffc8b8a8), write(bx + 14, by + 64, hint, 0xff908478);
+            float w = std::max({std::min(width(about[0]), 340.f), width(about[1]), width(about[2]), width(about[3]), width(hint)}) + 34, th = about[3].empty() ? 89.f : 108.f, bx = std::min(x + 22, float(c.w) - w - 8), by = std::clamp(y - 34, 8.f, std::max(8.f, float(c.h) - 48 - th - tall));
+            menu_x_ = std::min(bx, std::max(4.f, float(c.w) - kMenu - 4)), menu_y_ = by + th + 2;
+            box(bx, by, w, th, 0xf0241a12), box(bx, by, 3, th, head.picked_color | 0xff000000);
+            write(bx + 14, by + 7, about[0], 0xffffffff), write(bx + 14, by + 26, about[1], 0xffc8b8a8), write(bx + 14, by + 45, about[2], 0xffc8b8a8), write(bx + 14, by + 64, about[3], 0xff8fdcff, 90), write(bx + 14, by + th - 25, hint, hint == said_ ? 0xffffffff : 0xff908478);
         }
         if (!menu.empty()) {
             box(menu_x_, menu_y_, kMenu, tall, 0xf8302418);
             for (size_t i = 0; i < menu.size(); i++) {
                 const float y = menu_y_ + 5 + float(i) * kRow;
                 if (int(i) == at_item) box(menu_x_, y, kMenu, kRow, 0xff5a4632);
-                write(menu_x_ + 14, y + 4, menu[i].text, menu[i].what == kDelete ? 0xff8090ff : 0xfff0e8e2);
+                write(menu_x_ + 14, y + 4, menu[i].text, menu[i].what == kDelete ? 0xff8090ff : menu[i].what & head.how || menu[i].what == kTest ? 0xff8fdcff : 0xfff0e8e2);
                 write(menu_x_ + kMenu - 14 - width(menu[i].key), y + 4, menu[i].key, 0xff908478);
             }
         }
@@ -354,11 +375,20 @@ private:
                 write(26, 38 + float(k) * 18, news[k], k + 1 == news.size() ? 0xfff0e8e2 : 0xffa89888, fit);
             }
         }
+        if (typing || !find.empty()) {
+            const std::string left = "/ " + find + (typing ? "_" : ""), right = find.empty() ? "part of a name" : asked_find_ != find || (busy_ && flying_) ? "..." : !head.found ? "no match" :
+                std::to_string(head.found) + (head.found >= 100000 ? "+" : "") + (head.found == 1 ? " match" : " matches") + (typing ? "   Enter: the first" : "   N: the next   Esc: done");
+            const float w = std::max(300.f, width(left) + width(right) + 52), x = std::max(4.f, (float(c.w) - w) / 2);
+            box(x, float(c.h) - 78, w, 30, 0xf8302418), box(x, float(c.h) - 78, 3, 30, 0xffffffff);
+            write(x + 14, float(c.h) - 72, left, 0xffffffff, 70), write(x + w - 14 - width(right), float(c.h) - 72, right, 0xffc8b8a8);
+        }
         if (!note.empty()) {
-            static const std::pair<const char*, u32> legend[] = {{"domain", 0x22d3ee}, {"subdomain", 0x2dd4bf}, {"address", 0x3b82f6}, {"port, service", 0xa855f7}, {"url, endpoint", 0x6d83b8}, {"technology", 0x94a3b8}, {"finding", 0xff3b5c}, {"not theirs", 0x4a5262}};
+            using Legend = std::vector<std::pair<const char*, u32>>;
+            static const Legend work = {{"untouched", 0x60a5fa}, {"looked at", 0xfacc15}, {"tested, nothing proven", 0x22c55e}, {"has a finding", 0xff3b5c}, {"not theirs", 0x4a5262}};
+            static const Legend kinds = {{"domain", 0x22d3ee}, {"subdomain", 0x2dd4bf}, {"address", 0x3b82f6}, {"port, service", 0xa855f7}, {"url, endpoint", 0x6d83b8}, {"technology", 0x94a3b8}, {"finding", 0xff3b5c}, {"not theirs", 0x4a5262}};
             float x = 16, y = float(c.h) - 32;
             box(0, y - 8, float(c.w), 40, 0xb0120c08);
-            for (auto& [n, k] : legend) box(x, y + 5, 9, 9, (k >> 16 | (k & 0xff00) | (k & 255) << 16 | 0xff000000)), x = write(x + 15, y, n, 0xffc8b8a8) + 18;
+            for (auto& [n, k] : head.how & kWork ? work : kinds) box(x, y + 5, 9, 9, (k >> 16 | (k & 0xff00) | (k & 255) << 16 | 0xff000000)), x = write(x + 15, y, n, 0xffc8b8a8) + 18;
             float nx = float(c.w) - width(note) - 16;
             write(nx, nx > x ? y : 12, note, 0xffc8b8a8, 200); // at the top if the bottom is full
         }

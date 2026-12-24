@@ -23,7 +23,8 @@ struct Run { u32 from, to; };
 struct Shown {
     std::vector<u8> off;                      // by row, not 0: isn't shown. Empty: all is
     std::vector<std::pair<u32, std::pair<double, double>>> moved; // row, its place from its parent
-    u32 hidden = 0, focus = 0;                // as in SceneHead
+    std::vector<u8> mark;                     // by row, or empty: what osm says about it
+    u32 hidden = 0, focus = 0, how = 0;       // as in SceneHead
 };
 struct Scene { // picked for a camera; good for views near it
     Camera cam;
@@ -61,6 +62,16 @@ public:
         return rgb(0x64748b);
     }
 
+    static bool is_host(std::string_view type) { return type == "domain" || type == "subdomain" || type == "ip"; }
+    static u32 work_color(u8 mark) {
+        return rgb(mark & kFinding ? 0xff3b5c : mark & kTested ? 0x22c55e : mark & kLooked ? 0xfacc15 : 0x60a5fa);
+    }
+
+    std::vector<u8> mark;   // by row, or empty
+    std::vector<u32> fresh; // ranks of what is new, or missing, since the last visit
+    u32 how = 0;
+    u8 mark_of(u32 r) const { return r < mark.size() ? mark[r] : 0; }
+
     double cx = 0, cy = 0, room = 1; // the middle of what is shown; the layout's own extent
     u32 hidden = 0, focus = 0;
     double k = 1; // the unit square per unit of the layout, and its middle is the layout's 0,0
@@ -80,7 +91,9 @@ public:
         }
         auto shown = [&](u32 i) { return s.off.empty() || !s.off[i]; };
         double reach = room = extent = a.extent;
-        cx = cy = 0, hidden = s.hidden, focus = s.focus;
+        cx = cy = 0, hidden = s.hidden, focus = s.focus, how = s.how, mark = s.mark, fresh.clear();
+        std::vector<char> host(color.size());
+        if (how & kWork) for (u32 t = 0; t < color.size(); t++) host[t] = is_host(a.types[t]), color[t] = rgb(a.cats[t] == "security" ? 0xff3b5c : 0x3b4a63);
         if (!s.off.empty() || !s.moved.empty()) {
             double x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
             for (u32 i = 0; i < all; i++) if (shown(i)) x0 = std::min(x0, x[i]), x1 = std::max(x1, x[i]), y0 = std::min(y0, y[i]), y1 = std::max(y1, y[i]);
@@ -99,7 +112,9 @@ public:
         for (u32 i = 0; i < n; i++) {
             u32 o = row[i], t = a.type[o], p = a.up[o];
             // What nobody has proven is see-through, and what is gone is gray.
-            u32 c = a.look[o] == 2 ? kGone : a.look[o] ? (color[t] & 0xffffff) | 110u << 24 : color[t];
+            const u32 own = host[t] ? work_color(mark_of(o)) : color[t];
+            u32 c = a.look[o] == 2 ? kGone : a.look[o] ? (own & 0xffffff) | 110u << 24 : own;
+            if (mark_of(o) & kNew) fresh.push_back(i);
             spot[i] = {float(x[o] * k + .5), float(y[o] * k + .5), float(size[t] * k), c};
             if (p != kNone) above[i] = {float(x[p]), float(y[p])};
             cluster[i] = float(a.at[o].r * k);

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"osm/internal/recon"
 )
@@ -71,8 +72,9 @@ func (f *frame) bytes(producer, seq uint64) []byte {
 
 // feed turns a recon map into frames. It remembers what it gave, so the next call gives only what is new.
 type feed struct {
-	given map[string]string
-	file  string // of the map: the evidence is kept there
+	given  map[string]string
+	file   string                // of the map: the evidence is kept there
+	marked map[string]recon.Mark // the same for marks, which the engine forgets when it ends
 }
 
 var kinds = map[string]string{"org": "organization", "domain": "domain", "host": "subdomain", "ip": "ip", "asn": "asn", "range": "network_range",
@@ -118,6 +120,77 @@ func standing(a, domain *recon.Asset) (status, state, conf byte) {
 func above(name string) string {
 	_, up, _ := strings.Cut(name, ".")
 	return up
+}
+
+func pagesOf(s recon.Step) []string {
+	switch s.Tool {
+	case "http_request", "request_as", "run_shell":
+		return urlRE.FindAllString(s.Input, 50)
+	case "crawl":
+		return urlRE.FindAllString(s.Input+"\n"+s.Out, 300)
+	}
+	return nil
+}
+
+// marks tells the engine how things stand with each node: lines for Picture::mark, only those that changed since the last call.
+func (d *feed) marks(m *recon.Map, since time.Time, inScope func(string) bool) (out [][]byte) {
+	var b []byte
+	put := func(kind, name string, k recon.Mark) {
+		key := kind + "\t" + name
+		if was, ok := d.marked[key]; kind == "" || ok && was == k || !ok && k == 0 {
+			return
+		}
+		d.marked[key] = k
+		if b = fmt.Appendf(b, "%s\t%d\n", strings.ReplaceAll(key, "\n", " "), k); len(b) > 1<<19 {
+			out, b = append(out, b), nil
+		}
+	}
+	all, kind := m.Marks(since, inScope), map[string]string{}
+	for _, a := range m.Assets {
+		if a.Own != recon.No {
+			kind[a.Name] = kinds[a.Kind]
+			put(kinds[a.Kind], a.Name, all[a.Name])
+		}
+	}
+	for _, a := range m.Assets { // the names between, as in frames, and ports, which are where their host is
+		for n := above(a.Name); a.Kind == "host" && inScope != nil && kind[recon.Apex(a.Name)] != "" && strings.Count(n, ".") > strings.Count(recon.Apex(a.Name), "."); n = above(n) {
+			if kind[n] == "" {
+				put("subdomain", n, map[bool]recon.Mark{true: recon.InScope, false: recon.Outside}[inScope(n)])
+			}
+		}
+		for _, n := range a.Notes {
+			for _, pre := range []string{recon.OpenPorts, recon.ShodanPorts} {
+				if ports, ok := strings.CutPrefix(n, pre); ok {
+					for _, p := range strings.Split(ports, ", ") {
+						num, _, _ := strings.Cut(p, " ")
+						put("port", a.Name+":"+num, all[a.Name]&recon.Outside)
+					}
+				}
+			}
+		}
+	}
+	first := map[string]bool{}
+	for _, s := range m.Steps {
+		for _, raw := range pagesOf(s) {
+			if p, host := page(raw); p != "" && kind[host] != "" && !first[p] {
+				first[p] = true
+				k := all[host] & recon.Outside
+				if !since.IsZero() && s.Time.After(since) {
+					k |= recon.New
+				}
+				put("url", p, k)
+			}
+		}
+	}
+	for _, n := range m.Memory {
+		if n.Proven && !since.IsZero() && n.Time.After(since) && kind[n.About] != "" {
+			put("security_finding", line(n.Text, 300), recon.New)
+		}
+	}
+	if len(b) > 0 {
+		out = append(out, b)
+	}
+	return out
 }
 
 func (d *feed) frames(m *recon.Map) (out []*frame) {
@@ -233,13 +306,7 @@ func (d *feed) frames(m *recon.Map) (out []*frame) {
 	}
 	// The pages that the agent asked for, and what they answered.
 	for _, s := range m.Steps {
-		var found []string
-		switch s.Tool {
-		case "http_request", "request_as", "run_shell":
-			found = urlRE.FindAllString(s.Input, 50)
-		case "crawl":
-			found = urlRE.FindAllString(s.Input+"\n"+s.Out, 300)
-		}
+		found := pagesOf(s)
 		said := ""
 		if a := answerRE.FindAllStringSubmatch(s.Out, -1); len(a) > 0 && s.Tool != "crawl" && len(found) == 1 {
 			said = a[len(a)-1][1]

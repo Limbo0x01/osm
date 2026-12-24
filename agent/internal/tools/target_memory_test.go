@@ -55,6 +55,9 @@ func TestAJobRemembersItsTarget(t *testing.T) {
 	if r := call(tl, "recon_map", map[string]string{"about": "admin 403"}); !strings.Contains(r.Out, "step 1") {
 		t.Error(r.Out)
 	}
+	if r := call(tl, "recon_map", map[string]string{"ask": "same_tech", "about": "https://shop.acme.test"}); !strings.Contains(r.Out, "no other host") {
+		t.Error(r.Out)
+	}
 	if r := call(tl, "recon_map", map[string]string{"about": "step 1"}); !strings.Contains(r.Out, "HTTP/2 403") {
 		t.Error(r.Out)
 	}

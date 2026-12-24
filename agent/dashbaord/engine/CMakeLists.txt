@@ -42,5 +42,6 @@ set_tests_properties(view PROPERTIES TIMEOUT 120)
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
   add_test(NAME server COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/server_test.py $<TARGET_FILE:osm-graph>)
+  set_tests_properties(server PROPERTIES ENVIRONMENT TSAN_OPTIONS=halt_on_error=1) # its warnings go where nobody looks
   set_tests_properties(server PROPERTIES TIMEOUT 60)
 endif()

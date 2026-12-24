@@ -27,7 +27,7 @@ EM_JS(void, fetch_scene, (void* to, const void* ask, int n), {
 // The page asks the program that served it (internal/graph in OSM), which passes it on to the engine.
 class Source {
 public:
-    void ask(const Ask& a) { fetch_scene(this, &a, sizeof a); }
+    void ask(const std::string& m) { fetch_scene(this, m.data(), int(m.size())); } // an Ask, and what to find
     std::optional<std::string> take() { return std::exchange(got_, std::nullopt); }
     void got(const char* p, int n) { got_.emplace(p, size_t(n)); }
 
@@ -40,15 +40,15 @@ private:
 
 class Source {
 public:
-    using Get = std::function<std::string(const Ask&)>; // "" = no answer
+    using Get = std::function<std::string(const std::string&)>; // from an Ask and what to find; "" = no answer
     explicit Source(Get g) : get_(std::move(g)), t_([this] { work(); }) {}
     ~Source() {
         { std::lock_guard l(m_); stop_ = true; }
         c_.notify_one();
         t_.join();
     }
-    void ask(const Ask& a) {
-        { std::lock_guard l(m_); ask_ = a; }
+    void ask(std::string m) {
+        { std::lock_guard l(m_); ask_ = std::move(m); }
         c_.notify_one();
     }
     std::optional<std::string> take() { std::lock_guard l(m_); return std::exchange(got_, std::nullopt); }
@@ -57,7 +57,7 @@ private:
     Get get_;
     std::mutex m_;
     std::condition_variable c_;
-    std::optional<Ask> ask_;
+    std::optional<std::string> ask_;
     std::optional<std::string> got_;
     bool stop_ = false;
     std::thread t_;
@@ -66,7 +66,7 @@ private:
         for (;;) {
             c_.wait(l, [&] { return stop_ || ask_; });
             if (stop_) return;
-            Ask a = *std::exchange(ask_, std::nullopt);
+            const std::string a = *std::exchange(ask_, std::nullopt);
             l.unlock();
             std::string s = get_(a);
             l.lock();

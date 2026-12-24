@@ -2,18 +2,24 @@
 
 #include <unistd.h>
 
+#include <charconv>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
 
-Shown Edits::shown(const Graph& g, const Layout& l) const {
+Shown Edits::shown(const Graph& g, const Layout& l, const Marks& marks) const {
     Shown s;
+    s.how = how;
     const u32 n = u32(l.at.size());
     for (auto& [id, to] : moved) // farther than a move can go (see edit): it was made in a layout that was far too wide
         if (u32 r = g.find(id); r < n && std::hypot(to.first, to.second) <= 23 * l.extent) s.moved.push_back({r, to});
-    if (hidden.empty() && deleted.empty() && !focus) return s;
+    if (!marks.empty()) {
+        s.mark.resize(n);
+        for (auto& [id, bits] : marks) if (u32 r = g.find(id); r < n) s.mark[r] = bits;
+    }
+    if (hidden.empty() && deleted.empty() && !focus && !(how & kOnly)) return s;
     // With a node goes what hangs on it. 1: hidden, 2: out of focus, 3: deleted.
     s.off.resize(n);
     for (u64 id : hidden) if (u32 r = g.find(id); r < n) s.off[r] = 1;
@@ -27,20 +33,42 @@ Shown Edits::shown(const Graph& g, const Layout& l) const {
         for (bool in : {false, true}) g.each_edge(r, in, [&](u32, u32 o) { if (o < n) keep[o] = 1; return true; });
         for (u32 i = 0; i < n; i++) if (!keep[i] && !s.off[i]) s.off[i] = 2;
     }
+    if (how & kOnly) { // 1: wanted, -1: not, 0: as what it hangs on
+        std::vector<signed char> keep(n);
+        bool any = false;
+        for (u32 i : l.order) {
+            const std::string& type = l.types[l.type[i]];
+            const u8 m = s.mark.empty() ? 0 : s.mark[i];
+            int want = 0;
+            if (how & kFindings) want = l.cats[l.type[i]] == "security" ? 1 : -1;
+            else if (how & kNews) want = m & kNew ? 1 : -1;
+            else if (m & (how & kAlive ? kLives : kInScope)) want = 1;
+            else if (type == "domain" || type == "subdomain") want = -1;
+            if (s.off[i]) want = -1;
+            any |= want > 0;
+            const u32 p = l.up[i];
+            keep[i] = want ? static_cast<signed char>(want) : p != kNone && keep[p] > 0 ? 1 : -1;
+        }
+        for (size_t k = l.order.size(); k--;) // the way to them
+            if (u32 i = l.order[k], p = l.up[i]; keep[i] > 0 && p != kNone) keep[p] = 1;
+        if (!any) s.how |= kNothing;
+        else for (u32 i = 0; i < n; i++) if (keep[i] < 0 && !s.off[i]) s.off[i] = 2;
+    }
     s.hidden = u32(std::count_if(s.off.begin(), s.off.end(), [](u8 o) { return o == 1 || o == 2; }));
     return s;
 }
 
 static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doing) {
+std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doing, const Found& found) {
     if (!std::isfinite(a.x + a.y + a.scale + a.pixels + a.px + a.py) || a.scale <= 0 || a.w < 1 || a.h < 1 || a.w > 16384 || a.h > 16384)
         throw std::invalid_argument("that is no view");
     SceneHead h{kSceneMagic};
     const u64 version = v.version + doing.count; // both only grow, so no two pictures share it
     h.version = version, h.nodes = u32(v.spot.size()), h.edges = g.edges();
     h.x = a.x, h.y = a.y, h.scale = a.scale, h.extent = v.extent, h.unit = v.unit() / v.k;
-    h.hidden = v.hidden, h.focus = v.focus, h.cx = v.cx, h.cy = v.cy, h.still = doing.still;
+    h.hidden = v.hidden, h.focus = v.focus, h.cx = v.cx, h.cy = v.cy, h.still = doing.still, h.how = v.how, h.found = u32(found.at.size());
+    for (u32 i : v.fresh) (v.mark_of(v.row[i]) & kMissing ? h.missing : h.fresh)++;
     auto bytes = [](std::string& s, const auto& items) { s.append(reinterpret_cast<const char*>(items.data()), items.size() * sizeof items[0]); };
     std::string out;
     if (a.flags & kIfNew && a.version == version) {
@@ -70,6 +98,29 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
             spots.push_back({px(p.x, c.x), px(p.y, c.y), float(p.r * c.scale), p.color});
         }
     for (auto& x : s.lines) x = move(x);
+    // Around what is new, and around matches, lies a ring: a larger disc behind the node.
+    const double wide = c.w * (.5 + View::kGrow), high = c.h * (.5 + View::kGrow);
+    auto ring = [&](const std::vector<u32>& at, auto&& color) {
+        std::vector<Spot> back, front;
+        for (u32 i : at) {
+            const Spot& p = v.spot[i];
+            const float x = px(p.x, c.x), y = px(p.y, c.y), r = float(p.r * c.scale);
+            if (std::abs(x) > wide || std::abs(y) > high) continue;
+            if (back.size() == 4096) break;
+            back.push_back({x, y, std::clamp(r, 2.6f * c.ui, 24 * c.ui) + 3.5f * c.ui, color(i)}), front.push_back({x, y, r, p.color});
+        }
+        spots.insert(spots.end(), back.begin(), back.end()), spots.insert(spots.end(), front.begin(), front.end());
+    };
+    ring(v.fresh, [&](u32 i) { return View::rgb(v.mark_of(v.row[i]) & kMissing ? 0xfb923c : 0xbef264, 170); });
+    if (!found.at.empty()) {
+        auto dim = [](u32& k) { k = (k & 0xffffff) | (k >> 24) * 90 / 255 << 24; };
+        for (auto& x : spots) dim(x.color);
+        for (auto& x : s.lines) dim(x.c0), dim(x.c1);
+        ring(found.at, [](u32) { return View::rgb(0xffffff, 210); });
+        double x0 = 1, x1 = 0, y0 = 1, y1 = 0;
+        for (u32 i : found.at) x0 = std::min(x0, double(v.spot[i].x)), x1 = std::max(x1, double(v.spot[i].x)), y0 = std::min(y0, double(v.spot[i].y)), y1 = std::max(y1, double(v.spot[i].y));
+        h.fx = ((x0 + x1) / 2 - .5) / v.k, h.fy = ((y0 + y1) / 2 - .5) / v.k, h.freach = std::max(30., std::hypot(x1 - x0, y1 - y0) / 2 / v.k * 1.15 + 4);
+    }
 
     std::vector<Word> words;
     std::string text;
@@ -78,6 +129,10 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
     u32 at = kNone;
     if (a.flags & kPick) at = v.pick(c, (a.px - a.x) * a.scale + a.w / 2., (a.py - a.y) * a.scale + a.h / 2.);
     else if (u32 row = a.picked ? g.find(a.picked) : kNone; row < v.rank.size()) at = v.rank[row];
+    if (a.flags & kNext && !found.at.empty()) {
+        auto it = at == kNone ? found.at.end() : std::upper_bound(found.at.begin(), found.at.end(), at);
+        at = it == found.at.end() ? found.at.front() : *it;
+    }
     if (at != kNone) {
         const u32 row = v.row[at];
         const Spot& p = v.spot[at];
@@ -101,6 +156,14 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
         word(0, 0, 0, g.value(row));
         word(0, 0, 0, g.types.names[g.type[row]] + ", " + status[int(w.status())] + states[int(w.state())] + " " + std::to_string(w.conf) + "%");
         word(0, 0, 0, "from " + g.sources.names[w.source] + ", " + std::to_string(all) + (all == 1 ? " link" : " links"));
+        const u8 m = v.mark_of(row);
+        const std::string& type = g.types.names[g.type[row]];
+        std::string says;
+        auto say = [&](bool is, const char* what) { if (is) says += (says.empty() ? "" : ", ") + std::string(what); };
+        say(m & kNew && !(m & kMissing), "new"), say(m & kMissing, "no longer there"), say(m & kLives, "live"), say(m & kOutside, "not in the scope");
+        if (m && View::is_host(type)) say(true, m & kFinding ? "has a finding" : m & kTested ? "tested, nothing proven" : m & kLooked ? "looked at, not tested" : "untouched");
+        word(0, 0, 0, says);
+        if (doing.heard && !(m & kOutside) && w.status() != Status::Refuted && (View::is_host(type) || type == "url" || type == "port")) h.can = kTest;
     }
     std::vector<Spot> live;
     std::vector<u32> at_work;
@@ -112,6 +175,18 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
     }
     for (auto& x : doing.news) word(0, 0, 0, x);
     for (size_t i = 0; i < live.size(); i++) word(live[i].x, live[i].y, live[i].r, g.value(v.row[at_work[i]]).substr(0, 64)); // always named
+    std::vector<std::pair<float, float>> named; // matches come before other names, but none over another
+    size_t looked = 0;
+    for (u32 i : found.at) {
+        const Spot& p = v.spot[i];
+        const float x = px(p.x, c.x), y = px(p.y, c.y);
+        if (std::abs(x) > c.w / 2. || std::abs(y) > c.h / 2. || std::find(at_work.begin(), at_work.end(), i) != at_work.end()) continue;
+        if (named.size() == 40 || ++looked > 5000) break;
+        if (std::any_of(named.begin(), named.end(), [&](auto& o) { return std::abs(o.first - x) < 190 * c.ui && std::abs(o.second - y) < 17 * c.ui; })) continue;
+        named.push_back({x, y});
+        word(x, y, float(p.r * c.scale), g.value(v.row[i]).substr(0, 48)), at_work.push_back(i);
+    }
+    if (!found.at.empty()) s.labels.clear();
     std::erase_if(s.labels, [&](auto& q) { return std::find(at_work.begin(), at_work.end(), q.rank) != at_work.end(); });
     for (auto& q : s.labels) word(px(q.x, c.x), px(q.y, c.y), float(q.r * c.scale), g.value(v.row[q.rank]).substr(0, 32), v.spot[q.rank].color == View::kGone);
 
@@ -137,13 +212,13 @@ void Picture::save() {
 
 // shortcut: places are kept, but the sorted arrays of a View are made anew: 0.4 s for a million nodes, on another thread
 // and at most a sixth of the time. Merge them if live graphs get much larger.
-std::shared_ptr<const View> Picture::build(u64& at, const Edits& e) {
+std::shared_ptr<const View> Picture::build(u64& at, const Edits& e, const Marks& marks) {
     Shown s = store_.read([&](const Graph& g) {
         at = store_.log_size();
         if (layout_.at.empty()) layout_.load(file_, g);
         saved_ &= layout_.at.size() == g.nodes();
         layout_.update(g);
-        return e.shown(g, layout_);
+        return e.shown(g, layout_, marks);
     });
     auto v = std::make_shared<View>();
     v->build(layout_, s);
@@ -165,7 +240,34 @@ void Picture::live(const void* from, std::string_view lines) {
     std::lock_guard k(m_);
     from_ = from;
     if (n.nodes == live_.nodes && n.news == live_.news) return;
-    n.count = live_.count + 1, n.still = live_.still, live_ = std::move(n);
+    n.count = live_.count + 1, n.still = live_.still, n.heard = live_.heard, live_ = std::move(n);
+}
+
+void Picture::mark(std::string_view lines) {
+    std::vector<std::pair<u64, u8>> to;
+    store_.read([&](const Graph& g) {
+        while (!lines.empty()) {
+            auto l = lines.substr(0, lines.find('\n'));
+            lines.remove_prefix(std::min(l.size() + 1, lines.size()));
+            const size_t a = l.find('\t'), b = l.rfind('\t');
+            unsigned bits = 0;
+            if (a == l.npos || a == b || std::from_chars(l.data() + b + 1, l.data() + l.size(), bits).ptr != l.data() + l.size() || bits > 255) throw std::invalid_argument("that is no mark");
+            const u32 type = g.types.find(l.substr(0, a)), row = type == kNone ? kNone : g.find(type, l.substr(a + 1, b - a - 1));
+            if (row != kNone) to.emplace_back(g.id[row], u8(bits));
+        }
+        return 0;
+    });
+    std::lock_guard k(m_);
+    bool other = false;
+    for (auto [id, bits] : to) { u8& is = marks_[id]; other |= std::exchange(is, bits) != bits; }
+    if (other) edit_++;
+}
+
+std::string Picture::wish() {
+    std::lock_guard k(m_);
+    heard_ = now();
+    if (!live_.heard) live_.heard = true, live_.count++;
+    return std::exchange(wish_, "");
 }
 
 // A line per change: "m ID X Y", "h ID" hidden, "d ID" deleted.
@@ -204,13 +306,15 @@ void Picture::edit(const Ask& a) {
         if (live_.still) std::ofstream(still_file()).flush(); // if it can't be written, it holds until the engine ends
         else std::remove(still_file().c_str());
     }
-    const u32 what = a.flags & (kMove | kHide | kDelete | kFocus | kShow | kUndo);
+    if (a.flags & kTest && live_.heard)
+        store_.read([&](const Graph& g) { if (u32 r = g.find(a.picked); r != kNone) wish_ = g.types.names[g.type[r]] + "\t" + std::string(g.value(r)); return 0; });
+    const u32 what = a.flags & (kMove | kHide | kDelete | kFocus | kShow | kUndo | kWork | kOnly);
     if (!what || !view_) return;
     if (what == kUndo) {
         if (undo_.empty()) return;
         edits_ = std::move(undo_.back()), undo_.pop_back();
     } else {
-        if (what != kShow && !a.picked) return;
+        if (what & (kMove | kHide | kDelete | kFocus) && !a.picked) return;
         Edits n = edits_;
         if (what == kMove) {
             if (!std::isfinite(a.px + a.py)) return;
@@ -223,7 +327,9 @@ void Picture::edit(const Ask& a) {
         if (what == kHide) n.hidden.insert(a.picked);
         if (what == kDelete) n.deleted.insert(a.picked), n.hidden.erase(a.picked);
         if (what == kFocus) n.focus = a.picked;
-        if (what == kShow) n.hidden.clear(), n.focus = 0;
+        if (what == kShow) n.hidden.clear(), n.focus = 0, n.how &= kWork;
+        if (what == kWork) n.how ^= kWork;
+        if (what & kOnly) n.how = (n.how & kWork) | (n.how & what ? 0 : what);
         if ((what == kHide || what == kDelete) && n.focus == a.picked) n.focus = 0;
         if (what != kMove || a.flags & kFirst) { // a whole move is one step back
             undo_.push_back(edits_);
@@ -234,8 +340,9 @@ void Picture::edit(const Ask& a) {
     edit_++, edits_saved_ = false;
 }
 
-std::string Picture::answer(const Ask& a) {
+std::string Picture::answer(const Ask& a, std::string_view find) {
     std::shared_ptr<const View> v;
+    std::shared_ptr<const Found> found;
     Live doing;
     {
         std::lock_guard l(m_);
@@ -245,22 +352,37 @@ std::string Picture::answer(const Ask& a) {
         const bool news = view_ && !busy_ && ((store_.log_size() != at_ && idle > std::max(.5, 5 * took_)) || (edit_ != edit_shown_ && (took_ < .01 || idle > took_)));
         if (!view_ || (news && took_ < .01)) { // a small graph: at once
             double t = now();
-            view_ = build(at_, edits_), edit_shown_ = edit_;
+            view_ = build(at_, edits_, marks_), edit_shown_ = edit_;
             ended_ = now(), took_ = ended_ - t;
         } else if (news) {
             if (t_.joinable()) t_.join();
             busy_ = true;
-            t_ = std::thread([this, e = edits_, n = edit_] {
+            t_ = std::thread([this, e = edits_, n = edit_, marks = marks_] {
                 double t = now();
                 u64 at = 0;
                 std::shared_ptr<const View> v;
-                try { v = build(at, e); } catch (const std::exception&) {} // out of memory: the old picture stays
+                try { v = build(at, e, marks); } catch (const std::exception&) {} // out of memory: the old picture stays
                 std::lock_guard l(m_);
                 if (v) view_ = v, at_ = at, edit_shown_ = n;
                 busy_ = false, ended_ = now(), took_ = ended_ - t;
             });
         }
-        v = view_, doing = live_;
+        live_.heard &= now() - heard_ < 5;
+        v = view_, doing = live_, found = found_;
     }
-    return store_.read([&](const Graph& g) { return compose(g, *v, a, doing); });
+    const auto had = found;
+    std::string out = store_.read([&](const Graph& g) {
+        if (find.empty()) return compose(g, *v, a, doing);
+        if (found->text != find || found->version != v->version) {
+            auto f = std::make_shared<Found>(Found{std::string(find), v->version, {}});
+            std::string low = f->text;
+            std::transform(low.begin(), low.end(), low.begin(), lower);
+            g.search(low, [&](u32 r) { if (v->has(r)) f->at.push_back(v->rank[r]); return f->at.size() < 100000; });
+            std::sort(f->at.begin(), f->at.end());
+            found = f;
+        }
+        return compose(g, *v, a, doing, *found);
+    });
+    if (std::lock_guard l(m_); found != had) found_ = found; // not above: who holds m_ may wait for the store
+    return out;
 }

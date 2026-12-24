@@ -287,7 +287,7 @@ func run() int {
 	if *graphOf != "" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if err := graph.Show(ctx, reconDir(home), *graphOf, func(page string, _ bool) {
+		if err := graph.Show(ctx, reconDir(home), *graphOf, graph.Chat{}, func(page string, _ bool) {
 			fmt.Println("the graph, in a browser: " + page)
 			if t := graph.Tunnel(page); t != "" {
 				fmt.Println("osm runs on a server: first run this on your own computer and leave it open\n  " + t)
