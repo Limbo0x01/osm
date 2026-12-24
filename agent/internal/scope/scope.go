@@ -364,6 +364,8 @@ var wrappers = map[string]bool{"sudo": true, "timeout": true, "env": true, "nohu
 	"proxychains4": true, "torsocks": true, "if": true, "then": true, "else": true, "elif": true, "do": true,
 	"while": true, "until": true, "!": true, "{": true, "}": true}
 
+var recordRE = regexp.MustCompile(`(?i)^(a|aaaa|any|axfr|caa|cname|dnskey|ds|hinfo|https|in|mx|naptr|ns|nsec|ptr|soa|srv|svcb|tlsa|txt)$`)
+
 var shells = map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true, "ash": true}
 
 var (
@@ -467,6 +469,9 @@ func (s Scope) checkStage(st []string) error {
 			if takesValue(a, valueFlags) {
 				j++
 			}
+			continue
+		}
+		if (prog == "dig" || prog == "host" || prog == "nslookup") && recordRE.MatchString(a) { // dig A acme.com
 			continue
 		}
 		if err := s.checkTarget(a); err != nil {

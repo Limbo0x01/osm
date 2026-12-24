@@ -143,7 +143,7 @@ func (m *Map) reopen() {
 	}
 }
 
-// Save writes the map and its markdown, each at once or not at all.
+// Save writes the map, its markdown and the files for other programs, each at once or not at all.
 func (m *Map) Save() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -151,10 +151,17 @@ func (m *Map) Save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(m.path), 0o700); err != nil {
+	if err := os.MkdirAll(m.Dir(), 0o700); err != nil {
 		return err
 	}
-	for p, b := range map[string][]byte{m.path: b, strings.TrimSuffix(m.path, ".json") + ".md": []byte(m.markdown())} {
+	all := map[string][]byte{m.path: b, strings.TrimSuffix(m.path, ".json") + ".md": []byte(m.markdown())}
+	for n, text := range m.files() {
+		p := filepath.Join(m.Dir(), n)
+		if _, err := os.Stat(p); text != "" || err == nil {
+			all[p] = []byte(text)
+		}
+	}
+	for p, b := range all {
 		if err := os.WriteFile(p+".tmp", b, 0o600); err != nil {
 			return err
 		}
@@ -167,6 +174,16 @@ func (m *Map) Save() error {
 
 // File is where the map is saved.
 func (m *Map) File() string { return m.path }
+
+// SetScope: lookups run side by side, and each sets it.
+func (m *Map) SetScope(in func(target string) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.InScope = in
+}
+
+// Dir is the folder with its results as files: CSV tables, lists and the reports.
+func (m *Map) Dir() string { return strings.TrimSuffix(m.path, ".json") }
 
 // Shots is the folder with the screenshots of its hosts.
 func (m *Map) Shots() string { return strings.TrimSuffix(m.path, ".json") + "-shots" }
@@ -348,7 +365,40 @@ func (m *Map) Holds(ip string) bool {
 	})
 }
 
-// Close ends the open leads that say to do this about that.
+// againstRE: lines that name the target only to say what doesn't hold, or what nobody knows.
+var againstRE = regexp.MustCompile(`(?m)^.*(not the tenant of|same as any name under|answer like a made-up name|[Nn]ot asked|ot touched).*$`)
+
+// about: quote stands in the part of the step's answer that is on name. An answer on many names has a part for each: a
+// line and the indented ones under it.
+func about(s Step, name, quote string) bool {
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	parts := []string{againstRE.ReplaceAllString(s.Out, "")}
+	if f := strings.Fields(s.Input); len(f) != 2 || f[1] != name { // else all of it is
+		parts = nil
+		for _, l := range strings.Split(againstRE.ReplaceAllString(s.Out, ""), "\n") {
+			if n := len(parts); n > 0 && strings.HasPrefix(l, " ") {
+				parts[n-1] += "\n" + l
+			} else {
+				parts = append(parts, l)
+			}
+		}
+		parts = slices.DeleteFunc(parts, func(p string) bool { return !strings.Contains(p, name) })
+	}
+	return slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(flat(p), flat(quote)) })
+}
+
+// lineOn: what an answer about many names says on this one: the line that starts with it, else the first line.
+func lineOn(about, text string) string {
+	ls := strings.Split(text, "\n")
+	i := slices.IndexFunc(ls, func(l string) bool { return strings.HasPrefix(l, about+": ") })
+	r := []rune(ls[max(i, 0)])
+	if len(r) > 150 {
+		return string(r[:150]) + "…"
+	}
+	return string(r)
+}
+
+// Close ends the open leads that say to do this about that. result: the answer.
 func (m *Map) Close(do, about, status, result string, step int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -364,7 +414,7 @@ func (m *Map) Close(do, about, status, result string, step int) {
 			}
 			continue
 		}
-		l.State, l.Result, l.Step = state, result, step
+		l.State, l.Result, l.Step = state, lineOn(l.About, result), step
 	}
 }
 
@@ -448,7 +498,15 @@ func (m *Map) ties(a *Asset, quote string, step int) error {
 	if about, ok := strings.CutPrefix(m.Steps[step-1].Input, "certs "); ok && strings.Contains(about, ".") {
 		return errors.New("a shared certificate is why this is asked, not the answer: hosters and agencies share them with customers. Look at tenant, dns (whose network, mail and name servers), or where its site redirects")
 	}
-	rest := strings.ToLower(strings.ReplaceAll(quote, a.Name, " "))
+	if !about(m.Steps[step-1], a.Name, quote) {
+		return fmt.Errorf("that part of the answer isn't about %s, or it says that something doesn't fit: quote what connects %s with something known to be theirs", a.Name, a.Name)
+	}
+	rest := strings.ToLower(quote)
+	for _, x := range append([]*Asset{a}, m.Assets...) { // another unclear one with a like name proves nothing either
+		if (x.Kind == "domain" || x.Kind == "host") && !m.ours(x.Name) && Apex(x.Name) != m.Target {
+			rest = strings.ReplaceAll(rest, x.Name, " ")
+		}
+	}
 	if Alike(rest, m.Target) {
 		return nil
 	}

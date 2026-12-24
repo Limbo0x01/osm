@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"os"
 	"osm/internal/recon"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -38,7 +40,12 @@ const reconHow = "This is an investigation, not a scan. osm keeps its map: what 
 	"- A source that failed says nothing about the target. An empty answer is one.\n" +
 	"- Playbooks, one when its question comes up, not all at the start: recon-investigate, recon-ownership, recon-names, recon-triage, recon-code, recon-network.\n" +
 	"End when the open leads aren't worth it any more, each closed or named. Report: what is theirs and how you know, what stands " +
-	"out and why, what is unclear, what must be added to the scope to go on, as one /scope line: with commas, and with what is in it now, because it replaces the list."
+	"out and why, what is unclear, what must be added to the scope to go on, as one /scope line: with commas, and with what is in it now, because it replaces the list. " +
+	"Only what is confirmed theirs goes into that line. Copy names and addresses from the answers. Say of a name that wasn't looked up that it wasn't.\n" +
+	"A narrower question, such as which subdomains are alive, ends as soon as it is answered: give that answer, and name the other leads in a line.\n" +
+	"Your last message is the report, whole. Hosts the user asked for stand there a line each, full name and full address, never \".11\": osm saves it (.md) beside its tables (.csv) and lists (.txt). Write no report file yourself."
+
+var wholeTalk = regexp.MustCompile(`(?i)\brecon(naissance)?\b|\battack surface\b`)
 
 // OpenRecon opens target's map for this session.
 func (x *Extra) OpenRecon(target string) error {
@@ -54,6 +61,7 @@ func (t *Tools) offerRecon(ctx context.Context, task string) string {
 	if t.Extra == nil || t.Extra.ReconDir == "" || !reconTalk.MatchString(task) {
 		return ""
 	}
+	t.Extra.WholeRecon = wholeTalk.MatchString(task)
 	if ns := recon.Names(task); len(ns) > 0 {
 		if insideName.MatchString(ns[0]) { // a lab's name: no public source knows it
 			return ""
@@ -82,7 +90,7 @@ func (t *Tools) offerRecon(ctx context.Context, task string) string {
 // scopeRecon lets the map's rules see the scope as it is now.
 func (t *Tools) scopeRecon() {
 	sc, net := t.Scope, t.Box.Net
-	t.Extra.Recon.InScope = func(target string) bool {
+	t.Extra.Recon.SetScope(func(target string) bool {
 		if !net {
 			return false
 		}
@@ -90,7 +98,7 @@ func (t *Tools) scopeRecon() {
 			return sc.CheckCommand("nmap "+target) == nil
 		}
 		return sc.CheckURL("https://"+bracket(target)) == nil
-	}
+	})
 }
 
 func bracket(host string) string {
@@ -102,7 +110,7 @@ func bracket(host string) string {
 
 // ReconOpen: a session with a map that was used: the leads still worth something, best first.
 func (t *Tools) ReconOpen(min, most int) (leads []string, more int) {
-	if t.Extra == nil || t.Extra.Recon == nil || !t.Extra.Recon.Looked() {
+	if t.Extra == nil || t.Extra.Recon == nil || !t.Extra.WholeRecon || !t.Extra.Recon.Looked() {
 		return nil, 0
 	}
 	return t.Extra.Recon.Worth(min, most)
@@ -115,7 +123,24 @@ func (t *Tools) ReconLeft() string {
 	}
 	m := t.Extra.Recon
 	t.scopeRecon()
+	m.Save()
 	s := "Recon, from osm's map: " + strings.TrimSuffix(m.File(), ".json") + ".md\n"
+	if es, _ := os.ReadDir(m.Dir()); len(es) > 0 {
+		var ns []string
+		for _, e := range es {
+			if i, err := e.Info(); err == nil && i.Size() > 0 && !strings.HasPrefix(e.Name(), "report-") {
+				ns = append(ns, e.Name())
+			}
+		}
+		if t.wrote != "" {
+			ns = append([]string{t.wrote}, ns...)
+		}
+		s += "  Saved in " + m.Dir() + ": " + strings.Join(ns, ", ") + "\n"
+	}
+	s += t.doubts
+	if ns := m.Unasked(); len(ns) > 0 {
+		s += fmt.Sprintf("  Never looked up (%d): %s\n", len(ns), cut(strings.Join(ns[:min(len(ns), 6)], " "), 400))
+	}
 	if ls, more := m.Worth(60, 5); len(ls) > 0 {
 		s += "  Still open:\n    " + strings.Join(ls, "\n    ") + "\n"
 		if more > 0 {
@@ -126,6 +151,30 @@ func (t *Tools) ReconLeft() string {
 		s += "  Worth a look, but not in the scope: " + strings.Join(hs, " ") + "\n  If the program allows them, add them with /scope. osm has not touched them.\n"
 	}
 	return s
+}
+
+// ReconReport saves the agent's report and notes what in it nobody has seen. seen: everything the agent was shown.
+func (t *Tools) ReconReport(text, seen string) {
+	t.wrote, t.doubts = "", ""
+	if t.Extra == nil || t.Extra.Recon == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	m := t.Extra.Recon
+	t.scopeRecon()
+	unknown, unproven := m.Check(text, seen)
+	if len(unknown) > 0 {
+		t.doubts += "  In the report, but in no answer osm got, so check before you use it: " + cut(strings.Join(unknown, " "), 400) + "\n"
+	}
+	if len(unproven) > 0 {
+		t.doubts += "  The report wants these in the scope, but nothing shows that they are the target's: " + strings.Join(unproven, " ") + "\n"
+	}
+	if t.doubts != "" {
+		text += "\n\n---\nChecked by osm:\n\n" + t.doubts
+	}
+	name := "report-" + time.Now().Format("20060102-150405") + ".md"
+	if os.MkdirAll(m.Dir(), 0o700) == nil && os.WriteFile(filepath.Join(m.Dir(), name), []byte(t.maskLogins(text)+"\n"), 0o600) == nil {
+		t.wrote = name
+	}
 }
 
 // ReconView: the map for a context that lost its history; "" without one.
@@ -193,8 +242,9 @@ func (t *Tools) reconDone(m *recon.Map, tool, in, do, about, source string, a an
 	mark := m.Mark()
 	text := t.maskLogins(strings.TrimSpace(a.text))
 	step, fresh := m.Record(tool, in, source, a.status, text, a.facts)
-	m.Close(do, about, a.status, cut(strings.SplitN(text, "\n", 2)[0], 150), step)
+	m.Close(do, about, a.status, text, step)
 	m.Resolved(a.resolved)
+	m.Wildcards()
 	for _, h := range sortedNames(a.signs) {
 		m.Site(h, a.signs[h])
 	}
@@ -245,7 +295,8 @@ func (t *Tools) reconLists(m *recon.Map) string {
 	if len(said) == 0 {
 		return ""
 	}
-	return "\nLists for your commands, a line each: " + strings.Join(said, ", ")
+	t.Box.place("recon-hosts.csv", m.Table())
+	return "\nLists for your commands, a line each: " + strings.Join(said, ", ") + ". As a table: ~/recon-hosts.csv"
 }
 
 // reconSee: what other tools print holds names too, and may be quoted as proof.
@@ -255,14 +306,18 @@ func (t *Tools) reconSee(name string, r Result) {
 		return
 	}
 	var fs []recon.Fact
+	typed := strings.ToLower(r.Input)
 	for _, h := range recon.Names(r.Out) {
+		if _, known := t.Extra.Recon.Get(h); known || strings.Contains(typed, h) { // osm's own list read back, or a guess: no find
+			continue
+		}
 		if recon.Apex(h) != h && t.Extra.Recon.Ours(h) && len(fs) < 200 {
 			fs = append(fs, recon.Fact{To: h, Kind: "host"})
 		}
 	}
 	if u := linkRE.FindString(r.Input); (name == "http_request" || name == "request_as") && status(r.Out) != "" && u != "" { // it answered, so it is there
 		h, _, _ := strings.Cut(hostKey(u), ":")
-		if h, kind := recon.Normal(h); kind == "host" && t.Extra.Recon.Ours(h) {
+		if h, kind := recon.Normal(h); kind == "host" && t.Extra.Recon.Ours(h) && !t.Extra.Recon.UnderWildcard(h) {
 			fs = append(fs, recon.Fact{To: h, Kind: "host"})
 		}
 	}
@@ -284,6 +339,7 @@ var (
 	moveRE    = regexp.MustCompile(`(?im)^location:\s*(\S+)`)
 	certDNS   = regexp.MustCompile(`DNS:([^\s,]+)`)
 	certEnd   = regexp.MustCompile(`(?m)^notAfter=(.+)$`)
+	guardRE   = regexp.MustCompile(`(?i)captcha challenge|<title>\s*(just a moment|attention required|access denied|pardon our interruption|verify you are human)|cf-mitigated:\s*challenge|_incapsula_|px-captcha|captcha-delivery\.com`)
 	passField = regexp.MustCompile(`(?i)<input[^>]+type=["']?password`)
 	idpRE     = regexp.MustCompile(`(?i)okta\.com|login\.microsoftonline|auth0\.com|onelogin\.com|pingidentity|accounts\.google\.com|duosecurity`)
 	panelRE   = regexp.MustCompile(`(?i)\b(jira|confluence|jenkins|gitlab|gitea|grafana|kibana|sonarqube|nexus repository|artifactory|phpmyadmin|adminer|tomcat|weblogic|fortinet|fortigate|pan-os|globalprotect|citrix|sonicwall|pfsense|webmin|cpanel|plesk|zabbix|nagios|rabbitmq|airflow|portainer|minio)\b`)
@@ -303,6 +359,9 @@ func signsOf(out string) (signs []string) {
 	}
 	if m := moveRE.FindStringSubmatch(out); strings.HasPrefix(st, "3") && m != nil && idpRE.MatchString(m[1]) {
 		return []string{"identity provider"}
+	}
+	if (st >= "400" || st == "202") && guardRE.MatchString(out) {
+		return []string{"bot check"}
 	}
 	put("listing", listRE.MatchString(body))
 	title := ""
@@ -361,6 +420,13 @@ func (t *Tools) reconProbe(ctx context.Context, m *recon.Map, targets string) Re
 	if len(list) == 0 || len(list) > probeMost {
 		return t.refuse(in, fmt.Sprintf("give 1 to %d hosts or addresses, or a range up to /26", probeMost))
 	}
+	made := t.madeUp(m, list)
+	for _, h := range sortedNames(made) {
+		t.see(made[h]) // so that the sandbox can reach it
+		if !slices.Contains(list, made[h]) {
+			list = append([]string{made[h]}, list...)
+		}
+	}
 	if r, ok := t.allowed(ctx, "recon_probe", "GET / and the certificate of: "+strings.Join(list, " ")); !ok {
 		return r
 	}
@@ -376,13 +442,22 @@ func (t *Tools) reconProbe(ctx context.Context, m *recon.Map, targets string) Re
 			if t.stopped("https://"+bracket(h)) || ctx.Err() != nil {
 				return
 			}
-			got[i] = t.lookAt(ctx, h)
+			if t.look == nil {
+				got[i] = t.lookAt(ctx, h)
+			} else {
+				got[i] = t.look(h)
+			}
 		}(i, h)
 	}
 	wg.Wait()
 	a := answer{status: "failed", signs: map[string][]string{}}
 	same, shots := map[string]string{}, map[string]string{}
-	var lines, silent []string
+	var lines, silent, guarded []string
+	like := map[string][]string{} // first host with an answer -> others with the same
+	madeUp, ghosts := map[string]look{}, map[string][]string{}
+	for _, h := range made {
+		madeUp[h] = look{}
+	}
 	for i, h := range list {
 		cert, rest, _ := strings.Cut(got[i], "osm-probe https\n")
 		page, scheme := rest, "https"
@@ -392,6 +467,17 @@ func (t *Tools) reconProbe(ctx context.Context, m *recon.Map, targets string) Re
 		page = strings.TrimSpace(page)
 		host, _, _ := hostPort(h)
 		names := certDNS.FindAllStringSubmatch(cert, -1)
+		l := lookOf(host, page, names)
+		if _, ok := madeUp[h]; ok {
+			madeUp[h] = l
+			continue
+		}
+		if o := made[h]; o != "" && l.status != "" && l.same(madeUp[o]) {
+			a.status = "ok"
+			ghosts[o] = append(ghosts[o], h)
+			a.facts = append(a.facts, recon.Fact{To: host, Kind: kindOf(host), Note: "answers like a made-up name: " + l.short()})
+			continue
+		}
 		if status(page) == "" && len(names) == 0 {
 			silent = append(silent, h)
 			continue
@@ -417,12 +503,16 @@ func (t *Tools) reconProbe(ctx context.Context, m *recon.Map, targets string) Re
 				note += " [" + strings.Join(signs, ", ") + "]"
 			}
 			line = h + ": " + note
-			key := status(page) + bodyOf(page)
-			if first, ok := same[key]; ok && len(bodyOf(page)) > 100 {
-				line += ", same page as " + first
+			if slices.Contains(signs, "bot check") {
+				guarded = append(guarded, h)
+			}
+			key := l.key()
+			if first, ok := same[key]; ok && (len(bodyOf(page)) > 100 || l.status >= "400") {
+				like[first] = append(like[first], h)
+				line = ""
 			} else {
 				same[key], a.signs[host] = h, signs
-				if len(shots) < shotsMost && !slices.Contains(signs, "error") { // a move to another site gives none
+				if len(shots) < shotsMost && !slices.Contains(signs, "error") && !slices.Contains(signs, "bot check") { // a move to another site gives none
 					shots[scheme+"://"+bracket(h)+"/"] = strings.ReplaceAll(h, ":", "_") + ".png"
 				}
 			}
@@ -433,11 +523,11 @@ func (t *Tools) reconProbe(ctx context.Context, m *recon.Map, targets string) Re
 				ns = append(ns, n[1])
 				a.name(m, host, "certificate names", n[1], "")
 			}
-			line += "\n  certificate names: " + strings.Join(ns[:min(len(ns), 12)], ", ")
+			line = add(line, "\n  certificate names: "+strings.Join(ns[:min(len(ns), 12)], ", "))
 		}
 		if e := certEnd.FindStringSubmatch(cert); e != nil {
 			if end, err := time.Parse("Jan _2 15:04:05 2006 MST", strings.TrimSpace(e[1])); err == nil && end.Before(time.Now()) {
-				line += "\n  its certificate ran out on " + end.Format("2006-01-02")
+				line = add(line, "\n  its certificate ran out on "+end.Format("2006-01-02"))
 			}
 		}
 		if n, k := recon.Normal(host); k != "" && note != "" {
@@ -446,7 +536,19 @@ func (t *Tools) reconProbe(ctx context.Context, m *recon.Map, targets string) Re
 			}
 			a.facts = append(a.facts, recon.Fact{To: n, Kind: k, Note: note})
 		}
-		lines = append(lines, line)
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	for _, h := range sortedNames(like) {
+		lines = append(lines, "Same answer as "+h+": "+strings.Join(like[h], " "))
+	}
+	for _, o := range sortedNames(ghosts) {
+		_, zone, _ := strings.Cut(o, ".")
+		lines = append(lines, fmt.Sprintf("Nothing shows that these exist, they answer like a made-up name under %s (%s): %s", zone, madeUp[o].short(), strings.Join(ghosts[o], " ")))
+	}
+	if len(guarded) > 0 || slices.ContainsFunc(sortedNames(ghosts), func(o string) bool { return madeUp[o].guard }) {
+		lines = append(lines, "A bot check answers there. Leave it alone: the user can look with a browser")
 	}
 	if len(silent) > 0 {
 		lines = append(lines, fmt.Sprintf("No web server on 443 and 80: %s", cut(strings.Join(silent, " "), 600)))
@@ -463,6 +565,67 @@ func (t *Tools) reconProbe(ctx context.Context, m *recon.Map, targets string) Re
 	a.text = strings.Join(lines, "\n")
 	done := slices.DeleteFunc(strings.Fields(strings.ReplaceAll(targets, ",", " ")), func(h string) bool { return slices.Contains(out, h) })
 	return t.reconDone(m, "recon_probe", in, "probe", strings.Join(done, " "), "recon_probe", a, time.Since(start))
+}
+
+// add puts more on a line that is shown; "" is one that a group stands for.
+func add(line, more string) string {
+	if line == "" {
+		return ""
+	}
+	return line + more
+}
+
+// look is what tells one web server from another: two names with the same one may well be the same site.
+type look struct {
+	status, title, server, to, cert, body string
+	guard                                 bool
+}
+
+func lookOf(host, page string, cert [][]string) look {
+	first := func(re *regexp.Regexp) string {
+		if m := re.FindStringSubmatch(page); m != nil {
+			return strings.ReplaceAll(strings.Join(strings.Fields(m[1]), " "), host, "HOST")
+		}
+		return ""
+	}
+	l := look{status: status(page), title: first(titleRE), server: first(serverRE), to: first(moveRE), body: strings.ReplaceAll(bodyOf(page), host, "HOST")}
+	for _, n := range cert {
+		l.cert += n[1] + " "
+	}
+	l.guard = slices.Contains(signsOf(page), "bot check")
+	return l
+}
+
+// key: errors and bot checks carry a request's number in their text, so there the text doesn't count.
+func (l look) key() string {
+	k := strings.Join([]string{l.status, l.title, l.server, l.to, l.cert}, "\x00")
+	if l.status < "400" && !l.guard {
+		k += "\x00" + l.body
+	}
+	return k
+}
+
+func (l look) same(o look) bool { return l.key() == o.key() }
+
+func (l look) short() string {
+	s := l.status
+	if l.title != "" {
+		s += fmt.Sprintf(" %q", cut(l.title, 60))
+	}
+	return s
+}
+
+// madeUp: for the names that DNS can't tell from any other, a name nobody has, to compare them with.
+func (t *Tools) madeUp(m *recon.Map, list []string) map[string]string {
+	odd, zones := "osm-"+strconv.FormatInt(time.Now().UnixNano(), 36), map[string]string{}
+	for _, h := range list {
+		a, ok := m.Get(h)
+		_, zone, _ := strings.Cut(h, ".")
+		if ok && slices.Contains(a.Notes, recon.Wildcard) && t.Scope.CheckURL("https://"+odd+"."+zone) == nil {
+			zones[h] = odd + "." + zone
+		}
+	}
+	return zones
 }
 
 // hostPort: host and port ("" for the usual ones) of host, host:port, 1.2.3.4 or an IPv6 address.

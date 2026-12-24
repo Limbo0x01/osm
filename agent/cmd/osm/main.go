@@ -280,7 +280,7 @@ func run() int {
 			*maxSteps = reconSteps
 		}
 		if !given["max-calls"] {
-			*maxCalls = 120
+			*maxCalls = reconCalls
 		}
 		*task = reconTask(*reconFor, *desc)
 	}

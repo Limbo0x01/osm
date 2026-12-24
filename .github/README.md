@@ -283,8 +283,14 @@ domains, networks, hosts and how each was found, with the leads still open, in `
   package manager. That one needs your password, so run `osm -install-tools` in a terminal for it. `/update-tools` updates what osm installed.
 - **One program feeds the next.** osm knows how to call each installed program, and that its result goes into a file for the next one: naabu's ports into nmap
   and httpx, httpx's live servers through `jq` into nuclei. Ask in plain words: `find the live servers in hosts.txt and scan only those with nuclei`.
-  What the recon tools find is there for commands too: `~/recon-names.txt`, `~/recon-targets.txt`, `~/recon-ports.txt` and `~/recon-urls.txt` in the
+  What the recon tools find is there for commands too: `~/recon-names.txt`, `~/recon-targets.txt`, `~/recon-ports.txt`, `~/recon-urls.txt` and `~/recon-hosts.csv` in the
   sandbox's home. A list of common paths for ffuf and gobuster comes with osm (`~/words.txt`).
+- **Saved for you** in `~/.osm/recon/<target>/`: `hosts.csv` (each host with its addresses, network, page, open ports and sources, for a spreadsheet), `leads.csv`,
+  lists for other programs with a line each (`names.txt`, `targets.txt`, `ports.txt`, `urls.txt`) and each run's report as `report-DATE-TIME.md`.
+- **The report is checked.** Names and addresses in it that stand in no answer are listed under it, and so are domains it would add to the scope without a
+  sign that they are the target's, and names nobody looked up.
+- **Wildcards.** Where any made-up name resolves, osm compares each host's page and certificate with those of a name nobody has. A bot check is named, once,
+  and left alone.
 - **Found isn't allowed.** osm looks at a host itself (`recon_probe`) only if `/scope` holds it. At the end it lists the hosts worth adding.
 - **Screenshots** of what it looked at are in `~/.osm/recon/<target>-shots/` and in the map's `.md` file (needs Chrome or Chromium).
 - **Ports** (`recon_ports`): the 1000 usual TCP ports of a few hosts that earn it, with [naabu](https://github.com/projectdiscovery/naabu), then `nmap` on the
@@ -610,7 +616,7 @@ Caido you connected in the chat. `osm -h` lists every flag. An accounts file: `{
 | `~/.osm/config.json` | providers, keys (or `{env:NAME}` references), model, scope, test accounts, MCP servers, hooks (mode 0600) |
 | `~/.osm/runs/` | one folder per conversation: audit log, state, conversation (for `/resume`) |
 | `~/.osm/skills/<name>/SKILL.md` | playbooks: the bundled ones plus yours; the agent loads one when the bug fits (how to write one: `agent/skills/README.md`) |
-| `~/.osm/recon/` | one map per `/recon` target, as JSON and as markdown to read |
+| `~/.osm/recon/` | one map per `/recon` target, as JSON and as markdown to read, and a folder with its tables, lists and reports |
 | `~/.osm/lessons/` | lessons the agent wrote after proven wins; `/lessons` lists them, `/lessons forget <name>` deletes a wrong one |
 | `~/.osm/memory/notes.md` | notes kept across sessions (`/memory`) |
 | `~/.osm/clipboard.txt` | your last copy |

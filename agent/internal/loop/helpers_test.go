@@ -268,9 +268,14 @@ func TestHelperHandsOverItsWork(t *testing.T) {
 }
 
 func TestAnInvestigationIsRemindedOnce(t *testing.T) {
+	t.Run("recon", func(t *testing.T) { reconEnds(t, "recon acme.test", 2) })
+	t.Run("a question", func(t *testing.T) { reconEnds(t, "find the subdomains of acme.test", 1) })
+}
+
+func reconEnds(t *testing.T, task string, times int) {
 	r := newRig(t)
 	r.eng.Tools.Extra = &tools.Extra{ReconDir: t.TempDir(), ReconBase: "http://127.0.0.1:1"} // every source is down
-	r.eng.Tools.Offer(context.Background(), "recon acme.test")
+	r.eng.Tools.Offer(context.Background(), task)
 	r.eng.Cfg.MaxSteps = 40
 	ended := 0
 	r.say(t, func(_ context.Context, chat string) string {
@@ -286,7 +291,7 @@ func TestAnInvestigationIsRemindedOnce(t *testing.T) {
 		}
 		return answer("report")
 	})
-	if ans, err := r.turn(context.Background()); ans != "report" || err != nil || ended != 2 {
+	if ans, err := r.turn(context.Background()); ans != "report" || err != nil || ended != times {
 		t.Fatalf("%q %v, ended %d times", ans, err, ended)
 	}
 	if s := r.eng.Coverage(0); !strings.Contains(s, "Recon, from osm's map") {
@@ -317,5 +322,57 @@ func TestAnInvestigationReportsAtTheCap(t *testing.T) {
 	r.eng.Sup.NewJob()
 	if ans, _ := r.turn(context.Background()); ans != "report" {
 		t.Fatalf("%q", ans)
+	}
+}
+
+// Neither the same call over and over nor an empty reply may cost the user the report.
+func TestAnInvestigationAlwaysReports(t *testing.T) {
+	for _, empty := range []bool{false, true} {
+		r := newRig(t)
+		r.eng.Tools.Extra = &tools.Extra{ReconDir: t.TempDir(), ReconBase: "http://127.0.0.1:1"}
+		r.eng.Tools.Offer(context.Background(), "recon acme.test")
+		r.eng.Cfg.MaxSteps = 40
+		n := 0
+		r.say(t, func(_ context.Context, chat string) string {
+			if strings.Contains(chat, "no more tools") {
+				return answer("report")
+			}
+			if n++; empty && n > 3 {
+				return answer("")
+			}
+			about := "acme"
+			if empty {
+				about = fmt.Sprint("acme ", n)
+			}
+			b, _ := json.Marshal(map[string]any{"role": "assistant", "content": "", "tool_calls": []any{map[string]any{"id": fmt.Sprint("r", n), "type": "function",
+				"function": map[string]any{"name": "recon_lookup", "arguments": `{"source":"asn","about":"` + about + `"}`}}}})
+			return string(b)
+		})
+		if ans, err := r.turn(context.Background()); ans != "report" || err != nil {
+			t.Errorf("empty %v: %q %v after %d replies", empty, ans, err, n)
+		}
+	}
+}
+
+// A reply cut in the middle of a call: the server answers 500 to a conversation that holds the half call.
+func TestACutCallDoesNotEndTheRun(t *testing.T) {
+	r := newRig(t)
+	n := 0
+	r.say(t, func(_ context.Context, chat string) string {
+		if strings.Contains(chat, "HALF") {
+			t.Error("the half call was sent back")
+		}
+		if n++; n > 1 {
+			if !strings.Contains(chat, "was cut off") {
+				t.Error("the model doesn't hear why")
+			}
+			return answer("done")
+		}
+		b, _ := json.Marshal(map[string]any{"role": "assistant", "content": "", "tool_calls": []any{map[string]any{"id": "a", "type": "function",
+			"function": map[string]any{"name": "read", "arguments": `{"path":"HALF`}}}})
+		return string(b)
+	})
+	if ans, err := r.turn(context.Background()); ans != "done" || err != nil {
+		t.Fatal(ans, err)
 	}
 }

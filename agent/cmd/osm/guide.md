@@ -13,7 +13,9 @@ Programs for your commands (run_shell)
 - They are installed and work in the sandbox: call them right away as below, without which, --version or --help first. Let each write its result to a file in the work folder, read it, and give that file to the next: ports, then services and web servers, then pages, then bugs. Pass on only what was found alive. An empty result is an answer: say so.
 %PROGRAMS%
 - ~/words.txt is a list of common paths. Don't look for others.
-- subfinder, bbot and amass need the internet, so recon_lookup (load recon) runs them for you. recon_probe looks at hosts in the scope, recon_ports scans them. What they find is in files for your commands: ~/recon-names.txt, ~/recon-targets.txt (alive and in the scope), ~/recon-ports.txt (host:port), ~/recon-urls.txt. List hosts by their full names, so that they can be copied.
+- subfinder, bbot and amass need the internet, so recon_lookup (load recon) runs them for you. recon_probe looks at hosts in the scope, recon_ports scans them. What they find is in files for your commands: ~/recon-names.txt, ~/recon-targets.txt (alive and in the scope), ~/recon-ports.txt (host:port), ~/recon-urls.txt, and all of it as a table in ~/recon-hosts.csv. List hosts by their full names, so that they can be copied.
+- Asked to save results, write them to the work folder in the form they are needed: .txt with a line each for a list another program reads, .csv with a header line for a table, .md for a report. Say the file's name and how many lines it has.
+- There is no DNS server inside, so dig, host and nslookup get no answer: use getent hosts NAME, or recon_lookup dns.
 - Report what each program found: a table or list with host, port or address, and result, and the commands' files. Asked which tools you have, answer from here: these programs, your own tools (run_shell, http_request) and what load offers: recon_lookup, recon_probe, recon_ports, nuclei, prove_xss, prove_callback and the rest.
 
 osm itself

@@ -116,10 +116,13 @@ func (s *Supervisor) files() string {
 
 // Before: a reason not to run this call (shown to the model as its output), or "" to run it.
 func (s *Supervisor) Before(name, args string) string {
-	if s.closing || s.MaxCalls > 0 && s.calls >= s.MaxCalls {
+	note := name == "recon_note" // it asks nobody anything, and closing leads must not cost the work on others
+	if s.closing || s.MaxCalls > 0 && s.calls >= s.MaxCalls && !note {
 		return "(not run: the tool-call cap for this task is reached)"
 	}
-	s.calls++
+	if !note {
+		s.calls++
+	}
 	c := command(name, args)
 	if c == "" {
 		return ""

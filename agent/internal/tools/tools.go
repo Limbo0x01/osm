@@ -282,7 +282,10 @@ type Tools struct {
 	guided bool     // the model has the Caido guide
 	// the model has the recon method, of the investigation that is open
 	reconTold bool
-	root      *Tools // a helper's: the main agent's tools, which hold what they share (nil = this is it)
+	wrote     string              // file name of recon's last report
+	doubts    string              // what in it nobody has seen
+	look      func(string) string // stands in for lookAt in tests
+	root      *Tools              // a helper's: the main agent's tools, which hold what they share (nil = this is it)
 	jobMu     sync.Mutex
 	jobs      []*job // background jobs, id = index+1
 
