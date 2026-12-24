@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -164,6 +165,82 @@ func TestLive(t *testing.T) {
 	}
 	l.Idle()
 	until("the end", func(_, live uint32, _ string) bool { return live == 0 })
+}
+
+// The engine of an older osm is replaced; one that ends with the osm that started it is started again.
+func TestEngineOfAnotherOsm(t *testing.T) {
+	exe, err := exec.LookPath("osm-graph")
+	if err != nil {
+		t.Skip("osm-graph is not in the PATH")
+	}
+	dir := t.TempDir()
+	m, err := recon.Open(dir, "acme.test")
+	if err == nil {
+		err = m.Save()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An older one: the same program with another number in its answers.
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	number := binary.LittleEndian.AppendUint32(nil, sceneMagic)
+	if !bytes.Contains(b, number) {
+		t.Fatal("sceneMagic isn't the engine's kSceneMagic")
+	}
+	old := filepath.Join(t.TempDir(), "osm-graph-old")
+	os.WriteFile(old, bytes.ReplaceAll(b, number, []byte("OGS\x01")), 0o700)
+	home := folder(m.File())
+	os.MkdirAll(home, 0o700)
+	run := func(p string) (*exec.Cmd, chan struct{}) {
+		c, over := exec.Command(p, "serve", home), make(chan struct{})
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		go func() { c.Wait(); close(over) }()
+		t.Cleanup(func() { c.Process.Kill(); <-over })
+		return c, over
+	}
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for i := 0; !ok(); i++ {
+			if i == 500 {
+				t.Fatal("not seen: " + what)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	sock := filepath.Join(home, "sock")
+	_, over := run(old)
+	until("the old engine", func() bool { runs, pid := speaks(sock); return runs && pid != 0 })
+	stop, err := start(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-over
+	if runs, pid := speaks(sock); !runs || pid != 0 {
+		t.Fatal("the old engine wasn't replaced")
+	}
+	stop()
+
+	other, over := run(exe)
+	until("the other engine", func() bool { runs, _ := speaks(sock); return runs })
+	ctx, cancel := context.WithCancel(context.Background())
+	ready, shown := make(chan bool, 1), make(chan error, 1)
+	go func() { shown <- Show(ctx, dir, "acme.test", func(string, bool) { ready <- true }) }()
+	<-ready
+	other.Process.Signal(os.Interrupt)
+	<-over
+	until("an engine of our own", func() bool { runs, _ := speaks(sock); return runs })
+	cancel()
+	if err := <-shown; err != nil {
+		t.Fatal(err)
+	}
+	if runs, _ := speaks(sock); runs {
+		t.Error("our engine goes on after the graph was closed")
+	}
 }
 
 func TestShow(t *testing.T) {

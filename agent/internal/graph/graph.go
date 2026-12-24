@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -24,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"osm/internal/recon"
@@ -35,6 +37,8 @@ var web embed.FS
 const (
 	kindEvents, kindAsk, kindLive = 1, 3, 4
 	kindDone, kindScene, kindFail = 0x81, 0x83, 0xff
+
+	sceneMagic = 0x0253474f // kSceneMagic in dashbaord/engine/src/scene.hpp
 
 	askSize  = 80
 	maxReply = 256 << 20
@@ -122,12 +126,47 @@ func engine() (string, error) {
 	return p, nil
 }
 
-// start runs an engine on dir, unless one runs there already. stop ends the one it started.
+// speaks: an engine runs on sock. pid is its process if it is of another version, as after an update of osm while an older
+// one still has the graph open: what it sends can't be read.
+func speaks(sock string) (runs bool, pid int) {
+	c := &conn{path: sock}
+	defer c.close()
+	q := make([]byte, askSize)
+	binary.LittleEndian.PutUint64(q[16:], math.Float64bits(1)) // pixels per unit
+	binary.LittleEndian.PutUint32(q[64:], 1)
+	binary.LittleEndian.PutUint32(q[68:], 1)
+	k, b, err := c.call(kindAsk, q)
+	if err != nil || k == kindScene && len(b) > 4 && binary.LittleEndian.Uint32(b) == sceneMagic {
+		return err == nil, 0
+	}
+	if u, ok := c.c.(*net.UnixConn); ok {
+		if raw, err := u.SyscallConn(); err == nil {
+			raw.Control(func(fd uintptr) {
+				if p, err := syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED); err == nil {
+					pid = int(p.Pid)
+				}
+			})
+		}
+	}
+	return true, pid
+}
+
+// start runs an engine on dir, unless one runs there already. One of another version is ended first: it saves the graph,
+// and the newest osm goes on with it. stop ends the one that start started.
 func start(dir string) (stop func(), err error) {
 	sock := filepath.Join(dir, "sock")
-	if c, err := net.Dial("unix", sock); err == nil {
-		c.Close()
+	if runs, old := speaks(sock); runs && old == 0 {
 		return func() {}, nil
+	} else if runs {
+		if exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", old)); !strings.HasPrefix(filepath.Base(exe), "osm-graph") {
+			return nil, errors.New("something else answers on " + sock)
+		}
+		syscall.Kill(old, syscall.SIGTERM)
+		for t := time.Now(); syscall.Kill(old, 0) == nil; time.Sleep(20 * time.Millisecond) {
+			if time.Since(t) > 20*time.Second {
+				return nil, errors.New("an older osm still has this graph open and its engine doesn't end: close that osm")
+			}
+		}
 	}
 	p, err := engine()
 	if err != nil {
@@ -249,7 +288,7 @@ func Show(ctx context.Context, dir, target string, ready func(page string, windo
 	if err != nil {
 		return err
 	}
-	defer stop()
+	defer func() { stop() }()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
@@ -264,6 +303,24 @@ func Show(ctx context.Context, dir, target string, ready func(page string, windo
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go watch(ctx, in, file)
+	kept := make(chan struct{})
+	defer func() { cancel(); <-kept }() // before stop
+	go func() {                         // another osm may have started the engine, and it ends with that one
+		defer close(kept)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+			if c, err := net.Dial("unix", filepath.Join(home, "sock")); err == nil {
+				c.Close()
+			} else if s, err := start(home); err == nil {
+				stop() // ours, if we had one, is gone
+				stop = s
+			}
+		}
+	}()
 	path := "/" + hex.EncodeToString(key) + "/"
 	s := &http.Server{Handler: handler(l.Addr().String(), path, out), ReadHeaderTimeout: 10 * time.Second}
 	go func() { <-ctx.Done(); s.Close() }()

@@ -46,7 +46,7 @@ private:
 
 inline std::string note_of(const Renderer& r, double ms) {
     char s[160];
-    std::snprintf(s, sizeof s, r.lost ? "the engine does not answer" : "%u nodes, %u edges   drawn: %llu and %llu   %.1f ms", r.head.nodes, r.head.edges,
+    std::snprintf(s, sizeof s, r.lost ? "the graph engine does not answer: open the graph again with /graph" : "%u nodes, %u edges   drawn: %llu and %llu   %.1f ms", r.head.nodes, r.head.edges,
                   (unsigned long long)r.stats.spots, (unsigned long long)r.stats.lines, ms);
     return s;
 }

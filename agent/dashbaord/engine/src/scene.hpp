@@ -36,4 +36,4 @@ struct SceneHead {
     u32 live, news;
 };
 static_assert(sizeof(SceneHead) == 120);
-constexpr u32 kSceneMagic = 0x0153474f; // "OGS", 1
+constexpr u32 kSceneMagic = 0x0253474f; // "OGS", 2. Another number for each change of these structs: internal/graph replaces an engine that has another one
