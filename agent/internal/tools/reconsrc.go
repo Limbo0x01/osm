@@ -1068,9 +1068,9 @@ func (t *Tools) srcPorts(ctx context.Context, m *recon.Map, q string) answer {
 			l += "; names " + strings.Join(g.Hostnames[:min(len(g.Hostnames), 6)], " ")
 		}
 		lines = append(lines, l)
-		a.facts = append(a.facts, recon.Fact{To: ip, Kind: "ip", Note: "Shodan saw ports " + ports})
+		a.facts = append(a.facts, recon.Fact{To: ip, Kind: "ip", Note: recon.ShodanPorts + ports})
 		if h := of[ip]; h != "" {
-			a.facts = append(a.facts, recon.Fact{To: h, Kind: kindOf(h), Note: "Shodan saw ports " + ports})
+			a.facts = append(a.facts, recon.Fact{To: h, Kind: kindOf(h), Note: recon.ShodanPorts + ports})
 		}
 		for _, n := range g.Hostnames { // at a hoster other names on the address are strangers
 			if m.Ours(strings.ToLower(n)) || m.Holds(ip) {

@@ -11,14 +11,17 @@ static void check_rooms(const Layout& l) {
     for (u32 i : l.order) kids[l.up[i] == kNone ? l.at.size() : l.up[i]].push_back(i);
     for (size_t p = 0; p < kids.size(); p++) {
         auto& k = kids[p];
-        auto d = [&](u32 i) { return std::hypot(l.at[i].x, l.at[i].y); };
+        const float ox = p == l.at.size() ? 0 : l.at[p].ox, oy = p == l.at.size() ? 0 : l.at[p].oy; // rooms lie around their middles
+        auto X = [&](u32 i) { return l.at[i].x + l.at[i].ox - ox; };
+        auto Y = [&](u32 i) { return l.at[i].y + l.at[i].oy - oy; };
+        auto d = [&](u32 i) { return std::hypot(X(i), Y(i)); };
         std::sort(k.begin(), k.end(), [&](u32 a, u32 b) { return d(a) - l.at[a].r < d(b) - l.at[b].r; });
         for (size_t a = 0; a < k.size(); a++) {
             const auto& A = l.at[k[a]];
             CHECK(p == l.at.size() || d(k[a]) + A.r <= l.at[p].r * 1.001);
             for (size_t b = a + 1; b < k.size() && d(k[b]) - l.at[k[b]].r < d(k[a]) + A.r; b++) {
                 const auto& B = l.at[k[b]];
-                CHECK(std::hypot(A.x - B.x, A.y - B.y) > (A.r + B.r) * .995);
+                CHECK(std::hypot(X(k[a]) - X(k[b]), Y(k[a]) - Y(k[b])) > (A.r + B.r) * .995);
             }
         }
     }
@@ -79,8 +82,49 @@ static void grows() {
     CHECK(moved * 200 < could);
 }
 
+// Names many levels deep, as wildcards give them, at once and one after the other: a chain must not double at each level.
+// And an address that a vendor's domain and the target's host lead to hangs on the host.
+static void deep() {
+    for (bool slowly : {false, true}) {
+        Graph g;
+        Layout l;
+        u64 seq = 0;
+        FrameWriter w;
+        auto send = [&] {
+            auto b = w.finish(1, ++seq);
+            std::vector<u64> buf(b.size() / 8 + 1);
+            std::memcpy(buf.data(), b.data(), b.size());
+            Frame f;
+            CHECK(f.parse(reinterpret_cast<const char*>(buf.data()), b.size()).empty() && g.check(f).empty());
+            g.apply(f), l.update(g), w.clear();
+        };
+        auto edge = [&](const char* at, const std::string& a, const char* rel, const char* bt, const std::string& b) {
+            w.add({Op::Edge, 0, State::Observed, 90, w.str(at), w.str(a), w.str(bt), w.str(b), w.str(rel), w.str("t"), 0, 0, 1798100000});
+        };
+        auto node = [&](const char* t, const std::string& a, Status s) { w.add({Op::Node, u8(s), State::Observed, 90, w.str(t), w.str(a), 0, 0, 0, w.str("t"), 0, 0, 1798100000}); };
+        node("domain", "vendor.test", Status::Refuted), node("domain", "acme.test", Status::Active);
+        edge("domain", "vendor.test", "RESOLVES_TO", "ip", "192.0.2.1");
+        edge("domain", "acme.test", "CONTAINS", "subdomain", "m.acme.test"), edge("subdomain", "m.acme.test", "RESOLVES_TO", "ip", "192.0.2.1");
+        std::string up = "vendor.test";
+        for (int i = 0; i < 25; i++) {
+            const std::string n = "a." + up;
+            edge(i ? "subdomain" : "domain", up, "CONTAINS", "subdomain", n), edge(i ? "subdomain" : "domain", up, "CONTAINS", "subdomain", "b." + up);
+            if (slowly) send();
+            up = n;
+        }
+        send();
+        check_rooms(l);
+        std::printf("25 names deep, %s: %.0f wide\n", slowly ? "one after the other" : "at once", l.extent);
+        CHECK(l.extent < 3000); // 25 times 2.4 would be 3 billion
+        u32 ip = kNone, host = kNone;
+        for (u32 i = 0; i < g.nodes(); i++) if (g.value(i) == "192.0.2.1") ip = i; else if (g.value(i) == "m.acme.test") host = i;
+        CHECK(l.up[ip] == host);
+    }
+}
+
 int main() {
     grows();
+    deep();
     Graph g;
     Generator gen;
     FrameWriter w;

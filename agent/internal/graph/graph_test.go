@@ -69,6 +69,33 @@ func TestFeedGivesOnlyWhatIsNew(t *testing.T) {
 	}
 }
 
+// What Shodan saw is on the graph as inferred, unless a scan has seen the port itself.
+func TestFeedGivesShodansPorts(t *testing.T) {
+	m, err := recon.Open(t.TempDir(), "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Record("recon_lookup", "ports a.acme.test", "ports", "ok", "x", []recon.Fact{{From: "acme.test", Rel: "subdomain", To: "a.acme.test", Kind: "host", Note: recon.ShodanPorts + "80, 443"}})
+	m.Record("recon_ports", "a.acme.test", "recon_ports", "ok", "x", []recon.Fact{{To: "a.acme.test", Kind: "host", Note: recon.OpenPorts + "443"}})
+	d, got := &feed{given: map[string]string{}}, map[string]byte{}
+	for _, f := range d.frames(m) {
+		for _, r := range f.recs {
+			if r.op == opEdge && f.strs[r.rel] == "HOSTS" {
+				if _, twice := got[f.strs[r.b]]; twice || f.strs[r.a] != "a.acme.test" {
+					t.Errorf("%s twice, or on %s", f.strs[r.b], f.strs[r.a])
+				}
+				got[f.strs[r.b]] = r.state
+			}
+		}
+	}
+	if len(got) != 2 || got["a.acme.test:80"] != inferred || got["a.acme.test:443"] != observed {
+		t.Errorf("ports %v", got)
+	}
+	if fs := d.frames(m); len(fs) != 0 {
+		t.Error("nothing is new")
+	}
+}
+
 // A host hangs on the name above it, also on one that no source gave; what isn't theirs stays refuted.
 func TestFeedFollowsNames(t *testing.T) {
 	m, err := recon.Open(t.TempDir(), "acme.test")

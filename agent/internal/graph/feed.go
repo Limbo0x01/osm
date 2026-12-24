@@ -260,6 +260,28 @@ func (d *feed) frames(m *recon.Map) (out []*frame) {
 			}
 		}
 	}
+	// Ports that only Shodan saw, some time ago: nobody has checked them, so they are see-through. After the scans, which know better.
+	for _, a := range m.Assets {
+		for _, n := range a.Notes {
+			ports, ok := strings.CutPrefix(n, recon.ShodanPorts)
+			if !ok || kinds[a.Kind] == "" {
+				continue
+			}
+			for _, num := range strings.Split(ports, ", ") {
+				_, scanned := d.given["p "+a.Name+" "+num]
+				if i, err := strconv.Atoi(num); err != nil || i < 1 || i > 65535 || scanned {
+					continue
+				}
+				put("s "+a.Name+" "+num, "", func() {
+					t, v := node(a)
+					r := record{op: opNode, state: inferred, conf: 60, aType: f.str("port"), a: f.str(a.Name + ":" + num), source: f.str("Shodan"), scan: f.str(scan), stamp: uint32(max(1, a.Seen.Unix()))}
+					f.recs = append(f.recs, r)
+					r.op, r.aType, r.a, r.bType, r.b, r.rel = opEdge, t, v, r.aType, r.a, f.str("HOSTS")
+					f.recs = append(f.recs, r)
+				})
+			}
+		}
+	}
 	for _, n := range m.Memory { // what a proof tool has proven
 		a, claim := have[n.About], line(n.Text, 300)
 		if !n.Proven || a == nil || kinds[a.Kind] == "" {
