@@ -1,0 +1,167 @@
+package graph
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"io"
+	"math"
+	"net/http"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"osm/internal/recon"
+)
+
+func ask(x, y, scale float64, flags uint32) []byte {
+	var b []byte
+	for _, v := range []float64{x, y, scale, 1e6, 0, 0} {
+		b = binary.LittleEndian.AppendUint64(b, math.Float64bits(v))
+	}
+	b = append(b, make([]byte, 16)...)
+	for _, v := range []uint32{800, 600, flags, 0} {
+		b = binary.LittleEndian.AppendUint32(b, v)
+	}
+	return b
+}
+
+func TestFeedGivesOnlyWhatIsNew(t *testing.T) {
+	m, err := recon.Open(t.TempDir(), "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Record("recon_lookup", "subdomains acme.test", "subfinder", "ok", "x", []recon.Fact{
+		{From: "acme.test", Rel: "subdomain", To: "a.acme.test", Kind: "host", Note: recon.OpenPorts + "22 ssh OpenSSH 9.6, 8443 http nginx"},
+		{From: "acme.test", Rel: "certificate names", To: "other.test", Kind: "domain"}, {From: "acme.test", Rel: "name matches", To: "AS64500", Kind: "asn"}})
+	d := &feed{given: map[string]string{}}
+	fs := d.frames(m)
+	if len(fs) != 1 {
+		t.Fatalf("%d frames", len(fs))
+	}
+	f := fs[0]
+	all := strings.Join(f.strs, "\n")
+	for _, w := range []string{"a.acme.test:8443", "http nginx", "CERTIFICATE_NAMES", "other.test", "acme.test step 1"} {
+		if !strings.Contains(all, w) {
+			t.Errorf("%q is missing in\n%s", w, all)
+		}
+	}
+	for _, r := range f.recs { // whose it is, nobody has shown
+		if r.op == opNode && f.strs[r.a] == "other.test" && r.state != hypothesis {
+			t.Error("other.test must be a hypothesis")
+		}
+		if r.op == opNode && f.strs[r.a] == "a.acme.test" && r.state != observed {
+			t.Error("a host under a confirmed domain is theirs")
+		}
+		if r.op == opEdge && f.strs[r.rel] == "NAME_MATCHES" && r.state != inferred {
+			t.Error("a name that matches is only inferred")
+		}
+	}
+	if fs := d.frames(m); len(fs) != 0 {
+		t.Errorf("nothing is new, and still %d records", len(fs[0].recs))
+	}
+	m.Record("recon_lookup", "dns a.acme.test", "dns", "ok", "x", []recon.Fact{{From: "a.acme.test", Rel: "address", To: "192.0.2.1", Kind: "ip"}})
+	if fs := d.frames(m); len(fs) != 1 || len(fs[0].recs) > 6 {
+		t.Errorf("one address: %+v", fs)
+	}
+}
+
+func TestShow(t *testing.T) {
+	if _, err := exec.LookPath("osm-graph"); err != nil {
+		t.Skip("osm-graph is not in the PATH")
+	}
+	dir := t.TempDir()
+	if err := Show(context.Background(), dir, "nobody.test", nil); err == nil || !strings.Contains(err.Error(), "/recon") {
+		t.Fatal(err)
+	}
+	m, err := recon.Open(dir, "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready, over := make(chan string, 1), make(chan error, 1)
+	go func() { over <- Show(ctx, dir, "acme.test", func(u string, _ bool) { ready <- u }) }()
+	var url string
+	select {
+	case url = <-ready:
+	case err := <-over:
+		t.Fatal(err)
+	}
+	get := func(method, url, host string, body []byte) (int, []byte) {
+		r, _ := http.NewRequest(method, url, bytes.NewReader(body))
+		if host != "" {
+			r.Host = host
+		}
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, b
+	}
+	nodes := func() uint32 {
+		code, b := get("POST", url+"scene", "", ask(0, 0, 10, 0))
+		if code != 200 || len(b) < 112 {
+			t.Fatalf("%d %q", code, b)
+		}
+		return binary.LittleEndian.Uint32(b[28:])
+	}
+	until := func(n uint32) {
+		t.Helper()
+		for i := 0; nodes() != n; i++ {
+			if i == 100 {
+				t.Fatalf("%d nodes, not %d", nodes(), n)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	until(1)
+	m.Record("recon_lookup", "subdomains acme.test", "subfinder", "ok", "x", []recon.Fact{{From: "acme.test", Rel: "subdomain", To: "a.acme.test", Kind: "host"},
+		{From: "acme.test", Rel: "subdomain", To: "b.acme.test", Kind: "host"}})
+	if err := m.Save(); err != nil {
+		t.Fatal(err)
+	}
+	until(3) // it grows while somebody looks
+
+	root := url[:strings.Index(url[7:], "/")+7]
+	for _, c := range []struct {
+		method, url, host string
+		body              []byte
+		want              int
+	}{{"GET", url, "", nil, 200}, {"GET", url + "graph.wasm", "", nil, 200}, {"GET", url, "evil.test", nil, 403}, {"POST", root + "/scene", "", ask(0, 0, 10, 0), 404},
+		{"GET", root + "/", "", nil, 404}, {"POST", url + "scene", "", []byte("x"), 400}, {"POST", url + "scene", "", ask(0, 0, math.NaN(), 0), 502}, {"GET", url + "scene", "", nil, 404}} {
+		if code, _ := get(c.method, c.url, c.host, c.body); code != c.want {
+			t.Errorf("%s %s host %q: %d, not %d", c.method, c.url, c.host, code, c.want)
+		}
+	}
+	cancel()
+	if err := <-over; err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "acme.test-graph", "sock")); len(left) > 0 {
+		t.Error("the engine still runs")
+	}
+}
+
+func TestTunnel(t *testing.T) {
+	const page = "http://127.0.0.1:4100/key/"
+	for _, c := range []struct{ ssh, display, want string }{
+		{"", ":0", ""}, // at home
+		{"", "", "@YOUR-SERVER"},
+		{"198.51.100.7 5000 203.0.113.9 22", "localhost:10.0", "ssh -N -L 4100:127.0.0.1:4100 "},
+		{"198.51.100.7 5000 203.0.113.9 22", "", "@203.0.113.9"},
+		{"198.51.100.7 5000 203.0.113.9 2222", "", "ssh -N -p 2222 -L 4100:"},
+		{"198.51.100.7 5000 10.0.0.4 22", "", "@YOUR-SERVER"}, // a cloud's inner address
+	} {
+		t.Setenv("SSH_CONNECTION", c.ssh)
+		t.Setenv("SSH_TTY", "")
+		t.Setenv("DISPLAY", c.display)
+		if got := Tunnel(page); !strings.Contains(got, c.want) || (c.want == "") != (got == "") {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
+}

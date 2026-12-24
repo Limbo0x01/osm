@@ -302,7 +302,18 @@ u32 Graph::node(const Frame& f, u32 ts, u32 s, const Rec& r, bool own) {
     }
     // Who supposes or refutes an edge has said nothing about nodes that are known.
     if (!own && !fresh && (r.state != State::Observed || r.status)) return n;
-    observe(nprov[n], prov(f, r, own ? Status(r.status) : Status::Active), fresh, n, false);
+    Prov& p = nprov[n];
+    if (!own && p.own()) { // an edge shows that its ends exist, not what was said about them: it can't confirm a guess or bring back what was refuted
+        const Prov now = prov(f, r, Status::Active);
+        if (p.scan != now.scan) {
+            saw(now.scan, n, false);
+            if (now.first >= p.last) p.scan = now.scan;
+        }
+        p.first = std::min(p.first, now.first), p.last = std::max(p.last, now.first);
+        return n;
+    }
+    observe(p, prov(f, r, own ? Status(r.status) : Status::Active), fresh, n, false);
+    if (own) p.bits |= 16;
     return n;
 }
 

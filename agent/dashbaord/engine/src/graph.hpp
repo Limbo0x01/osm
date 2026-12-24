@@ -21,7 +21,8 @@ struct Prov {
     u8 bits;
     Status status() const { return Status(bits & 3); }
     State state() const { return State(bits >> 2 & 3); }
-    void set(Status st, State s) { bits = u8(u8(st) | u8(s) << 2); }
+    bool own() const { return bits & 16; } // of a node: somebody spoke of it, not only of its edges
+    void set(Status st, State s) { bits = u8((bits & 16) | u8(st) | u8(s) << 2); }
 };
 static_assert(sizeof(Prov) == 24);
 

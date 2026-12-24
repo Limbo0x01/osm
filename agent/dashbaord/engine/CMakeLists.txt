@@ -17,7 +17,7 @@ if(SANITIZE)
   add_link_options(-fsanitize=${SANITIZE})
 endif()
 
-add_library(graph STATIC src/graph.cpp src/store.cpp src/query.cpp)
+add_library(graph STATIC src/graph.cpp src/store.cpp src/query.cpp src/picture.cpp)
 target_include_directories(graph PUBLIC src)
 target_link_libraries(graph PUBLIC Threads::Threads SQLite::SQLite3)
 
@@ -34,8 +34,13 @@ foreach(t index collision dedup state bad model recovery query threads)
   set_tests_properties(${t} PROPERTIES TIMEOUT 120)
 endforeach()
 
+add_executable(view-test tests/view_test.cpp)
+target_link_libraries(view-test graph)
+add_test(NAME view COMMAND view-test)
+set_tests_properties(view PROPERTIES TIMEOUT 120)
+
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
-  add_test(NAME server COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/server_test.py $<TARGET_FILE:osm-graph>)
+  add_test(NAME server COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/server_test.py $<TARGET_FILE:osm-graph>)
   set_tests_properties(server PROPERTIES TIMEOUT 60)
 endif()

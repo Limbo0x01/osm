@@ -1,4 +1,4 @@
-// osm-graph serve DIR            runs the engine on DIR/sock until SIGINT or SIGTERM
+// osm-graph serve DIR [-]        runs the engine on DIR/sock until SIGINT or SIGTERM; with -, also until its input ends
 // osm-graph query DIR OP [k=v]   asks a running engine
 #include <poll.h>
 #include <signal.h>
@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <list>
 
+#include "picture.hpp"
 #include "query.hpp"
 #include "store.hpp"
 
@@ -16,7 +17,7 @@ namespace {
 
 // A message: this head, then len bytes.
 struct Head { u32 len; u8 kind, zero[3]; };
-enum : u8 { kEvents = 1, kQuery = 2, kDone = 0x81, kAnswer = 0x82, kRefused = 0xfe, kFailed = 0xff };
+enum : u8 { kEvents = 1, kQuery = 2, kAsk = 3, kDone = 0x81, kAnswer = 0x82, kScene = 0x83, kRefused = 0xfe, kFailed = 0xff };
 constexpr size_t kMaxQuery = 1 << 20, kMaxClients = 64;
 
 struct Sock {
@@ -74,15 +75,15 @@ std::string answer(const Store& s, std::string_view m) {
     return query(s, w[0], args);
 }
 
-void talk(Store& store, const Sock& c) {
+void talk(Store& store, Picture& picture, const Sock& c) {
     std::vector<u64> buf; // aligned for the frame
     for (Head h; c.get(&h, sizeof h);) {
-        if ((h.kind != kEvents && h.kind != kQuery) || h.len > (h.kind == kEvents ? kMaxFrame : kMaxQuery)) {
+        if (h.kind < kEvents || h.kind > kAsk || h.len > (h.kind == kEvents ? kMaxFrame : kMaxQuery)) {
             c.put(kRefused, "unknown or too large message");
             return;
         }
         std::string out;
-        u8 kind = h.kind == kEvents ? kDone : kAnswer;
+        u8 kind = h.kind == kEvents ? kDone : h.kind == kQuery ? kAnswer : kScene;
         try {
             buf.resize(h.len / 8 + 1);
             if (!c.get(buf.data(), h.len)) return;
@@ -90,6 +91,9 @@ void talk(Store& store, const Sock& c) {
             if (h.kind == kEvents) {
                 u64 at = store.ingest(p, h.len);
                 out.assign(reinterpret_cast<const char*>(&at), sizeof at);
+            } else if (h.kind == kAsk) {
+                if (h.len != sizeof(Ask)) throw std::invalid_argument("that is no view");
+                out = picture.answer(*reinterpret_cast<const Ask*>(p));
             } else {
                 out = answer(store, {p, h.len});
             }
@@ -101,7 +105,7 @@ void talk(Store& store, const Sock& c) {
     }
 }
 
-int serve(const std::string& dir) {
+int serve(const std::string& dir, bool input) {
     sigset_t stop;
     sigemptyset(&stop);
     sigaddset(&stop, SIGINT);
@@ -109,6 +113,7 @@ int serve(const std::string& dir) {
     pthread_sigmask(SIG_BLOCK, &stop, nullptr); // before any thread starts
     Store store(dir);
     if (!store.note().empty()) std::fprintf(stderr, "osm-graph: %s\n", store.note().c_str());
+    Picture picture(store, dir + "/layout");
     auto a = address(dir);
     unlink(a.sun_path); // DIR/lock is ours, so a socket that lies there is dead
     Sock l(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
@@ -120,17 +125,18 @@ int serve(const std::string& dir) {
     std::fflush(stdout);
     timespec tick{0, 0};
     for (;;) {
-        pollfd p{l.fd, POLLIN, 0};
-        int ready = poll(&p, 1, 200);
+        pollfd p[2] = {{l.fd, POLLIN, 0}, {input ? 0 : -1, POLLIN, 0}};
+        int ready = poll(p, 2, 200);
+        if (char c; p[1].revents && read(0, &c, 1) <= 0) break;
         if (sigtimedwait(&stop, nullptr, &tick) > 0) break;
         clients.remove_if([](Client& c) { if (c.over) c.t.join(); return c.over.load(); });
-        if (ready <= 0) continue;
+        if (ready <= 0 || !p[0].revents) continue;
         int fd = accept4(l.fd, nullptr, nullptr, SOCK_CLOEXEC);
         if (fd < 0) continue;
         if (clients.size() >= kMaxClients) { Sock(fd).put(kFailed, "too many clients"); continue; }
         Client& c = clients.emplace_back(fd);
-        c.t = std::thread([&store, &c] {
-            try { talk(store, c.sock); } catch (...) {} // out of memory for a reply: drop the client, not the engine
+        c.t = std::thread([&store, &picture, &c] {
+            try { talk(store, picture, c.sock); } catch (...) {} // out of memory for a reply: drop the client, not the engine
             shutdown(c.sock.fd, SHUT_RDWR);
             c.over = true;
         });
@@ -167,9 +173,9 @@ int ask(const std::string& dir, int n, char** w) {
 
 int main(int argc, char** argv) try {
     std::string cmd = argc > 2 ? argv[1] : "";
-    if (cmd == "serve" && argc == 3) return serve(argv[2]);
+    if (cmd == "serve" && (argc == 3 || (argc == 4 && std::string(argv[3]) == "-"))) return serve(argv[2], argc == 4);
     if (cmd == "query" && argc > 3) return ask(argv[2], argc - 3, argv + 3);
-    std::fprintf(stderr, "usage: osm-graph serve DIR\n       osm-graph query DIR OP [key=value ...]\n");
+    std::fprintf(stderr, "usage: osm-graph serve DIR [-]\n       osm-graph query DIR OP [key=value ...]\n");
     return 2;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "osm-graph: %s\n", e.what());

@@ -1,0 +1,221 @@
+package graph
+
+import (
+	"encoding/binary"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"osm/internal/recon"
+)
+
+// An event frame, as dashbaord/docs/PROTOCOL.md describes it.
+const (
+	opNode, opEdge, opProp, opScan, opEvidence, opEdgeType = 1, 2, 3, 4, 5, 7
+
+	active, refuted                = 0, 2
+	observed, inferred, hypothesis = 0, 1, 2
+
+	maxRecords = 8000 // the engine takes 16384
+	maxValue   = 8000 // and strings of 8192 bytes
+)
+
+type record struct {
+	op, status, state, conf                                byte
+	aType, a, bType, b, rel, source, scan, evidence, stamp uint32
+}
+
+type frame struct {
+	ids  map[string]uint32
+	strs []string
+	recs []record
+}
+
+func newFrame() *frame { return &frame{ids: map[string]uint32{"": 0}, strs: []string{""}} }
+
+func (f *frame) str(s string) uint32 {
+	if len(s) > maxValue {
+		s = strings.ToValidUTF8(s[:maxValue], "")
+	}
+	i, ok := f.ids[s]
+	if !ok {
+		i = uint32(len(f.strs))
+		f.ids[s], f.strs = i, append(f.strs, s)
+	}
+	return i
+}
+
+func (f *frame) bytes(producer, seq uint64) []byte {
+	le := binary.LittleEndian
+	pad := func(b []byte) []byte { return append(b, make([]byte, -len(b)&7)...) }
+	var lens, text []byte
+	for _, s := range f.strs {
+		lens, text = le.AppendUint32(lens, uint32(len(s))), append(text, s...)
+	}
+	text = pad(text)
+	var b []byte
+	for _, v := range []uint32{0x0146474f, uint32(len(f.strs)), uint32(len(f.recs)), uint32(len(text))} {
+		b = le.AppendUint32(b, v)
+	}
+	b = le.AppendUint64(le.AppendUint64(b, producer), seq)
+	b = append(append(b, pad(lens)...), text...)
+	for _, r := range f.recs {
+		b = append(b, r.op, r.status, r.state, r.conf)
+		for _, v := range []uint32{r.aType, r.a, r.bType, r.b, r.rel, r.source, r.scan, r.evidence, r.stamp} {
+			b = le.AppendUint32(b, v)
+		}
+	}
+	return b
+}
+
+// feed turns a recon map into frames. It remembers what it gave, so the next call gives only what is new.
+type feed struct {
+	given map[string]string
+	file  string // of the map: the evidence is kept there
+}
+
+var kinds = map[string]string{"org": "organization", "domain": "domain", "host": "subdomain", "ip": "ip", "asn": "asn", "range": "network_range",
+	"tenant": "tenant", "repo": "repository"}
+
+// The relations that the engine has a name for. Any other becomes a type of its own: "certificate names" -> CERTIFICATE_NAMES.
+var rels = map[string]string{"address": "RESOLVES_TO", "subdomain": "CONTAINS", "announces": "CONTAINS", "in network": "BELONGS_TO"}
+
+// weak relations are conclusions, not something that a source showed.
+var weak = map[string]bool{"name matches": true, "shares a certificate with": true, "same organisation as": true, "organisation in the certificate of": true}
+
+var notName = regexp.MustCompile(`[^A-Z0-9]+`)
+
+func relType(s string) string {
+	if t := rels[s]; t != "" {
+		return t
+	}
+	t := strings.Trim(notName.ReplaceAllString(strings.ToUpper(s), "_"), "_")
+	if t == "" {
+		return "RELATED_TO"
+	}
+	return strings.TrimRight(t[:min(len(t), 40)], "_")
+}
+
+// standing: how sure it is that an asset is the target's. A host goes with its domain, as in recon. What nobody has shown
+// stays a hypothesis.
+func standing(a, domain *recon.Asset) (status, state, conf byte) {
+	if a.Kind == "host" && a.Own == recon.Maybe && domain != nil && domain != a {
+		a = domain
+	}
+	switch a.Own {
+	case recon.Seed:
+		return active, observed, 100
+	case recon.Yes:
+		return active, observed, 90
+	case recon.No:
+		return refuted, observed, 90
+	}
+	return active, hypothesis, 40
+}
+
+func (d *feed) frames(m *recon.Map) (out []*frame) {
+	f := newFrame()
+	// put adds records unless the same was given before. They stay in one frame.
+	put := func(key, now string, add func()) {
+		if was, ok := d.given[key]; ok && was == now {
+			return
+		}
+		d.given[key] = now
+		if len(f.recs) > maxRecords {
+			out, f = append(out, f), newFrame()
+		}
+		add()
+	}
+	scan := "osm " + m.Target
+	start := uint32(max(1, m.Opened.Unix()))
+	put("scan", m.Opened.String(), func() {
+		f.recs = append(f.recs, record{op: opScan, a: f.str(scan), b: f.str(m.Target), stamp: start})
+	})
+	have := map[string]*recon.Asset{}
+	for _, a := range m.Assets {
+		have[a.Name] = a
+	}
+	node := func(a *recon.Asset) (t, v uint32) { return f.str(kinds[a.Kind]), f.str(a.Name) }
+	for _, a := range m.Assets {
+		if kinds[a.Kind] == "" || a.Name == "" {
+			continue
+		}
+		stamp, source := uint32(max(1, a.Seen.Unix())), ""
+		if len(a.Sources) > 0 {
+			source = a.Sources[0]
+		}
+		status, state, conf := standing(a, have[recon.Apex(a.Name)])
+		put("a "+a.Name, fmt.Sprint(status, state, conf, a.Own, a.Why), func() {
+			t, v := node(a)
+			r := record{op: opNode, status: status, state: state, conf: conf, aType: t, a: v, source: f.str(source), scan: f.str(scan), stamp: stamp}
+			f.recs = append(f.recs, r)
+			if a.Why != "" {
+				r.op, r.status, r.b, r.rel = opProp, 0, f.str("whose"), f.str(a.Own+": "+a.Why)
+				f.recs = append(f.recs, r)
+			}
+		})
+	}
+	// Then the edges: a node that an edge brings along would count as observed.
+	for _, a := range m.Assets {
+		if kinds[a.Kind] == "" || a.Name == "" {
+			continue
+		}
+		stamp := uint32(max(1, a.Seen.Unix()))
+		if p := have[recon.Apex(a.Name)]; a.Kind == "host" && p != nil && p.Kind == "domain" { // that is so by its name
+			put("n "+a.Name, "", func() {
+				pt, pv := node(p)
+				t, v := node(a)
+				f.recs = append(f.recs, record{op: opEdge, conf: 100, aType: pt, a: pv, bType: t, b: v, rel: f.str("CONTAINS"), source: f.str("name"), scan: f.str(scan), stamp: stamp})
+			})
+		}
+		for _, n := range a.Notes {
+			ports, ok := strings.CutPrefix(n, recon.OpenPorts)
+			if !ok {
+				continue
+			}
+			for _, p := range strings.Split(ports, ", ") {
+				num, what, _ := strings.Cut(p, " ")
+				if i, err := strconv.Atoi(num); err != nil || i < 1 || i > 65535 { // the rest of a product's name, or cut off
+					continue
+				}
+				put("p "+a.Name+" "+num, what, func() {
+					t, v := node(a)
+					r := record{op: opEdge, conf: 95, aType: t, a: v, bType: f.str("port"), b: f.str(a.Name + ":" + num), rel: f.str("HOSTS"), source: f.str("recon_ports"), scan: f.str(scan), stamp: stamp}
+					f.recs = append(f.recs, r)
+					if what != "" {
+						r.op, r.aType, r.a, r.bType, r.b, r.rel = opProp, r.bType, r.b, 0, f.str("service"), f.str(what)
+						f.recs = append(f.recs, r)
+					}
+				})
+			}
+		}
+	}
+	for _, l := range m.Links {
+		from, to := have[l.From], have[l.To]
+		if from == nil || to == nil || kinds[from.Kind] == "" || kinds[to.Kind] == "" {
+			continue
+		}
+		put("l "+l.From+"\x00"+l.Rel+"\x00"+l.To, "", func() {
+			ev, stamp, source := "", start, ""
+			if l.Step > 0 && l.Step <= len(m.Steps) {
+				s := m.Steps[l.Step-1]
+				ev, stamp, source = fmt.Sprintf("%s step %d", m.Target, l.Step), uint32(max(1, s.Time.Unix())), s.Tool
+				f.recs = append(f.recs, record{op: opEvidence, a: f.str(ev), b: f.str("output"), rel: f.str(fmt.Sprintf("%s#step=%d", d.file, l.Step)), source: f.str(source), scan: f.str(scan), stamp: stamp})
+			}
+			rel := f.str(relType(l.Rel))
+			f.recs = append(f.recs, record{op: opEdgeType, a: rel, stamp: stamp}) // no harm if it is known
+			ft, fv := node(from)
+			tt, tv := node(to)
+			state, conf := byte(observed), byte(90)
+			if weak[l.Rel] {
+				state, conf = inferred, 60
+			}
+			f.recs = append(f.recs, record{op: opEdge, state: state, conf: conf, aType: ft, a: fv, bType: tt, b: tv, rel: rel, source: f.str(source), scan: f.str(scan), evidence: f.str(ev), stamp: stamp})
+		})
+	}
+	if len(f.recs) > 0 {
+		out = append(out, f)
+	}
+	return out
+}

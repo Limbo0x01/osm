@@ -291,6 +291,10 @@ domains, networks, hosts and how each was found, with the leads still open, in `
   from an answer. A bought company may be theirs and still not in the program: check its rules.
 - Better with keys: `GITHUB_TOKEN` (no rights needed) for code search, and Chaos, GitHub and Shodan keys in subfinder's own config.
 
+**See it as a graph:** `/graph acme.test` (or `osm -graph acme.test`) opens a window, and prints an address for your browser. The graph grows while recon goes on; what
+nobody has shown to be theirs is see-through, what is somebody else's is gray. On a server without a screen it
+prints only the address, and the `ssh -L` command that makes it work on your own computer. It needs an engine that you build once, on Linux: `agent/dashbaord/build.sh`.
+
 One-shot: `osm -recon acme.test`, with `-scope` to allow looking at hosts. The method follows Jason Haddix's talk
 ["Recon like an adversary"](https://www.youtube.com/watch?v=SVfFpVig-nw).
 

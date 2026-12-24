@@ -50,6 +50,49 @@ def host(i):
     return (2, "subdomain", f"h{i}.acme.test", "RESOLVES_TO", "ip", f"10.0.{i // 250}.{i % 250}", OBSERVED)
 
 
+def ask(scale=1.0, flags=0, version=0, picked=0):
+    return struct.pack("<6d2Q2i2I", 0, 0, scale, 1e6, 0, 0, picked, version, 800, 600, flags, 0)
+
+
+def scene(c, **k):
+    kind, b = c.call(3, ask(**k))
+    assert kind == 0x83, b
+    h = struct.unpack_from("<10I4f2Q5d", b)
+    return dict(same=h[1], nodes=h[7], version=h[14], size=len(b))
+
+
+# A picture while the graph grows: it follows, no viewer gets a broken one, and without news it is only a head.
+with tempfile.TemporaryDirectory() as d:
+    p = start(d)
+    c = Client(d)
+    assert scene(c)["nodes"] == 0
+    assert c.call(3, b"short")[0] == 0xFE and c.call(3, ask(scale=float("nan")))[0] == 0xFE
+    broken = []
+
+    def look():
+        try:
+            v = Client(d)
+            for i in range(400):
+                scene(v, scale=0.5 + i % 40, flags=i % 4)
+        except Exception as e:
+            broken.append(e)
+
+    ts = [threading.Thread(target=look) for _ in range(4)]
+    [t.start() for t in ts]
+    for n in range(100):
+        assert c.call(1, frame(9, n + 1, [host(n * 20 + k) for k in range(20)]))[0] == 0x81
+        time.sleep(0.01)
+    [t.join() for t in ts]
+    assert not broken, broken
+    until = time.time() + 20
+    while (s := scene(c))["nodes"] != 4000:
+        assert time.time() < until, s
+        time.sleep(0.1)
+    again = scene(c, flags=4, version=s["version"])
+    assert again["same"] == 1 and again["size"] == 112
+    p.send_signal(signal.SIGTERM)
+    assert p.wait(20) == 0 and os.path.getsize(d + "/layout") > 4000 * 32
+
 with tempfile.TemporaryDirectory() as d:
     p = start(d)
     c = Client(d)

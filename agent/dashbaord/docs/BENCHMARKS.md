@@ -74,4 +74,40 @@ In the engine, JSON included, without the socket. The snapshot was in the page c
 - **The search goal of 100 ms** holds for every kind of search up to 5M nodes. At 10M, one letter without a match reads every value and takes 160 ms.
 - **`node` grows with the number of status changes**, because it reads all of them. An index per node would end that.
 - The generator adds few properties, so SQLite's share is not measured. Neither is a start with a cold page cache, or a more modest computer.
-- Rendering: there is no renderer yet, so there are no frame rates or GPU numbers.
+
+# Renderer prototype
+
+1M nodes and 5M edges, one run per column, 2026-12-24. `graph-view 1000000:5000000 --bench NAME`. A frame is asked for 60 times a second, and timed until the GPU is done. Each cell: median ms / p99 ms / frames later than 16.7 ms.
+
+| | RTX 4090, 1920x1080 | Intel UHD 770, 1920x1080 | Intel UHD 770, 3440x1440 | no GPU, 4 CPU threads, 1280x720 |
+|---|---:|---:|---:|---:|
+| everything | 0.12 / 0.94 / 0.0% | 7.99 / 8.29 / 0.0% | 9.84 / 14.62 / 0.0% | 8.07 / 10.35 / 0.0% |
+| fly to a cluster | 0.67 / 2.92 / 0.0% | 8.15 / 16.17 / 0.6% | 8.38 / 14.65 / 0.0% | 13.05 / 18.63 / 2.8% |
+| pan over it | 0.66 / 2.20 / 0.0% | 6.94 / 12.19 / 0.0% | 6.22 / 14.99 / 0.6% | 10.03 / 13.31 / 0.0% |
+| fly to one host | 0.59 / 2.00 / 0.0% | 2.40 / 10.14 / 0.0% | 4.50 / 14.00 / 0.0% | 2.78 / 11.44 / 0.0% |
+| pan among hosts | 0.43 / 1.86 / 0.0% | 1.50 / 2.26 / 0.0% | 2.98 / 7.47 / 0.0% | 1.41 / 2.72 / 0.0% |
+| fly all the way out | 0.72 / 3.07 / 0.0% | 3.91 / 14.44 / 0.0% | 6.35 / 37.55 / 3.4% | 8.60 / 17.51 / 3.8% |
+
+Drawing every edge instead takes about 0.4 s a frame on the 4090 and 2 s on the UHD 770 (measured on a twentieth of the edges, in batches).
+
+- 32 MB of nodes on the GPU, at most 6 MB of edges per scene. About 650 MB of the computer's memory, nearly all of it the engine's graph. Layout: 0.4 s. A window where nothing moves uses no CPU.
+- The last two columns were measured just before the last change, which draws fewer edges when the graph covers only a part of the screen.
+- Repeats differ: before quality reacted at once, two equal runs of the last row on the UHD 770 at 3440x1440 had 15% and 2% late frames.
+- The 4090 was also running a language model.
+- These are from the prototype, which had the whole graph in the viewer. With scenes from the engine code, the UHD 770 at 1920x1080 gave the same: medians 1.1 to 7.6 ms, p99 up to 16.3 ms, at most 0.8% late.
+
+# In the browser
+
+The same graph behind a real engine, `osm -graph` and Chrome 159 without a window; 2026-12-24, one run each. Milliseconds between frames, median / p99; 16.7 is a 60 Hz screen's beat. A frame that comes after more than 25 ms missed a beat.
+
+| | UHD 770, 1920x1080 | the same GPU, 1366x768, 2 slow cores, page slowed down 4 times | no GPU, 1366x768, 2 slow cores |
+|---|---:|---:|---:|
+| zoom in to one host | 16.7 / 16.8, none missed | 16.7 / 16.8, none missed | 50 / 83, 91% missed |
+| drag among hosts | 16.7 / 16.8, none missed | 16.7 / 16.8, none missed | 16.7 / 33, 37% missed |
+| zoom out | 16.7 / 16.8, 0.9% missed | 16.7 / 16.8, none missed | 50 / 100, 97% missed |
+| drag a cluster | 16.7 / 16.8, none missed | 16.7 / 16.8, none missed | 50 / 83, 97% missed |
+
+- "2 slow cores": Chrome, osm and the engine together on two of the i9-14900K's efficiency cores. That is still faster than an old laptop, and so is the GPU. **No old computer was tested.**
+- Firefox 152: 17.1 ms median and p99 while zooming in.
+- The tab: 17 MB of WebAssembly memory, 1 MB of script. The page is 95 KB. While zooming, about 25 MB of scenes a second go from the engine to it.
+- The engine: 406 MB resident with 1M nodes and 5M edges.

@@ -145,6 +145,25 @@ static void state_test() {
     n = 0;
     s.read([&](auto& g) { g.statements(g.eprov[0], [&](auto&) { n++; }); return 0; });
     CHECK(n == 5); // all of them are kept
+
+    // An edge doesn't confirm what somebody only supposes about a node, and doesn't bring back what was refuted.
+    auto about = [&](std::string v, State st, Status status, u64 seq) {
+        W w;
+        w.f.add({Op::Node, u8(status), st, 40, w.f.str("domain"), w.f.str(v), 0, 0, 0, w.f.str("rule"), w.f.str("s1"), 0, T0});
+        send(s, w.f, seq);
+    };
+    about("maybe.test", State::Hypothesis, Status::Active, 6), about("not.test", State::Observed, Status::Refuted, 7);
+    W w;
+    w.time = T0 + 9, w.scan = "s2";
+    w.edge("domain", "maybe.test", "RELATED_TO", "domain", "not.test").edge("domain", "maybe.test", "CONTAINS", "subdomain", "a.maybe.test");
+    send(s, w.f, 8);
+    auto of = [&](const char* t, const char* v) { return s.read([&](auto& g) { return g.nprov[g.find(g.types.find(t), v)]; }); };
+    CHECK(of("domain", "maybe.test").state() == State::Hypothesis && of("domain", "maybe.test").last == T0 + 9);
+    CHECK(of("domain", "not.test").status() == Status::Refuted);
+    CHECK(of("subdomain", "a.maybe.test").state() == State::Observed);
+    CHECK(s.read([](auto& g) { return g.seen_in(g.scans.find("s2"), false).size(); }) == 3);
+    about("maybe.test", State::Observed, Status::Active, 9);
+    CHECK(of("domain", "maybe.test").state() == State::Observed);
 }
 
 static void bad_test() {

@@ -6,7 +6,10 @@ The engine turns what osm finds into one graph that lasts across sessions. Peopl
 |---|---|
 | 1. Inspection, schema, protocol | done: this file and [PROTOCOL.md](PROTOCOL.md) |
 | 2. Native engine, tests, benchmarks | done on Linux: [BENCHMARKS.md](BENCHMARKS.md) |
-| 3. Renderer · 4. Dashboard · 5. OSM integration · 6. Optimization | not started |
+| 3. Renderer | done: browser and X11 window, 1M nodes and 5M edges, live |
+| 4. Dashboard | not started: no search, filters or panels in the page yet |
+| 5. OSM integration | the picture: `/graph`, `osm -graph`. The agent doesn't ask the graph yet |
+| 6. Optimization | not started |
 
 ## Build
 
@@ -60,42 +63,61 @@ Every node and edge is `observed`, `inferred` or `hypothesis`, with a confidence
 
 "Not seen again" in a comparison of scans is not "removed": the later scan may have looked elsewhere. `removed` is a status that a producer must send.
 
-## How osm will connect (phase 5)
+## How osm connects
 
-Everything recon finds goes through one function, `(*recon.Map).Record` in `internal/recon/map.go`: from `reconDone` (lookups, probes, port scans) and from `reconSee` (names in the output of other tools). One hook there covers every module.
+`internal/graph` in Go. `Show` starts `osm-graph serve DIR -` on `~/.osm/recon/TARGET-graph/`, reads the map file that recon saves, once a second if it has changed, and sends what is new. The agent and `internal/recon` know nothing of it: it works while a job runs, in another terminal, and for old investigations. The engine ends with osm, also when osm is killed.
 
 | osm | Graph |
 |---|---|
 | kinds `org domain host ip asn range tenant repo` | `organization domain subdomain ip asn network_range tenant repository` |
-| `Step` (tool, input, output) | an evidence: ID = SHA-256 of the full output, kept as a file. `Record` cuts the output at 3000 characters, so the hook has to come before that |
-| `address`, `alias of` | `RESOLVES_TO`, observed |
-| `subdomain`, `in network`, `announces`, `tenant` | `BELONGS_TO`, observed (`announces` turned round) |
-| `mail server`, `name server`, `mail sender` | `USES`, observed |
-| `redirects to`, `reverse name`, `mentions`, `certificate names` | `CONNECTS_TO`, observed |
-| `name matches`, `shares a certificate with`, `same organisation as`, `organisation in the certificate of` | `RELATED_TO`, inferred |
-| `Own`: maybe, yes, no (from `Judge`) | `BELONGS_TO` the organization: hypothesis, observed with the proof, refuted |
-| findings (`report.From`) | `security_finding` and `AFFECTED_BY` |
+| `Own`: seed and yes, maybe, no | the node: observed, **hypothesis**, refuted; the reason is its property `whose` |
+| `address`; `subdomain`, `announces`; `in network` | `RESOLVES_TO`; `CONTAINS`; `BELONGS_TO`, observed |
+| `name matches`, `shares a certificate with`, `same organisation as`, `organisation in the certificate of` | a type of that name (`NAME_MATCHES`), **inferred** |
+| any other relation | a type of that name (`CERTIFICATE_NAMES`), observed |
+| "open ports: 443 https nginx" | `port` nodes, `HOSTS`, and the property `service` |
+| `Step` | an evidence that points to the step in the map file |
 
-Files: new `internal/graph/` (frame writer, client, queue on disk for when the engine is down), a hook in `internal/recon/map.go`, `OpenRecon` in `internal/tools/recon.go`, a `graph_query` tool in `internal/tools/tools.go`.
+An edge shows that its ends exist, no more: it neither confirms a node that is a hypothesis nor brings back a refuted one.
 
-One gap: open ports and web pages reach the map only as notes, such as `open ports: 22 ssh, 443 https`, cut at 300 characters. `reconPorts` has them as `recon.Port` before that. It should pass them on, instead of the hook reading the notes back.
+Not sent yet: findings, leads, pages. The map cuts a step's output at 3000 characters, so the evidence is cut too.
 
-## Renderer (phase 3): proposal
+**The page** is served on 127.0.0.1 at a port and a path that are new each time. The path holds a 128-bit secret: other users of the machine and other web pages can't ask. A foreign host name is refused (DNS rebinding).
 
-Write one renderer in C++ against `webgpu.h`, with WGSL shaders. Natively, wgpu-native or Dawn runs it on Vulkan (Metal and Direct3D 12 elsewhere). In the browser the same code is compiled with Emscripten. The alternative, Vulkan with GLSL plus a second renderer for the browser, gives more control but means two backends and two sets of shaders to keep equal.
+## Renderer
 
-To check first, with a small prototype of 1M nodes and 5M edges:
+![](img/1-everything.png)
 
-- What the WebGPU layer costs against plain Vulkan. If it is the bottleneck, plain Vulkan wins.
-- Whether a Tauri window on Linux (WebKitGTK) has WebGPU. If not, the desktop app needs a native window or another shell.
-- WebGL2 has no compute shaders or storage buffers, so that fallback needs culling on the CPU and a lower limit.
+```sh
+./build.sh                       # the engine, beside osm:  osm -graph acme.test  (a window, and an address for the browser)
+render/web.sh                    # the page, after a change of render/: needs Emscripten. Its result is checked in, for go:embed
+cd render && cmake -S . -B build && cmake --build build -j    # the X11 window: apt install libx11-dev libegl-dev libgles-dev
+build/graph-view DIR             # on a running engine; without DIR a synthetic graph
+build/graph-view 1000000:5000000 --bench Intel                # or 4090, llvmpipe: a part of the GPU's name
+```
 
-The renderer will need binary answers (rows, positions) instead of JSON, and a stream of changes. Rows only grow, so "what is new since row N" is a cheap question.
+OpenGL ES 3.0 and nothing newer. It runs on ten-year-old integrated graphics, and browsers offer the same as WebGL2, so one C++ source makes both. WebGPU and Vulkan were considered: they save CPU time per command, but a frame here has fewer than ten draw calls.
+
+**The viewer never has the graph.** It sends its camera and gets a scene: spots, lines and labels for that part of the picture (`src/scene.hpp`). So a tab stays small, and only the engine needs memory.
+
+What is drawn depends on the screen, not on the graph:
+
+- **Nodes** lie along a Z-order curve, so a piece of the plane is a run of the array. Coarser levels merge what falls into about two pixels. A finding weighs more in the mix, so it shows from afar.
+- **Edges** are picked up to a number of pixels. That number follows the time a frame takes, so a slow computer draws fewer faint edges and stays smooth. If that isn't enough, nodes merge more coarsely and the background gets plain.
+- **Nothing moves, nothing is drawn.** Once a second the viewer asks whether there is news.
+
+**Places last** (`src/layout.hpp`, saved as `DIR/layout`). A node hangs on the one that reached it first, children lie in rings, and each cluster has room to grow. A new node takes free room and moves nobody. A cluster that outgrows its room moves alone; between top clusters the smaller one makes way. In the test, a step of growth moves about 0.1% of the nodes that were there. The price: a graph that grew step by step is about twice as wide as one laid out at once. Delete `DIR/layout` to lay it out anew.
+
+| File | What |
+|---|---|
+| `engine/src/layout.hpp`, `view.hpp`, `picture.*` | places; levels, picking, edges; answers and live updates |
+| `render/renderer.hpp`, `source.hpp`, `hand.hpp` | drawing; asking the engine; mouse and keys |
+| `render/main.cpp`, `web.cpp` | the X11 window and the benchmark; the browser |
 
 ## Not there yet
 
 - Windows: `os.hpp` and the socket in `main.cpp` are POSIX. macOS is untested, and `accept4` and `sigtimedwait` need replacing there.
-- A live stream of changes, the network API, and authentication for it.
-- Clusters, layouts and positions: they come with the renderer.
+- An API for other machines. The page is for this one only.
+- Search, filters, collapsing clusters and other layouts in the page. Touch screens. The X11 window doesn't scale its text on high-density screens; the page does.
+- The sorted arrays of a picture are made anew after a change: 0.4 s for 1M nodes, on another thread. Positions are not.
 - Rows are never deleted, only marked. The log is never shortened.
 - `snapshot` holds writers back while it writes; readers go on. See the numbers in BENCHMARKS.md.

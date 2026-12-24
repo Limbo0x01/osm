@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"osm/internal/graph"
 	"osm/internal/term"
 	"path/filepath"
 	"strings"
@@ -45,4 +47,50 @@ func (c *chat) recon(arg string) {
 		c.say(term.Yellow, "recon finds less without "+strings.Join(ms, ", ")+": /install-tools installs them")
 	}
 	c.job(reconTask(target, desc))
+}
+
+// graph opens the graph of a target's map (without one: of the open investigation), or closes the one that is open.
+func (c *chat) graph(target string) {
+	if c.noGraph != nil {
+		c.closeGraph()
+		if target == "" {
+			c.say(term.Dim, "the graph is closed")
+			return
+		}
+	}
+	if target == "" && c.extra.Recon != nil {
+		target = c.extra.Recon.Target
+	}
+	if target == "" {
+		c.say(term.Dim, "whose graph? /graph acme.test")
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	url, over, window := make(chan string, 1), make(chan error, 1), false
+	go func() {
+		over <- graph.Show(ctx, reconDir(c.o.Home), target, func(u string, w bool) { window = w; url <- u })
+	}()
+	select {
+	case u := <-url:
+		c.noGraph = func() { cancel(); <-over }
+		if window {
+			c.say(term.Plain, "the graph of "+term.Clean(target)+" is open in its own window. In a browser: "+u)
+		} else {
+			c.say(term.Plain, "the graph of "+term.Clean(target)+": "+u)
+			if t := graph.Tunnel(u); t != "" {
+				c.say(term.Yellow, "osm runs on a server: first run this on your own computer and leave it open\n  "+t)
+			}
+		}
+		c.say(term.Dim, "drag moves, the wheel zooms, a click shows a node's links, F everything. /graph closes it")
+	case err := <-over:
+		cancel()
+		c.say(term.Red, err.Error())
+	}
+}
+
+func (c *chat) closeGraph() {
+	if c.noGraph != nil {
+		c.noGraph()
+		c.noGraph = nil
+	}
 }
