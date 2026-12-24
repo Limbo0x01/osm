@@ -142,7 +142,7 @@ var accessTalk = regexp.MustCompile(`(?i)\b(idor|bola|access|authori[sz]ation|pr
 
 // accessHow: how to hunt for access bugs with the test accounts, for a run and for a chat message about it.
 const accessHow = "Look for access-control bugs: an account that can read another account's private data. Start with request_as on the " +
-	"start page: osm lists the API addresses in its scripts. Then request every list and every address that takes an id as " +
+	"start page: osm lists the API addresses in its scripts. If you have crawl, call it once next, as one account: it finds more. Then request every list and every address that takes an id as " +
 	"account all, which shows who can read what and proves each leak; for plain numbers use a range such as {1-20}, and " +
 	"for other ids those seen in earlier answers. "
 

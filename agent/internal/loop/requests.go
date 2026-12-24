@@ -142,6 +142,11 @@ func addresses(execs []blackboard.Exec) []*address {
 					a.settled = true
 				}
 			}
+		case e.Tool == "crawl": // a line per address the app itself asked for
+			for _, m := range sweepRE.FindAllStringSubmatch(e.Out, -1) {
+				who, st, _ := strings.Cut(m[2], " ")
+				add("GET", m[1], who, st)
+			}
 		case e.Tool == "prove_access" && len(f) > 3:
 			if a := add(f[0], f[1], "", ""); a != nil {
 				proven := strings.HasPrefix(e.Out, "PROVEN")

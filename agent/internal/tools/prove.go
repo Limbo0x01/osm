@@ -277,7 +277,7 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 			v.Reason += ". A <script> that another script puts into the page never runs: try <img src=x onerror={{osm}}>"
 		}
 		if left != "" {
-			v.Reason += ". The page then wanted to go to " + left + ": the app may keep its login in the browser's storage, which osm can't fill"
+			v.Reason += ". The page then wanted to go to " + left + ": the app may keep its login in the browser's storage, where osm can only give it a bearer token that it reads by a name with token or jwt in it"
 		}
 		if strings.Contains(page, script) {
 			v.Reason += ". It is in the page as sent, so look at what surrounds it, and at Content-Security-Policy"
@@ -308,12 +308,10 @@ func origin(rawURL string) string {
 	return u.Scheme + "://" + host
 }
 
-// browse opens a page in the jail and says where it ended up, what its scripts set, and where it then wanted to go.
-// shortcut: like fetch, the login is in a command line other local users can see while it runs.
-func (t *Tools) browse(ctx context.Context, chrome string, a Account, rawURL string) (where, got, left string, err error) {
-	a, _ = t.current(a)
-	headers, cookies := map[string]string{}, [][2]string{}
-	for _, m := range []map[string]string{t.Extra.Headers, a.Headers} {
+// browserLogin splits request headers into those the browser adds and the cookies it holds.
+func browserLogin(from ...map[string]string) (headers map[string]string, cookies [][2]string) {
+	headers, cookies = map[string]string{}, [][2]string{}
+	for _, m := range from {
 		for k, v := range m {
 			if !strings.EqualFold(k, "cookie") {
 				headers[k] = v
@@ -326,12 +324,20 @@ func (t *Tools) browse(ctx context.Context, chrome string, a Account, rawURL str
 			}
 		}
 	}
+	return headers, cookies
+}
+
+// browse opens a page in the jail and says where it ended up, what its scripts set, and where it then wanted to go.
+// shortcut: like fetch, the login is in a command line other local users can see while it runs.
+func (t *Tools) browse(ctx context.Context, chrome string, a Account, rawURL string) (where, got, left string, err error) {
+	a, _ = t.current(a)
+	headers, cookies := browserLogin(t.Extra.Headers, a.Headers)
 	h, _ := json.Marshal(headers)
 	c, _ := json.Marshal(cookies)
 	t.pace(ctx)
 	box := t.box()
 	box.Timeout = 60 * time.Second
-	out, _ := box.Run(ctx, "python3", "-I", "-c", browserPy, chrome, rawURL, origin(rawURL), string(h), string(c))
+	out, _ := box.Run(ctx, "python3", "-I", "-c", browserPy, chrome, rawURL, origin(rawURL), string(h), string(c), "null")
 	for _, l := range strings.Split(out, "\n") {
 		if j, ok := strings.CutPrefix(l, "osm-saw "); ok {
 			var r [3]string

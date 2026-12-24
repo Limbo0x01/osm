@@ -119,3 +119,12 @@ func TestCoverageTellsTheUserWhatIsLeft(t *testing.T) {
 		}
 	}
 }
+
+func TestCrawledAddressesCount(t *testing.T) {
+	log := []blackboard.Exec{{Tool: "crawl", Ran: true, Input: "GET http://a.test/ as bob, and the pages it links to, in a browser",
+		Out: "2 pages opened, 0 more linked. Addresses the app asked for:\nhttp://a.test/  bob 200\nhttp://a.test/api/orders/42  bob 200\n\nAPI addresses in the scripts it loaded:\n/api/hidden/list\n"}}
+	unsure, unseen, _, _ := untested(log)
+	if len(unsure) != 1 || !strings.Contains(unsure[0], "/api/orders/{id}") || len(unseen) != 1 || unseen[0] != "/api/hidden/list" {
+		t.Errorf("unsure %q, unseen %q", unsure, unseen)
+	}
+}
