@@ -110,6 +110,7 @@ What is drawn depends on the screen, not on the graph:
 
 - **Nodes** lie along a Z-order curve, so a piece of the plane is a run of the array. Coarser levels merge what falls into about two pixels. A finding weighs more in the mix, so it shows from afar.
 - **Edges** are picked up to a number of pixels. That number follows the time a frame takes, so a slow computer draws fewer faint edges and stays smooth. If that isn't enough, nodes merge more coarsely and the background gets plain.
+- **What the user arranges lies on top.** Moved, hidden and deleted nodes are in `layout.edits`, by ID; neither the layout nor the graph changes. A place is kept from the parent, so what hangs on a moved node comes along. Hiding takes what hangs on a node with it. Focus and the steps for undo last until the engine ends.
 - **Nothing moves, nothing is drawn.** Four times a second the viewer asks whether there is news. While an agent works, its node beats at 30 pictures a second, 10 without a GPU.
 
 **Places last** (`src/layout.hpp`, saved as `DIR/layout`). A node hangs on the one that reached it first, children lie in rings, and each cluster has room to grow. A new node takes free room and moves nobody. A cluster that outgrows its room moves alone; between top clusters the smaller one makes way. In the test, a step of growth moves about 0.1% of the nodes that were there. The price: a graph that grew step by step is about twice as wide as one laid out at once. Delete `DIR/layout` to lay it out anew.

@@ -210,12 +210,13 @@ static int window(Source::Get get) {
 
     Source source(std::move(get));
     Renderer r(source);
-    Hand hand;
+    Desk desk(r);
+    Hand& hand = desk.hand;
     hand.size(1600, 950);
     double last = clock_s(), ms = 0;
     bool dirty = true;
     auto copy = [&](Time at) { clip = r.name(), XSetSelectionOwner(x, clipboard, win, at), r.copied(clock_s()); };
-    std::printf("%s\ndrag: move, wheel: zoom, click: a node and its links, right click or C: copy its name, F: everything, Q: quit\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+    std::printf("%s\ndrag: a node, or the picture, wheel: zoom, click: a node and its links, right click: copy its name, and a menu, C: copy, F: everything, Q: quit\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
     for (;;) {
         while (XPending(x)) {
             XEvent e;
@@ -225,8 +226,10 @@ static int window(Source::Get get) {
             if (e.type == ConfigureNotify) hand.size(e.xconfigure.width, e.xconfigure.height);
             if (e.type == KeyPress) {
                 KeySym k = XLookupKeysym(&e.xkey, 0);
+                if (k == XK_Escape && !r.menu.empty()) { r.menu.clear(); continue; }
                 if (k == XK_q || k == XK_Escape) return 0;
-                if (k == XK_f) hand.all(r.head);
+                if (k == XK_Delete) desk.key("");
+                if (const char l = char(k); k >= XK_a && k <= XK_z) desk.key({&l, 1});
                 if (k == XK_c && !r.name().empty()) copy(e.xkey.time);
             }
             if (e.type == SelectionRequest) { // somebody pastes what was copied here
@@ -239,15 +242,15 @@ static int window(Source::Get get) {
                 else a.xselection.property = 0;
                 XSendEvent(x, q.requestor, False, 0, &a);
             }
-            if (e.type == ButtonPress && e.xbutton.button == 1) hand.press(e.xbutton.x, e.xbutton.y);
+            if (e.type == ButtonPress && e.xbutton.button == 1) desk.left(e.xbutton.x, e.xbutton.y);
             if (e.type == ButtonPress && (e.xbutton.button == 4 || e.xbutton.button == 5)) hand.zoom(e.xbutton.button == 4 ? 1.3 : 1 / 1.3, e.xbutton.x, e.xbutton.y, r.head);
-            if (e.type == ButtonPress && e.xbutton.button == 3) clicked = e.xbutton.time, r.pick(hand.worldx(e.xbutton.x), hand.worldy(e.xbutton.y), true);
-            if (e.type == ButtonRelease && e.xbutton.button == 1 && hand.release()) r.pick(hand.worldx(e.xbutton.x), hand.worldy(e.xbutton.y));
-            if (e.type == MotionNotify) hand.move(e.xmotion.x, e.xmotion.y);
+            if (e.type == ButtonPress && e.xbutton.button == 3) clicked = e.xbutton.time, desk.right(e.xbutton.x, e.xbutton.y);
+            if (e.type == ButtonRelease && e.xbutton.button == 1) desk.up(e.xbutton.x, e.xbutton.y);
+            if (e.type == MotionNotify) desk.move(e.xmotion.x, e.xmotion.y);
         }
         double now = clock_s(), dt = std::min(.05, now - last);
         last = now;
-        bool moving = hand.step(dt, r.head), fresh = r.follow(hand.c, now);
+        bool moving = hand.step(dt, r.head), fresh = desk.follow(now);
         if (r.to_copy()) copy(clicked);
         if (!dirty && !moving && !fresh && !r.fading(now)) { // nothing changes: no work at all
             pollfd p{ConnectionNumber(x), POLLIN, 0};

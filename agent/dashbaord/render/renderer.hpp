@@ -81,7 +81,28 @@ public:
     bool lost = false; // the engine does not answer
     struct { u64 spots, lines, calls; } stats{};
 
-    void pick(double x, double y, bool copy = false) { wish_ = kPick, px_ = x, py_ = y, copy_ = copy; } // the node there, or none
+    void pick(double x, double y, bool copy = false) { wish_ = kPick, px_ = x, py_ = y, copy_ = copy, menu.clear(), held_ = false; } // the node there, or none
+    // hit: a node is drawn at this pixel of the screen. Which one, the engine knows.
+    bool hit(const Eye& c, double x, double y) const {
+        const Eye& at = shown_[cur_].at;
+        const double k = c.scale / at.scale, sx = (x - c.w / 2.) / k + (c.x - at.x) * at.scale, sy = (y - c.h / 2.) / k + (c.y - at.y) * at.scale;
+        return std::any_of(near_.begin(), near_.end(), [&](const Spot& s) { return std::hypot(s.x - sx, s.y - sy) * k < std::max(s.r * k, 3. * ui_) + 4 * ui_; });
+    }
+    // grab takes the node at a place, drag moves it as the pointer goes. The engine moves it, so every viewer sees it.
+    void grab(double x, double y) { pick(x, y), gx_ = x, gy_ = y, grabbing_ = first_ = true, want_ = false; }
+    void drag(double x, double y) { tx_ = x, ty_ = y, want_ = true; }
+    void act(u32 what) { wish_ = what, px_ = py_ = 0, copy_ = false, want_ = held_ = false, menu.clear(), fly_ = what & (kFocus | kShow); }
+    bool to_fly() { return std::exchange(arrived_, false); } // all that is shown is another part of the graph now
+
+    // The menu of the picked node, or of none: open while it has items. A place on it is in pixels of the screen.
+    struct Item { const char *text, *key; u32 what; };
+    std::vector<Item> menu;
+    int item(double x, double y) const {
+        const double i = (y / ui_ - menu_y_ - 5) / kRow;
+        return x / ui_ >= menu_x_ && x / ui_ < menu_x_ + kMenu && i >= 0 && i < double(menu.size()) ? int(i) : -1;
+    }
+    int at_item = -1; // under the pointer
+    double menu_at_x = 0, menu_at_y = 0; // where it opens when no node is picked
     bool to_copy() { return std::exchange(found_, false); } // the node picked to be copied is known now: copy name()
 
     // follow takes a finished scene in, and asks for another if this one no longer does. It returns whether there is
@@ -93,15 +114,31 @@ public:
             bool was = std::exchange(lost, !take(*s, now, fresh));
             if (lost) coarse_asked_ = !coarse_; // whatever was asked, ask again
             fresh |= was != lost;
-            found_ = std::exchange(copying_, false) && !lost && head.picked;
+            const bool right = std::exchange(copying_, false) && !lost;
+            found_ = right && head.picked;
+            if (right) {
+                menu.clear();
+                if (head.picked && !head.focus) menu.push_back({"Focus: only this", "S", kFocus});
+                if (head.picked) menu.push_back({"Hide", "H", kHide}), menu.push_back({"Delete", "Del", kDelete});
+                if (head.hidden || head.focus) menu.push_back({"Show all", "A", kShow});
+                menu.push_back({"Undo", "Z", kUndo});
+                at_item = -1;
+            }
+            if (std::exchange(picking_, false) && grabbing_) { // now it is known what was grabbed
+                grabbing_ = false, held_ = !lost && head.picked;
+                ox_ = head.x + head.picked_x / head.scale - gx_, oy_ = head.y + head.picked_y / head.scale - gy_;
+            }
+            arrived_ = std::exchange(flying_, false) && !lost;
         }
         if (busy_ || (lost && now - heard_ < 1)) return fresh;
+        if (want_ && held_ && !wish_) wish_ = kMove | (std::exchange(first_, false) ? u32(kFirst) : 0u), px_ = tx_ + ox_, py_ = ty_ + oy_, want_ = false;
         const Eye& a = asked_;
         bool far = a.w != c.w || a.h != c.h || std::abs(std::log(a.scale / c.scale)) > .14 || std::abs(a.x - c.x) * c.scale > c.w * .12 || std::abs(a.y - c.y) * c.scale > c.h * .12;
         double px = quality * std::min(double(c.w) * c.h, std::max(3e5, std::pow(c.scale * head.extent * 2, 2) * .8)); // of the graph's own area, if that is smaller
         bool other = far || !since_ || px < asked_px_ * .7 || px > asked_px_ * 1.6 || coarse_ != coarse_asked_ || wish_;
         if (!other && now - heard_ < .25) return fresh;
         Ask q{c.x, c.y, c.scale, px, px_, py_, head.picked, head.version, c.w, c.h, wish_ | (coarse_ ? u32(kCoarse) : 0u) | (other ? 0u : u32(kIfNew)), u32(ui_ * 100 + .5f)};
+        picking_ = wish_ & kPick, moving_ = wish_ & kMove, flying_ = std::exchange(fly_, false);
         asked_ = c, asked_px_ = px, coarse_asked_ = coarse_, wish_ = 0, busy_ = true, copying_ = std::exchange(copy_, false);
         source_.ask(q);
         return fresh;
@@ -171,7 +208,11 @@ private:
     double px_ = 0, py_ = 0, since_ = 0, heard_ = 0, copied_ = -9, drawn_ = 0, load_ = .5, asked_px_ = 0;
     Eye asked_;
     std::vector<Word> words_;
-    std::vector<Spot> beats_;
+    std::vector<Spot> beats_, near_; // near_: what is drawn, if it is few enough to grab one
+    double gx_ = 0, gy_ = 0, tx_ = 0, ty_ = 0, ox_ = 0, oy_ = 0; // where it was grabbed, where it shall go, and the node's place from the pointer
+    bool grabbing_ = false, held_ = false, want_ = false, first_ = false, picking_ = false, moving_ = false, fly_ = false, flying_ = false, arrived_ = false;
+    static constexpr float kMenu = 176, kRow = 24;
+    float menu_x_ = 0, menu_y_ = 0;
     std::string text_of_;
     std::vector<Glyph> glyphs_;
     float ui_ = 1, lw_ = 16, lh_ = 18, advance_[96] = {};
@@ -184,7 +225,7 @@ private:
         u64 all = sizeof h + (u64(h.spots) + h.live) * sizeof(Spot) + (u64(h.lines) + h.links) * sizeof(Line) + u64(h.words) * sizeof(Word) + h.text;
         if (h.magic != kSceneMagic || all != s.size()) return false;
         if (h.same) return true;
-        fresh = true, head = h, since_ = now, cur_ = !cur_;
+        fresh = true, head = h, since_ = moving_ ? now - .2 : now, cur_ = !cur_; // what is dragged doesn't fade in
         Shown& n = shown_[cur_];
         n.at = {h.x, h.y, h.scale, 1, 1}, n.nspots = h.spots, n.nlines = h.lines;
         const char* p = s.data() + sizeof h;
@@ -194,6 +235,8 @@ private:
             p += bytes;
         };
         fill(n.spots, h.spots * sizeof(Spot)), fill(n.lines, h.lines * sizeof(Line)), fill(links_, h.links * sizeof(Line));
+        near_.clear();
+        if (h.spots <= 5000 && h.spots) near_.resize(h.spots), std::memcpy(near_.data(), s.data() + sizeof h, h.spots * sizeof(Spot));
         beats_.resize(h.live);
         if (h.live) std::memcpy(beats_.data(), p, h.live * sizeof(Spot));
         p += h.live * sizeof(Spot);
@@ -278,11 +321,23 @@ private:
             if (!l.dim) write(lx + 1, ly + 1, s, 0xd0080402);
             write(lx, ly, s, at_work ? 0xff8fdcff : l.dim ? 0x90a09488 : head.picked ? 0x70f0e8e2 : 0xf0f0e8e2);
         }
+        const float tall = menu.empty() ? 0 : float(menu.size()) * kRow + 10;
+        menu_x_ = std::clamp(float(menu_at_x) / ui_, 4.f, std::max(4.f, float(c.w) - kMenu - 4)), menu_y_ = std::clamp(float(menu_at_y) / ui_, 4.f, std::max(4.f, float(c.h) - tall - 44));
         if (head.picked) {
             float x = float(head.picked_x * k + ox), y = float(head.picked_y * k + oy);
-            float w = std::max({std::min(width(about[0]), 340.f), width(about[1]), width(about[2]), width("C copies the name")}) + 34, bx = std::min(x + 22, float(c.w) - w - 8), by = std::clamp(y - 34, 8.f, std::max(8.f, float(c.h) - 137));
+            float w = std::max({std::min(width(about[0]), 340.f), width(about[1]), width(about[2]), width("C copies the name")}) + 34, bx = std::min(x + 22, float(c.w) - w - 8), by = std::clamp(y - 34, 8.f, std::max(8.f, float(c.h) - 137 - tall));
+            menu_x_ = std::min(bx, std::max(4.f, float(c.w) - kMenu - 4)), menu_y_ = by + 91;
             box(bx, by, w, 89, 0xf0241a12), box(bx, by, 3, 89, head.picked_color | 0xff000000);
             write(bx + 14, by + 7, about[0], 0xffffffff), write(bx + 14, by + 26, about[1], 0xffc8b8a8), write(bx + 14, by + 45, about[2], 0xffc8b8a8), write(bx + 14, by + 64, hint, 0xff908478);
+        }
+        if (!menu.empty()) {
+            box(menu_x_, menu_y_, kMenu, tall, 0xf8302418);
+            for (size_t i = 0; i < menu.size(); i++) {
+                const float y = menu_y_ + 5 + float(i) * kRow;
+                if (int(i) == at_item) box(menu_x_, y, kMenu, kRow, 0xff5a4632);
+                write(menu_x_ + 14, y + 4, menu[i].text, menu[i].what == kDelete ? 0xff8090ff : 0xfff0e8e2);
+                write(menu_x_ + kMenu - 14 - width(menu[i].key), y + 4, menu[i].key, 0xff908478);
+            }
         }
         if (!news.empty()) { // what the agent does, the newest at the bottom
             const float w = std::min(float(c.w) - 24, 620.f);

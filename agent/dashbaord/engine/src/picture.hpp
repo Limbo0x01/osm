@@ -1,6 +1,9 @@
 // Picture answers viewers. It lays the graph out when the first one asks, and again, on another thread, when the graph
 // has changed and somebody still looks. Nobody looks: no work.
 #pragma once
+#include <set>
+#include <unordered_map>
+
 #include "store.hpp"
 #include "view.hpp"
 
@@ -11,12 +14,20 @@ struct Live {
     u64 count = 0;                                          // of changes
 };
 
+// What the user did to the picture. Kept in a file of its own, by the nodes' IDs.
+struct Edits {
+    std::unordered_map<u64, std::pair<double, double>> moved; // its place from its parent, which moves along with that
+    std::set<u64> hidden, deleted;
+    u64 focus = 0; // not kept
+    Shown shown(const Graph& g, const Layout& l) const; // the user's changes for the nodes that l has
+};
+
 // compose answers from a view, without any of the above.
 std::string compose(const Graph& g, const View& v, const Ask& a, const Live& now = {});
 
 class Picture {
 public:
-    Picture(const Store& s, std::string file) : store_(s), file_(std::move(file)) {}
+    Picture(const Store& s, std::string file) : store_(s), file_(std::move(file)) { load_edits(); }
     ~Picture();
     std::string answer(const Ask& a);
     // live takes lines: "n TYPE VALUE" or "l TEXT", with tabs between. from: who says it. Once they are gone, so is it.
@@ -36,6 +47,15 @@ private:
     u64 at_ = 0; // the log's length that view_ knows
     double ended_ = 0, saved_at_ = 0, took_ = 0;
 
-    std::shared_ptr<const View> build(u64& at);
+    Edits edits_;
+    std::vector<Edits> undo_;
+    u64 edit_ = 0, edit_shown_ = 0; // how often edits_ changed, and what of it view_ knows
+    bool edits_saved_ = true;
+    double edits_saved_at_ = 0;
+
+    std::shared_ptr<const View> build(u64& at, const Edits& e);
+    void edit(const Ask& a);
+    void load_edits();
+    void save_edits();
     void save();
 };

@@ -38,7 +38,7 @@ const (
 	kindEvents, kindAsk, kindLive = 1, 3, 4
 	kindDone, kindScene, kindFail = 0x81, 0x83, 0xff
 
-	sceneMagic = 0x0253474f // kSceneMagic in dashbaord/engine/src/scene.hpp
+	sceneMagic = 0x0353474f // kSceneMagic in dashbaord/engine/src/scene.hpp
 
 	askSize  = 80
 	maxReply = 256 << 20

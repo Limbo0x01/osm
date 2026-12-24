@@ -19,6 +19,12 @@ struct Camera {
     float ui = 1; // how much larger than usual text is, in pixels
 };
 struct Run { u32 from, to; };
+// What the user has changed about the picture, on top of the layout, which never learns of it.
+struct Shown {
+    std::vector<u8> off;                      // by row, not 0: isn't shown. Empty: all is
+    std::vector<std::pair<u32, std::pair<double, double>>> moved; // row, its place from its parent
+    u32 hidden = 0, focus = 0;                // as in SceneHead
+};
 struct Scene { // picked for a camera; good for views near it
     Camera cam;
     std::vector<Line> lines;
@@ -35,7 +41,8 @@ public:
     std::vector<Spot> spot;
     std::vector<u32> key, row, parent; // parent: a rank, kNone for a root
     std::vector<float> cluster;        // radius of a node with all that hangs on it
-    std::vector<u32> rank;             // by row
+    std::vector<u32> rank;             // by row, kNone if it isn't shown
+    std::vector<std::pair<float, float>> above; // by rank: where its parent lies, in the layout's units, shown or not
     std::vector<u8> faint;             // of the edge to the parent: a thousand edges in one place must not make a white blot
     struct Level { std::vector<Spot> spot; std::vector<u32> key; };
     Level level[kLevels];
@@ -54,35 +61,50 @@ public:
         return rgb(0x64748b);
     }
 
+    double cx = 0, cy = 0, room = 1; // the middle of what is shown; the layout's own extent
+    u32 hidden = 0, focus = 0;
     double k = 1; // the unit square per unit of the layout, and its middle is the layout's 0,0
     double extent = 1;
     u64 version = 0;
 
-    void build(const Layout& a) {
-        const u32 n = u32(a.at.size());
-        extent = a.extent;
-        k = 1 / std::exp2(std::ceil(std::log2(extent * 2.04)));
-        std::vector<u32> color(a.types.size()), kin(n);
+    void build(const Layout& a, const Shown& s = {}) {
+        const u32 all = u32(a.at.size());
+        std::vector<u32> color(a.types.size()), kin(all);
         std::vector<float> size(color.size());
         for (u32 t = 0; t < color.size(); t++) color[t] = color_of(a.types[t], a.cats[t]), size[t] = Layout::size(a.types[t], a.cats[t]);
-        std::vector<double> x(n), y(n);
+        std::vector<double> x(all), y(all);
+        for (u32 i = 0; i < all; i++) x[i] = a.at[i].x, y[i] = a.at[i].y;
+        for (auto& [i, to] : s.moved) x[i] = to.first, y[i] = to.second;
         for (u32 i : a.order) {
-            x[i] = a.at[i].x, y[i] = a.at[i].y;
             if (u32 p = a.up[i]; p != kNone) x[i] += x[p], y[i] += y[p], kin[p]++;
         }
-        std::vector<u64> z(n);
-        for (u32 i = 0; i < n; i++) z[i] = u64(morton(cell(x[i] * k + .5), cell(y[i] * k + .5))) << 32 | i;
+        auto shown = [&](u32 i) { return s.off.empty() || !s.off[i]; };
+        double reach = room = extent = a.extent;
+        cx = cy = 0, hidden = s.hidden, focus = s.focus;
+        if (!s.off.empty() || !s.moved.empty()) {
+            double x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
+            for (u32 i = 0; i < all; i++) if (shown(i)) x0 = std::min(x0, x[i]), x1 = std::max(x1, x[i]), y0 = std::min(y0, y[i]), y1 = std::max(y1, y[i]);
+            if (x0 <= x1) cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+            extent = 12; // a few nodes needn't fill the screen
+            for (u32 i = 0; i < all; i++) if (shown(i)) extent = std::max(extent, std::hypot(x[i] - cx, y[i] - cy) + 4), reach = std::max(reach, std::hypot(x[i], y[i]) + 4);
+        }
+        k = 1 / std::exp2(std::ceil(std::log2(reach * 2.04)));
+        std::vector<u64> z;
+        z.reserve(all);
+        for (u32 i = 0; i < all; i++) if (shown(i)) z.push_back(u64(morton(cell(x[i] * k + .5), cell(y[i] * k + .5))) << 32 | i);
+        const u32 n = u32(z.size());
         std::sort(z.begin(), z.end());
-        spot.resize(n), key.resize(n), row.resize(n), parent.resize(n), cluster.resize(n), rank.resize(n), faint.resize(n);
+        spot.resize(n), key.resize(n), row.resize(n), parent.resize(n), cluster.resize(n), rank.assign(all, kNone), above.assign(n, {0, 0}), faint.resize(n);
         for (u32 i = 0; i < n; i++) row[i] = u32(z[i]), key[i] = u32(z[i] >> 32), rank[row[i]] = i;
         for (u32 i = 0; i < n; i++) {
             u32 o = row[i], t = a.type[o], p = a.up[o];
             // What nobody has proven is see-through, and what is gone is gray.
             u32 c = a.look[o] == 2 ? kGone : a.look[o] ? (color[t] & 0xffffff) | 110u << 24 : color[t];
             spot[i] = {float(x[o] * k + .5), float(y[o] * k + .5), float(size[t] * k), c};
+            if (p != kNone) above[i] = {float(x[p]), float(y[p])};
             cluster[i] = float(a.at[o].r * k);
             faint[i] = u8(255 * std::min(1.f, 6 / std::sqrt(float(p == kNone ? 0 : kin[p]) + 1)));
-            parent[i] = p == kNone ? kNone : rank[p];
+            parent[i] = p == kNone ? kNone : rank[p]; // kNone also if that one isn't shown
         }
         unit_ = n ? std::min_element(spot.begin(), spot.end(), [](auto& p, auto& q) { return p.r < q.r; })->r : 1;
         for (int l = kFirst; l < kLevels; l++) merge(l);
@@ -143,6 +165,8 @@ public:
     }
     float unit() const { return unit_; }
 
+    bool has(u32 r) const { return r < rank.size() && rank[r] != kNone; } // is the node of this row shown?
+
     // compose picks edges and labels for a view and half a screen around it. pixels: how many the edges may touch.
     // g may have grown since build.
     Scene compose(const Graph& g, const Camera& c, double pixels) const {
@@ -187,7 +211,7 @@ public:
         for (u32 i : twigs) if (i * 2654435761u <= keep && s.pixels < tree) twig(i);
         // Links across the tree: a sample from afar, all of them from near.
         auto cross = [&](u32 e) {
-            if (g.src[e] >= rank.size() || g.dst[e] >= rank.size()) return;
+            if (!has(g.src[e]) || !has(g.dst[e])) return;
             u32 a = rank[g.src[e]], b = rank[g.dst[e]];
             if (parent[a] == b || parent[b] == a || g.eprov[e].status() != Status::Active) return;
             float len = std::hypot(spot[a].x - spot[b].x, spot[a].y - spot[b].y) * sc;
@@ -198,7 +222,7 @@ public:
         if (seen * 3 > spot.size()) {
             for (u32 e : sample) {
                 if (s.pixels > pixels || s.lines.size() > 2 * most) break;
-                if (inside(spot[rank[g.src[e]]]) || inside(spot[rank[g.dst[e]]])) cross(e);
+                if (has(g.src[e]) && has(g.dst[e]) && (inside(spot[rank[g.src[e]]]) || inside(spot[rank[g.dst[e]]]))) cross(e);
             }
         } else {
             u32 cut = u32(part * 4294967295.);

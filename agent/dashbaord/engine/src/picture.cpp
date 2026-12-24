@@ -1,6 +1,31 @@
 #include "picture.hpp"
 
 #include <chrono>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+
+Shown Edits::shown(const Graph& g, const Layout& l) const {
+    Shown s;
+    const u32 n = u32(l.at.size());
+    for (auto& [id, to] : moved) if (u32 r = g.find(id); r < n) s.moved.push_back({r, to});
+    if (hidden.empty() && deleted.empty() && !focus) return s;
+    // With a node goes what hangs on it. 1: hidden, 2: out of focus, 3: deleted.
+    s.off.resize(n);
+    for (u64 id : hidden) if (u32 r = g.find(id); r < n) s.off[r] = 1;
+    for (u64 id : deleted) if (u32 r = g.find(id); r < n) s.off[r] = 3;
+    for (u32 i : l.order) if (u32 p = l.up[i]; p != kNone) s.off[i] = std::max(s.off[i], s.off[p]);
+    if (u32 r = focus ? g.find(focus) : kNone; r < n && !s.off[r]) {
+        s.focus = 1;
+        std::vector<char> keep(n);
+        keep[r] = 1;
+        for (u32 i : l.order) if (u32 p = l.up[i]; p != kNone && keep[p]) keep[i] = 1;
+        for (bool in : {false, true}) g.each_edge(r, in, [&](u32, u32 o) { if (o < n) keep[o] = 1; return true; });
+        for (u32 i = 0; i < n; i++) if (!keep[i] && !s.off[i]) s.off[i] = 2;
+    }
+    s.hidden = u32(std::count_if(s.off.begin(), s.off.end(), [](u8 o) { return o == 1 || o == 2; }));
+    return s;
+}
 
 static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -11,6 +36,7 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
     const u64 version = v.version + doing.count; // both only grow, so no two pictures share it
     h.version = version, h.nodes = u32(v.spot.size()), h.edges = g.edges();
     h.x = a.x, h.y = a.y, h.scale = a.scale, h.extent = v.extent, h.unit = v.unit() / v.k;
+    h.hidden = v.hidden, h.focus = v.focus, h.cx = v.cx, h.cy = v.cy;
     auto bytes = [](std::string& s, const auto& items) { s.append(reinterpret_cast<const char*>(items.data()), items.size() * sizeof items[0]); };
     std::string out;
     if (a.flags & kIfNew && a.version == version) {
@@ -56,7 +82,7 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
         u32 all = 0;
         for (bool in : {false, true})
             g.each_edge(row, in, [&](u32 e, u32 o) {
-                if (o >= v.rank.size()) return true;
+                if (!v.has(o)) return true;
                 const Spot& q = v.spot[v.rank[o]];
                 u32 al = g.eprov[e].state() == State::Observed ? 0xe0000000 : 0x70000000;
                 if (links.size() < 4000) links.push_back(move({p.x, p.y, q.x, q.y, (p.color & 0xffffff) | al, (q.color & 0xffffff) | al}));
@@ -76,7 +102,7 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
     std::vector<u32> at_work;
     for (auto& [type, value] : doing.nodes) {
         const u32 ty = g.types.find(type), row = ty == kNone ? kNone : g.find(ty, value);
-        if (row >= v.rank.size()) continue; // the next picture has it
+        if (!v.has(row)) continue; // hidden, or the next picture has it
         const Spot& p = v.spot[v.rank[row]];
         live.push_back({px(p.x, c.x), px(p.y, c.y), float(p.r * c.scale), p.color}), at_work.push_back(v.rank[row]);
     }
@@ -96,7 +122,7 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
 
 Picture::~Picture() {
     if (t_.joinable()) t_.join();
-    save();
+    save(), save_edits();
 }
 
 void Picture::save() {
@@ -107,16 +133,16 @@ void Picture::save() {
 
 // shortcut: places are kept, but the sorted arrays of a View are made anew: 0.4 s for a million nodes, on another thread
 // and at most a sixth of the time. Merge them if live graphs get much larger.
-std::shared_ptr<const View> Picture::build(u64& at) {
-    store_.read([&](const Graph& g) {
+std::shared_ptr<const View> Picture::build(u64& at, const Edits& e) {
+    Shown s = store_.read([&](const Graph& g) {
         at = store_.log_size();
         if (layout_.at.empty()) layout_.load(file_, g);
         saved_ &= layout_.at.size() == g.nodes();
         layout_.update(g);
-        return 0;
+        return e.shown(g, layout_);
     });
     auto v = std::make_shared<View>();
-    v->build(layout_);
+    v->build(layout_, s);
     static std::atomic<u64> made = u64(std::chrono::system_clock::now().time_since_epoch() / std::chrono::microseconds(1)); // a viewer may have seen an earlier engine
     v->version = ++made;
     if (now() - saved_at_ > 10) save();
@@ -138,26 +164,88 @@ void Picture::live(const void* from, std::string_view lines) {
     n.count = live_.count + 1, live_ = std::move(n);
 }
 
+// A line per change: "m ID X Y", "h ID" hidden, "d ID" deleted.
+void Picture::load_edits() {
+    std::ifstream f(file_ + ".edits");
+    char what;
+    u64 id;
+    for (std::string l; std::getline(f, l);) {
+        std::istringstream in(l);
+        double x = 0, y = 0;
+        if (!(in >> what >> std::hex >> id)) continue;
+        if (what == 'h') edits_.hidden.insert(id);
+        if (what == 'd') edits_.deleted.insert(id);
+        if (what == 'm' && in >> x >> y && std::isfinite(x + y)) edits_.moved[id] = {x, y};
+    }
+}
+void Picture::save_edits() {
+    if (edits_saved_) return;
+    const std::string to = file_ + ".edits", tmp = to + ".tmp";
+    std::ofstream f(tmp);
+    f << std::setprecision(9);
+    for (auto& [id, to] : edits_.moved) f << "m " << std::hex << id << " " << to.first << " " << to.second << "\n";
+    for (u64 id : edits_.hidden) f << "h " << std::hex << id << "\n";
+    for (u64 id : edits_.deleted) f << "d " << std::hex << id << "\n";
+    f.close();
+    if (f) edits_saved_ = std::rename(tmp.c_str(), to.c_str()) == 0; // else again with the next answer
+    edits_saved_at_ = now();
+}
+
+// edit does what the user wants with the picked node. m_ is held.
+void Picture::edit(const Ask& a) {
+    const u32 what = a.flags & (kMove | kHide | kDelete | kFocus | kShow | kUndo);
+    if (!what || !view_) return;
+    if (what == kUndo) {
+        if (undo_.empty()) return;
+        edits_ = std::move(undo_.back()), undo_.pop_back();
+    } else {
+        if (what != kShow && !a.picked) return;
+        Edits n = edits_;
+        if (what == kMove) {
+            if (!std::isfinite(a.px + a.py)) return;
+            const u32 row = store_.read([&](const Graph& g) { return g.find(a.picked); });
+            if (!view_->has(row)) return;
+            const auto up = view_->above[view_->rank[row]];
+            const double far = 8 * view_->room;
+            n.moved[a.picked] = {std::clamp(a.px, -far, far) - up.first, std::clamp(a.py, -far, far) - up.second};
+        }
+        if (what == kHide) n.hidden.insert(a.picked);
+        if (what == kDelete) n.deleted.insert(a.picked), n.hidden.erase(a.picked);
+        if (what == kFocus) n.focus = a.picked;
+        if (what == kShow) n.hidden.clear(), n.focus = 0;
+        if ((what == kHide || what == kDelete) && n.focus == a.picked) n.focus = 0;
+        if (what != kMove || a.flags & kFirst) { // a whole move is one step back
+            undo_.push_back(edits_);
+            if (undo_.size() > 50) undo_.erase(undo_.begin());
+        }
+        edits_ = std::move(n);
+    }
+    edit_++, edits_saved_ = false;
+}
+
 std::string Picture::answer(const Ask& a) {
     std::shared_ptr<const View> v;
     Live doing;
     {
         std::lock_guard l(m_);
-        const bool news = view_ && !busy_ && store_.log_size() != at_ && now() - ended_ > std::max(.5, 5 * took_);
+        edit(a);
+        if (!edits_saved_ && (!(a.flags & kMove) || now() - edits_saved_at_ > 1)) save_edits(); // the end of a move: with the next question
+        const double idle = now() - ended_;
+        const bool news = view_ && !busy_ && ((store_.log_size() != at_ && idle > std::max(.5, 5 * took_)) || (edit_ != edit_shown_ && (took_ < .01 || idle > took_)));
         if (!view_ || (news && took_ < .01)) { // a small graph: at once
             double t = now();
-            view_ = build(at_);
+            view_ = build(at_, edits_), edit_shown_ = edit_;
             ended_ = now(), took_ = ended_ - t;
         } else if (news) {
             if (t_.joinable()) t_.join();
             busy_ = true;
-            t_ = std::thread([this] {
+            t_ = std::thread([this, e = edits_, n = edit_] {
                 double t = now();
                 u64 at = 0;
                 std::shared_ptr<const View> v;
-                try { v = build(at); } catch (const std::exception&) {} // out of memory: the old picture stays
+                try { v = build(at, e); } catch (const std::exception&) {} // out of memory: the old picture stays
                 std::lock_guard l(m_);
-                if (v) view_ = v, at_ = at;
+                if (v) view_ = v, at_ = at, edit_shown_ = n;
                 busy_ = false, ended_ = now(), took_ = ended_ - t;
             });
         }

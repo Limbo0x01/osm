@@ -301,7 +301,8 @@ domains, networks, hosts and how each was found, with the leads still open, in `
 
 **See it as a graph:** `/graph acme.test` (or `osm -graph acme.test`) opens a window, and prints an address for your browser. The graph grows while recon goes on; what
 nobody has shown to be theirs is see-through, what is somebody else's is dark gray. Click a node to see its links, right-click a node (or
-press `C`) to copy its name, then right-click in osm to paste it. While the agent works, the node it tests beats, its calls are
+press `C`) to copy its name, then right-click in osm to paste it. Drag a node anywhere: what hangs on it comes along, and it stays there. The right-click menu also
+has **Focus** (only this node and what is around it), **Hide**, **Delete** and **Undo**. Delete takes a node off the graph for good; the agent's memory of it stays. While the agent works, the node it tests beats, its calls are
 listed, and pages and proven findings appear as they come. On a server without a screen it
 prints only the address, and the `ssh -L` command that makes it work on your own computer. `setup.sh` and `/update` build it.
 

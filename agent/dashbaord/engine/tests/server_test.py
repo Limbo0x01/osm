@@ -50,15 +50,15 @@ def host(i):
     return (2, "subdomain", f"h{i}.acme.test", "RESOLVES_TO", "ip", f"10.0.{i // 250}.{i % 250}", OBSERVED)
 
 
-def ask(scale=1.0, flags=0, version=0, picked=0):
-    return struct.pack("<6d2Q2i2I", 0, 0, scale, 1e6, 0, 0, picked, version, 800, 600, flags, 0)
+def ask(scale=1.0, flags=0, version=0, picked=0, px=0, py=0):
+    return struct.pack("<6d2Q2i2I", 0, 0, scale, 1e6, px, py, picked, version, 800, 600, flags, 0)
 
 
 def scene(c, **k):
     kind, b = c.call(3, ask(**k))
     assert kind == 0x83, b
-    h = struct.unpack_from("<10I4f2Q5d2I", b)
-    return dict(same=h[1], nodes=h[7], version=h[14], size=len(b), live=h[21], news=h[22], raw=b)
+    h = struct.unpack_from("<10I4f2Q5d2I2I2d", b)
+    return dict(same=h[1], nodes=h[7], version=h[14], size=len(b), live=h[21], news=h[22], raw=b, hidden=h[23], focus=h[24], picked=h[15], x=h[10], y=h[11])
 
 
 # A picture while the graph grows: it follows, no viewer gets a broken one, and without news it is only a head.
@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as d:
         assert time.time() < until, s
         time.sleep(0.1)
     again = scene(c, flags=4, version=s["version"])
-    assert again["same"] == 1 and again["size"] == 120
+    assert again["same"] == 1 and again["size"] == 144
 
     # What an agent does now: shown at once, named by its node, and over when it hangs up.
     a = Client(d)
@@ -101,6 +101,51 @@ with tempfile.TemporaryDirectory() as d:
     assert scene(c, flags=4, version=now["version"])["live"] == 0
     p.send_signal(signal.SIGTERM)
     assert p.wait(20) == 0 and os.path.getsize(d + "/layout") > 4000 * 32
+
+# What the user does with a node is there for every viewer, can be undone, and is still there after a restart.
+MOVE, FIRST, HIDE, DELETE, FOCUS, SHOW, UNDO = 8, 16, 32, 64, 128, 256, 512
+with tempfile.TemporaryDirectory() as d:
+    p = start(d)
+    c = Client(d)
+    hosts = [f"h{i}.acme.test" for i in range(3)]
+    assert c.call(1, frame(1, 1, [(2, "domain", "acme.test", "CONTAINS", "subdomain", h, OBSERVED) for h in hosts] + [host(i) for i in range(3)]))[0] == 0x81
+    ids = {n["value"]: int(n["id"], 16) for n in c.ask("nodes")["nodes"]}
+    a, b, ip = ids[hosts[0]], ids[hosts[1]], ids["10.0.0.0"]
+    where = lambda n: (lambda s: (s["x"], s["y"]))(scene(c, picked=n))
+    near = lambda p, q: abs(p[0] - q[0]) + abs(p[1] - q[1]) < 0.01
+    assert scene(c)["nodes"] == 7
+    a0, b0, ip0 = where(a), where(b), where(ip)
+    for i, to in enumerate([(5, 5), (20, -10), (40, 30)]):  # a drag, in steps
+        scene(c, flags=MOVE | (0 if i else FIRST), picked=a, px=to[0], py=to[1])
+    assert near(where(a), (40, 30)) and near(where(b), b0)
+    assert near(where(ip), (40 + ip0[0] - a0[0], 30 + ip0[1] - a0[1])), "its address comes along"
+    scene(c, flags=UNDO)
+    assert near(where(a), a0), "the whole drag is one step"
+    scene(c, flags=MOVE | FIRST, picked=a, px=40, py=30)
+    s = scene(c, flags=HIDE, picked=b)
+    assert (s["nodes"], s["hidden"], s["picked"]) == (5, 2, 0), s
+    s = scene(c, flags=FOCUS, picked=a)
+    assert (s["nodes"], s["focus"]) == (3, 1), "the node, its address and its domain"
+    assert scene(c, flags=SHOW)["nodes"] == 7
+    assert scene(c, flags=HIDE, picked=b)["nodes"] == 5
+    s = scene(c, flags=DELETE, picked=ids[hosts[2]])
+    assert (s["nodes"], s["hidden"]) == (3, 2)
+    assert scene(c, flags=HIDE, picked=12345)["nodes"] == 3  # nobody
+    p.send_signal(signal.SIGTERM)
+    assert p.wait(20) == 0
+    p = start(d)
+    c = Client(d)
+    assert scene(c)["nodes"] == 3 and near(where(a), (40, 30))
+    assert c.call(1, frame(1, 2, [host(2), (2, "subdomain", hosts[0], "RESOLVES_TO", "ip", "10.9.9.9", OBSERVED)]))[0] == 0x81
+    until = time.time() + 5
+    while scene(c)["nodes"] != 4:  # what is found anew at a deleted node stays away, the rest comes
+        assert time.time() < until, scene(c)["nodes"]
+        time.sleep(0.05)
+    assert near(where(a), (40, 30))
+    s = scene(c, flags=SHOW)
+    assert (s["nodes"], s["hidden"]) == (6, 0), "what was deleted stays away"
+    p.send_signal(signal.SIGTERM)
+    p.wait(20)
 
 with tempfile.TemporaryDirectory() as d:
     p = start(d)

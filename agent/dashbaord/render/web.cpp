@@ -5,7 +5,7 @@
 
 static Source source;
 static Renderer* r;
-static Hand hand;
+static Desk* desk;
 static bool dirty = true, asked = false;
 static double last, ms;
 
@@ -15,8 +15,9 @@ static bool frame(double, void*) {
     asked = false;
     double now = emscripten_get_now() / 1000, dt = std::min(.05, now - last);
     last = now;
+    Hand& hand = desk->hand;
     bool moving = hand.step(dt, r->head);
-    bool fresh = r->follow(hand.c, now);
+    bool fresh = desk->follow(now);
     if (r->to_copy()) copy_text(r->name().c_str());
     if (dirty || moving || fresh || r->fading(now)) {
         dirty = false;
@@ -58,6 +59,7 @@ static double ratio = 0;
 static void touched() { dirty = true, graph_wake(); }
 static bool resized(int, const EmscriptenUiEvent*, void*) {
     // One pixel of ours is one of the screen, at any zoom of the browser and on any screen.
+    Hand& hand = desk->hand;
     double w, h, now = emscripten_get_device_pixel_ratio();
     emscripten_get_element_css_size("#c", &w, &h);
     hand.size(int(std::lround(w * now)), int(std::lround(h * now)));
@@ -76,24 +78,34 @@ static bool resized(int, const EmscriptenUiEvent*, void*) {
 }
 static bool mouse(int type, const EmscriptenMouseEvent* e, void*) {
     double x = e->clientX * ratio, y = e->clientY * ratio;
-    if (type == EMSCRIPTEN_EVENT_MOUSEDOWN && e->button == 0) hand.press(x, y);
-    else if (type == EMSCRIPTEN_EVENT_MOUSEDOWN && e->button == 2) r->pick(hand.worldx(x), hand.worldy(y), true);
-    else if (type == EMSCRIPTEN_EVENT_MOUSEMOVE) { if (!e->buttons) { hand.release(); return false; } hand.move(x, y); }
-    else if (type == EMSCRIPTEN_EVENT_MOUSEUP && e->button == 0 && hand.release()) r->pick(hand.worldx(x), hand.worldy(y));
+    if (type == EMSCRIPTEN_EVENT_MOUSEDOWN && e->button == 0) desk->left(x, y);
+    else if (type == EMSCRIPTEN_EVENT_MOUSEDOWN && e->button == 2) desk->right(x, y);
+    else if (type == EMSCRIPTEN_EVENT_MOUSEMOVE) {
+        const int was = r->at_item;
+        if (!e->buttons) desk->lost();
+        desk->move(x, y);
+        if (!e->buttons && r->at_item == was) return false;
+    }
+    else if (type == EMSCRIPTEN_EVENT_MOUSEUP && e->button == 0) desk->up(x, y);
     touched();
     return true;
 }
 static bool wheel(int, const EmscriptenWheelEvent* e, void*) {
     double d = e->deltaY * (e->deltaMode == DOM_DELTA_PIXEL ? 1 : e->deltaMode == DOM_DELTA_LINE ? 33 : 400);
+    Hand& hand = desk->hand;
     hand.zoom(std::exp(-std::clamp(d, -300., 300.) * .0026), e->mouse.clientX * ratio, e->mouse.clientY * ratio, r->head, ratio), touched();
     return true;
 }
 static bool key(int, const EmscriptenKeyboardEvent* e, void*) {
+    Hand& hand = desk->hand;
     std::string k = e->key;
+    if (k == "Z" || k == "S" || k == "H" || k == "A" || k == "F") k[0] = char(k[0] + 32);
+    if (k == "z" && (e->ctrlKey || e->metaKey) && !e->altKey) { desk->key(k), touched(); return true; }
     if ((k == "c" || k == "C") && !e->altKey && !e->shiftKey && !r->name().empty()) { copy_text(r->name().c_str()); return true; } // also Ctrl+C
     if (e->ctrlKey || e->metaKey || e->altKey) return false;
     double x = hand.c.w / 2., y = hand.c.h / 2.;
-    if (k == "f") hand.all(r->head);
+    if (k == "Escape") r->menu.clear();
+    else if (k == "Delete" ? desk->key("") : k.size() == 1 && desk->key(k)) {}
     else if (k == "+" || k == "=") hand.zoom(1.3, x, y, r->head, ratio);
     else if (k == "-") hand.zoom(1 / 1.3, x, y, r->head, ratio);
     else if (k == "ArrowLeft") hand.push(-1, 0);
@@ -113,6 +125,7 @@ int main() {
     if (gl <= 0) { EM_ASM({ document.body.textContent = "This browser has no WebGL2."; }); return 1; }
     emscripten_webgl_make_context_current(gl);
     r = new Renderer(source);
+    desk = new Desk(*r);
     r->still = EM_ASM_INT({ return matchMedia("(prefers-reduced-motion: reduce)").matches; });
     last = emscripten_get_now() / 1000;
     resized(0, nullptr, nullptr);
