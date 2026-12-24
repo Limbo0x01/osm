@@ -522,11 +522,11 @@ func TestViewsBelowFollowAnExpand(t *testing.T) {
 
 // Left drag highlights characters; right click copies exactly them, and the status line says where it went.
 // With nothing highlighted, a right click copies the line under the mouse.
-func TestDragHighlightsRightClickCopies(t *testing.T) {
+func TestRightClickCopiesOrPastes(t *testing.T) {
 	c, buf := uiChat(t)
 	dir := t.TempDir()
 	got := filepath.Join(dir, "clip")
-	os.WriteFile(filepath.Join(dir, "xclip"), []byte("#!/bin/sh\ncat > "+got+"\n"), 0o755)
+	os.WriteFile(filepath.Join(dir, "xclip"), []byte("#!/bin/sh\ncase \"$*\" in *-o) exec cat "+got+";; esac\ncat > "+got+"\n"), 0o755)
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH")) // a fake xclip: the real clipboard is not touched
 	c.scr.Print("one two three", "four")
 	c.clickView(5, 1) // press on "t" of "two": no highlight, no copy yet
@@ -544,10 +544,31 @@ func TestDragHighlightsRightClickCopies(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(c.o.Home, ".osm", "clipboard.txt")); string(b) != "two" {
 		t.Fatalf("clipboard.txt %q", b)
 	}
-	c.clickView(1, 2) // a plain click clears the highlight
+	if _, _, ok := c.scr.Selection(); ok {
+		t.Fatal("still highlighted after the copy")
+	}
+	c.clickView(1, 2)
+	c.line.Set("test ")
+	c.rightClick(2, 2) // nothing highlighted: pastes
+	if b, _ := os.ReadFile(got); string(b) != "two" || c.line.Text() != "test two" {
+		t.Fatalf("clipboard %q, input line %q", b, c.line.Text())
+	}
+	os.WriteFile(got, []byte("a\r\nb\n"), 0o600)
+	c.line.Set("")
 	c.rightClick(2, 2)
-	if b, _ := os.ReadFile(got); string(b) != "four" {
-		t.Fatalf("bare right click copied %q", b)
+	if c.line.Text() != "a\nb" {
+		t.Fatalf("pasted %q", c.line.Text())
+	}
+	c.answer = make(chan bool, 1) // a call waits for yes or no: nothing goes on the input line
+	c.rightClick(2, 2)
+	if c.answer = nil; c.line.Text() != "a\nb" {
+		t.Fatalf("pasted during a question: %q", c.line.Text())
+	}
+	os.Remove(got) // no clipboard: osm's last copy
+	c.line.Set("")
+	c.rightClick(2, 2)
+	if c.line.Text() != "two" || !strings.Contains(c.notice, "osm's last copy") {
+		t.Fatalf("pasted %q, notice %q", c.line.Text(), c.notice)
 	}
 	c.clickView(1, 1)
 	c.dragTo(3, 5) // dragged below the history: stops at its last row

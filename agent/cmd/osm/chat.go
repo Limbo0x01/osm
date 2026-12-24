@@ -67,7 +67,7 @@ var commands = []term.Item{
 	{Label: "/tasks", Detail: "the agent's step list for this conversation"},
 	{Label: "/findings", Detail: "what the agent proved (✓) or couldn't (✗), and the files it wrote"},
 	{Label: "/btw", Detail: "<question>  side question on a snapshot of the conversation: answer inline, main thread untouched"},
-	{Label: "/clip", Detail: "show the last right-click copy (also in ~/.osm/clipboard.txt)"},
+	{Label: "/clip", Detail: "show the last copy (also in ~/.osm/clipboard.txt)"},
 	{Label: "/context", Detail: "what fills the context window, part by part"},
 	{Label: "/status", Detail: "version, model, mode, scope, context, folders, jail, MCP servers"},
 	{Label: "/cost", Detail: "tokens this conversation sent and got back"},
@@ -1143,7 +1143,7 @@ func (c *chat) help(name string) {
 			"  the agent can hand a sub-task to a helper with its own context, e.g. \"have a helper enumerate the subdomains\"\n"+
 			"  Alt+Enter or \\ then Enter: new line · Esc or Ctrl-C stops a job · Up/Down: history\n"+
 			"  Ctrl+F: search the conversation · Alt+Up/Down: your previous/next message\n"+
-			"  click ▸ to open a tool's output, right click ▸ copies all of it · drag to select, right click copies")
+			"  click ▸ to open a tool's output, right click ▸ copies all of it · drag to select, right click copies; else it pastes")
 	}
 }
 
@@ -2336,7 +2336,7 @@ func (c *chat) status() string {
 	return ""
 }
 
-// rightClick copies what is highlighted; with nothing highlighted, the line under the mouse. Where the copy
+// rightClick copies what is highlighted and ends the highlight; with nothing highlighted, it pastes. Where the copy
 // landed shows on the status line; it is in ~/.osm/clipboard.txt too, for when no clipboard takes it.
 func (c *chat) rightClick(x, y int) {
 	if p, ok := c.scr.At(x, y); ok { // on an arrow: the whole block, all of its output, not only what shows
@@ -2348,14 +2348,31 @@ func (c *chat) rightClick(x, y int) {
 			return
 		}
 	}
-	if _, _, ok := c.scr.Selection(); !ok {
-		p, ok := c.scr.At(x, y)
-		if !ok {
+	if _, _, ok := c.scr.Selection(); ok {
+		c.copied(c.scr.Yank(), "")
+		c.scr.ClearSelection()
+		return
+	}
+	c.paste()
+}
+
+// paste puts the clipboard's text on the input line, never sending it. Without a clipboard, as on a server: osm's last copy.
+func (c *chat) paste() {
+	if c.answer != nil || c.queued { // no key reaches the input line now
+		return
+	}
+	c.notice = ""
+	text := term.Clipboard()
+	if text == "" {
+		b, _ := os.ReadFile(filepath.Join(c.o.Home, ".osm", "clipboard.txt"))
+		if text = string(b); text == "" {
+			c.notice = "nothing to paste"
 			return
 		}
-		c.scr.SelectLine(p.Line)
+		c.notice = "the clipboard gave no text: pasted osm's last copy"
 	}
-	c.copied(c.scr.Yank(), "")
+	text = strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	c.line.Handle(term.Key{Code: term.Paste, Text: text})
 }
 
 // copied keeps a copy for /clip and ~/.osm/clipboard.txt and says on the status line where it went.
@@ -2376,7 +2393,7 @@ func (c *chat) copied(r term.YankResult, what string) {
 	c.notice = "✓ copied " + what + size + " to " + where
 }
 
-// clip prints the last right-click copy (or the file on disk), for when the
+// clip prints the last copy (or the file on disk), for when the
 // clipboard paths all misbehave.
 func (c *chat) clip() {
 	if c.lastYank.Text != "" {

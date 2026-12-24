@@ -186,7 +186,7 @@ func TestSelectionIsCharacters(t *testing.T) {
 	if _, _, ok := s.Selection(); ok {
 		t.Fatal("a click selected something")
 	}
-	s.SelectLine(2)
+	s.Select(Pos{2, 0}, Pos{2, max(0, len(plain(s.hist[2]))-1)})
 	if r := s.Yank(); r.Text != "tail" {
 		t.Fatalf("line yank: %+v", r)
 	}

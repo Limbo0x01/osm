@@ -40,7 +40,7 @@ sandbox, and it works with any model: Claude, GPT, Gemini, OpenRouter, or one ru
   every command, or plan only.
 - **Proof, not claims.** A flag counts only when a command's real output contains it: ✓ proven, ✗ not.
 - **A terminal UI built for this.** Command output streams live. Click ▸ to open or close any output. Edits show
-  as colored diffs and code is highlighted. Ctrl+F searches the whole session, right-click copies, and wide
+  as colored diffs and code is highlighted. Ctrl+F searches the whole session, right-click copies or pastes, and wide
   terminals get a side panel with the agent's tasks, findings and files.
 - **Works with Caido.** The agent reads your in-scope browsing history, and its requests and proven bugs show up there.
 - **Playbooks for 93 bug and CTF classes** ship with it (SQLi, SSRF, IDOR, JWT, request smuggling, pwn, crypto…,
@@ -294,7 +294,8 @@ domains, networks, hosts and how each was found, with the leads still open, in `
 - Better with keys: `GITHUB_TOKEN` (no rights needed) for code search, and Chaos, GitHub and Shodan keys in subfinder's own config.
 
 **See it as a graph:** `/graph acme.test` (or `osm -graph acme.test`) opens a window, and prints an address for your browser. The graph grows while recon goes on; what
-nobody has shown to be theirs is see-through, what is somebody else's is dark gray. Click a node to see its links, `C` copies its name. While the agent works, the node it tests beats, its calls are
+nobody has shown to be theirs is see-through, what is somebody else's is dark gray. Click a node to see its links, right-click a node (or
+press `C`) to copy its name, then right-click in osm to paste it. While the agent works, the node it tests beats, its calls are
 listed, and pages and proven findings appear as they come. On a server without a screen it
 prints only the address, and the `ssh -L` command that makes it work on your own computer. `setup.sh` and `/update` build it.
 
@@ -556,6 +557,7 @@ Names from other agents work too: `/reset` `/model` `/config` `/usage` `/todos` 
 | click ▸ · Ctrl+O | open or close a command's output |
 | Ctrl+B · Ctrl+N | previous · next output |
 | drag · right-click | select · copy (right-click ▸ copies the whole output) |
+| right-click, nothing selected | paste into the input line |
 | wheel · PageUp/PageDown | scroll |
 | Ctrl+D | quit |
 

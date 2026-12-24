@@ -1,6 +1,7 @@
 package term
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -468,17 +470,6 @@ func (s *Screen) Select(a, b Pos) {
 	s.render()
 }
 
-// SelectLine highlights all of line i.
-func (s *Screen) SelectLine(i int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if i < 0 || i >= len(s.hist) {
-		return
-	}
-	s.a, s.b, s.sel = Pos{i, 0}, Pos{i, max(0, len(plain(s.hist[i]))-1)}, true
-	s.render()
-}
-
 // ClearSelection removes the highlight.
 func (s *Screen) ClearSelection() {
 	s.mu.Lock()
@@ -589,6 +580,23 @@ func ClipboardTool() string {
 	for _, c := range clipTools {
 		if _, err := exec.LookPath(c[0]); err == nil {
 			return c[0]
+		}
+	}
+	return ""
+}
+
+// pasteTools: what reads the clipboard, in the same order (powershell.exe: Windows, from WSL).
+var pasteTools = [][]string{{"wl-paste", "--no-newline", "--type", "text"}, {"xclip", "-selection", "clipboard", "-o"},
+	{"xsel", "--clipboard", "--output"}, {"pbpaste"}, {"powershell.exe", "-NoProfile", "-Command", "Get-Clipboard"}}
+
+// Clipboard gives the system clipboard's text; "" if it has none or no tool can read it.
+func Clipboard() string {
+	for _, c := range pasteTools {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second) // the program that holds it may hang
+		b, err := exec.CommandContext(ctx, c[0], c[1:]...).Output()
+		cancel()
+		if err == nil {
+			return string(b)
 		}
 	}
 	return ""

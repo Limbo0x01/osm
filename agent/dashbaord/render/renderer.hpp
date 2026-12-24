@@ -81,7 +81,8 @@ public:
     bool lost = false; // the engine does not answer
     struct { u64 spots, lines, calls; } stats{};
 
-    void pick(double x, double y) { wish_ = kPick, px_ = x, py_ = y; } // the node there, or none
+    void pick(double x, double y, bool copy = false) { wish_ = kPick, px_ = x, py_ = y, copy_ = copy; } // the node there, or none
+    bool to_copy() { return std::exchange(found_, false); } // the node picked to be copied is known now: copy name()
 
     // follow takes a finished scene in, and asks for another if this one no longer does. It returns whether there is
     // something new to draw. Without a reason of its own it asks four times a second whether the graph has changed.
@@ -92,6 +93,7 @@ public:
             bool was = std::exchange(lost, !take(*s, now, fresh));
             if (lost) coarse_asked_ = !coarse_; // whatever was asked, ask again
             fresh |= was != lost;
+            found_ = std::exchange(copying_, false) && !lost && head.picked;
         }
         if (busy_ || (lost && now - heard_ < 1)) return fresh;
         const Eye& a = asked_;
@@ -100,7 +102,7 @@ public:
         bool other = far || !since_ || px < asked_px_ * .7 || px > asked_px_ * 1.6 || coarse_ != coarse_asked_ || wish_;
         if (!other && now - heard_ < .25) return fresh;
         Ask q{c.x, c.y, c.scale, px, px_, py_, head.picked, head.version, c.w, c.h, wish_ | (coarse_ ? u32(kCoarse) : 0u) | (other ? 0u : u32(kIfNew)), u32(ui_ * 100 + .5f)};
-        asked_ = c, asked_px_ = px, coarse_asked_ = coarse_, wish_ = 0, busy_ = true;
+        asked_ = c, asked_px_ = px, coarse_asked_ = coarse_, wish_ = 0, busy_ = true, copying_ = std::exchange(copy_, false);
         source_.ask(q);
         return fresh;
     }
@@ -164,7 +166,7 @@ private:
     GLuint bg_, spot_, line_, text_, beat_, vao_ = 0, font_ = 0, text_buf_ = 0, links_ = 0;
     Shown shown_[2] = {}; // the scene, and the one before, which fades out
     int cur_ = 0;
-    bool coarse_ = false, coarse_asked_ = false, busy_ = false;
+    bool coarse_ = false, coarse_asked_ = false, busy_ = false, copy_ = false, copying_ = false, found_ = false;
     u32 wish_ = 0;
     double px_ = 0, py_ = 0, since_ = 0, heard_ = 0, copied_ = -9, drawn_ = 0, load_ = .5, asked_px_ = 0;
     Eye asked_;

@@ -201,6 +201,7 @@ static int window(Source::Get get) {
     const Atom clipboard = XInternAtom(x, "CLIPBOARD", False), targets = XInternAtom(x, "TARGETS", False), utf8 = XInternAtom(x, "UTF8_STRING", False);
     XSetErrorHandler([](Display*, XErrorEvent*) { return 0; }); // the one who pastes may be gone by now
     std::string clip;
+    Time clicked = 0;
     XSetWMProtocols(x, win, &gone, 1);
     XMapWindow(x, win);
     EGLSurface s = eglCreateWindowSurface(d, cfg, EGLNativeWindowType(win), nullptr);
@@ -213,7 +214,8 @@ static int window(Source::Get get) {
     hand.size(1600, 950);
     double last = clock_s(), ms = 0;
     bool dirty = true;
-    std::printf("%s\ndrag: move, wheel: zoom, click: a node and its links, C: copy its name, F: everything, Q: quit\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+    auto copy = [&](Time at) { clip = r.name(), XSetSelectionOwner(x, clipboard, win, at), r.copied(clock_s()); };
+    std::printf("%s\ndrag: move, wheel: zoom, click: a node and its links, right click or C: copy its name, F: everything, Q: quit\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
     for (;;) {
         while (XPending(x)) {
             XEvent e;
@@ -225,7 +227,7 @@ static int window(Source::Get get) {
                 KeySym k = XLookupKeysym(&e.xkey, 0);
                 if (k == XK_q || k == XK_Escape) return 0;
                 if (k == XK_f) hand.all(r.head);
-                if (k == XK_c && !r.name().empty()) clip = r.name(), XSetSelectionOwner(x, clipboard, win, e.xkey.time), r.copied(clock_s());
+                if (k == XK_c && !r.name().empty()) copy(e.xkey.time);
             }
             if (e.type == SelectionRequest) { // somebody pastes what was copied here
                 auto& q = e.xselectionrequest;
@@ -239,12 +241,14 @@ static int window(Source::Get get) {
             }
             if (e.type == ButtonPress && e.xbutton.button == 1) hand.press(e.xbutton.x, e.xbutton.y);
             if (e.type == ButtonPress && (e.xbutton.button == 4 || e.xbutton.button == 5)) hand.zoom(e.xbutton.button == 4 ? 1.3 : 1 / 1.3, e.xbutton.x, e.xbutton.y, r.head);
+            if (e.type == ButtonPress && e.xbutton.button == 3) clicked = e.xbutton.time, r.pick(hand.worldx(e.xbutton.x), hand.worldy(e.xbutton.y), true);
             if (e.type == ButtonRelease && e.xbutton.button == 1 && hand.release()) r.pick(hand.worldx(e.xbutton.x), hand.worldy(e.xbutton.y));
             if (e.type == MotionNotify) hand.move(e.xmotion.x, e.xmotion.y);
         }
         double now = clock_s(), dt = std::min(.05, now - last);
         last = now;
         bool moving = hand.step(dt, r.head), fresh = r.follow(hand.c, now);
+        if (r.to_copy()) copy(clicked);
         if (!dirty && !moving && !fresh && !r.fading(now)) { // nothing changes: no work at all
             pollfd p{ConnectionNumber(x), POLLIN, 0};
             poll(&p, 1, r.waiting() ? 4 : r.live() && !r.still ? 15 : 250);

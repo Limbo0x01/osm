@@ -9,12 +9,15 @@ static Hand hand;
 static bool dirty = true, asked = false;
 static double last, ms;
 
+EM_JS(void, copy_text, (const char* s), { navigator.clipboard.writeText(UTF8ToString(s)).then(() => _graph_copied(), () => {}); });
+
 static bool frame(double, void*) {
     asked = false;
     double now = emscripten_get_now() / 1000, dt = std::min(.05, now - last);
     last = now;
     bool moving = hand.step(dt, r->head);
     bool fresh = r->follow(hand.c, now);
+    if (r->to_copy()) copy_text(r->name().c_str());
     if (dirty || moving || fresh || r->fading(now)) {
         dirty = false;
         auto t = emscripten_get_now();
@@ -51,8 +54,6 @@ EM_JS(void, draw_letters, (double ui, int w, int h, void* to, float* advance), {
     for (let i = 0; i < d.length / 4; i++) HEAPU8[to + i] = d[4 * i + 3];
 });
 
-EM_JS(void, copy_text, (const char* s), { navigator.clipboard.writeText(UTF8ToString(s)).then(() => _graph_copied(), () => {}); });
-
 static double ratio = 0;
 static void touched() { dirty = true, graph_wake(); }
 static bool resized(int, const EmscriptenUiEvent*, void*) {
@@ -76,6 +77,7 @@ static bool resized(int, const EmscriptenUiEvent*, void*) {
 static bool mouse(int type, const EmscriptenMouseEvent* e, void*) {
     double x = e->clientX * ratio, y = e->clientY * ratio;
     if (type == EMSCRIPTEN_EVENT_MOUSEDOWN && e->button == 0) hand.press(x, y);
+    else if (type == EMSCRIPTEN_EVENT_MOUSEDOWN && e->button == 2) r->pick(hand.worldx(x), hand.worldy(y), true);
     else if (type == EMSCRIPTEN_EVENT_MOUSEMOVE) { if (!e->buttons) { hand.release(); return false; } hand.move(x, y); }
     else if (type == EMSCRIPTEN_EVENT_MOUSEUP && e->button == 0 && hand.release()) r->pick(hand.worldx(x), hand.worldy(y));
     touched();
@@ -116,6 +118,7 @@ int main() {
     resized(0, nullptr, nullptr);
     emscripten_set_resize_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, false, resized);
     emscripten_set_mousedown_callback("#c", nullptr, false, mouse);
+    EM_ASM({ document.getElementById("c").oncontextmenu = () => false; }); // a right click copies
     emscripten_set_mousemove_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, false, mouse);
     emscripten_set_mouseup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, false, mouse);
     emscripten_set_wheel_callback("#c", nullptr, false, wheel);

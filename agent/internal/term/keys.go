@@ -47,7 +47,7 @@ const (
 	PageDn   // Page Down
 	DragMove // left button held, mouse moved (1002 motion): extend the selection to X, Y
 	DragEnd  // left button released (final 'm'): selection stays highlighted
-	RClick   // right button press: copy the selection (or the line under the cursor)
+	RClick   // right button press: copy the selection, or paste
 )
 
 // Key is one key press; Rune for Code Rune, Text for a bracketed paste (newlines normalized to "\n"),
