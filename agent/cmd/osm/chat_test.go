@@ -217,7 +217,7 @@ func TestJobSolvesAndShowsVerdict(t *testing.T) {
 	r.typeKeys("n") // decline the lesson offer
 	r.waitFor(t, "lesson? y: yes · n: no n")
 	r.exit(t)
-	if !strings.Contains(r.screen(), "▸ $ base64 -d cipher.txt") {
+	if !strings.Contains(r.screen(), "● Bash(base64 -d cipher.txt)") {
 		t.Fatalf("tool call not shown:\n%s", r.screen())
 	}
 	if m, _ := filepath.Glob(filepath.Join(r.opts.Home, ".osm", "runs", "*", "audit.jsonl")); len(m) != 1 {
@@ -424,7 +424,7 @@ func TestChatStreamsTheAnswerOnce(t *testing.T) {
 	if n := strings.Count(out, "first line"); n != 1 {
 		t.Fatalf("answer printed %d times:\n%s", n, out)
 	}
-	if !strings.Contains(out, "▸ $ cat cipher.txt") || !strings.Contains(out, "T1NNe2luX3RoZV9ib3h9") {
+	if !strings.Contains(out, "● Bash(cat cipher.txt)") || !strings.Contains(out, "T1NNe2luX3RoZV9ib3h9") {
 		t.Fatalf("streamed tool call not run:\n%s", out)
 	}
 }
@@ -436,12 +436,11 @@ func TestToolViewExpandToggle(t *testing.T) {
 	r := newChat(t, "", reply("", "seq 1 10"), reply("done", ""))
 	r.start()
 	r.typeKeys("list ten\r")
-	r.waitFor(t, "… +5 lines · click ▸ to expand") // collapsed: header + first 5
+	r.waitFor(t, "… +7 lines (click ● to expand)") // collapsed: header + first 3
 	r.typeKeys("\x0f")                             // Ctrl+O: expand the last view
-	r.waitFor(t, "▾ $ seq 1 10")
-	r.waitFor(t, "▴ click the arrow to collapse")
+	r.waitFor(t, "▴ click to collapse")
 	r.typeKeys("\x0f") // collapse again
-	for end := time.Now().Add(5 * time.Second); strings.Count(r.screen(), "… +5 lines") < 2; time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(5 * time.Second); strings.Count(r.screen(), "… +7 lines") < 2; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("never collapsed again")
 		}
@@ -450,7 +449,7 @@ func TestToolViewExpandToggle(t *testing.T) {
 	r.waitFor(t, "done")
 	r.exit(t)
 	out := r.transcript() // in place: one copy of the view, collapsed
-	if strings.Count(out, "▸ $ seq 1 10") != 1 || strings.Contains(out, "▾") || strings.Contains(out, "\n  10\n") {
+	if strings.Count(out, "● Bash(seq 1 10)") != 1 || strings.Contains(out, "▴") || strings.Contains(out, "\n     10\n") {
 		t.Fatalf("transcript:\n%s", out)
 	}
 }
@@ -465,39 +464,39 @@ func uiChat(t *testing.T) (*chat, *bytes.Buffer) {
 	return c, &buf
 }
 
-// Only the arrows toggle: ▸ on the header opens the view in place, ▾ or the ▴ on its last line closes it.
+// Only the buttons toggle: the ● on the header opens and closes the view in place, the ▴ on its last line closes it.
 // A click or drag anywhere else in the block selects text, header and "+N lines" line included.
 func TestOnlyTheArrowToggles(t *testing.T) {
 	c, _ := uiChat(t)
 	c.scr.Print("banner")                                                         // row 1
-	c.addView(toolView{tool: "run_shell", input: "seq 1 10", out: lines(10)}, 80) // rows 2..8: header, 5 lines, "+5 lines"
-	if v := c.views[0]; v.start != 1 || v.span != 7 || v.more {
+	c.addView(toolView{tool: "run_shell", input: "seq 1 10", out: lines(10)}, 80) // rows 2..6: header, 3 lines, "+7 lines"
+	if v := c.views[0]; v.start != 1 || v.span != 5 || v.more {
 		t.Fatalf("collapsed: %+v", v)
 	}
-	for _, xy := range [][2]int{{2, 2}, {6, 2}, {5, 8}, {3, 5}} { // header text, its input, "+5 lines", an output line
+	for _, xy := range [][2]int{{2, 2}, {8, 2}, {8, 6}, {6, 4}} { // header text, its input, "+7 lines", an output line
 		c.clickView(xy[0], xy[1])
 		if c.views[0].open || !c.dragging {
 			t.Fatalf("click at %v toggled (open %v) or didn't start a selection", xy, c.views[0].open)
 		}
 	}
-	c.clickView(3, 2) // header, on the "$"
+	c.clickView(3, 2) // header, on its name
 	c.dragTo(12, 2)   // drag along it: highlights, doesn't toggle
 	if lo, hi, ok := c.scr.Selection(); !ok || lo != (term.Pos{Line: 1, Col: 2}) || hi != (term.Pos{Line: 1, Col: 12}) || c.views[0].open {
 		t.Fatalf("drag over the header: %v %v %v open %v", lo, hi, ok, c.views[0].open)
 	}
-	c.clickView(1, 2) // the ▸ itself (column 1)
+	c.clickView(1, 2) // the ● itself (column 1)
 	if v := c.views[0]; !v.open || v.span != 12 || !v.more || c.scr.HistLen() != 13 {
 		t.Fatalf("after the arrow: open %v span %d more %v hist %d", v.open, v.span, v.more, c.scr.HistLen())
 	}
 	if _, _, ok := c.scr.Selection(); ok {
 		t.Fatal("a toggle click left a selection")
 	}
-	c.clickView(1, 13) // the last line's text, not its ▴ (column 3)
+	c.clickView(1, 13) // the last line's text, not its ▴ (column 6)
 	if !c.views[0].open {
 		t.Fatal("the collapse line's text toggled")
 	}
-	c.clickView(3, 13) // its ▴
-	if v := c.views[0]; v.open || v.span != 7 || c.scr.HistLen() != 8 {
+	c.clickView(6, 13) // its ▴
+	if v := c.views[0]; v.open || v.span != 5 || c.scr.HistLen() != 6 {
 		t.Fatalf("after the bottom arrow: open %v span %d hist %d", v.open, v.span, c.scr.HistLen())
 	}
 }
@@ -506,16 +505,16 @@ func TestOnlyTheArrowToggles(t *testing.T) {
 // history isn't corrupted (it used to splice at the stale index).
 func TestViewsBelowFollowAnExpand(t *testing.T) {
 	c, _ := uiChat(t)
-	c.addView(toolView{tool: "run_shell", input: "first", out: lines(8)}, 80)  // hist 0..6
-	c.addView(toolView{tool: "run_shell", input: "second", out: lines(8)}, 80) // hist 7..13
+	c.addView(toolView{tool: "run_shell", input: "first", out: lines(8)}, 80)  // hist 0..4
+	c.addView(toolView{tool: "run_shell", input: "second", out: lines(8)}, 80) // hist 5..9
 	c.toggleView(0)
-	if c.views[1].start != 7+(10-7) {
-		t.Fatalf("second view start %d after the first grew by 3", c.views[1].start)
+	if c.views[1].start != 5+(10-5) {
+		t.Fatalf("second view start %d after the first grew by 5", c.views[1].start)
 	}
 	c.toggleView(1)
 	c.toggleView(0)
 	c.toggleView(1)
-	if c.views[0].start != 0 || c.views[1].start != 7 || c.scr.HistLen() != 14 {
+	if c.views[0].start != 0 || c.views[1].start != 5 || c.scr.HistLen() != 10 {
 		t.Fatalf("after toggling back: starts %d %d hist %d", c.views[0].start, c.views[1].start, c.scr.HistLen())
 	}
 }
@@ -692,7 +691,7 @@ func TestEscStopsAJob(t *testing.T) {
 	r := newChat(t, "", reply("", "sleep 8"))
 	r.start()
 	r.typeKeys("wait a bit\r")
-	r.waitFor(t, "Esc stops")
+	r.waitFor(t, "esc to interrupt")
 	r.typeKeys("\x1b")
 	r.waitFor(t, "stopped (Esc)")
 	r.exit(t)
@@ -798,7 +797,7 @@ func TestTypingDuringAJobIsKept(t *testing.T) {
 	r := newChat(t, "", reply("", "sleep 2"))
 	r.start()
 	r.typeKeys("wait\r")
-	r.waitFor(t, "Esc stops")
+	r.waitFor(t, "esc to interrupt")
 	r.typeKeys("/new\r") // queued while the job runs
 	r.waitFor(t, "queued")
 	r.waitFor(t, "new conversation")
@@ -814,7 +813,7 @@ func TestMessageDuringAJobReachesTheModel(t *testing.T) {
 	r := newChat(t, "", reply("", "sleep 1"), reply("ok-blue", ""), reply("", "sleep 9"), reply("last-one", ""))
 	r.start()
 	r.typeKeys("paint it\r")
-	r.waitFor(t, "Esc stops")
+	r.waitFor(t, "esc to interrupt")
 	r.typeKeys("make it blue\r")
 	r.waitFor(t, "sent at the next step")
 	r.waitFor(t, "ok-blue")
@@ -907,7 +906,7 @@ func TestStoppedRequestIsMarked(t *testing.T) {
 	r := newChat(t, "", reply("", "sleep 8"))
 	r.start()
 	r.typeKeys("count slowly\r")
-	r.waitFor(t, "Esc stops")
+	r.waitFor(t, "esc to interrupt")
 	r.typeKeys("\x1b")
 	r.waitFor(t, "stopped")
 	r.typeKeys("something else\r")
@@ -1271,7 +1270,7 @@ func TestChatDelegatesAndShowsTheHelper(t *testing.T) {
 	r.start()
 	r.typeKeys("look into it\r")
 	r.waitFor(t, "main-done")
-	if strings.Contains(r.screen(), "  ▸ $ cat cipher.txt") {
+	if strings.Contains(r.screen(), "  ● Bash(cat cipher.txt)") {
 		t.Fatal("the helper's call is in the history")
 	}
 	r.typeKeys("/agents\r", "/agents 1\r")
@@ -1281,9 +1280,9 @@ func TestChatDelegatesAndShowsTheHelper(t *testing.T) {
 	r.exit(t)
 	tools, _ := json.Marshal(r.fake.bodies[0]["tools"])
 	out := r.screen()
-	if !strings.Contains(string(tools), `"delegate"`) || !strings.Contains(out, "  ▸ $ cat cipher.txt") ||
+	if !strings.Contains(string(tools), `"delegate"`) || !strings.Contains(out, "  ● Bash(cat cipher.txt)") ||
 		!strings.Contains(out, "agent 1 already ended") || !strings.Contains(out, "1 tool calls") ||
-		!strings.Contains(out, "▸ delegate  read cipher.txt") {
+		!strings.Contains(out, "● Agent(read cipher.txt)") {
 		t.Fatalf("tools %s\nscreen: %s", tools, out)
 	}
 }
@@ -1351,7 +1350,7 @@ func TestBusyModelServerIsShown(t *testing.T) {
 	r := newChat(t, `{"provider":{"local":{"options":{"baseURL":"`+busy.URL+`/v1"}}}}`)
 	r.start()
 	r.typeKeys("hi\r")
-	r.waitFor(t, "asking again in 2s: model server: HTTP 503:")
+	r.waitFor(t, "Asking again in 2s: model server: HTTP 503:")
 	r.typeKeys("\x1b")
 	r.waitFor(t, "stopped (Esc)")
 	r.exit(t)
@@ -1436,7 +1435,7 @@ func TestChatLoadsFileToolsOnDemand(t *testing.T) {
 	if !strings.Contains(string(first), `"load"`) || strings.Contains(string(first), `"read"`) || !strings.Contains(string(second), `"read"`) {
 		t.Fatalf("tools before %s\nafter %s", first, second)
 	}
-	if !strings.Contains(r.fake.sent(t, 2), "T1NNe2luX3RoZV9ib3h9") || !strings.Contains(r.screen(), "▸ read  cipher.txt") {
+	if !strings.Contains(r.fake.sent(t, 2), "T1NNe2luX3RoZV9ib3h9") || !strings.Contains(r.screen(), "● Read(cipher.txt)") {
 		t.Fatalf("read result not sent or not shown:\n%s", r.screen())
 	}
 }
@@ -1572,15 +1571,15 @@ func TestMCPAddSavesTheServer(t *testing.T) {
 	}
 }
 
-// run_shell shows as "$ command": a long one is cut to its first line closed and shown whole open.
+// run_shell shows as Bash(command): a long one is cut to its first line closed and shown whole open.
 func TestShellViewShowsTheCommand(t *testing.T) {
 	c, _ := uiChat(t)
 	v := toolView{tool: "run_shell", cmd: []string{"cat > a.py <<'EOF'", "print(1)", "EOF"}, out: []string{"(exit code 0, no output)"}}
-	if got := plainLines(c.viewLines(&v, 80)); strings.Join(got, "\n") != "▸ $ cat > a.py <<'EOF'  (+2 lines)\n  (exit code 0, no output)" {
+	if got := plainLines(c.viewLines(&v, 80)); strings.Join(got, "\n") != "● Bash(cat > a.py <<'EOF'  … +2 lines)\n  ⎿  (exit code 0, no output)" {
 		t.Fatalf("closed:\n%s", strings.Join(got, "\n"))
 	}
 	v.open = true
-	if got := plainLines(c.viewLines(&v, 80)); strings.Join(got, "\n") != "▾ $ cat > a.py <<'EOF'\n    print(1)\n    EOF\n  (exit code 0, no output)\n  ▴ click the arrow to collapse" || !v.more {
+	if got := plainLines(c.viewLines(&v, 80)); strings.Join(got, "\n") != "● Bash(cat > a.py <<'EOF'\n      print(1)\n      EOF)\n  ⎿  (exit code 0, no output)\n     ▴ click to collapse" || !v.more {
 		t.Fatalf("open:\n%s", strings.Join(got, "\n"))
 	}
 	c.scr = term.NewScreen(&bytes.Buffer{}, true) // colored: the command like zsh, a read file by its language
@@ -1623,14 +1622,14 @@ func TestFindGoesThroughMatchesAndOpensViews(t *testing.T) {
 	c, _ := uiChat(t)
 	c.keys = make(chan term.Key, 64)
 	c.scr.Print("the secret is near")                                                            // line 0
-	c.addView(toolView{tool: "run_shell", input: "seq", out: append(lines(8), "SECRET=42")}, 80) // 1..7, the match hidden
-	c.scr.Print("no secret here")                                                                // line 8
+	c.addView(toolView{tool: "run_shell", input: "seq", out: append(lines(8), "SECRET=42")}, 80) // 1..5, the match hidden
+	c.scr.Print("no secret here")                                                                // line 6
 	for _, r := range "secret" {
 		c.keys <- term.Key{Code: term.Rune, Rune: r}
 	}
 	c.keys <- term.Key{Code: term.Esc}
 	c.find()
-	if lo, _, ok := c.scr.Selection(); !ok || lo != (term.Pos{Line: 8, Col: 3}) || c.views[0].open {
+	if lo, _, ok := c.scr.Selection(); !ok || lo != (term.Pos{Line: 6, Col: 3}) || c.views[0].open {
 		t.Fatalf("newest match: %v %v, view open %v", lo, ok, c.views[0].open)
 	}
 	for _, r := range "secret" {
@@ -1640,7 +1639,7 @@ func TestFindGoesThroughMatchesAndOpensViews(t *testing.T) {
 	c.keys <- term.Key{Code: term.Esc}
 	c.find()
 	v := c.views[0]
-	if lo, hi, ok := c.scr.Selection(); !v.open || !ok || lo != (term.Pos{Line: v.start + 9, Col: 2}) || hi.Col != 8 { // "  SECRET=42": hi is one past
+	if lo, hi, ok := c.scr.Selection(); !v.open || !ok || lo != (term.Pos{Line: v.start + 9, Col: 5}) || hi.Col != 11 { // "     SECRET=42": hi is one past
 		t.Fatalf("hidden match: view open %v, selection %v %v %v", v.open, lo, hi, ok)
 	}
 }
@@ -1654,7 +1653,7 @@ func TestLiveRunShowsWhileRunning(t *testing.T) {
 	}
 	io.WriteString(w, "Starting Nmap\nscan 10%\rscan 55%")
 	got := plainLines(c.liveLines(80))
-	if len(got) != 3 || !strings.HasPrefix(got[0], "▸ $ nmap -p- t  ⋯ 0.0s") || got[1] != "  Starting Nmap" || got[2] != "  scan 55%" {
+	if len(got) != 3 || !strings.HasPrefix(got[0], "● Bash(nmap -p- t)  0.0s") || got[1] != "  ⎿  Starting Nmap" || got[2] != "     scan 55%" {
 		t.Fatalf("live:\n%s", strings.Join(got, "\n"))
 	}
 	w.Close()
@@ -1667,11 +1666,11 @@ func TestLiveRunShowsWhileRunning(t *testing.T) {
 func TestHeaderStatusAndStatusLine(t *testing.T) {
 	c, _ := uiChat(t)
 	v := toolView{tool: "run_shell", cmd: []string{"false"}, out: []string{"(exit code 1, no output)"}, res: tools.Result{Ran: true, Exit: 1, Took: 1500 * time.Millisecond}}
-	if got := plainLines(c.viewLines(&v, 80))[0]; got != "▸ $ false  ✗ exit 1 · 1.5s" {
+	if got := plainLines(c.viewLines(&v, 80))[0]; got != "● Bash(false)  ✗ exit 1 · 1.5s" {
 		t.Fatalf("failed header: %q", got)
 	}
 	v.res.Exit = 0
-	if got := plainLines(c.viewLines(&v, 80))[0]; got != "▸ $ false  ✓ 1.5s" {
+	if got := plainLines(c.viewLines(&v, 80))[0]; got != "● Bash(false)  1.5s" {
 		t.Fatalf("ok header: %q", got)
 	}
 	c.mode = "yolo"
@@ -1714,7 +1713,7 @@ func TestEditAndWriteShowTheChange(t *testing.T) {
 	r.waitFor(t, "edited-done")
 	r.exit(t)
 	out := r.transcript()
-	for _, want := range []string{"▸ write  s.py (2 lines)", "  1\timport os", "▸ edit  s.py  +2 -1", "  - print('hi')", "  + print('bye')", "  + print(os.name)"} {
+	for _, want := range []string{"● Write(s.py (2 lines))", "  ⎿  1\timport os", "● Update(s.py  +2 -1)", "  ⎿  - print('hi')", "     + print('bye')", "     + print(os.name)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -1725,7 +1724,7 @@ func TestEditAndWriteShowTheChange(t *testing.T) {
 }
 
 // The question's buttons take clicks: [ run ] runs, [ skip ] doesn't, [ always ] runs and turns asking off;
-// the button line then says what was chosen. Right click on an arrow copies the whole block.
+// the button line then says what was chosen. Right click on a ● copies the whole block.
 func TestAskButtonsAndBlockCopy(t *testing.T) {
 	c, _ := uiChat(t)
 	dir := t.TempDir()
@@ -1753,13 +1752,13 @@ func TestAskButtonsAndBlockCopy(t *testing.T) {
 		}
 	}
 	c.addView(toolView{tool: "run_shell", cmd: []string{"seq 1 9"}, out: lines(9)}, 80)
-	c.rightClick(1, c.scr.ContentRows()-6) // the header's arrow (header, 5 lines, "+4 lines" are the last 7 rows)
+	c.rightClick(1, c.scr.ContentRows()-4) // the header's ● (header, 3 lines, "+6 lines" are the last 5 rows)
 	if b, _ := os.ReadFile(filepath.Join(dir, "clip")); string(b) != "$ seq 1 9\n1\n2\n3\n4\n5\n6\n7\n8\n9" || !strings.Contains(c.notice, "the whole block, 10 lines") {
 		t.Fatalf("block copy %q, notice %q", b, c.notice)
 	}
 }
 
-// The view Ctrl+O acts on has its arrow reversed; a newer view, or Ctrl+B, moves the mark.
+// Ctrl+O acts on the newest view; Ctrl+B moves to an older one, whose ● is then reversed until a new view comes.
 func TestSelectedViewArrowIsMarked(t *testing.T) {
 	c, _ := uiChat(t)
 	var buf bytes.Buffer
@@ -1768,14 +1767,18 @@ func TestSelectedViewArrowIsMarked(t *testing.T) {
 	c.addView(toolView{tool: "run_shell", cmd: []string{"one"}, out: lines(2)}, 80)
 	c.addView(toolView{tool: "run_shell", cmd: []string{"two"}, out: lines(2)}, 80)
 	marked := func(i int) bool {
-		return strings.HasPrefix(c.viewLines(&c.views[i], 80)[0], "\x1b[7;36m▸")
+		return strings.HasPrefix(c.viewLines(&c.views[i], 80)[0], "\x1b[7;36m●")
 	}
-	if marked(0) || !marked(1) || !c.views[1].mark || c.views[0].mark {
-		t.Fatal("the newest view should carry the mark, only it")
+	if marked(0) || marked(1) || c.sel != 1 {
+		t.Fatal("the newest view should be selected, with no mark yet")
 	}
 	c.navView(-1)
 	if !marked(0) || marked(1) || c.sel != 0 {
 		t.Fatal("Ctrl+B should move the mark to the older view")
+	}
+	c.addView(toolView{tool: "run_shell", cmd: []string{"three"}, out: lines(2)}, 80)
+	if marked(0) || c.sel != 2 || c.views[2].start != 6 {
+		t.Fatalf("a new view should take over: marked %v, selected %d, at line %d", marked(0), c.sel, c.views[2].start)
 	}
 }
 
@@ -1837,9 +1840,13 @@ func TestStreamedTableDrawnOnce(t *testing.T) {
 func TestMarkMoveKeepsTheTail(t *testing.T) {
 	c, _ := uiChat(t)
 	c.addView(toolView{tool: "run_shell", cmd: []string{"one"}, out: lines(3)}, 80)
+	c.navView(0)
+	if c.selectView(0); !c.views[0].mark {
+		t.Fatal("the view you moved to isn't marked")
+	}
 	c.scr.Print(lines(60)...)
 	c.addView(toolView{tool: "run_shell", cmd: []string{"two"}, out: lines(3)}, 80)
-	if c.scr.Offset() != 0 || c.views[0].mark || !c.views[1].mark {
+	if c.scr.Offset() != 0 || c.views[0].mark || c.views[1].start != 64 {
 		t.Fatalf("offset %d after a new view (marks %v %v)", c.scr.Offset(), c.views[0].mark, c.views[1].mark)
 	}
 }
@@ -1966,12 +1973,12 @@ func TestMultiLineTextIsSeveralLines(t *testing.T) {
 	c.submit()
 	c.line.Set("!echo a\necho b")
 	c.submit()
-	for want, line := range map[string]int{"☐ walk the ids": 1, "> first": 2, "  second": 3, "> !echo a": 4, "  echo b": 5} {
+	for want, line := range map[string]int{"☐ walk the ids": 1, "> first": 3, "  second": 4, "> !echo a": 6, "  echo b": 7} {
 		if hits := c.scr.Find(want); len(hits) != 1 || hits[0] != (term.Pos{Line: line}) {
 			t.Errorf("%q: %v, want line %d", want, hits, line)
 		}
 	}
-	if len(c.turns) != 2 || c.turns[1] != 4 {
+	if len(c.turns) != 2 || c.turns[1] != 6 {
 		t.Fatalf("turns %v", c.turns)
 	}
 }
@@ -2197,5 +2204,29 @@ func TestYoloStillAsksBeforeAChange(t *testing.T) {
 	c.eng = &loop.Engine{Tools: &tools.Tools{}}
 	if _, asked := asked("request_as", write, 'n'); !asked {
 		t.Error("a new conversation starts without the permission")
+	}
+}
+
+// What the model says has a ● in front and its other lines under it, a blank line apart, however it streams in; a
+// call that osm refused is red.
+func TestWordsAndCallsAreToldApart(t *testing.T) {
+	c, buf := uiChat(t)
+	for _, part := range []string{"First ", "line\nsecond", " line\n\n- a point"} {
+		c.stream(false, part)
+	}
+	c.endReply()
+	c.render(loop.Event{Kind: "tool", Tool: "recon_note", Args: `{"id":72,"verdict":"yes","proof":"x"}`, Out: "(not run: no recorded answer holds that text)"})
+	c.scr.Close() // prints the history
+	if out := ansiRE.ReplaceAllString(buf.String(), ""); !strings.Contains(out, "\n● First line\n  second line\n\n  • a point\n\n● Recon note(#72 yes)\n  ⎿  (not run: ") {
+		t.Fatalf("screen:\n%s", out)
+	}
+	c.scr = term.NewScreen(&bytes.Buffer{}, true)
+	if got := c.viewLines(&c.views[0], 80)[0]; !strings.HasPrefix(got, "\x1b[31m●") {
+		t.Fatalf("a refused call isn't red: %q", got)
+	}
+	for tool, want := range map[string]string{"recon_lookup": "Recon lookup", "read": "Read", "mcp__burp__send_request": "mcp__burp__send_request"} {
+		if got := toolName(tool); got != want {
+			t.Errorf("toolName(%s) = %q", tool, got)
+		}
 	}
 }

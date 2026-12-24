@@ -78,7 +78,7 @@ func onScreen(b []byte) string {
 	return strings.ToValidUTF8(s, "\uFFFD")
 }
 
-// liveLines draws the running commands: "▸ $ cmd  ⋯ 12s" and the output's last lines. Caller holds c.mu.
+// liveLines draws the running commands: "● Bash(cmd)  12s" and the output's last lines. Caller holds c.mu.
 func (c *chat) liveLines(w int) []string {
 	s, n := c.scr, liveTail
 	if len(c.live) > 1 {
@@ -90,20 +90,22 @@ func (c *chat) liveLines(w int) []string {
 			out = append(out, s.Style(term.Dim, fmt.Sprintf("  … %d more running", len(c.live)-3)))
 			break
 		}
-		clock := "  ⋯ " + took(time.Since(l.start))
-		head := s.Style(term.Cyan, "▸") + s.Style(term.Bold, " "+l.tool) + " " + s.Style(term.Plain, term.Cut(toolInput(l.tool, l.args), w-len(l.tool)-4-len(clock)))
+		clock, name := "  "+took(time.Since(l.start)), toolName(l.tool)
+		dot := map[bool]string{true: "●", false: " "}[time.Since(l.start).Milliseconds()/600%2 == 0] // blinks: it runs
+		head := s.Style(term.Yellow, dot) + s.Style(term.Bold, " "+name) + "("
 		if cmd := shellCmd(l.tool, l.args); cmd != nil {
-			more := map[bool]string{true: "  (+" + nLines(len(cmd)-1) + ")", false: ""}[len(cmd) > 1]
-			head = s.Style(term.Cyan, "▸") + s.Style(term.Dim, " $") + " " +
-				s.Code(term.NewHighlighter("sh"), cmd[0], w-4-term.StrWidth(more)-term.StrWidth(clock)) + s.Style(term.Dim, more)
+			more := map[bool]string{true: "  … +" + nLines(len(cmd)-1) + ")", false: ")"}[len(cmd) > 1]
+			head += s.Code(term.NewHighlighter("sh"), cmd[0], w-3-term.StrWidth(name+more+clock)) + s.Style(term.Dim, more)
+		} else {
+			head += s.Style(term.Plain, term.Cut(toolInput(l.tool, l.args), w-4-term.StrWidth(name+clock))) + ")"
 		}
-		out = append(out, head+s.Style(term.Yellow, clock))
+		out = append(out, head+s.Style(term.Dim, clock))
 		tail := l.tail
 		if p := onScreen(l.part); p != "" {
 			tail = append(slices.Clip(tail), p)
 		}
-		for _, t := range tail[max(0, len(tail)-n):] {
-			out = append(out, s.Style(term.Dim, "  "+term.Cut(t, w-2)))
+		for i, t := range tail[max(0, len(tail)-n):] {
+			out = append(out, s.Style(term.Dim, map[bool]string{true: "  ⎿  ", false: "     "}[i == 0]+term.Cut(t, w-5)))
 		}
 	}
 	return out

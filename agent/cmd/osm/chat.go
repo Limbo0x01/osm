@@ -222,6 +222,7 @@ type chat struct {
 	phase      string                       // "thinking" or "writing" while a reply streams, else ""
 	step, used int                          // current step; tokens in the context (last reply's prompt + generated)
 	tps        float64                      // last reply's generation speed
+	gen        int                          // bytes of the reply being streamed, thinking included
 	win        int                          // the current model's context window, 0 = unknown
 	spent      struct{ calls, in, out int } // this conversation's model calls and tokens, helpers included (/cost)
 	again      struct{ msg, sent string }   // the last job's message, and what reached the model ("" if nothing did) (/retry)
@@ -252,10 +253,10 @@ type toolView struct {
 	out         []string
 	open        bool
 	more        bool         // its last line starts with the ▴ that collapses it (open and longer than the closed view)
-	cmd         []string     // run_shell's command, whole: shown as "$ command", colored like a shell prompt
+	cmd         []string     // run_shell's command, whole: shown as Bash(command), colored
 	lang        string       // the output's language when known (a file's extension, json): colored, not gray
 	res         tools.Result // how it went: run_shell's header shows ✓ or ✗ exit N, and the time it took
-	mark        bool         // the selected view (Ctrl+O toggles it): its arrow is drawn reversed
+	mark        bool         // the selected view (Ctrl+O toggles it): its ● is drawn reversed
 }
 
 func runChat(in io.Reader, out io.Writer, o chatOpts) int {
@@ -526,6 +527,7 @@ func (c *chat) echo(text string) {
 		}
 	}
 	c.vmu.Lock() // turns move with the views' splices, which happen under vmu
+	c.scr.Print("")
 	c.turns = append(c.turns, c.scr.Print(echo...))
 	c.vmu.Unlock()
 }
@@ -670,7 +672,7 @@ func (c *chat) drawPrompt() {
 	}
 	ps = append(ps, piece{term.Dim, c.dirName()}) // last: the longest part, cut first on a narrow terminal
 	lines = append(lines, c.pieces(w, ps...))
-	c.scr.BottomAt(lines, row, col)
+	c.scr.BottomAt(append([]string{""}, lines...), row+1, col) // the blank line stands during a job too: nothing jumps
 }
 
 // piece: one part of a status line, in its own color.
@@ -1185,7 +1187,7 @@ func (c *chat) help(name string) {
 			"  the agent can hand a sub-task to a helper with its own context, e.g. \"have a helper enumerate the subdomains\"\n"+
 			"  Alt+Enter or \\ then Enter: new line · Esc or Ctrl-C stops a job · Up/Down: history\n"+
 			"  Ctrl+F: search the conversation · Alt+Up/Down: your previous/next message\n"+
-			"  click ▸ to open a tool's output, right click ▸ copies all of it · drag to select, right click copies; else it pastes")
+			"  click ● to open a tool's output, right click ● copies all of it · drag to select, right click copies; else it pastes")
 	}
 }
 
@@ -1515,29 +1517,45 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 	c.scr.Cursor(false)
 	defer c.scr.Cursor(true)
 	start, frame := time.Now(), 0
+	c.mu.Lock()
+	before := c.spent.out
+	c.mu.Unlock()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	keys := c.keys
 	draw := func() {
 		c.mu.Lock()
-		s := fmt.Sprintf("%c %s · %ds", []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")[frame%10], cmp.Or(c.phase, "working"), int(time.Since(start).Seconds()))
+		w := c.o.Width()
+		word := []rune(cmp.Or(c.phase, "working"))
+		s := fmt.Sprintf("%c %s… ", []rune("·✢✶✻✽✻✶✢")[frame/2%8], strings.ToUpper(string(word[:1]))+string(word[1:]))
 		if c.answer != nil {
-			s = "y / n / a?"
+			s = "y / n / a? "
 		}
+		info := fmt.Sprintf("(%ds", int(time.Since(start).Seconds()))
 		if c.step > 0 {
-			s += fmt.Sprintf(" · step %d", c.step)
+			info += fmt.Sprintf(" · step %d", c.step)
 		}
-		lines := append(c.agentLines(c.o.Width()), c.liveLines(c.o.Width())...)
+		if n := c.spent.out - before + c.gen/4; n > 0 { // the reply under way: about 4 bytes a token
+			info += " · ↓ " + kilo(n) + " tokens"
+		}
+		lines := append(c.agentLines(w), c.liveLines(w)...)
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		lines = append([]string{""}, lines...)
 		for _, t := range c.added {
-			lines = append(lines, c.scr.Style(term.Dim, term.Cut("  > "+strings.ReplaceAll(t, "\n", " ↵ "), c.o.Width()-26)+"  (sent at the next step)"))
+			lines = append(lines, c.scr.Style(term.Dim, term.Cut("  > "+strings.ReplaceAll(t, "\n", " ↵ "), w-26)+"  (sent at the next step)"))
 		}
 		c.mu.Unlock()
-		lines = append(lines, c.pieces(c.o.Width(), c.modeBadge(), piece{term.Dim, s + " · Esc stops"}))
-		if c.line.Text() != "" {
-			rows, _, _ := c.typed(c.o.Width() - 10)
-			lines = append(lines, rows...)
-			lines[len(lines)-1] += c.scr.Style(term.Dim, map[bool]string{true: "  (queued)", false: ""}[c.queued])
+		info += " · esc to interrupt)"
+		if room := max(w-term.StrWidth(info), 20); term.StrWidth(s) > room { // what a busy server said
+			s = term.Cut(s, room-1) + " "
 		}
+		lines = append(lines, c.scr.Style(term.Yellow, s)+c.scr.Style(term.Dim, term.Cut(info, w-term.StrWidth(s))), "")
+		rows, _, _ := c.typed(w - 10)
+		lines = append(lines, rows...)
+		lines[len(lines)-1] += c.scr.Style(term.Dim, map[bool]string{true: "  (queued)", false: ""}[c.queued])
+		lines = append(lines, c.pieces(w, c.modeBadge(), piece{term.Dim, c.modelName()}))
 		c.scr.Bottom(lines, 0)
 	}
 	draw()
@@ -2169,84 +2187,97 @@ func (c *chat) job(msg string) {
 }
 
 const (
-	viewHeadLines = 5   // lines shown collapsed
+	viewHeadLines = 3   // lines shown collapsed
 	viewMaxLines  = 120 // lines shown expanded; the rest lives in state.json / the spill file
 )
 
-// viewLines renders one tool event: collapsed = header + first 5 lines + "+N lines"; open = up to viewMaxLines
-// and a "collapse" line. A click on the header or that last line toggles it.
+// viewLines renders one tool event: collapsed = header + first 3 lines + "+N lines"; open = up to viewMaxLines
+// and a "collapse" line. A click on its ● or on that line's ▴ toggles it. The ● is green, or red if the call failed.
 func (c *chat) viewLines(v *toolView, w int) []string {
 	s, in := c.scr, v.in
-	glyph := map[bool]string{true: "▾", false: "▸"}[v.open]
-	arrow := map[bool]term.Style{true: term.Marked, false: term.Cyan}[v.mark]
-	// the arrow is the only button (blue): a click anywhere else selects text
-	lines := []string{in + s.Style(arrow, glyph) + s.Style(term.Bold, " "+v.tool) + "  " + s.Style(term.Plain, term.Cut(v.input, w-len(v.tool)-4))}
-	if v.cmd != nil { // "$ command": the rest of a long one shows open
+	name := toolName(v.tool)
+	st, mark := term.Green, "" // the dot is the only button: a click anywhere else selects text
+	switch r := v.res; {
+	case r.Ran && r.Exit < 0:
+		st, mark = term.Red, "  ✗ killed · "+took(r.Took)
+	case r.Ran && r.Exit > 0:
+		st, mark = term.Red, fmt.Sprintf("  ✗ exit %d · %s", r.Exit, took(r.Took))
+	case r.Ran:
+		mark = "  " + took(r.Took)
+	case len(v.out) > 0 && strings.HasPrefix(v.out[0], "(not run"):
+		st = term.Red
+	}
+	dot := s.Style(map[bool]term.Style{true: term.Marked, false: st}[v.mark], "●") + s.Style(term.Bold, " "+name)
+	if st != term.Red {
+		st = term.Dim
+	}
+	input := ""
+	if v.input != "" {
+		input = "(" + term.Cut(v.input, w-term.StrWidth(name+mark)-4) + ")"
+	}
+	lines := []string{in + dot + s.Style(term.Plain, input) + s.Style(st, mark)}
+	if v.cmd != nil { // the command, colored: the rest of a long one shows open
 		sh := term.NewHighlighter("sh")
-		more, mark, st := "", "", term.Green
-		if len(v.cmd) > 1 && !v.open {
-			more = "  (+" + nLines(len(v.cmd)-1) + ")"
+		more := ")"
+		if len(v.cmd) > 1 {
+			more = map[bool]string{true: "", false: "  … +" + nLines(len(v.cmd)-1) + ")"}[v.open]
 		}
-		if r := v.res; r.Ran {
-			mark = "  ✓ " + took(r.Took)
-			if r.Exit != 0 {
-				mark, st = map[bool]string{true: "  ✗ killed", false: fmt.Sprintf("  ✗ exit %d", r.Exit)}[r.Exit < 0]+" · "+took(r.Took), term.Red
-			}
-		}
-		room := w - 4 - term.StrWidth(more) - term.StrWidth(mark)
-		lines[0] = in + s.Style(arrow, glyph) + s.Style(term.Dim, " $") + " " + s.Code(sh, v.cmd[0], room) + s.Style(term.Dim, more) + s.Style(st, mark)
-		for _, l := range v.cmd[1:] {
-			if v.open {
-				lines = append(lines, in+"    "+s.Code(sh, l, w-4))
-			} else {
-				sh.Line(l) // keep the coloring state; nothing shown
+		lines[0] = in + dot + "(" + s.Code(sh, v.cmd[0], w-term.StrWidth(name+more+mark)-3) + s.Style(term.Dim, more) + s.Style(st, mark)
+		if v.open {
+			for i, l := range v.cmd[1:] {
+				lines = append(lines, in+"      "+s.Code(sh, l, w-7)+map[bool]string{true: ")"}[i == len(v.cmd)-2])
 			}
 		}
 	}
+	head := len(lines)
 	n := min(map[bool]int{true: viewMaxLines, false: viewHeadLines}[v.open], len(v.out))
 	code := term.NewHighlighter(v.lang)
 	for _, l := range v.out[:n] {
 		num, text, numbered := strings.Cut(l, "\t")
 		switch {
 		case code == nil:
-			lines = append(lines, in+s.Style(term.Dim, "  "+term.Cut(l, w-2)))
+			lines = append(lines, s.Style(term.Dim, term.Cut(l, w-5)))
 		case (v.tool == "read" || v.tool == "write") && numbered: // "12<tab>code": the number gray, the code colored
-			lines = append(lines, in+"  "+s.Style(term.Dim, num+"\t")+s.Code(code, text, w-10))
+			lines = append(lines, s.Style(term.Dim, num+"\t")+s.Code(code, text, w-13))
 		default:
-			lines = append(lines, in+"  "+s.Code(code, l, w-2))
+			lines = append(lines, s.Code(code, l, w-5))
 		}
 	}
 	v.more = v.open && (len(v.out) > viewHeadLines || len(v.cmd) > 1)
 	switch {
 	case !v.open && len(v.out) > n:
-		lines = append(lines, in+s.Style(term.Dim, "  … +"+nLines(len(v.out)-n)+" · click ▸ to expand"))
+		lines = append(lines, s.Style(term.Dim, "… +"+nLines(len(v.out)-n)+" (click ● to expand)"))
 	case v.more: // a second arrow at the bottom: a long open view collapses without scrolling back up
-		hint := " click the arrow to collapse"
+		hint := " click to collapse"
 		if len(v.out) > n {
 			hint += " · … +" + nLines(len(v.out)-n) + " in the run's state.json"
 		}
-		lines = append(lines, in+"  "+s.Style(term.Cyan, "▴")+s.Style(term.Dim, hint))
+		lines = append(lines, s.Style(term.Cyan, "▴")+s.Style(term.Dim, hint))
+	}
+	for i := head; i < len(lines); i++ { // the result hangs under its call
+		lines[i] = in + map[bool]string{true: s.Style(term.Dim, "  ⎿  "), false: "     "}[i == head] + lines[i]
 	}
 	return lines
 }
 
-// addView prints a new tool event and makes it the selected view (job goroutine).
+// addView prints a new tool event, the one Ctrl+O acts on (job goroutine).
 func (c *chat) addView(v toolView, w int) {
 	c.vmu.Lock()
 	defer c.vmu.Unlock()
-	v.mark = true
 	lines := c.viewLines(&v, w)
 	v.start, v.span = c.scr.Print(lines...), len(lines)
+	if old := c.sel; old >= 0 && old < len(c.views) && c.views[old].mark {
+		c.views[old].mark = false
+		c.redrawView(old)
+		v.start = c.scr.HistLen() - v.span
+	}
 	c.views = append(c.views, v)
-	c.selectView(len(c.views) - 1)
+	c.sel = len(c.views) - 1 // marked only once you move to it: Ctrl+O takes the newest
 }
 
-// selectView makes view i the one Ctrl+O acts on, moving the reversed arrow there. Caller holds c.vmu.
+// selectView makes view i the one Ctrl+O acts on, moving the reversed ● there. Caller holds c.vmu.
 func (c *chat) selectView(i int) {
-	if c.sel == i {
-		return
-	}
-	if old := c.sel; old >= 0 && old < len(c.views) {
+	if old := c.sel; old != i && old >= 0 && old < len(c.views) {
 		c.views[old].mark = false
 		c.redrawView(old)
 	}
@@ -2315,7 +2346,7 @@ func (c *chat) navView(dir int) {
 	c.redrawView(c.sel)
 }
 
-// clickView: a click on a view's arrow (▸/▾ on its header, ▴ on its last line when open) toggles it; anywhere
+// clickView: a click on a view's button (● on its header, ▴ on its last line when open) toggles it; anywhere
 // else the left button starts a selection (dragging highlights, the right button copies).
 func (c *chat) clickView(x, y int) {
 	p, ok := c.scr.At(x, y)
@@ -2331,13 +2362,13 @@ func (c *chat) clickView(x, y int) {
 	c.anchor, c.dragging = p, true
 }
 
-// arrowAt: the view whose arrow (▸/▾ on its header, ▴ on its last line when open) is at p, -1 if none.
+// arrowAt: the view whose button (● on its header, ▴ on its last line when open) is at p, -1 if none.
 func (c *chat) arrowAt(p term.Pos) int {
 	c.vmu.Lock()
 	defer c.vmu.Unlock()
 	for i, v := range c.views {
-		arrow := len([]rune(v.in)) // the arrow's rune in the header; the bottom ▴ is two further in
-		if p.Line == v.start && p.Col == arrow || v.more && p.Line == v.start+v.span-1 && p.Col == arrow+2 {
+		arrow := len([]rune(v.in)) // the ●'s rune in the header; the bottom ▴ is five further in
+		if p.Line == v.start && p.Col == arrow || v.more && p.Line == v.start+v.span-1 && p.Col == arrow+5 {
 			return i
 		}
 	}
@@ -2473,7 +2504,7 @@ func (c *chat) render(ev loop.Event) {
 		c.mu.Lock()
 		c.spent.calls, c.spent.in, c.spent.out = c.spent.calls+1, c.spent.in+ev.Prompt, c.spent.out+ev.Gen
 		if ev.Sub == 0 { // a helper's steps and context aren't the conversation's
-			c.step, c.used, c.tps = ev.Step-c.steps0, ev.Prompt+ev.Gen, ev.TPS
+			c.step, c.used, c.tps, c.gen = ev.Step-c.steps0, ev.Prompt+ev.Gen, ev.TPS, 0
 		}
 		c.mu.Unlock()
 	case "tool":
@@ -2490,7 +2521,7 @@ func (c *chat) render(ev loop.Event) {
 		c.echo(ev.Text)
 	case "answer":
 		if !c.streamed && ev.Sub == 0 { // a helper's report shows under its delegate line
-			s.Print(s.Markdown(ev.Text, w)...)
+			s.Print(append([]string{""}, c.said(s.Markdown(ev.Text, w-2), 0)...)...)
 		}
 	case "verdict":
 		if ok, seen := c.verdicts[ev.Verdict.Claim]; seen && ok == ev.Verdict.OK {
@@ -2524,6 +2555,9 @@ func (c *chat) showCall(ev loop.Event, in string) {
 	if ok {
 		v.input, v.out, v.lang = input, lines, lang
 	}
+	if in == "" {
+		c.scr.Print("")
+	}
 	c.addView(v, c.o.Width()-len(in))
 	if in == "" {
 		c.sideEvent(ev, ok)
@@ -2542,6 +2576,7 @@ func (c *chat) busy(why string) {
 func (c *chat) stream(think bool, text string) {
 	c.mu.Lock()
 	c.phase = map[bool]string{true: "thinking", false: "writing"}[think]
+	c.gen += len(text)
 	c.mu.Unlock()
 	if think {
 		return
@@ -2558,11 +2593,27 @@ func (c *chat) showReply(text string) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
-	lines := c.scr.Markdown(strings.TrimLeft(text, "\n"), c.o.Width())
+	lines := c.scr.Markdown(strings.TrimLeft(text, "\n"), c.o.Width()-2)
 	if len(lines) > c.printed {
-		c.scr.Print(lines[c.printed:]...)
+		if c.printed == 0 {
+			c.scr.Print("")
+		}
+		c.scr.Print(c.said(lines[c.printed:], c.printed)...)
 		c.printed = len(lines)
 	}
+}
+
+// said marks the model's own words: a ● in front of the first line, the others under it. from: the first one's number.
+func (c *chat) said(lines []string, from int) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		if out[i] = "  " + l; from+i == 0 {
+			out[i] = "● " + l
+		} else if l == "" {
+			out[i] = ""
+		}
+	}
+	return out
 }
 
 // endReply: the reply is complete (or stopped); print its last line.
@@ -2575,7 +2626,6 @@ func (c *chat) endReply() {
 	c.mu.Unlock()
 }
 
-// toolInput: what the call does, in a reader's words (the command, METHOD URL), not raw JSON.
 // shellCmd: run_shell's command, line by line; nil for other tools.
 func shellCmd(tool, args string) []string {
 	var a struct{ Command string }
@@ -2607,10 +2657,26 @@ func outLang(tool, args, out string) string {
 	return ""
 }
 
+// toolName: a tool's name for the reader: "Bash", "Recon lookup". An MCP server's tool keeps its own.
+func toolName(tool string) string {
+	if n := map[string]string{"run_shell": "Bash", "edit": "Update", "http_request": "HTTP", "delegate": "Agent"}[tool]; n != "" {
+		return n
+	}
+	if tool == "" || strings.Contains(tool, "__") {
+		return tool
+	}
+	return strings.ToUpper(tool[:1]) + strings.ReplaceAll(tool[1:], "_", " ")
+}
+
+// toolInput: what the call does, in a reader's words (the command, METHOD URL), not raw JSON.
 func toolInput(tool, args string) string {
 	var a map[string]any
 	json.Unmarshal([]byte(args), &a)
 	switch {
+	case len(a) == 0:
+		return strings.Trim(args, "{} ")
+	case tool == "recon_note" && a["id"] != nil && a["claim"] == nil:
+		return strings.TrimSpace(fmt.Sprintf("#%v %v", a["id"], cmp.Or(a["verdict"], any(""))))
 	case tool == "run_shell" && a["command"] != nil:
 		first, rest, more := strings.Cut(strings.TrimSpace(fmt.Sprint(a["command"])), "\n")
 		if more {
