@@ -70,6 +70,34 @@ func TestJobTellsTheGraph(t *testing.T) {
 	r.exit(t)
 }
 
+// /graph alone lists what was worked on, the latest first, and skips what is no map.
+func TestGraphListsEarlierTargets(t *testing.T) {
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/graph\r")
+	r.waitFor(t, "nothing to show yet")
+	dir := reconDir(r.opts.Home)
+	os.MkdirAll(dir, 0o700)
+	for i, s := range []string{`{"target":"old.test","assets":[{},{}]}`, `{"target":"new.test","assets":[{}]}`, `broken`} {
+		f := filepath.Join(dir, strconv.Itoa(i)+".json")
+		os.WriteFile(f, []byte(s), 0o600)
+		os.Chtimes(f, time.Time{}, time.Date(2026, 12, 20+i, 9, 30, 0, 0, time.Local))
+	}
+	var got []string
+	for _, it := range investigations(dir) {
+		got = append(got, it.Value+": "+it.Detail)
+	}
+	if s := strings.Join(got, "; "); s != "new.test: 1 found, last worked on 2026-12-21 09:30; old.test: 2 found, last worked on 2026-12-20 09:30" {
+		t.Error(s)
+	}
+	r.typeKeys("/graph\r")
+	r.waitFor(t, "Show the graph of")
+	r.waitFor(t, "old.test")
+	r.typeKeys("\x1b[B\r") // the second: its file isn't where old.test's belongs, so the answer names the pick
+	r.waitFor(t, "there is no investigation of old.test yet")
+	r.exit(t)
+}
+
 // /recon gets an investigation's calls; a question in plain words keeps the usual limit, or it grows into one.
 func TestOnlyReconGetsTheLongLimit(t *testing.T) {
 	for msg, capped := range map[string]bool{"/recon acme.test\r": false, "find the subdomains of acme.test\r": true} {
