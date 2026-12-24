@@ -1,22 +1,34 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="osm: the terminal AI agent for bug bounty, pentesting and CTF" width="100%">
+  <img src="assets/banner.svg" alt="osm, the AI bug bounty agent for your terminal" width="100%">
+</p>
+
+<h1 align="center">osm: AI bug bounty agent for your terminal</h1>
+
+<p align="center">
+  Give it a target that's in scope. It does the recon, hunts for bugs and proves them with real evidence.<br>
+  <b>Any model: Claude, GPT, Gemini, OpenRouter, or one on your own machine.</b>
 </p>
 
 <p align="center">
   <a href="https://github.com/Limbo0x01/osm/actions/workflows/ci.yml"><img src="https://github.com/Limbo0x01/osm/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/Limbo0x01/osm/tags"><img src="https://img.shields.io/github/v/tag/Limbo0x01/osm?sort=semver&label=version&color=3fb950" alt="version"></a>
+  <a href="https://github.com/Limbo0x01/osm/stargazers"><img src="https://img.shields.io/github/stars/Limbo0x01/osm?color=e3b341" alt="GitHub stars"></a>
   <a href="../LICENSE"><img src="https://img.shields.io/github/license/Limbo0x01/osm?color=blue" alt="MIT license"></a>
   <img src="https://img.shields.io/github/go-mod/go-version/Limbo0x01/osm?filename=agent%2Fgo.mod&logo=go&logoColor=white" alt="Go version">
-  <img src="https://img.shields.io/badge/dependencies-0-3fb950" alt="0 dependencies">
+  <img src="https://img.shields.io/badge/Go%20modules-0-3fb950" alt="0 Go module dependencies">
   <img src="https://img.shields.io/badge/platform-Linux-lightgrey?logo=linux&logoColor=white" alt="Linux">
 </p>
 
-A security agent for your terminal. Give it a target that's in scope and it does the work itself: recon, web
-testing, CTF challenges. It runs real commands, reads what comes back and keeps going. Every command runs in a
-sandbox, and it works with any model: Claude, GPT, Gemini, OpenRouter, or one running on your own machine.
-
-> [!IMPORTANT]
-> Only point osm at systems you are allowed to test: your own, a bug bounty program's scope, a CTF.
+<p align="center">
+  <a href="#quick-start"><b>Quick start</b></a> ·
+  <a href="#what-it-can-prove">What it proves</a> ·
+  <a href="#how-well-it-finds-access-bugs">Results</a> ·
+  <a href="#recon">Recon</a> ·
+  <a href="#use-it">Manual</a> ·
+  <a href="#safety-what-the-agent-can-and-cant-touch">Safety</a> ·
+  <a href="#questions">Questions</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
 <p align="center">
   <img src="assets/demo.svg" alt="A real osm session: a local model finds and proves a flag on a practice target" width="100%">
@@ -25,50 +37,80 @@ sandbox, and it works with any model: Claude, GPT, Gemini, OpenRouter, or one ru
   <code>robots.txt</code> to a leaked backup, and proves the flag.</sub>
 </p>
 
+osm is an open-source bug bounty agent (bugbounty, pentesting and CTF). It runs real commands, reads what comes back and
+keeps going, inside a sandbox that reaches only your scope.
+
+> [!IMPORTANT]
+> Only point osm at systems you are allowed to test: your own, a bug bounty program's scope, a CTF.
+
+## Quick start
+
+On Linux, with Go 1.22 or newer:
+
+```sh
+git clone https://github.com/Limbo0x01/osm.git
+cd osm/agent && ./setup.sh
+mkdir -p ~/hunts/acme && cd ~/hunts/acme && osm
+```
+
+Then, in osm:
+
+```
+/connect                                pick a model provider and paste its key
+/scope app.acme.test                    what it may touch
+/mode auto                              ask me before anything that changes something
+find access-control bugs on https://app.acme.test
+```
+
+More in [Install](#install), [Pick a model](#pick-a-model) and [A hunt, start to finish](#a-hunt-start-to-finish).
+
+## How a hunt goes
+
+```mermaid
+flowchart LR
+    A["Scope<br>what it may touch"] --> B["Recon<br>domains, hosts, ports"]
+    B --> C["Hunt<br>crawl, request, test"]
+    C --> D{"Proven?"}
+    D -- yes --> E["Report<br>.md, .json, .sarif"]
+    D -- not yet --> F["Lead<br>for you to check"]
+    E --> G["Lesson<br>for the next hunt"]
+```
+
+## What it can prove
+
+The model doesn't decide what counts as a bug. osm checks the evidence itself:
+
+| Bug | How osm proves it |
+|---|---|
+| **IDOR, broken access control** | one test account, or nobody at all, gets a [private value of the other](#prove-access-bugs-with-two-test-accounts) |
+| **Changing another user's data** | the attacker's request changes a harmless field on the owner's page, then osm puts the old value back |
+| **XSS** | the page [runs a script](#prove-xss-and-ssrf) in a real browser, with a result only osm knows |
+| **SSRF, XXE** | the target's server calls a one-time address |
+| **CTF flags** | the flag stands in a command's real output |
+
+It looks for other bugs too, with **94 playbooks** (SQLi, SSTI, JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
+see [`agent/skills`](../agent/skills)). Those it reports as leads for you to confirm.
+
 ## What you get
 
-- **An agent that acts.** It runs shell commands, sends HTTP requests, reads, writes and edits files, starts long
-  scans in the background and hands sub-tasks to a helper with its own context.
-- **A context that stays small.** Every step sends the whole conversation again, and old scan output is most of
-  it. Past half the window (at most 32K tokens), old tool outputs are cut to their first 200 characters and the
-  newest 4 stay whole. It cuts in batches, so the model server's prompt cache keeps working in between. The full
-  output stays in the run folder. If the window still fills, the history is replaced by a summary of the findings.
-- **A sandbox for every command.** Your files are read-only, your home folder is hidden, and only the folder you
-  started osm in can be written. Network access is off until you name a target in scope, and then reaches only the scope.
-- **A scope.** Commands and requests that name a host outside your scope are blocked before they run.
-- **You decide what runs.** Four modes: run everything (requests that may change something as your test account still ask), ask before anything that changes something, ask before
-  every command, or plan only.
-- **Proof, not claims.** A flag counts only when a command's real output contains it: ✓ proven, ✗ not.
-- **A terminal UI built for this.** Command output streams live. Click ▸ to open or close any output. Edits show
-  as colored diffs and code is highlighted. Ctrl+F searches the whole session, right-click copies or pastes, and wide
-  terminals get a side panel with the agent's tasks, findings and files.
-- **Works with Caido.** The agent reads your in-scope browsing history, and its requests and proven bugs show up there.
-- **Playbooks for 93 bug and CTF classes** ship with it (SQLi, SSRF, IDOR, JWT, request smuggling, pwn, crypto…,
-  see [`agent/skills`](../agent/skills)). The agent loads the one that fits.
-- **It learns from its own wins.** After a proven flag or a finished report it offers to save how it got there as a
-  lesson: secrets and hosts are masked first, and the next run loads it when the signs match. Two lessons ship in
-  [`agent/lessons`](../agent/lessons).
-- **Memory between sessions**: your own playbooks, the lessons, and notes.
-- **Plugs into your tools** through MCP: [REA](https://www.npmjs.com/package/rea-agents), Burp, IDA and others.
+| | |
+|---|---|
+| **Recon that follows leads** | From one domain to the company's other domains, networks and hosts, asking [public sources](#recon). It remembers each target, so a new chat goes on where the last one stopped. |
+| **A sandbox for every command** | Your files are read-only and your home folder is hidden. The network is off until you name a target in scope, and then [reaches only the scope](#scope-and-network). |
+| **You decide what runs** | [Four modes](#modes): run everything (requests that may change something as your test account still ask), ask before changes, ask before every command, or plan only. |
+| **Helper agents** | It splits work between [up to 4 helpers](#agents) at once. Each has its own context, and can have its own model. |
+| **Your tools** | [Caido](#work-with-caido) and [nuclei](#scan-with-nuclei), and Burp, IDA or [REA](https://www.npmjs.com/package/rea-agents) through MCP. It uses what is installed: nmap, ffuf, sqlmap, … |
+| **It learns from its wins** | After a proven flag or a finished report it offers to save a lesson, with secrets and hosts masked first. |
+| **It knows when to stop** | It [slows down or stops](#when-osm-stops-by-itself) when the target says "too many requests", locks an account or shuts it out. |
+| **A terminal UI built for this** | Live output, colored diffs, search over the whole session, the mouse, and a side panel with tasks and findings. |
 
-## Lean on tokens
+### See the attack surface
 
-osm keeps what it sends the model small: short instructions and 4 tools, about 1.1K tokens of overhead per request. As a
-session grows, old tool output gets cut. Here is osm against OpenCode on the same task, the same model and
-the same server:
-
-| Median of 3 runs | osm | OpenCode |
-|---|---|---|
-| Solved | 3/3 | 3/3 |
-| Input tokens sent for the task | **24.6K** (2.4× fewer) | 58.3K |
-| Sent with every request before any work (instructions + tools) | **1.1K** | 7.3K |
-| Prompt tokens the server had to process | **5.1K** | 9.0K |
-| Model compute time | **8.3 s** (about ⅓ less) | 12.6 s |
-
-On a paid API, fewer input tokens means a smaller bill. On a local model, a smaller prompt means faster answers.
-The task: an IDOR on a local practice API, with Muse Glimmer 1.5 30B on llama.cpp at medium effort. End-to-end
-time was about the same on a task this short. It is one
-small task, so take the numbers as a hint.
+<p align="center">
+  <a href="#recon"><img src="../agent/dashbaord/docs/img/1-everything.png" alt="osm's attack surface graph: domains, subdomains, addresses, ports and URLs as a map" width="100%"></a>
+  <br>
+  <sub><code>/graph acme.test</code> shows the recon map as a graph that grows while the agent works. Here a large one from its benchmark, with made-up companies.</sub>
+</p>
 
 ## How well it finds access bugs
 
@@ -114,6 +156,25 @@ asks far more questions and takes two to three minutes. Run it: `python3 agent/b
 Run it yourself: `python3 agent/bench/bench.py -n 3` (needs Docker and a model server).
 `python3 agent/bench/chat.py` checks the chat with everyday questions; `--caido PROGRAM` runs a whole hunt through a throwaway Caido.
 `--tools` gives it ten jobs in which one program's output has to go into the next, against a small local shop with planted answers.
+
+## Lean on tokens
+
+osm keeps what it sends the model small: short instructions and 4 tools, about 1.1K tokens of overhead per request. As a
+session grows, old tool output gets cut: past half the window (at most 32K tokens) only the newest 4 outputs stay whole. The full output stays in the run folder. Here is osm against OpenCode on the same task, the same model and
+the same server:
+
+| Median of 3 runs | osm | OpenCode |
+|---|---|---|
+| Solved | 3/3 | 3/3 |
+| Input tokens sent for the task | **24.6K** (2.4× fewer) | 58.3K |
+| Sent with every request before any work (instructions + tools) | **1.1K** | 7.3K |
+| Prompt tokens the server had to process | **5.1K** | 9.0K |
+| Model compute time | **8.3 s** (about ⅓ less) | 12.6 s |
+
+On a paid API, fewer input tokens means a smaller bill. On a local model, a smaller prompt means faster answers.
+The task: an IDOR on a local practice API, with Muse Glimmer 1.5 30B on llama.cpp at medium effort. End-to-end
+time was about the same on a task this short. It is one
+small task, so take the numbers as a hint.
 
 ## Requirements
 
@@ -644,6 +705,22 @@ Run `/doctor` first. It checks the model server, the key, the sandbox, the kill 
 | every job stops at once | delete `~/.osm/KILL` |
 | a copy doesn't reach the clipboard | install `xclip` or `wl-copy`; `/clip` shows the last copy |
 | a new command says "unknown command" | restart osm after updating |
+
+## Questions
+
+**What is a bug bounty agent?** An AI model with tools: it looks at a target, runs commands and requests, reads the answers and decides
+what to try next. osm adds what a bug bounty hunt needs around it: a scope, a sandbox, test accounts, proof and reports.
+
+**Can it run on a local model, for free?** Yes: llama.cpp, Ollama, LM Studio or vLLM. The results above come from a 30B model on one
+machine. The model has to support tool calling.
+
+**Will it find bugs by itself?** Sometimes. On practice apps it had never seen, it found about [two access leaks in three](#how-well-it-finds-access-bugs).
+It misses things, so a quiet hunt doesn't mean there is no bug. Read the evidence before you report.
+
+**Can I use it on HackerOne, Bugcrowd or Intigriti programs?** Only where the program's rules allow automated tools and AI. Set the scope,
+the header and the request rate the program asks for with [`/scope` and `/rules`](#scope-and-network).
+
+**Does it run on Windows or macOS?** No. The sandbox needs Linux.
 
 ## Development
 
