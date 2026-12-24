@@ -469,7 +469,8 @@ func run() int {
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens,
 		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons"))}
 	status, answer := st.Status, ""
-	wallSeconds := 0.0 // seconds in eng.Run; 0 when the run was already solved
+	draft, checked := "", false // a review's report before its check
+	wallSeconds := 0.0          // seconds in eng.Run; 0 when the run was already solved
 	if status != "solved" {
 		st.Status = "running"
 		mc := &model.Client{URL: *endpoint, Key: os.Getenv("OSM_API_KEY"), Model: *modelName,
@@ -494,7 +495,21 @@ func run() int {
 		if status, err = eng.Run(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "osm: %v\n", err)
 		}
-		wallSeconds, answer = time.Since(t0).Seconds(), eng.Answer
+		answer = eng.Answer
+		if *review != "" && answer != "" && ctx.Err() == nil && !al.Killed() { // whoever wrote a report believes it: a fresh conversation checks it
+			fmt.Fprintln(os.Stderr, "osm: checking the report's claims")
+			c := &loop.Engine{Model: mc, Tools: tl, Audit: al, Cfg: eng.Cfg,
+				State: blackboard.New(filepath.Join(absRun, "check.json"), checkTask(*desc, answer), st.Scope, st.Assets),
+				Sup:   &supervisor.Supervisor{Dir: absDir, MaxCalls: *maxCalls, MaxTokens: *maxTokens}}
+			c.Cfg.MaxSteps = max(*maxSteps/2, 1)
+			if _, err := c.Run(ctx); err != nil {
+				fmt.Fprintf(os.Stderr, "osm: the check failed, so the report is unchecked: %v\n", err)
+			}
+			if checked = c.Answer != ""; checked {
+				draft, answer = answer, c.Answer
+			}
+		}
+		wallSeconds = time.Since(t0).Seconds()
 		tl.Conclude(st.Task, answer)
 		fmt.Fprintf(os.Stderr, "osm: done in %.1fs (%d steps)\n", wallSeconds, st.Steps)
 		if left := eng.Coverage(before); left != "" && (len(accounts) > 0 || *reconFor != "") {
@@ -524,7 +539,10 @@ func run() int {
 		res["report"], res["map"] = answer, tl.Extra.Recon.File()
 	}
 	if *review != "" {
-		res["report"] = answer
+		res["report"], res["checked"] = answer, checked
+		if checked {
+			res["draft"] = draft
+		}
 	} else if accounts != nil {
 		res["findings"] = proven(st.Findings)
 		if *look {
