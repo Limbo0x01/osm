@@ -87,16 +87,16 @@ func (c *chat) agentLines(w int) []string {
 		if h.Status != "running" && h.Status != "waiting" {
 			continue
 		}
-		stats := "  ⋯ waiting for a free place"
+		stats := "  waiting for a free place"
 		if h.Status == "running" {
-			stats = "  ⋯ " + agentStats(h)
+			stats = "  " + agentStats(h)
 		}
-		name := fmt.Sprintf(" agent %d ", h.ID)
-		out = append(out, c.scr.Style(term.Cyan, "▸")+c.scr.Style(term.Bold, name)+
+		name := fmt.Sprintf(" Agent %d ", h.ID)
+		out = append(out, c.scr.Style(term.Yellow, "●")+c.scr.Style(term.Bold, name)+
 			c.scr.Style(term.Plain, term.Cut(agentName(h), max(8, w-len(name)-1-term.StrWidth(stats))))+c.scr.Style(term.Yellow, stats))
 		if n := len(h.Log); n > 0 {
 			ev := h.Log[n-1]
-			out = append(out, c.scr.Style(term.Dim, "  "+term.Cut(ev.Tool+" "+toolInput(ev.Tool, ev.Args), w-2)))
+			out = append(out, c.scr.Style(term.Dim, "  ⎿  "+term.Cut(toolName(ev.Tool)+"("+toolInput(ev.Tool, ev.Args)+")", w-5)))
 		}
 	}
 	if out != nil {
