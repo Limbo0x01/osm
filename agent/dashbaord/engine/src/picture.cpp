@@ -100,27 +100,30 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
     for (auto& x : s.lines) x = move(x);
     // Around what is new, and around matches, lies a ring: a larger disc behind the node.
     const double wide = c.w * (.5 + View::kGrow), high = c.h * (.5 + View::kGrow);
-    auto ring = [&](const std::vector<u32>& at, auto&& color) {
-        std::vector<Spot> back, front;
+    std::vector<Spot> back;
+    auto ring = [&](const std::vector<u32>& at, bool again, auto&& color) {
+        size_t n = 0;
         for (u32 i : at) {
             const Spot& p = v.spot[i];
             const float x = px(p.x, c.x), y = px(p.y, c.y), r = float(p.r * c.scale);
             if (std::abs(x) > wide || std::abs(y) > high) continue;
-            if (back.size() == 4096) break;
-            back.push_back({x, y, std::clamp(r, 2.6f * c.ui, 24 * c.ui) + 3.5f * c.ui, color(i)}), front.push_back({x, y, r, p.color});
+            if (n++ == 4096) break;
+            back.push_back({x, y, std::clamp(r, 2.6f * c.ui, 24 * c.ui) + 3.5f * c.ui, color(i)});
+            if (again) spots.push_back({x, y, r, p.color});
         }
-        spots.insert(spots.end(), back.begin(), back.end()), spots.insert(spots.end(), front.begin(), front.end());
     };
-    ring(v.fresh, [&](u32 i) { return View::rgb(v.mark_of(v.row[i]) & kMissing ? 0xfb923c : 0xbef264, 170); });
+    ring(v.fresh, false, [&](u32 i) { return View::rgb(v.mark_of(v.row[i]) & kMissing ? 0xfb923c : 0xbef264, 170); });
     if (!found.at.empty()) {
         auto dim = [](u32& k) { k = (k & 0xffffff) | (k >> 24) * 90 / 255 << 24; };
-        for (auto& x : spots) dim(x.color);
+        for (auto* l : {&spots, &back}) for (auto& x : *l) dim(x.color);
         for (auto& x : s.lines) dim(x.c0), dim(x.c1);
-        ring(found.at, [](u32) { return View::rgb(0xffffff, 210); });
+        ring(found.at, true, [](u32) { return View::rgb(0xffffff, 210); });
         double x0 = 1, x1 = 0, y0 = 1, y1 = 0;
         for (u32 i : found.at) x0 = std::min(x0, double(v.spot[i].x)), x1 = std::max(x1, double(v.spot[i].x)), y0 = std::min(y0, double(v.spot[i].y)), y1 = std::max(y1, double(v.spot[i].y));
         h.fx = ((x0 + x1) / 2 - .5) / v.k, h.fy = ((y0 + y1) / 2 - .5) / v.k, h.freach = std::max(30., std::hypot(x1 - x0, y1 - y0) / 2 / v.k * 1.15 + 4);
     }
+
+    spots.insert(spots.begin(), back.begin(), back.end()), h.rings = u32(back.size());
 
     std::vector<Word> words;
     std::string text;
@@ -272,7 +275,7 @@ std::string Picture::wish() {
 
 // A line per change: "m ID X Y", "h ID" hidden, "d ID" deleted.
 void Picture::load_edits() {
-    live_.still = access(still_file().c_str(), F_OK) == 0;
+    live_.still = still_seen_ = access(still_file().c_str(), F_OK) == 0;
     std::ifstream f(file_ + ".edits");
     char what;
     u64 id;
@@ -305,6 +308,7 @@ void Picture::edit(const Ask& a) {
         live_.still = !live_.still, live_.count++;
         if (live_.still) std::ofstream(still_file()).flush(); // if it can't be written, it holds until the engine ends
         else std::remove(still_file().c_str());
+        still_seen_ = access(still_file().c_str(), F_OK) == 0;
     }
     if (a.flags & kTest && live_.heard)
         store_.read([&](const Graph& g) { if (u32 r = g.find(a.picked); r != kNone) wish_ = g.types.names[g.type[r]] + "\t" + std::string(g.value(r)); return 0; });
@@ -346,6 +350,7 @@ std::string Picture::answer(const Ask& a, std::string_view find) {
     Live doing;
     {
         std::lock_guard l(m_);
+        if (const bool off = access(still_file().c_str(), F_OK) == 0; off != still_seen_) still_seen_ = off, live_.count += live_.still != off, live_.still = off; // also in another graph
         edit(a);
         if (!edits_saved_ && (!(a.flags & kMove) || now() - edits_saved_at_ > 1)) save_edits(); // the end of a move: with the next question
         const double idle = now() - ended_;

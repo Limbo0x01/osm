@@ -57,7 +57,7 @@ def ask(scale=1.0, flags=0, version=0, picked=0, px=0, py=0, find=""):
 def scene(c, **k):
     kind, b = c.call(3, ask(**k))
     assert kind == 0x83, b
-    h = struct.unpack_from("<10I4f2Q5d2I2I2d6I3d", b)
+    h = struct.unpack_from("<10I4f2Q5d2I2I2d6I3d2I", b)
     return dict(same=h[1], nodes=h[7], version=h[14], size=len(b), live=h[21], news=h[22], raw=b, hidden=h[23], still=h[27], focus=h[24], picked=h[15], x=h[10], y=h[11], how=h[28], found=h[29], can=h[30], fresh=h[31], missing=h[32], reach=h[35], spots=h[2])
 
 
@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as d:
         assert time.time() < until, s
         time.sleep(0.1)
     again = scene(c, flags=4, version=s["version"])
-    assert again["same"] == 1 and again["size"] == 192
+    assert again["same"] == 1 and again["size"] == 200
 
     # What an agent does now: shown at once, named by its node, and over when it hangs up.
     a = Client(d)
@@ -122,6 +122,16 @@ with tempfile.TemporaryDirectory() as top:
         assert scene(c)["still"] == 1, d
         if d.endswith("b.graph"):
             assert scene(c, flags=1024)["still"] == 0 and not os.path.exists(top + "/graph-still")
+            os.makedirs(top + "/c.graph", exist_ok=True)
+            p2 = start(top + "/c.graph") # two graphs are open: turned off in one, it is off in the other, whose viewer hears of it
+            c2 = Client(top + "/c.graph")
+            v = scene(c2)["version"]
+            assert scene(c, flags=1024)["still"] == 1
+            s = scene(c2, flags=4, version=v)
+            assert (s["same"], s["still"]) == (0, 1)
+            assert scene(c2, flags=1024)["still"] == 0 and scene(c)["still"] == 0
+            p2.send_signal(signal.SIGTERM)
+            p2.wait(20)
         p.send_signal(signal.SIGTERM)
         p.wait(20)
 
@@ -246,7 +256,7 @@ with tempfile.TemporaryDirectory() as d:
     say = lambda *l: c.call(5, "".join(f"{t}\t{v}\t{b}\n" for t, v, b in l).encode())[0]
     assert say(("subdomain", hosts[0], 1 | 2 | 8 | 64), ("subdomain", hosts[1], 2 | 64 | 128), ("subdomain", hosts[2], 4), ("subdomain", "nobody.test", 1)) == 0x81
     s = scene(c)
-    assert (s["fresh"], s["missing"]) == (1, 1) and s["spots"] == 9 + 2 * 2, s
+    assert (s["fresh"], s["missing"]) == (1, 1) and s["spots"] == 9 + 2, s
     s = scene(c, flags=ALIVE)
     assert (s["nodes"], s["hidden"], s["how"]) == (3, 6, ALIVE), "the host, its address and its domain"
     s = scene(c, flags=SCOPED)  # another filter takes its place

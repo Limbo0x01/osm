@@ -54,6 +54,7 @@ struct SceneHead {
     u32 found, can;    // nodes that match; can: kTest if the picked node can be tested
     u32 fresh, missing; // since the user's last visit: new nodes, and hosts that are no longer there
     double fx, fy, freach; // all matches lie within freach of here
+    u32 rings, spare; // so many of the spots, the first ones, are no nodes but lie behind them
 };
-static_assert(sizeof(SceneHead) == 192);
+static_assert(sizeof(SceneHead) == 200);
 constexpr u32 kSceneMagic = 0x0553474f; // "OGS", 5. Another number for each change of these structs: internal/graph replaces an engine that has another one

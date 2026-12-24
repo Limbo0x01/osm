@@ -17,6 +17,7 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <X11/Xatom.h>
+#include <X11/XKBlib.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
@@ -198,7 +199,7 @@ static int window(Source::Get get) {
     if (!(vi = XGetVisualInfo(x, VisualIDMask, &want, &n))) throw std::runtime_error("no visual");
     XSetWindowAttributes at{};
     at.colormap = XCreateColormap(x, DefaultRootWindow(x), vi->visual, AllocNone);
-    at.event_mask = ExposureMask | KeyPressMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | StructureNotifyMask;
+    at.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | StructureNotifyMask;
     Window win = XCreateWindow(x, DefaultRootWindow(x), 0, 0, 1600, 950, 0, vi->depth, InputOutput, vi->visual, CWColormap | CWEventMask, &at);
     XStoreName(x, win, "OSM graph");
     Atom gone = XInternAtom(x, "WM_DELETE_WINDOW", False);
@@ -219,6 +220,8 @@ static int window(Source::Get get) {
     hand.size(1600, 950);
     double last = clock_s(), ms = 0;
     bool dirty = true;
+    char down = 0; // the last of Desk::toggles, until it is let go
+    XkbSetDetectableAutoRepeat(x, True, nullptr);
     auto copy = [&](Time at) { clip = r.name(), XSetSelectionOwner(x, clipboard, win, at), r.copied(clock_s()); };
     std::printf("%s\ndrag: a node, or the picture, wheel: zoom, click: a node and its links, right click: copy its name, and a menu, C: copy, /: find by name, 1 to 4: only findings, live hosts, what is in scope, what is new, W: color by work done, F: everything, M: animation off or on, Q: quit\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
     for (;;) {
@@ -237,10 +240,11 @@ static int window(Source::Get get) {
                 if (k == XK_Escape && !r.menu.empty()) { r.menu.clear(); continue; }
                 if (k == XK_q || k == XK_Escape) return 0;
                 if (k == XK_Delete) desk.key("");
-                if (const char l = char(k); k >= XK_a && k <= XK_z) desk.key({&l, 1});
-                if (!other && n == 1 && typed[0] >= '1' && typed[0] <= '4') desk.key({typed, 1});
+                if (const char l = char(k); k >= XK_a && k <= XK_z && !(Desk::toggles(l) && std::exchange(down, l) == l)) desk.key({&l, 1});
+                if (!other && n == 1 && typed[0] >= '1' && typed[0] <= '4' && std::exchange(down, typed[0]) != typed[0]) desk.key({typed, 1});
                 if (k == XK_c && !r.name().empty()) copy(e.xkey.time);
             }
+            if (e.type == KeyRelease) down = 0;
             if (e.type == SelectionRequest) { // somebody pastes what was copied here
                 auto& q = e.xselectionrequest;
                 XEvent a{};

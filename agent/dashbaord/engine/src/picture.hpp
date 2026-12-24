@@ -70,6 +70,7 @@ private:
     u64 edit_ = 0, edit_shown_ = 0; // how often edits_ changed, and what of it view_ knows
     bool edits_saved_ = true;
     double edits_saved_at_ = 0;
+    bool still_seen_ = false; // still_file was there at the last answer
 
     std::shared_ptr<const View> build(u64& at, const Edits& e, const Marks& marks);
     void edit(const Ask& a);

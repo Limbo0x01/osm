@@ -160,6 +160,10 @@ int main() {
         c.x = v.spot[i].x, c.y = v.spot[i].y, c.scale = 10 / v.unit(), c.w = 800, c.h = 600;
         CHECK(v.pick(c, 400, 300) == i);
     }
+    // A large node is drawn with 30 pixels at most, however near it is, and beside those there is nothing to pick.
+    const u32 root = u32(std::find(v.parent.begin(), v.parent.end(), kNone) - v.parent.begin());
+    c.x = v.spot[root].x, c.y = v.spot[root].y, c.scale = 100 / v.spot[root].r;
+    CHECK(v.pick(c, 428, 300) == root && v.pick(c, 440, 300) == kNone);
     // The runs of a view hold every node in it, once, and little more.
     std::mt19937 rnd(1);
     for (int k = 0; k < 500; k++) {

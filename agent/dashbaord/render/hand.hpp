@@ -15,7 +15,7 @@ struct Hand {
         dx_ = x - mx_, dy_ = y - my_, moved_ |= std::abs(dx_) + std::abs(dy_) > 3;
         c.x -= dx_ / c.scale, c.y -= dy_ / c.scale, mx_ = x, my_ = y;
     }
-    bool release() { return std::exchange(drag_, false) && !moved_; } // true: it was a click
+    bool release() { return dx_ = dy_ = 0, std::exchange(drag_, false) && !moved_; } // the picture stops where it is let go. true: it was a click
     void zoom(double by, double x, double y, const SceneHead& h, double ui = 1) {
         if (h.unit > 0) to_ = std::clamp(to_ * by, fit(h) * .5, std::max(fit(h) * 2, 28 * ui / h.unit)), ax_ = x, ay_ = y;
     }
@@ -79,6 +79,8 @@ struct Desk {
         else if (hand.release()) r.pick(hand.worldx(x), hand.worldy(y));
     }
     void lost() { node_ = false, hand.release(); } // the button went up elsewhere
+    // toggles: such a key, held down, would go on and off.
+    static bool toggles(char k) { return k == 'm' || k == 'w' || k == 't' || (k >= '1' && k <= '4'); }
     // key takes a letter in lower case; "" is the Delete key. It returns whether it means anything.
     bool key(std::string_view k) {
         const bool on = r.head.picked;
@@ -137,7 +139,7 @@ inline std::string note_of(const Renderer& r, double ms) {
         std::snprintf(news + n, sizeof news - size_t(n), " since last time (4)   ");
     }
     if (r.head.hidden) std::snprintf(hidden, sizeof hidden, "%s%u hidden (A shows all)   ", r.head.focus ? "focus, " : "", r.head.hidden);
-    std::snprintf(s, sizeof s, r.lost ? "the graph engine does not answer: open the graph again with /graph" : "%s%s%s%s%u nodes, %u edges   drawn: %llu and %llu   %.1f ms", r.still && !r.calm ? "animation off (M)   " : "", only.c_str(), hidden, news, r.head.nodes, r.head.edges,
+    std::snprintf(s, sizeof s, r.lost ? "the graph engine does not answer: open the graph again with /graph" : "%s%s%s%s%u nodes, %u edges   drawn: %llu and %llu   %.1f ms", r.calm ? "" : r.still ? "animation off (M)   " : "animation on (M)   ", only.c_str(), hidden, news, r.head.nodes, r.head.edges,
                   (unsigned long long)r.stats.spots, (unsigned long long)r.stats.lines, ms);
     return s;
 }

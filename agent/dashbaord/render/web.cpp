@@ -104,6 +104,7 @@ static bool key(int, const EmscriptenKeyboardEvent* e, void*) {
     if (k == "z" && (e->ctrlKey || e->metaKey) && !e->altKey) { desk->key(k), touched(); return true; }
     if ((k == "c" || k == "C") && !e->altKey && !e->shiftKey && !r->name().empty()) { copy_text(r->name().c_str()); return true; } // also Ctrl+C
     if (e->ctrlKey || e->metaKey || e->altKey) return false;
+    if (e->repeat && k.size() == 1 && Desk::toggles(k[0])) return true;
     double x = hand.c.w / 2., y = hand.c.h / 2.;
     if (k == "Escape") r->menu.clear();
     else if (k == "Delete" ? desk->key("") : k.size() == 1 && desk->key(k)) {}
