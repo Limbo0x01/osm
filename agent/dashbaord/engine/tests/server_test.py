@@ -122,6 +122,16 @@ with tempfile.TemporaryDirectory() as top:
         assert scene(c)["still"] == 1, d
         if d.endswith("b.graph"):
             assert scene(c, flags=1024)["still"] == 0 and not os.path.exists(top + "/graph-still")
+            os.makedirs(top + "/c.graph", exist_ok=True)
+            p2 = start(top + "/c.graph") # two graphs are open: turned off in one, it is off in the other, whose viewer hears of it
+            c2 = Client(top + "/c.graph")
+            v = scene(c2)["version"]
+            assert scene(c, flags=1024)["still"] == 1
+            s = scene(c2, flags=4, version=v)
+            assert (s["same"], s["still"]) == (0, 1)
+            assert scene(c2, flags=1024)["still"] == 0 and scene(c)["still"] == 0
+            p2.send_signal(signal.SIGTERM)
+            p2.wait(20)
         p.send_signal(signal.SIGTERM)
         p.wait(20)
 

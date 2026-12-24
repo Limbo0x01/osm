@@ -158,7 +158,7 @@ public:
         u32 hit = kNone;
         for (auto r : runs(kLevels, x - reach, y - reach, x + reach, y + reach))
             for (u32 i = r.from; i < r.to; i++) {
-                double d = std::hypot(spot[i].x - x, spot[i].y - y) - spot[i].r;
+                double d = std::hypot(spot[i].x - x, spot[i].y - y) - std::min(double(spot[i].r), 30 * c.ui / c.scale) /* none is drawn larger */;
                 if (d < near && d < best) best = d, hit = i;
             }
         return hit;

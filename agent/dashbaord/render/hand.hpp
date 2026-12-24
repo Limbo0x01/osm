@@ -15,7 +15,7 @@ struct Hand {
         dx_ = x - mx_, dy_ = y - my_, moved_ |= std::abs(dx_) + std::abs(dy_) > 3;
         c.x -= dx_ / c.scale, c.y -= dy_ / c.scale, mx_ = x, my_ = y;
     }
-    bool release() { return std::exchange(drag_, false) && !moved_; } // true: it was a click
+    bool release() { return dx_ = dy_ = 0, std::exchange(drag_, false) && !moved_; } // the picture stops where it is let go. true: it was a click
     void zoom(double by, double x, double y, const SceneHead& h, double ui = 1) {
         if (h.unit > 0) to_ = std::clamp(to_ * by, fit(h) * .5, std::max(fit(h) * 2, 28 * ui / h.unit)), ax_ = x, ay_ = y;
     }
@@ -103,9 +103,9 @@ private:
 };
 
 inline std::string note_of(const Renderer& r, double ms) {
-    char s[230], hidden[60] = "";
+    char s[250], hidden[60] = "";
     if (r.head.hidden) std::snprintf(hidden, sizeof hidden, "%s%u hidden (A shows all)   ", r.head.focus ? "focus, " : "", r.head.hidden);
-    std::snprintf(s, sizeof s, r.lost ? "the graph engine does not answer: open the graph again with /graph" : "%s%s%u nodes, %u edges   drawn: %llu and %llu   %.1f ms", r.still && !r.calm ? "animation off (M)   " : "", hidden, r.head.nodes, r.head.edges,
+    std::snprintf(s, sizeof s, r.lost ? "the graph engine does not answer: open the graph again with /graph" : "%s%s%u nodes, %u edges   drawn: %llu and %llu   %.1f ms", r.calm ? "" : r.still ? "animation off (M)   " : "animation on (M)   ", hidden, r.head.nodes, r.head.edges,
                   (unsigned long long)r.stats.spots, (unsigned long long)r.stats.lines, ms);
     return s;
 }
