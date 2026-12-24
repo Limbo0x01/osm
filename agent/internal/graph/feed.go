@@ -231,6 +231,35 @@ func (d *feed) frames(m *recon.Map) (out []*frame) {
 			}
 		}
 	}
+	// The pages that the agent asked for, and what they answered.
+	for _, s := range m.Steps {
+		var found []string
+		switch s.Tool {
+		case "http_request", "request_as", "run_shell":
+			found = urlRE.FindAllString(s.Input, 50)
+		case "crawl":
+			found = urlRE.FindAllString(s.Input+"\n"+s.Out, 300)
+		}
+		said := ""
+		if a := answerRE.FindAllStringSubmatch(s.Out, -1); len(a) > 0 && s.Tool != "crawl" && len(found) == 1 {
+			said = a[len(a)-1][1]
+		}
+		for _, raw := range found {
+			p, host := page(raw)
+			a := have[host]
+			if a == nil || kinds[a.Kind] == "" || p == "" {
+				continue
+			}
+			t, v := node(a)
+			r := record{op: opEdge, conf: 100, aType: t, a: v, bType: f.str("url"), b: f.str(p), rel: f.str("CONTAINS"), source: f.str(s.Tool), scan: f.str(scan), stamp: uint32(max(1, s.Time.Unix()))}
+			put("u "+p, "", func() { f.recs = append(f.recs, r) })
+			if said != "" {
+				put("us "+p, said, func() {
+					f.recs = append(f.recs, record{op: opProp, conf: 100, aType: f.str("url"), a: f.str(p), b: f.str("status"), rel: f.str(said), source: f.str(s.Tool), scan: f.str(scan), stamp: r.stamp})
+				})
+			}
+		}
+	}
 	for _, l := range m.Links {
 		from, to := have[l.From], have[l.To]
 		if from == nil || to == nil || kinds[from.Kind] == "" || kinds[to.Kind] == "" {

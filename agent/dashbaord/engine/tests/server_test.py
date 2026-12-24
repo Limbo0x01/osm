@@ -57,8 +57,8 @@ def ask(scale=1.0, flags=0, version=0, picked=0):
 def scene(c, **k):
     kind, b = c.call(3, ask(**k))
     assert kind == 0x83, b
-    h = struct.unpack_from("<10I4f2Q5d", b)
-    return dict(same=h[1], nodes=h[7], version=h[14], size=len(b))
+    h = struct.unpack_from("<10I4f2Q5d2I", b)
+    return dict(same=h[1], nodes=h[7], version=h[14], size=len(b), live=h[21], news=h[22], raw=b)
 
 
 # A picture while the graph grows: it follows, no viewer gets a broken one, and without news it is only a head.
@@ -89,7 +89,16 @@ with tempfile.TemporaryDirectory() as d:
         assert time.time() < until, s
         time.sleep(0.1)
     again = scene(c, flags=4, version=s["version"])
-    assert again["same"] == 1 and again["size"] == 112
+    assert again["same"] == 1 and again["size"] == 120
+
+    # What an agent does now: shown at once, named by its node, and over when it hangs up.
+    a = Client(d)
+    assert a.call(4, b"n\tsubdomain\th1.acme.test\nn\tsubdomain\tnobody.test\nl\thttp_request GET /\n")[0] == 0x81
+    now = scene(c, flags=4, version=s["version"])
+    assert (now["same"], now["live"], now["news"]) == (0, 1, 1) and b"http_request GET /h1.acme.test" in now["raw"]
+    a.s.close()
+    time.sleep(0.2)
+    assert scene(c, flags=4, version=now["version"])["live"] == 0
     p.send_signal(signal.SIGTERM)
     assert p.wait(20) == 0 and os.path.getsize(d + "/layout") > 4000 * 32
 

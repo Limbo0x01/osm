@@ -407,9 +407,13 @@ func (t *Tools) countLogins(signin, user, out string) {
 const stopRule = ". osm sends nothing more there until the user answers. Don't look for a way around it: finish now, say that the hunt was stopped and why, and what is left"
 
 // Call runs one tool call behind the guard; args is the JSON object string from the model.
-func (t *Tools) Call(ctx context.Context, name, args string) Result {
+func (t *Tools) Call(ctx context.Context, name, args string) (r Result) {
 	if t.Extra == nil {
 		return t.call(ctx, name, args)
+	}
+	if t.Extra.OnCall != nil {
+		done := t.Extra.OnCall(name, args)
+		defer func() { done(r) }()
 	}
 	var a struct{ Method, URL, Body, Command string }
 	json.Unmarshal([]byte(args), &a)
@@ -440,7 +444,7 @@ func (t *Tools) Call(ctx context.Context, name, args string) Result {
 			}
 		}
 	}
-	r := t.call(ctx, name, args)
+	r = t.call(ctx, name, args)
 	if r.Ran && signin != "" {
 		t.countLogins(signin, user, r.Out)
 	}

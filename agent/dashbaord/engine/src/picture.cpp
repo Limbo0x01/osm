@@ -4,15 +4,16 @@
 
 static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-std::string compose(const Graph& g, const View& v, const Ask& a) {
+std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doing) {
     if (!std::isfinite(a.x + a.y + a.scale + a.pixels + a.px + a.py) || a.scale <= 0 || a.w < 1 || a.h < 1 || a.w > 16384 || a.h > 16384)
         throw std::invalid_argument("that is no view");
     SceneHead h{kSceneMagic};
-    h.version = v.version, h.nodes = u32(v.spot.size()), h.edges = g.edges();
+    const u64 version = v.version + doing.count; // both only grow, so no two pictures share it
+    h.version = version, h.nodes = u32(v.spot.size()), h.edges = g.edges();
     h.x = a.x, h.y = a.y, h.scale = a.scale, h.extent = v.extent, h.unit = v.unit() / v.k;
     auto bytes = [](std::string& s, const auto& items) { s.append(reinterpret_cast<const char*>(items.data()), items.size() * sizeof items[0]); };
     std::string out;
-    if (a.flags & kIfNew && a.version == v.version) {
+    if (a.flags & kIfNew && a.version == version) {
         h.same = 1;
         out.append(reinterpret_cast<const char*>(&h), sizeof h);
         return out;
@@ -71,13 +72,25 @@ std::string compose(const Graph& g, const View& v, const Ask& a) {
         word(0, 0, 0, g.types.names[g.type[row]] + ", " + status[int(w.status())] + states[int(w.state())] + " " + std::to_string(w.conf) + "%");
         word(0, 0, 0, "from " + g.sources.names[w.source] + ", " + std::to_string(all) + (all == 1 ? " link" : " links"));
     }
+    std::vector<Spot> live;
+    std::vector<u32> at_work;
+    for (auto& [type, value] : doing.nodes) {
+        const u32 ty = g.types.find(type), row = ty == kNone ? kNone : g.find(ty, value);
+        if (row >= v.rank.size()) continue; // the next picture has it
+        const Spot& p = v.spot[v.rank[row]];
+        live.push_back({px(p.x, c.x), px(p.y, c.y), float(p.r * c.scale), p.color}), at_work.push_back(v.rank[row]);
+    }
+    for (auto& x : doing.news) word(0, 0, 0, x);
+    for (size_t i = 0; i < live.size(); i++) word(live[i].x, live[i].y, live[i].r, g.value(v.row[at_work[i]]).substr(0, 64)); // always named
+    std::erase_if(s.labels, [&](auto& q) { return std::find(at_work.begin(), at_work.end(), q.rank) != at_work.end(); });
     for (auto& q : s.labels) word(px(q.x, c.x), px(q.y, c.y), float(q.r * c.scale), g.value(v.row[q.rank]).substr(0, 32), v.spot[q.rank].color == View::kGone);
 
     h.spots = u32(spots.size()), h.lines = u32(s.lines.size()), h.links = u32(links.size()), h.words = u32(words.size()), h.text = u32(text.size());
+    h.live = u32(live.size()), h.news = u32(doing.news.size());
     h.ms = float((now() - t) * 1000);
-    out.reserve(sizeof h + spots.size() * sizeof(Spot) + (s.lines.size() + links.size()) * sizeof(Line) + words.size() * sizeof(Word) + text.size());
+    out.reserve(sizeof h + spots.size() * sizeof(Spot) + live.size() * sizeof(Spot) + (s.lines.size() + links.size()) * sizeof(Line) + words.size() * sizeof(Word) + text.size());
     out.append(reinterpret_cast<const char*>(&h), sizeof h);
-    bytes(out, spots), bytes(out, s.lines), bytes(out, links), bytes(out, words);
+    bytes(out, spots), bytes(out, s.lines), bytes(out, links), bytes(out, live), bytes(out, words);
     return out += text;
 }
 
@@ -110,8 +123,24 @@ std::shared_ptr<const View> Picture::build(u64& at) {
     return v;
 }
 
+void Picture::live(const void* from, std::string_view lines) {
+    Live n;
+    while (!lines.empty()) {
+        auto l = lines.substr(0, lines.find('\n'));
+        lines.remove_prefix(std::min(l.size() + 1, lines.size()));
+        const size_t tab = l.find('\t', 2);
+        if (l.starts_with("l\t") && n.news.size() < 12) n.news.emplace_back(l.substr(2, 200));
+        else if (l.starts_with("n\t") && tab != l.npos && n.nodes.size() < 32) n.nodes.emplace_back(l.substr(2, tab - 2), l.substr(tab + 1));
+    }
+    std::lock_guard k(m_);
+    from_ = from;
+    if (n.nodes == live_.nodes && n.news == live_.news) return;
+    n.count = live_.count + 1, live_ = std::move(n);
+}
+
 std::string Picture::answer(const Ask& a) {
     std::shared_ptr<const View> v;
+    Live doing;
     {
         std::lock_guard l(m_);
         const bool news = view_ && !busy_ && store_.log_size() != at_ && now() - ended_ > std::max(.5, 5 * took_);
@@ -132,7 +161,7 @@ std::string Picture::answer(const Ask& a) {
                 busy_ = false, ended_ = now(), took_ = ended_ - t;
             });
         }
-        v = view_;
+        v = view_, doing = live_;
     }
-    return store_.read([&](const Graph& g) { return compose(g, *v, a); });
+    return store_.read([&](const Graph& g) { return compose(g, *v, a, doing); });
 }

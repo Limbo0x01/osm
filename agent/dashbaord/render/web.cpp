@@ -23,8 +23,8 @@ static bool frame(double, void*) {
         glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, &px); // waits for the GPU: the only way in every browser to learn what a frame costs
         ms = emscripten_get_now() - t;
         r->tune(ms, 16.7);
-        graph_wake();
     }
+    if (dirty || moving || fresh || (r->live() && !r->still) || r->fading(now)) graph_wake(); // a hidden tab gets no frames, so it rests
     return false;
 }
 
@@ -111,6 +111,7 @@ int main() {
     if (gl <= 0) { EM_ASM({ document.body.textContent = "This browser has no WebGL2."; }); return 1; }
     emscripten_webgl_make_context_current(gl);
     r = new Renderer(source);
+    r->still = EM_ASM_INT({ return matchMedia("(prefers-reduced-motion: reduce)").matches; });
     last = emscripten_get_now() / 1000;
     resized(0, nullptr, nullptr);
     emscripten_set_resize_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, false, resized);
@@ -119,5 +120,5 @@ int main() {
     emscripten_set_mouseup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, false, mouse);
     emscripten_set_wheel_callback("#c", nullptr, false, wheel);
     emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, false, key);
-    emscripten_set_interval([](void*) { graph_wake(); }, 1000, nullptr); // has the graph changed? A hidden tab gets no frame, so it doesn't ask
+    emscripten_set_interval([](void*) { graph_wake(); }, 250, nullptr); // has the graph changed? A hidden tab gets no frame, so it doesn't ask
 }

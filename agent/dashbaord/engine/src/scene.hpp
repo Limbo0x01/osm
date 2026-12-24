@@ -23,7 +23,9 @@ struct Ask {
 };
 static_assert(sizeof(Ask) == 80);
 
-struct SceneHead { // then spots, lines, the picked node's links, words (with a picked node the first 3 are about it), text
+// Then spots, lines, the picked node's links, the nodes that an agent works on now, words, text. The first 3 words are
+// about the picked node, if there is one; then come `news` lines of what the agent does.
+struct SceneHead {
     u32 magic, same; // same: nothing new, nothing follows
     u32 spots, lines, links, words, text;
     u32 nodes, edges, picked_color;
@@ -31,6 +33,7 @@ struct SceneHead { // then spots, lines, the picked node's links, words (with a 
     u64 version, picked;
     double x, y, scale; // what the scene is for. Its places are pixels from the middle
     double extent, unit; // all lies within extent of 0,0; radius of the smallest node
+    u32 live, news;
 };
-static_assert(sizeof(SceneHead) == 112);
+static_assert(sizeof(SceneHead) == 120);
 constexpr u32 kSceneMagic = 0x0153474f; // "OGS", 1

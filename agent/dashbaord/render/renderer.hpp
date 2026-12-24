@@ -37,6 +37,13 @@ public:
         text_ = program("layout(location=0) in vec4 a; layout(location=1) in vec4 c; layout(location=2) in vec2 z; uniform vec4 opt; uniform sampler2D f; out vec2 t; out vec4 k;"
                         "void main(){ vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1); vec2 p=(a.xy+q*z)/opt.xy*2.-1.; gl_Position=vec4(p.x,-p.y,0,1); t=(a.zw+q*min(z,opt.zw))/vec2(textureSize(f,0)); k=c; }",
                         "uniform sampler2D f; in vec2 t; in vec4 k; out vec4 o; void main(){ float a=texture(f,t).r*k.a; o=vec4(k.rgb*a,a); }");
+        // What the agent works on: a warm glow that beats like a heart, and rings that run out from it. at: middle and
+        // size in the screen's units, opt: how large the node is in that square, seconds, 1 = hold still.
+        beat_ = program("uniform vec4 at; out vec2 q; void main(){ q=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.; gl_Position=vec4(at.xy+q*at.zw,0,1); }",
+                        "in vec2 q; uniform vec4 opt; out vec4 o; float ring(float d,float t){ return smoothstep(.035,0.,abs(d-mix(opt.x,.96,t)))*(1.-t)*(1.-t); }"
+                        "void main(){ float d=length(q); if(d>1.) discard; float t=opt.y*1.1, b=fract(t); float h=opt.z>0.?.5:exp(-b*7.)+.7*exp(-fract(b-.22)*7.);"
+                        "float g=max(0.,1.-d/(opt.x+.16+.2*h)); float a=g*g*(.35+.55*h); a+=opt.z>0.?smoothstep(.05,0.,abs(d-.6))*.8:ring(d,fract(t*.5))+ring(d,fract(t*.5+.5));"
+                        "a=min(a,1.); o=vec4(vec3(1.,.76,.28)*a,a*.7); }");
         glGenVertexArrays(1, &vao_);
         glBindVertexArray(vao_);
         glGenBuffers(1, &text_buf_), glGenBuffers(1, &links_);
@@ -77,7 +84,7 @@ public:
     void pick(double x, double y) { wish_ = kPick, px_ = x, py_ = y; } // the node there, or none
 
     // follow takes a finished scene in, and asks for another if this one no longer does. It returns whether there is
-    // something new to draw. Without a reason of its own it asks once a second whether the graph has changed.
+    // something new to draw. Without a reason of its own it asks four times a second whether the graph has changed.
     bool follow(const Eye& c, double now) {
         bool fresh = false;
         if (auto s = source_.take()) {
@@ -91,7 +98,7 @@ public:
         bool far = a.w != c.w || a.h != c.h || std::abs(std::log(a.scale / c.scale)) > .14 || std::abs(a.x - c.x) * c.scale > c.w * .12 || std::abs(a.y - c.y) * c.scale > c.h * .12;
         double px = quality * std::min(double(c.w) * c.h, std::max(3e5, std::pow(c.scale * head.extent * 2, 2) * .8)); // of the graph's own area, if that is smaller
         bool other = far || !since_ || px < asked_px_ * .7 || px > asked_px_ * 1.6 || coarse_ != coarse_asked_ || wish_;
-        if (!other && now - heard_ < 1) return fresh;
+        if (!other && now - heard_ < .25) return fresh;
         Ask q{c.x, c.y, c.scale, px, px_, py_, head.picked, head.version, c.w, c.h, wish_ | (coarse_ ? u32(kCoarse) : 0u) | (other ? 0u : u32(kIfNew)), u32(ui_ * 100 + .5f)};
         asked_ = c, asked_px_ = px, coarse_asked_ = coarse_, wish_ = 0, busy_ = true;
         source_.ask(q);
@@ -99,12 +106,15 @@ public:
     }
     // name is the picked node's, whole: what a copy gives. "" without one.
     std::string name() const { return head.picked && !words_.empty() ? text_of_.substr(0, words_[0].len) : ""; }
+    bool live() const { return !beats_.empty() && !lost; }
+    bool still = false; // for those who don't want things to move
     void copied(double now) { copied_ = now; }
     bool waiting() const { return busy_; }
-    bool fading(double now) const { return now - since_ < .2 || now - copied_ < 1.6; }
+    // fading: the picture changes by itself. A beat needs 30 pictures a second, or 10 without a GPU.
+    bool fading(double now) const { return now - since_ < .2 || now - copied_ < 1.6 || (live() && !still && now - drawn_ > (coarse_ ? .1 : .03)); }
 
     void draw(const Eye& c, double now, const std::string& note = "") {
-        stats = {};
+        stats = {}, drawn_ = now;
         glViewport(0, 0, c.w, c.h);
         glDisable(GL_BLEND);
         if (coarse_) { // without a GPU every shaded pixel counts: a plain background
@@ -133,6 +143,17 @@ public:
             glDrawArrays(GL_POINTS, 0, GLsizei(s.nspots));
             stats.spots = s.nspots, stats.calls++;
         }
+        if (live()) {
+            glUseProgram(beat_);
+            for (u32 i = 0; i < 3; i++) glDisableVertexAttribArray(i);
+            for (auto& b : beats_) {
+                const double k = c.scale / s.at.scale, r = std::clamp(b.r * k, 3. * ui_, 30. * ui_), R = r + 60 * ui_;
+                glUniform4f(glGetUniformLocation(beat_, "at"), float((b.x * k + (s.at.x - c.x) * c.scale) * 2 / c.w), float((b.y * k + (s.at.y - c.y) * c.scale) * -2 / c.h), float(2 * R / c.w), float(2 * R / c.h));
+                glUniform4f(glGetUniformLocation(beat_, "opt"), float(r / R), float(std::fmod(now, 1000.)), still, 0);
+                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                stats.calls++;
+            }
+        }
         words(c, s.at, note, now - copied_ < 1.5 ? "copied" : "C copies the name");
     }
 
@@ -140,14 +161,15 @@ private:
     struct Glyph { float x, y, u, v; u32 color; float w, h; };
     struct Shown { Eye at; GLuint spots, lines; u32 nspots, nlines; };
     Source& source_;
-    GLuint bg_, spot_, line_, text_, vao_ = 0, font_ = 0, text_buf_ = 0, links_ = 0;
+    GLuint bg_, spot_, line_, text_, beat_, vao_ = 0, font_ = 0, text_buf_ = 0, links_ = 0;
     Shown shown_[2] = {}; // the scene, and the one before, which fades out
     int cur_ = 0;
     bool coarse_ = false, coarse_asked_ = false, busy_ = false;
     u32 wish_ = 0;
-    double px_ = 0, py_ = 0, since_ = 0, heard_ = 0, copied_ = -9, load_ = .5, asked_px_ = 0;
+    double px_ = 0, py_ = 0, since_ = 0, heard_ = 0, copied_ = -9, drawn_ = 0, load_ = .5, asked_px_ = 0;
     Eye asked_;
     std::vector<Word> words_;
+    std::vector<Spot> beats_;
     std::string text_of_;
     std::vector<Glyph> glyphs_;
     float ui_ = 1, lw_ = 16, lh_ = 18, advance_[96] = {};
@@ -157,7 +179,7 @@ private:
         SceneHead h;
         if (s.size() < sizeof h) return false;
         std::memcpy(&h, s.data(), sizeof h);
-        u64 all = sizeof h + u64(h.spots) * sizeof(Spot) + (u64(h.lines) + h.links) * sizeof(Line) + u64(h.words) * sizeof(Word) + h.text;
+        u64 all = sizeof h + (u64(h.spots) + h.live) * sizeof(Spot) + (u64(h.lines) + h.links) * sizeof(Line) + u64(h.words) * sizeof(Word) + h.text;
         if (h.magic != kSceneMagic || all != s.size()) return false;
         if (h.same) return true;
         fresh = true, head = h, since_ = now, cur_ = !cur_;
@@ -170,6 +192,9 @@ private:
             p += bytes;
         };
         fill(n.spots, h.spots * sizeof(Spot)), fill(n.lines, h.lines * sizeof(Line)), fill(links_, h.links * sizeof(Line));
+        beats_.resize(h.live);
+        if (h.live) std::memcpy(beats_.data(), p, h.live * sizeof(Spot));
+        p += h.live * sizeof(Spot);
         words_.resize(h.words);
         if (h.words) std::memcpy(words_.data(), p, h.words * sizeof(Word));
         text_of_.assign(p + h.words * sizeof(Word), h.text);
@@ -236,21 +261,36 @@ private:
         const Eye c{eye.x, eye.y, eye.scale / ui_, int(float(eye.w) / ui_), int(float(eye.h) / ui_)};
         const double k = c.scale / at.scale, ox = (at.x - c.x) * c.scale + c.w / 2., oy = (at.y - c.y) * c.scale + c.h / 2.;
         std::string_view rest = text_of_, about[3];
-        size_t i = 0;
+        size_t i = 0, n = 0;
+        const size_t first = head.picked ? 3 : 0;
+        std::vector<std::string_view> news;
         for (auto& l : words_) {
             auto s = rest.substr(0, l.len);
             rest.remove_prefix(s.size());
-            if (head.picked && i < 3) { about[i++] = s; continue; }
+            const size_t at_word = n++;
+            if (at_word < first) { about[i++] = s; continue; }
+            if (at_word < first + head.news) { news.push_back(s); continue; }
+            const bool at_work = at_word < first + head.news + head.live;
             float w = width(s), lx = float(l.x * k + ox) - w / 2, ly = float(l.y * k + oy) + std::clamp(float(l.r * k), 1.f, 30.f) + 4;
             if (lx > float(c.w) || lx + w < 0 || ly > float(c.h) || ly < -18) continue;
             if (!l.dim) write(lx + 1, ly + 1, s, 0xd0080402);
-            write(lx, ly, s, l.dim ? 0x90a09488 : head.picked ? 0x70f0e8e2 : 0xf0f0e8e2);
+            write(lx, ly, s, at_work ? 0xff8fdcff : l.dim ? 0x90a09488 : head.picked ? 0x70f0e8e2 : 0xf0f0e8e2);
         }
         if (head.picked) {
             float x = float(head.picked_x * k + ox), y = float(head.picked_y * k + oy);
             float w = std::max({std::min(width(about[0]), 340.f), width(about[1]), width(about[2]), width("C copies the name")}) + 34, bx = std::min(x + 22, float(c.w) - w - 8), by = std::clamp(y - 34, 8.f, std::max(8.f, float(c.h) - 137));
             box(bx, by, w, 89, 0xf0241a12), box(bx, by, 3, 89, head.picked_color | 0xff000000);
             write(bx + 14, by + 7, about[0], 0xffffffff), write(bx + 14, by + 26, about[1], 0xffc8b8a8), write(bx + 14, by + 45, about[2], 0xffc8b8a8), write(bx + 14, by + 64, hint, 0xff908478);
+        }
+        if (!news.empty()) { // what the agent does, the newest at the bottom
+            const float w = std::min(float(c.w) - 24, 620.f);
+            box(12, 12, w, float(news.size()) * 18 + 34, 0xd8181008), box(12, 12, 3, float(news.size()) * 18 + 34, live() ? 0xff47c2ff : 0xff908478);
+            write(26, 18, live() ? "agent at work" : "agent, last calls", live() ? 0xff8fdcff : 0xffc8b8a8);
+            for (size_t k = 0; k < news.size(); k++) {
+                size_t fit = 0;
+                for (float x = 0; fit < news[k].size() && (x += width(news[k].substr(fit, 1))) < w - 44;) fit++;
+                write(26, 38 + float(k) * 18, news[k], k + 1 == news.size() ? 0xfff0e8e2 : 0xffa89888, fit);
+            }
         }
         if (!note.empty()) {
             static const std::pair<const char*, u32> legend[] = {{"domain", 0x22d3ee}, {"subdomain", 0x2dd4bf}, {"address", 0x3b82f6}, {"port, service", 0xa855f7}, {"url, endpoint", 0x6d83b8}, {"technology", 0x94a3b8}, {"finding", 0xff3b5c}, {"not theirs", 0x4a5262}};

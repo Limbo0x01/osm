@@ -9,9 +9,10 @@ A message, either way, is `u32 length`, `u8 kind`, 3 zero bytes, then `length` b
 | 0x01 | client | an event frame, at most 64 MiB |
 | 0x02 | client | a question, at most 1 MiB |
 | 0x03 | client | a view: `Ask` in `engine/src/scene.hpp`, 80 bytes |
+| 0x04 | client | what an agent does now: lines `n TYPE VALUE` (a node it works on) and `l TEXT` (a call), with tabs between. Never kept, and gone when the client hangs up |
 | 0x81 | engine | the frame is on disk and in the graph; `u64` length of the log |
 | 0x82 | engine | the answer, JSON |
-| 0x83 | engine | the scene for it: `SceneHead`, then spots, lines, links, words, text |
+| 0x83 | engine | the scene for it: `SceneHead`, then spots, lines, links, live spots, words, text |
 | 0xfe | engine | refused, and why. **Don't send it again**: it can't succeed |
 | 0xff | engine | failed, and why. Send it again later |
 

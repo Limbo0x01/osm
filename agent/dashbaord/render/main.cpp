@@ -247,7 +247,7 @@ static int window(Source::Get get) {
         bool moving = hand.step(dt, r.head), fresh = r.follow(hand.c, now);
         if (!dirty && !moving && !fresh && !r.fading(now)) { // nothing changes: no work at all
             pollfd p{ConnectionNumber(x), POLLIN, 0};
-            poll(&p, 1, r.waiting() ? 4 : 1000);
+            poll(&p, 1, r.waiting() ? 4 : r.live() && !r.still ? 15 : 250);
             continue;
         }
         dirty = false;

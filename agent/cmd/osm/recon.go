@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
-	"osm/internal/graph"
-	"osm/internal/term"
 	"path/filepath"
 	"strings"
+
+	"osm/internal/evidence"
+	"osm/internal/graph"
+	"osm/internal/term"
+	"osm/internal/tools"
 )
 
 // /recon and osm -recon: open a target's investigation (internal/recon) and let the agent work on it. Asking for recon
@@ -73,6 +76,9 @@ func (c *chat) graph(target string) {
 	select {
 	case u := <-url:
 		c.noGraph = func() { cancel(); <-over }
+		if c.extra.Recon == nil { // so that what the agent does from now on shows up there
+			c.extra.OpenRecon(target)
+		}
 		if window {
 			c.say(term.Plain, "the graph of "+term.Clean(target)+" is open in its own window. In a browser: "+u)
 		} else {
@@ -85,6 +91,20 @@ func (c *chat) graph(target string) {
 	case err := <-over:
 		cancel()
 		c.say(term.Red, err.Error())
+	}
+}
+
+// tellGraph shows on an open graph what a call works on, while it runs, and what it proved.
+func (c *chat) tellGraph(name, args string) func(tools.Result) {
+	end := c.atWork.Begin(c.extra.Recon, name, args)
+	return func(r tools.Result) {
+		proven := map[string]string{}
+		for _, v := range append([]*evidence.Verdict{r.Verdict}, r.Also...) {
+			if v != nil && v.OK {
+				proven[v.Claim] = v.Reason
+			}
+		}
+		end(r.Out, proven)
 	}
 }
 

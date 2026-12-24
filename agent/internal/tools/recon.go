@@ -260,6 +260,12 @@ func (t *Tools) reconSee(name string, r Result) {
 			fs = append(fs, recon.Fact{To: h, Kind: "host"})
 		}
 	}
+	if u := linkRE.FindString(r.Input); (name == "http_request" || name == "request_as") && status(r.Out) != "" && u != "" { // it answered, so it is there
+		h, _, _ := strings.Cut(hostKey(u), ":")
+		if h, kind := recon.Normal(h); kind == "host" && t.Extra.Recon.Ours(h) {
+			fs = append(fs, recon.Fact{To: h, Kind: "host"})
+		}
+	}
 	t.scopeRecon()
 	t.Extra.Recon.Record(name, r.Input, name, "ok", r.Out, fs)
 	t.Extra.Recon.Save()

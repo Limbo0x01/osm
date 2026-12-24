@@ -33,7 +33,7 @@ import (
 var web embed.FS
 
 const (
-	kindEvents, kindAsk           = 1, 3
+	kindEvents, kindAsk, kindLive = 1, 3, 4
 	kindDone, kindScene, kindFail = 0x81, 0x83, 0xff
 
 	askSize  = 80
@@ -84,6 +84,8 @@ func (c *conn) talk(kind byte, body []byte) (byte, []byte, error) {
 	_, err := io.ReadFull(c.c, b)
 	return h[4], b, err
 }
+
+func (c *conn) open() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.c != nil }
 
 func (c *conn) close() {
 	c.mu.Lock()
@@ -169,11 +171,15 @@ func start(dir string) (stop func(), err error) {
 	return nil, errors.New("the graph engine does not answer")
 }
 
-// watch sends what is new in the map's file whenever recon has saved it.
-func watch(ctx context.Context, c *conn, file string) {
+func newProducer() uint64 {
 	id := make([]byte, 8)
 	rand.Read(id)
-	producer, seq := binary.LittleEndian.Uint64(id)|1, uint64(0)
+	return binary.LittleEndian.Uint64(id) | 1
+}
+
+// watch sends what is new in the map's file whenever recon has saved it.
+func watch(ctx context.Context, c *conn, file string) {
+	producer, seq := newProducer(), uint64(0)
 	d := &feed{given: map[string]string{}, file: file}
 	var seen time.Time
 	var size int64
@@ -192,14 +198,14 @@ func watch(ctx context.Context, c *conn, file string) {
 		for len(left) > 0 {
 			k, _, err := c.call(kindEvents, left[0])
 			if err != nil || k == kindFail {
-				break // again in a second; a repeat counts once
+				break // again soon; a repeat counts once
 			}
 			left = left[1:] // done; or refused, and sending it again can't help
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Second):
+		case <-time.After(200 * time.Millisecond):
 		}
 	}
 }
@@ -238,7 +244,7 @@ func Show(ctx context.Context, dir, target string, ready func(page string, windo
 	if _, err := os.Stat(file); err != nil {
 		return fmt.Errorf("there is no investigation of %s yet: /recon %s starts one", target, target)
 	}
-	home := strings.TrimSuffix(file, ".json") + ".graph"
+	home := folder(file)
 	stop, err := start(home)
 	if err != nil {
 		return err

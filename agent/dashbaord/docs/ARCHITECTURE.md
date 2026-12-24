@@ -81,7 +81,12 @@ Every node and edge is `observed`, `inferred` or `hypothesis`, with a confidence
 
 An edge shows that its ends exist, no more: it neither confirms a node that is a hypothesis nor brings back a refuted one.
 
-Not sent yet: findings, leads, pages. The map cuts a step's output at 3000 characters, so the evidence is cut too.
+| an address that a call asked for | `url`, from its host by `CONTAINS`, with the answer's `status`. Without the query |
+| what a proof tool has proven | `security_finding`, from its host by `AFFECTED_BY`. Only while a graph is open or opened later in the same session |
+
+**Live.** `graph.Live` hears of each call before and after it runs and tells an open graph: the nodes it is about beat until the job ends, and the last eight calls are listed. This is shown, never kept.
+
+Not sent yet: leads. The map cuts a step's output at 3000 characters, so the evidence is cut too.
 
 **The page** is served on 127.0.0.1 at a port and a path that are new each time. The path holds a 128-bit secret: other users of the machine and other web pages can't ask. A foreign host name is refused (DNS rebinding).
 
@@ -105,7 +110,7 @@ What is drawn depends on the screen, not on the graph:
 
 - **Nodes** lie along a Z-order curve, so a piece of the plane is a run of the array. Coarser levels merge what falls into about two pixels. A finding weighs more in the mix, so it shows from afar.
 - **Edges** are picked up to a number of pixels. That number follows the time a frame takes, so a slow computer draws fewer faint edges and stays smooth. If that isn't enough, nodes merge more coarsely and the background gets plain.
-- **Nothing moves, nothing is drawn.** Once a second the viewer asks whether there is news.
+- **Nothing moves, nothing is drawn.** Four times a second the viewer asks whether there is news. While an agent works, its node beats at 30 pictures a second, 10 without a GPU.
 
 **Places last** (`src/layout.hpp`, saved as `DIR/layout`). A node hangs on the one that reached it first, children lie in rings, and each cluster has room to grow. A new node takes free room and moves nobody. A cluster that outgrows its room moves alone; between top clusters the smaller one makes way. In the test, a step of growth moves about 0.1% of the nodes that were there. The price: a graph that grew step by step is about twice as wide as one laid out at once. Delete `DIR/layout` to lay it out anew.
 

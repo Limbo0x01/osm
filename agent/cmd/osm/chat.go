@@ -25,6 +25,7 @@ import (
 	"osm/internal/audit"
 	"osm/internal/blackboard"
 	"osm/internal/config"
+	"osm/internal/graph"
 	"osm/internal/lessons"
 	"osm/internal/loop"
 	"osm/internal/model"
@@ -189,6 +190,7 @@ type chat struct {
 	eng      *loop.Engine   // nil until the conversation's first job
 	extra    *tools.Extra   // the loadable tools, one per session
 	noGraph  func()         // closes the graph that /graph opened, nil when none is
+	atWork   graph.Live     // tells the graph what the agent does
 	news     string         // what commands changed: the model gets it with the next message (tell)
 	net      bool           // the jail has network: the conversation named an in-scope target
 	effort   string         // off|low|medium|high|xhigh
@@ -262,6 +264,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: maps.Clone(cfg.Done), ReconDir: reconDir(o.Home), ReconBase: os.Getenv("OSM_RECON_BASE"), Caido: openCaido(cfg, o.CfgPath)}}
 	c.extra.OnDone = saveDone(o.CfgPath)
 	defer c.extra.Close() // the MCP servers osm started
+	c.extra.OnCall = c.tellGraph
 	defer c.closeGraph()
 	c.o.Width = contentWidth(o.Width) // on a wide terminal, the side panel takes the right of it
 	c.scr.Width, c.scr.Full = c.o.Width, o.Width
@@ -2044,6 +2047,7 @@ func (c *chat) job(msg string) {
 	c.steer = true
 	c.wait(cancel, done)
 	c.steer = false
+	c.atWork.Idle()
 	if ctx.Err() != nil || r.stop == "killed" || r.err != nil || r.bug != nil { // not into a job that was stopped: back to the input line
 		if left := c.takeAdded(); left != nil {
 			c.line.Set(strings.TrimSpace(strings.Join(left, "\n") + "\n" + c.line.Text()))

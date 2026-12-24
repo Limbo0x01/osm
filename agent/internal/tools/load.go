@@ -34,6 +34,9 @@ type Extra struct {
 	ReconBase string
 	MCP       map[string]mcp.Server // config.json's servers; none starts before a load asks for its tools
 
+	// OnCall hears of each call before it runs; what it returns hears the result. nil = nobody listens.
+	OnCall func(name, args string) func(Result)
+
 	mu       sync.Mutex // the two maps while a job runs: helpers load and call too
 	conns    map[string]*mcp.Conn
 	mcpTools map[string]mcpTool // by model name, mcp__SERVER__TOOL

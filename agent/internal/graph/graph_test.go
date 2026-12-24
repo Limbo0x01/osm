@@ -108,6 +108,64 @@ func TestFeedFollowsNames(t *testing.T) {
 	}
 }
 
+// What the agent works on beats until the job ends, its calls are listed, and what it asked for and proved is there.
+func TestLive(t *testing.T) {
+	if _, err := exec.LookPath("osm-graph"); err != nil {
+		t.Skip("osm-graph is not in the PATH")
+	}
+	dir := t.TempDir()
+	m, err := recon.Open(dir, "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Record("recon_lookup", "subdomains acme.test", "subfinder", "ok", "x", []recon.Fact{{From: "acme.test", Rel: "subdomain", To: "a.acme.test", Kind: "host"}})
+	if err := m.Save(); err != nil {
+		t.Fatal(err)
+	}
+	stop, err := start(folder(m.File()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := &conn{path: filepath.Join(folder(m.File()), "sock")}
+	defer c.close()
+	go watch(ctx, c, m.File())
+	until := func(what string, ok func(nodes, live uint32, text string) bool) {
+		t.Helper()
+		for begun := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+			k, b, err := c.call(kindAsk, ask(0, 0, 10, 0))
+			if err != nil || k != kindScene {
+				t.Fatal(k, err)
+			}
+			if ok(binary.LittleEndian.Uint32(b[28:]), binary.LittleEndian.Uint32(b[112:]), string(b)) {
+				t.Logf("%s after %v", what, time.Since(begun).Round(10*time.Millisecond))
+				return
+			}
+			if time.Since(begun) > 5*time.Second {
+				t.Fatalf("not seen: %s", what)
+			}
+		}
+	}
+	until("the map", func(n, live uint32, _ string) bool { return n == 2 && live == 0 })
+	var l Live
+	end := l.Begin(m, "http_request", `{"method":"GET","url":"https://a.acme.test/admin?token=hush"}`)
+	until("the beat", func(_, live uint32, s string) bool {
+		return live == 1 && strings.Contains(s, "GET https://a.acme.test/admin") && strings.Contains(s, "...")
+	})
+	m.Record("http_request", "curl -s -i -X GET https://a.acme.test/admin?token=hush", "http_request", "ok", "HTTP/2 403 \nserver: x", nil)
+	m.Save()
+	end("HTTP/2 403 \nserver: x", map[string]string{"anybody reads /admin": "it answered"})
+	until("the page and the finding", func(n, live uint32, s string) bool { return n == 4 && live == 2 && strings.Contains(s, "-> 403") })
+	k, b, err := c.call(2, []byte("\x05\x00\x00\x00nodes"))
+	if err != nil || k != 0x82 || !strings.Contains(string(b), `"https://a.acme.test/admin"`) || !strings.Contains(string(b), "anybody reads /admin") || strings.Contains(string(b), "hush") {
+		t.Errorf("%x %s", k, b)
+	}
+	l.Idle()
+	until("the end", func(_, live uint32, _ string) bool { return live == 0 })
+}
+
 func TestShow(t *testing.T) {
 	if _, err := exec.LookPath("osm-graph"); err != nil {
 		t.Skip("osm-graph is not in the PATH")

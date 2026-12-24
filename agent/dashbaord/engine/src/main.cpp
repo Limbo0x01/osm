@@ -17,7 +17,7 @@ namespace {
 
 // A message: this head, then len bytes.
 struct Head { u32 len; u8 kind, zero[3]; };
-enum : u8 { kEvents = 1, kQuery = 2, kAsk = 3, kDone = 0x81, kAnswer = 0x82, kScene = 0x83, kRefused = 0xfe, kFailed = 0xff };
+enum : u8 { kEvents = 1, kQuery = 2, kAsk = 3, kLive = 4, kDone = 0x81, kAnswer = 0x82, kScene = 0x83, kRefused = 0xfe, kFailed = 0xff };
 constexpr size_t kMaxQuery = 1 << 20, kMaxClients = 64;
 
 struct Sock {
@@ -76,14 +76,15 @@ std::string answer(const Store& s, std::string_view m) {
 }
 
 void talk(Store& store, Picture& picture, const Sock& c) {
+    struct Bye { Picture& p; const void* who; ~Bye() { p.gone(who); } } bye{picture, &c};
     std::vector<u64> buf; // aligned for the frame
     for (Head h; c.get(&h, sizeof h);) {
-        if (h.kind < kEvents || h.kind > kAsk || h.len > (h.kind == kEvents ? kMaxFrame : kMaxQuery)) {
+        if (h.kind < kEvents || h.kind > kLive || h.len > (h.kind == kEvents ? kMaxFrame : kMaxQuery)) {
             c.put(kRefused, "unknown or too large message");
             return;
         }
         std::string out;
-        u8 kind = h.kind == kEvents ? kDone : h.kind == kQuery ? kAnswer : kScene;
+        u8 kind = h.kind == kEvents || h.kind == kLive ? kDone : h.kind == kQuery ? kAnswer : kScene;
         try {
             buf.resize(h.len / 8 + 1);
             if (!c.get(buf.data(), h.len)) return;
@@ -94,6 +95,8 @@ void talk(Store& store, Picture& picture, const Sock& c) {
             } else if (h.kind == kAsk) {
                 if (h.len != sizeof(Ask)) throw std::invalid_argument("that is no view");
                 out = picture.answer(*reinterpret_cast<const Ask*>(p));
+            } else if (h.kind == kLive) {
+                picture.live(&c, {p, h.len});
             } else {
                 out = answer(store, {p, h.len});
             }
