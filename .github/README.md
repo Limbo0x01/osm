@@ -133,7 +133,7 @@ cd osm/agent
 ```
 
 `setup.sh` installs bubblewrap, prlimit, passt and nftables if they're missing. On Ubuntu 24.04 and later it also adds the AppArmor
-rule bubblewrap needs there; this affects only bubblewrap. Then it builds osm, links it as `~/.local/bin/osm` and
+rule bubblewrap needs there; this affects only bubblewrap. Then it builds osm and its [graph](#recon) (for which it installs a C++ compiler, cmake and SQLite if they're missing), links osm as `~/.local/bin/osm` and
 copies the bundled playbooks to `~/.osm/skills` and lessons to `~/.osm/lessons`, never over one you already have. It asks for sudo only for the system-wide parts, and it is safe to run again.
 At the end it offers to install the programs [recon](#recon) uses (subfinder, BBOT, Amass, naabu, nmap) if you miss some. `osm -install-tools` does that later.
 
@@ -143,6 +143,7 @@ At the end it offers to install the programs [recon](#recon) uses (subfinder, BB
 ```sh
 sudo apt install bubblewrap util-linux passt nftables   # or dnf / pacman
 cd osm/agent && ./build.sh                    # builds ./osm
+./dashbaord/build.sh                          # /graph; needs g++ make cmake libsqlite3-dev, and for its window libx11-dev libegl-dev libgles-dev
 ln -s "$PWD/osm" ~/.local/bin/osm
 mkdir -p ~/.osm && cp -rn skills lessons ~/.osm/   # playbooks + lessons, yours kept
 osm -version
@@ -156,6 +157,7 @@ To update: type `/update` in osm, or run `osm -update` in a terminal, then resta
 GitHub (your clone's `origin`) whether a newer release is out and tells you; `"noUpdateCheck": true` in `~/.osm/config.json`
 turns that off. An update adds new playbooks, keeps your edits, and stops if your clone has changes of its own in the way.
 If it needs to install a system package it must ask for your password: use `osm -update` then.
+The update also builds the graph. If `/graph` says that it isn't built, run `./setup.sh` in `osm/agent` once.
 From v0.2.42 or older, update once by hand: `git pull && ./setup.sh` in `osm/agent`.
 
 ## Pick a model
@@ -293,7 +295,7 @@ domains, networks, hosts and how each was found, with the leads still open, in `
 
 **See it as a graph:** `/graph acme.test` (or `osm -graph acme.test`) opens a window, and prints an address for your browser. The graph grows while recon goes on; what
 nobody has shown to be theirs is see-through, what is somebody else's is gray. On a server without a screen it
-prints only the address, and the `ssh -L` command that makes it work on your own computer. It needs an engine that you build once, on Linux: `agent/dashbaord/build.sh`.
+prints only the address, and the `ssh -L` command that makes it work on your own computer. `setup.sh` and `/update` build it.
 
 One-shot: `osm -recon acme.test`, with `-scope` to allow looking at hosts. The method follows Jason Haddix's talk
 ["Recon like an adversary"](https://www.youtube.com/watch?v=SVfFpVig-nw).

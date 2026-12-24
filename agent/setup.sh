@@ -1,9 +1,11 @@
 #!/bin/sh
 # One-time setup on Linux: bubblewrap, prlimit, pasta and nftables for the command jail (plus, on Ubuntu 24.04 and later, the AppArmor
-# rule bwrap needs), then build osm and link it as ~/.local/bin/osm. Safe to run again; asks for sudo only when
+# rule bwrap needs), then build osm and its graph and link osm as ~/.local/bin/osm. /update runs this too. Safe to run again; asks for sudo only when
 # something system-wide is missing.
 set -e
 cd "$(dirname "$0")"
+# root on a small server often has no sudo, and needs none
+[ "$(id -u)" != 0 ] || command -v sudo >/dev/null || sudo() { [ "$1" != -n ] || shift; "$@"; }
 [ "$(uname -s)" = Linux ] || { echo "osm needs Linux: the agent's commands run in a bubblewrap jail"; exit 1; }
 command -v go >/dev/null || { echo "install Go 1.22 or newer first (https://go.dev/dl/), then run this again"; exit 1; }
 
@@ -63,7 +65,26 @@ case ":$PATH:" in
 esac
 "$HOME/.local/bin/osm" -version
 
-# 4. the programs /recon works with: asked first, because building them takes a few minutes
+# 4. the graph (/graph): its engine and, where there is a screen, its window. osm works without it, so nothing here ends the setup
+has() { for h; do echo "#include <$h>"; done | c++ -std=c++20 -E -x c++ - >/dev/null 2>&1; }
+screen=${DISPLAY:-$WAYLAND_DISPLAY}
+if ! command -v cmake >/dev/null || ! command -v make >/dev/null || ! has sqlite3.h || { [ -n "$screen" ] && ! has X11/Xlib.h EGL/egl.h GLES3/gl3.h; }; then
+	if [ -t 0 ] || sudo -n true 2>/dev/null; then # /update in the chat can't ask for a password
+		echo "installing what builds the graph: a C++ compiler, cmake, SQLite"
+		if command -v apt-get >/dev/null; then
+			set -- g++ make cmake libsqlite3-dev ${screen:+libx11-dev libegl-dev libgles-dev}
+			sudo apt-get install -y "$@" || { sudo apt-get update && sudo apt-get install -y "$@"; } || true
+		elif command -v dnf >/dev/null; then sudo dnf install -y gcc-c++ make cmake sqlite-devel ${screen:+libX11-devel libglvnd-devel} || true
+		elif command -v pacman >/dev/null; then sudo pacman -S --needed --noconfirm gcc make cmake sqlite ${screen:+libx11 libglvnd} || true
+		fi
+	fi
+fi
+if ! ./dashbaord/build.sh; then
+	rm -f osm-graph graph-view # an older engine doesn't fit the new osm
+	echo "osm is ready, but without /graph: run $PWD/setup.sh in a terminal to add it (it needs a C++20 compiler, cmake and SQLite)"
+fi
+
+# 5. the programs /recon works with: asked first, because building them takes a few minutes
 missing=
 for t in subfinder bbot amass naabu nmap; do
 	PATH="$PATH:${GOBIN:-${GOPATH:-$HOME/go}/bin}:$HOME/.local/bin" command -v $t >/dev/null || missing="$missing $t"

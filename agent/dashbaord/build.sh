@@ -12,5 +12,6 @@ if cmake -S render -B render/build >/dev/null 2>&1 && cmake --build render/build
   cp render/build/graph-view ../graph-view.new && mv ../graph-view.new ../graph-view
   echo "graph-view -> $(cd .. && pwd)/graph-view"
 else
+  rm -f ../graph-view
   echo "no window: it needs libx11-dev libegl-dev libgles-dev. /graph opens in the browser"
 fi

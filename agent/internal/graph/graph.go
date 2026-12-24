@@ -115,7 +115,7 @@ func engine() (string, error) {
 	}
 	p, err := exec.LookPath("osm-graph")
 	if err != nil {
-		return "", errors.New("the graph needs its engine, osm-graph, beside osm or in the PATH: agent/dashbaord/build.sh builds it (Linux; cmake, a C++20 compiler, SQLite)")
+		return "", errors.New("the graph isn't built yet: run agent/setup.sh in a terminal, in the folder you cloned osm into. It may ask for your password")
 	}
 	return p, nil
 }
