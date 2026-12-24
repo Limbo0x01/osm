@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -350,6 +351,21 @@ func TestAWishForReconOpensTheMap(t *testing.T) {
 	}
 	if again := tl.Offer(context.Background(), "go on with the recon"); strings.Contains(again, "Work in rounds") || !strings.Contains(again, "Open leads") {
 		t.Error(again)
+	}
+}
+
+// A claim can bring its proof along; with a bad one it is noted and stays open.
+func TestAClaimAndItsProofInOneCall(t *testing.T) {
+	tl := newFiles(t)
+	tl.Extra = &Extra{ReconDir: t.TempDir()}
+	tl.Offer(context.Background(), "map the attack surface of acme.test")
+	tl.Extra.Recon.Record("recon_lookup", "dns acme.test", "dns", "empty", "acme.test: no address", nil)
+	for _, tc := range [][2]string{{"acme.test: no address", "noted as #N and closed"}, {"acme.test has no address", "noted as #N, still open: no recorded answer holds that text"}} {
+		r := call(tl, "recon_note", map[string]string{"claim": "nothing answers there: " + tc[0], "about": "acme.test", "verdict": "yes", "proof": tc[0]})
+		out := regexp.MustCompile(`#\d+`).ReplaceAllString(r.Out, "#N")
+		if !strings.HasPrefix(out, tc[1]) {
+			t.Errorf("%q: %s", tc[0], out)
+		}
 	}
 }
 

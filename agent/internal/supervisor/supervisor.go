@@ -183,14 +183,16 @@ func (s *Supervisor) After(name, args, out string) (string, bool) {
 		}
 	} else {
 		s.repeats = 0
-		if k := len(s.outs); k >= 2 && s.outs[k-1] == out && s.outs[k-2] == out {
+		if k := len(s.outs); k >= 2 && name != "recon_note" && s.outs[k-1] == out && s.outs[k-2] == out {
 			stuck = true
 			out = "(the last 3 commands all gave this same output: this approach is not working. Step back and " +
 				"try a different technique, e.g. the forms, parameters or files you have seen)\n" + out
 		}
 	}
 	s.lastKey, s.lastOut = key, raw
-	s.outs = append(s.outs, out)
+	if name != "recon_note" { // "closed" three times is no sign of being stuck
+		s.outs = append(s.outs, out)
+	}
 	if k, ok := fetchKey(name, args); ok { // same target fetched again, byte-identical: the model is re-reading, not re-checking
 		if prev, seen := s.seen[k]; seen && prev == out {
 			first := strings.SplitN(out, "\n", 2)[0]

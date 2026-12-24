@@ -384,10 +384,10 @@ var againstRE = regexp.MustCompile(`(?m)^.*(not the tenant of|same as any name u
 // line and the indented ones under it.
 func about(s Step, name, quote string) bool {
 	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
-	parts := []string{againstRE.ReplaceAllString(s.Out, "")}
+	parts := []string{s.Out}
 	if f := strings.Fields(s.Input); len(f) != 2 || f[1] != name { // else all of it is
 		parts = nil
-		for _, l := range strings.Split(againstRE.ReplaceAllString(s.Out, ""), "\n") {
+		for _, l := range strings.Split(s.Out, "\n") {
 			if n := len(parts); n > 0 && strings.HasPrefix(l, " ") {
 				parts[n-1] += "\n" + l
 			} else {
@@ -474,7 +474,7 @@ func (m *Map) Judge(id int, verdict, proof, reason string) error {
 		if !l.Guess {
 			return fmt.Errorf("#%d is something to do, not a claim: do it, or end it with verdict drop and a reason", id)
 		}
-		step, err := m.proof(proof)
+		step, err := m.proof(proof, l.About)
 		if err != nil {
 			return err
 		}
@@ -482,6 +482,8 @@ func (m *Map) Judge(id int, verdict, proof, reason string) error {
 			if err := m.ties(a, proof, step); err != nil {
 				return err
 			}
+		} else if a != nil && !about(m.Steps[step-1], a.Name, proof) {
+			return fmt.Errorf("step %d says that, but not about %s: quote the part of an answer that names it", step, a.Name)
 		}
 		l.State, l.Proof, l.Step = "yes", proof, step
 	case "no", "drop", "done":
@@ -510,7 +512,9 @@ func (m *Map) ties(a *Asset, quote string, step int) error {
 	if about, ok := strings.CutPrefix(m.Steps[step-1].Input, "certs "); ok && strings.Contains(about, ".") {
 		return errors.New("a shared certificate is why this is asked, not the answer: hosters and agencies share them with customers. Look at tenant, dns (whose network, mail and name servers), or where its site redirects")
 	}
-	if !about(m.Steps[step-1], a.Name, quote) {
+	s := m.Steps[step-1]
+	s.Out = againstRE.ReplaceAllString(s.Out, "")
+	if !about(s, a.Name, quote) {
 		return fmt.Errorf("that part of the answer isn't about %s, or it says that something doesn't fit: quote what connects %s with something known to be theirs", a.Name, a.Name)
 	}
 	rest := strings.ToLower(quote)
@@ -530,18 +534,30 @@ func (m *Map) ties(a *Asset, quote string, step int) error {
 	return fmt.Errorf("that quote names %s, but nothing that is known to be theirs: quote what connects the two. Without such a sign it stays unclear", a.Name)
 }
 
-func (m *Map) proof(quote string) (int, error) {
+// proof finds the answer that holds the quote, one that says it about name first. An empty answer ("no address") is one.
+func (m *Map) proof(quote, name string) (int, error) {
 	quote = strings.Join(strings.Fields(quote), " ")
 	if len(quote) < 6 {
 		return 0, errors.New("yes needs proof: quote the part of an answer that shows it")
 	}
+	step, failed := 0, 0
 	for _, s := range m.Steps {
 		if strings.Contains(strings.Join(strings.Fields(s.Input), " "), quote) { // typed, so an echo of it proves nothing
 			return 0, errors.New("that is your own input, not an answer")
 		}
-		if s.Status == "ok" && strings.Contains(strings.Join(strings.Fields(s.Out), " "), quote) {
-			return s.ID, nil
+		switch {
+		case !strings.Contains(strings.Join(strings.Fields(s.Out), " "), quote):
+		case s.Status == "failed":
+			failed = s.ID
+		case step == 0 || !about(m.Steps[step-1], name, quote) && about(s, name, quote):
+			step = s.ID
 		}
 	}
-	return 0, errors.New("no recorded answer holds that text: quote it exactly, or look it up first")
+	if step > 0 {
+		return step, nil
+	}
+	if failed > 0 {
+		return 0, fmt.Errorf("that is from step %d, which failed: it says nothing about the target. Quote an answer", failed)
+	}
+	return 0, errors.New("no recorded answer holds that text: copy one piece of an answer, word for word, or look it up first")
 }

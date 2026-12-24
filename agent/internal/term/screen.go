@@ -26,10 +26,11 @@ const (
 	Yellow
 	Magenta
 	Blue
+	Italic
 	Marked // a reversed cyan cell: the tool view Ctrl+O acts on
 )
 
-var sgr = map[Style]string{Dim: "2", Bold: "1", Green: "32", Red: "31", Cyan: "36", Yellow: "33", Magenta: "35", Blue: "94", Marked: "7;36"}
+var sgr = map[Style]string{Dim: "2", Bold: "1", Green: "32", Red: "31", Cyan: "36", Yellow: "33", Magenta: "35", Blue: "94", Italic: "3", Marked: "7;36"}
 
 // Pos is a point in the history: a line, and a rune offset into its text without escapes.
 type Pos struct{ Line, Col int }

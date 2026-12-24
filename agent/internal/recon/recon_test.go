@@ -132,6 +132,27 @@ func TestVerdictsNeedAProofNobodyTyped(t *testing.T) {
 	}
 }
 
+// A claim's proof is an answer on the asset it is about. "No address" and a wildcard are answers; a failed lookup isn't.
+func TestAClaimsProofIsAboutItsAsset(t *testing.T) {
+	m := open(t, "acme.test")
+	wild := func(n string) string {
+		return "x." + n + ": same as any name under " + n + " (a wildcard), so DNS doesn't show"
+	}
+	m.Record("recon_lookup", "dns a.acme.test b.acme.test", "dns", "ok", "a.acme.test: 198.51.100.9\n"+wild("b.acme.test"), []Fact{{From: "acme.test", Rel: "subdomain", To: "web.acme.test", Kind: "host"}})
+	m.Record("recon_lookup", "ports web.acme.test", "ports", "failed", "web.acme.test has no known address: look up its dns first", nil)
+	l, _ := m.Suppose("web has a wildcard under it", "web.acme.test")
+	if err := m.Judge(l.ID, "yes", "(a wildcard)", ""); err == nil || !strings.Contains(err.Error(), "not about web.acme.test") {
+		t.Errorf("another host's answer: %v", err)
+	}
+	if err := m.Judge(l.ID, "yes", "has no known address", ""); err == nil || !strings.Contains(err.Error(), "step 2, which failed") {
+		t.Errorf("a failed lookup: %v", err)
+	}
+	m.Record("recon_lookup", "dns x.web.acme.test", "dns", "empty", wild("web.acme.test"), nil)
+	if err := m.Judge(l.ID, "yes", "(a wildcard)", ""); err != nil || l.Step != 3 || l.State != "yes" {
+		t.Errorf("%v %+v", err, l)
+	}
+}
+
 func TestOddAndLonelyNamesComeFirst(t *testing.T) {
 	m := open(t, "acme.test")
 	host := func(n string) Fact {

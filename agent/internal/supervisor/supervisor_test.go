@@ -132,6 +132,15 @@ func TestSameOutputThreeTimesNudges(t *testing.T) {
 	}
 }
 
+func TestClosingNotesIsNotBeingStuck(t *testing.T) {
+	s := newSup(t)
+	for i := range 4 {
+		if out, stuck := s.After("recon_note", fmt.Sprintf(`{"id":%d}`, i), "closed"); stuck || out != "closed" {
+			t.Fatalf("note %d: stuck=%v %q", i, stuck, out)
+		}
+	}
+}
+
 func TestNearDuplicateShellIsBlocked(t *testing.T) {
 	s := newSup(t)
 	s.BlockRepeats = true
