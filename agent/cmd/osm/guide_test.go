@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -55,6 +57,21 @@ func TestHuntTalk(t *testing.T) {
 	for s, want := range map[string]bool{"hunt for access bugs on http://x with alice and bob": true, "test it for idor": true, "what is idor": false, "write a poem": false} {
 		if (huntTalk.MatchString(s) && accessTalk.MatchString(s)) != want {
 			t.Error(s)
+		}
+	}
+}
+
+// "run httpx on hosts.txt" names its targets in the file.
+func TestAListOfTargetsNamesThem(t *testing.T) {
+	dir := t.TempDir()
+	for n, text := range map[string]string{"hosts.txt": "http://127.0.0.1:8000\nb.test\n", "app.py": "URL = 'http://127.0.0.1:8000'\n"} {
+		os.WriteFile(filepath.Join(dir, n), []byte(text), 0o644)
+	}
+	os.WriteFile(filepath.Join(filepath.Dir(dir), "out.txt"), []byte("127.0.0.1\n"), 0o644)
+	c := &chat{o: chatOpts{Home: t.TempDir(), Cwd: dir}}
+	for msg, want := range map[string]bool{"run httpx on `hosts.txt`.": true, "explain app.py": false, "read ../out.txt": false, "read gone.txt": false} {
+		if got := strings.Contains(c.targetLists(msg), "127.0.0.1"); got != want {
+			t.Error(msg, got)
 		}
 	}
 }

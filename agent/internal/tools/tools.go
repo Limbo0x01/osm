@@ -5,6 +5,7 @@ package tools
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -148,6 +150,31 @@ func (b Box) Run(ctx context.Context, argv ...string) (string, int) {
 	return s, code
 }
 
+//go:embed words.txt
+var words string // written for osm: paths apps have and don't link
+
+// systemNmap goes before another nmap on $PATH: a self-built one without OpenSSL names no service with -sV.
+const systemNmap = "/usr/bin/nmap"
+
+func exists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// place puts a file into the jail's home from outside. A command may have left a link under that name, to have osm write
+// somewhere else: a rename replaces a link and never follows it.
+func (b Box) place(name, text string) error {
+	f, err := os.CreateTemp(b.Home, ".osm-*")
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(text)
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = os.Rename(f.Name(), filepath.Join(b.Home, name))
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return err
+}
+
 // command: argv in the jail, in its own process group, which ctx's end kills whole.
 func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	jail := []string{"--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"}
@@ -163,6 +190,16 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	}
 	jail = append(jail, "--bind", b.Dir, b.Dir, "--bind", b.Home, b.Home, "--clearenv", "--setenv", "HOME", b.Home)
 	jail = append(jail, nucleiBinds(b.Home)...)
+	if b.Home != "" { // scans need a word list, and few machines have one
+		if !exists(filepath.Join(b.Home, "words.txt")) {
+			b.place("words.txt", words)
+		}
+	}
+	if p, _ := exec.LookPath("nmap"); p != "" && exists(systemNmap) {
+		if p, _ = filepath.EvalSymlinks(p); p != systemNmap { // over the file: "timeout 50 nmap" must get it too
+			jail = append(jail, "--ro-bind-try", systemNmap, p, "--setenv", "NMAPDIR", "/usr/share/nmap")
+		}
+	}
 	if b.Net {
 		jail = append(jail, "--ro-bind-data", "7", "/etc/hosts") // the scope's names, resolved outside: there is no DNS inside
 	}
@@ -256,6 +293,7 @@ type Tools struct {
 	walk    map[string][2]int // address with a range -> where its last empty range ended, and how many were empty in a row
 	told    map[string]bool   // scripts whose addresses this agent has seen (its own, not shared)
 	proved  map[string]bool   // owner and URL already proven: not replayed again
+	lists   map[string]string // recon's lists as last written for the commands
 	hosts   []string          // names under the scope's *.domains seen in answers, newest last
 	acts    *regexp.Regexp    // addresses that change something, by their API description
 	next    time.Time         // when the next request may go: Extra.Rate, or a 429

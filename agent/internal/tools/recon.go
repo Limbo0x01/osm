@@ -216,7 +216,36 @@ func (t *Tools) reconDone(m *recon.Map, tool, in, do, about, source string, a an
 	if err := m.Save(); err != nil {
 		out += "\n(the map could not be saved: " + err.Error() + ")"
 	}
-	return Result{Out: out, Input: in, Ran: a.status != "failed", Took: took}
+	return Result{Out: out + t.reconLists(m), Input: in, Ran: a.status != "failed", Took: took}
+}
+
+// reconLists keeps the map's lists as files in the sandbox's home, where the programs of a command can read them, and says
+// which of them changed.
+func (t *Tools) reconLists(m *recon.Map) string {
+	if t.Box.Home == "" {
+		return ""
+	}
+	var said []string
+	lists, s := m.Lists(), t.shared()
+	for _, k := range []string{"names", "targets", "ports", "urls"} {
+		text := strings.Join(lists[k], "\n")
+		if k == "targets" || k == "urls" { // names of a *.scope resolve in the sandbox once they were seen
+			t.see(text)
+		}
+		s.sentMu.Lock()
+		if text != s.lists[k] && t.Box.place("recon-"+k+".txt", text+"\n") == nil {
+			if s.lists == nil {
+				s.lists = map[string]string{}
+			}
+			s.lists[k] = text
+			said = append(said, fmt.Sprintf("~/recon-%s.txt (%d)", k, len(lists[k])))
+		}
+		s.sentMu.Unlock()
+	}
+	if len(said) == 0 {
+		return ""
+	}
+	return "\nLists for your commands, a line each: " + strings.Join(said, ", ")
 }
 
 // reconSee: what other tools print holds names too, and may be quoted as proof.
@@ -406,6 +435,9 @@ func (t *Tools) reconProbe(ctx context.Context, m *recon.Map, targets string) Re
 			}
 		}
 		if n, k := recon.Normal(host); k != "" && note != "" {
+			if _, port, _ := hostPort(h); port != "" {
+				note = ":" + port + " " + note
+			}
 			a.facts = append(a.facts, recon.Fact{To: n, Kind: k, Note: note})
 		}
 		lines = append(lines, line)

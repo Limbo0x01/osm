@@ -1910,6 +1910,31 @@ func (c *chat) client() (cl *model.Client, p config.Provider, ctx, win int, err 
 	return &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: httpWait, Stream: c.stream, Busy: c.busy, Mask: c.apiKeys()}, p, ctx, win, nil
 }
 
+// targetLists: what is in the files of the work folder that msg names, when they are lists: one address or name on a line.
+// Other files don't count: a program that mentions localhost needs no network to be explained.
+func (c *chat) targetLists(msg string) string {
+	dir := c.workDir(filepath.Join(c.o.Home, ".osm", "runs", "x"))
+	if c.eng != nil {
+		dir = c.eng.Tools.Box.Dir
+	}
+	var all strings.Builder
+	for _, w := range strings.Fields(msg) {
+		w = strings.TrimRight(strings.TrimLeft(w, "`'\"("), "`'\"),;:!?.")
+		if !strings.Contains(w, ".") || !filepath.IsLocal(w) {
+			continue
+		}
+		p := filepath.Join(dir, w)
+		if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() || st.Size() > 1<<20 {
+			continue
+		}
+		b, _ := os.ReadFile(p)
+		if !strings.ContainsFunc(string(b), func(r rune) bool { return r == ' ' || r == '\t' }) {
+			all.WriteString(string(b) + "\n")
+		}
+	}
+	return all.String()
+}
+
 func (c *chat) job(msg string) {
 	c.again.msg, c.again.sent = msg, ""
 	cl, p, ctxSize, win, err := c.client()
@@ -1924,7 +1949,7 @@ func (c *chat) job(msg string) {
 	}
 	// sticky for the conversation: follow-up messages talk about the same target
 	net := c.net || sc.Mentions(msg)
-	if !net && portTalk.MatchString(msg) && sc.CheckURL("http://127.0.0.1/") == nil {
+	if !net && (portTalk.MatchString(msg) && sc.CheckURL("http://127.0.0.1/") == nil || sc.Mentions(c.targetLists(msg))) {
 		net = !config.HostTools(context.Background(), p, nil) && tools.NetJailWorks() == nil
 	}
 	if net && config.HostTools(context.Background(), p, nil) { // asked every time: the server may have restarted

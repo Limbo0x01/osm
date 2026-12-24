@@ -173,7 +173,7 @@ func (t *Tools) reconPorts(ctx context.Context, m *recon.Map, targets string) Re
 		}
 		lines = append(lines, h+" ("+ip+"): "+strings.Join(ss, ", "))
 		if n, k := recon.Normal(h); k != "" {
-			a.facts = append(a.facts, recon.Fact{To: n, Kind: k, Note: "open ports: " + cut(strings.Join(ss, ", "), 300)})
+			a.facts = append(a.facts, recon.Fact{To: n, Kind: k, Note: recon.OpenPorts + cut(strings.Join(ss, ", "), 300)})
 		}
 	}
 	if short {
