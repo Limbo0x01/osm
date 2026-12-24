@@ -29,6 +29,7 @@ import (
 	"osm/internal/lessons"
 	"osm/internal/loop"
 	"osm/internal/model"
+	"osm/internal/recon"
 	"osm/internal/report"
 	"osm/internal/scope"
 	"osm/internal/supervisor"
@@ -57,7 +58,7 @@ var commands = []term.Item{
 	{Label: "/compact", Detail: "keep what was said, drop tool output and thinking (no tokens)"},
 	{Label: "/ctf", Detail: "[URL] [description]  solve the challenge in this folder, or at URL"},
 	{Label: "/recon", Detail: "[TARGET] [wishes]  map what belongs to a domain, AS number or \"company\" from public sources; bare: the map so far"},
-	{Label: "/graph", Detail: "[TARGET]  see a recon map as a live graph; bare: pick one you worked on; again: closes it"},
+	{Label: "/graph", Detail: "[TARGET]  see a recon map as a live graph; a space after it lists what you worked on; again: closes it"},
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
 	{Label: "/scope", Detail: "[TARGETS]  hosts and networks the agent may touch (replaces the list; *.acme.com for subdomains, !HOST leaves one out)"},
@@ -174,6 +175,7 @@ type chat struct {
 	shut bool
 	line term.Line
 	cmds term.List
+	maps *term.List // while the input is "/graph ...": the targets worked on
 
 	msgs []model.Msg // the conversation
 	run  string      // its run folder ("" until the first job)
@@ -190,6 +192,8 @@ type chat struct {
 	eng      *loop.Engine   // nil until the conversation's first job
 	extra    *tools.Extra   // the loadable tools, one per session
 	noGraph  func()         // closes the graph that /graph opened, nil when none is
+	graphOf  string         // whose graph that is
+	viewed   *recon.Map     // the investigation that /graph opened, not the user or the agent
 	atWork   graph.Live     // tells the graph what the agent does
 	news     string         // what commands changed: the model gets it with the next message (tell)
 	net      bool           // the jail has network: the conversation named an in-scope target
@@ -437,7 +441,23 @@ func (c *chat) prompt() (text string, ok bool) {
 			c.drawPrompt()
 			continue
 		}
-		if sel := c.suggestion(); sel != nil {
+		if l, sel := c.suggestion(); sel != nil && l == c.maps {
+			name := strings.TrimSpace(strings.TrimPrefix(c.line.Text(), "/graph "))
+			whole := slices.ContainsFunc(l.Items, func(it term.Item) bool { return strings.EqualFold(it.Value, name) })
+			switch {
+			case whole: // typed in full, or recalled from history: as it is
+			case k.Code == term.Up, k.Code == term.Down:
+				l.Handle(k)
+				c.drawPrompt()
+				continue
+			case k.Code == term.Tab:
+				c.line.Set("/graph " + sel.Value)
+				c.drawPrompt()
+				continue
+			case k.Code == term.Enter:
+				c.line.Set("/graph " + sel.Value)
+			}
+		} else if sel != nil {
 			switch k.Code {
 			case term.Up, term.Down:
 				if !isCommand(c.line.Text()) { // a whole command (recalled from history) leaves the arrows to history
@@ -583,21 +603,35 @@ func (c *chat) typed(w int) (rows []string, row, col int) {
 	return rows, row, col
 }
 
-// suggestion: while the input is a "/word" with no space yet, the highlighted matching command.
-func (c *chat) suggestion() *term.Item {
+// suggestion: while the input is a "/word" with no space yet, the highlighted matching command; after "/graph ", the
+// highlighted matching target. And the list it is from.
+func (c *chat) suggestion() (*term.List, *term.Item) {
 	t := c.line.Text()
+	if name, ok := strings.CutPrefix(t, "/graph "); ok && !strings.Contains(name, "\n") {
+		name = strings.TrimSpace(name)
+		if c.maps == nil { // read once, not at every key
+			c.maps = &term.List{Items: c.investigations()}
+			c.maps.Start()
+		}
+		if c.maps.Filter.Text() != name {
+			c.maps.Filter.Set(name)
+			c.maps.Start()
+		}
+		return c.maps, c.maps.Selected()
+	}
+	c.maps = nil
 	if !strings.HasPrefix(t, "/") || strings.ContainsAny(t, " \n") {
-		return nil
+		return nil, nil
 	}
 	c.cmds.Filter.Set(strings.TrimPrefix(t, "/"))
-	return c.cmds.Selected()
+	return &c.cmds, c.cmds.Selected()
 }
 
 func (c *chat) drawPrompt() {
 	w := c.o.Width()
 	lines, row, col := c.typed(w)
-	if c.suggestion() != nil {
-		for _, l := range c.cmds.Lines(w, 8)[1:] {
+	if from, sel := c.suggestion(); sel != nil {
+		for _, l := range from.Lines(w, 8)[1:] {
 			st := term.Dim
 			if strings.HasPrefix(l, "  › ") {
 				st = term.Cyan
