@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"osm/internal/loop"
 	"osm/internal/model"
 	"osm/internal/scope"
 	"osm/internal/term"
@@ -47,17 +49,34 @@ func (c *chat) goal(arg string) {
 			return
 		}
 	}
+	word, more, _ := strings.Cut(arg, " ")
+	resume := word == "resume"
 	switch {
 	case arg == "":
-		c.say(term.Dim, fmt.Sprintf("usage: /goal TEXT works until the goal is reached, at most %d rounds (/goal max N). What you type meanwhile guides it; Esc stops it.", c.goalMax))
+		c.say(term.Dim, fmt.Sprintf("usage: /goal TEXT works until the goal is reached, at most %d rounds (/goal max N). What you type meanwhile guides it; Esc stops it, /goal resume [HINT] goes on.", c.goalMax))
 		return
 	case c.mode == "plan":
 		c.say(term.Red, "plan mode changes nothing, so it can't reach a goal: /mode yolo, auto or ask first")
 		return
 	}
+	if resume {
+		var g *loop.Goal
+		if c.eng != nil {
+			g = loop.LoadGoal(filepath.Dir(c.eng.State.Path()))
+		}
+		if g == nil || g.Status == "met" {
+			c.say(term.Red, "no goal in this conversation is left to go on with. One from an earlier session: osm -resume ~/.osm/runs/ID/state.json")
+			return
+		}
+		if more = strings.TrimSpace(more); more != "" {
+			g.Added += "\n\nThe user added: " + more
+		}
+		c.goOn, arg = g, g.Goal+g.Added
+	}
 	if sc, err := scope.Parse(c.cfg.Scope); err == nil {
 		if why := outside(sc, arg); why != "" {
 			c.say(term.Red, "not run: "+why)
+			c.goOn = nil
 			return
 		}
 	}
@@ -68,8 +87,9 @@ func (c *chat) goal(arg string) {
 	c.job(arg)
 }
 
-// guideReader reads what a supervisor added to path since the last call: one JSON string per line.
-func guideReader(path string) func() []string {
+// guideReader reads what a supervisor added to path since the last call: one JSON string per line. had: the task of a goal
+// that goes on, with what it was told before.
+func guideReader(path, had string) func() []string {
 	at := 0
 	return func() (out []string) {
 		b, err := os.ReadFile(path)
@@ -79,7 +99,7 @@ func guideReader(path string) func() []string {
 		end := bytes.LastIndexByte(b, '\n') + 1 // a line still being written waits
 		for _, l := range bytes.Split(b[at:max(at, end)], []byte("\n")) {
 			var s string
-			if json.Unmarshal(l, &s) == nil && strings.TrimSpace(s) != "" {
+			if json.Unmarshal(l, &s) == nil && strings.TrimSpace(s) != "" && !strings.Contains(had, "The user added: "+s) {
 				out = append(out, s)
 			}
 		}

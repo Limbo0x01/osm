@@ -53,7 +53,13 @@ func TestNeedsProofAndOutside(t *testing.T) {
 
 func TestGuideReaderWaitsForWholeLines(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "g")
-	read := guideReader(p)
+	read := guideReader(p, "the goal\n\nThe user added: old news")
+	os.WriteFile(p, []byte("\"old news\"\n"), 0o600)
+	if got := read(); got != nil {
+		t.Fatalf("told twice: %q", got)
+	}
+	read = guideReader(p, "")
+	os.Remove(p)
 	add := func(s string) {
 		f, _ := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		f.WriteString(s)
@@ -143,7 +149,7 @@ func TestMCPServerRunsAndGuidesAGoal(t *testing.T) {
 		t.Fatal(l)
 	}
 	io.WriteString(inW, `{"jsonrpc":"2.0","method":"notifications/initialized"}`+"\n")
-	if l := r.ask("tools/list", `{}`); strings.Count(l, "inputSchema") != 4 {
+	if l := r.ask("tools/list", `{}`); strings.Count(l, "inputSchema") != 5 {
 		t.Fatal(l)
 	}
 	if x, bad := r.tool("status", `{}`); !bad || !strings.Contains(x, "no goal yet") {
@@ -195,5 +201,31 @@ func TestMCPServerRunsAndGuidesAGoal(t *testing.T) {
 	}
 	if _, alive, g, _, _ := s.look(); alive || g == nil || g.Status != "stopped" {
 		t.Fatalf("alive %v, %+v", alive, g)
+	}
+
+	// and goes on in a later session, with what it knew
+	f.mu.Lock()
+	f.bodies, f.replies = nil, []string{reply("the wait is over", ""), reply("GOAL: MET", "")}
+	f.mu.Unlock()
+	inR, inW = io.Pipe()
+	outR, outW = io.Pipe()
+	defer inW.Close()
+	s = &goalServer{home: home, exe: exe, args: s.args}
+	go s.serve(context.Background(), inR, outW)
+	r = &rpc{t: t, in: inW, out: bufio.NewReader(outR)}
+	if x, bad := r.tool("resume", `{"text":"don't wait"}`); bad || !strings.Contains(x, "goal: wait") {
+		t.Fatal(x)
+	}
+	if x, _ := r.tool("status", `{"wait_s":30}`); !strings.Contains(x, "ENDED (met)") || !strings.Contains(x, "after 2 rounds") {
+		t.Fatal(x)
+	}
+	f.mu.Lock()
+	first, _ := json.Marshal(f.bodies[0])
+	f.mu.Unlock()
+	if !strings.Contains(string(first), "Round 2") || !strings.Contains(string(first), "don't wait") {
+		t.Fatalf("it began anew: %s", first)
+	}
+	if x, bad := r.tool("resume", `{}`); !bad || !strings.Contains(x, "no goal of this folder") {
+		t.Fatal(x)
 	}
 }

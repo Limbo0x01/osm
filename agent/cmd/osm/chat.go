@@ -205,6 +205,7 @@ type chat struct {
 	steps    int
 	goalMax  int        // the most rounds a /goal takes
 	pursue   int        // the next job is a goal of so many rounds; 0 = a plain message
+	goOn     *loop.Goal // that goal, when it was begun before
 	hunting  bool       // this conversation has accessHow
 	steps0   int        // steps of the conversation before this message
 	btws     []btwEntry // side questions, in memory only: answers never join c.msgs
@@ -2126,6 +2127,10 @@ func (c *chat) job(msg string) {
 	done := make(chan struct{})
 	var r turnResult
 	g := &loop.Goal{Rounds: rounds, Prove: needsProof(msg)}
+	if c.goOn != nil {
+		g, c.goOn = c.goOn, nil
+		g.Rounds = rounds
+	}
 	c.again.sent = sent
 	go func() {
 		defer close(done)
