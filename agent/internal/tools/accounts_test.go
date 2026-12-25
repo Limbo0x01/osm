@@ -168,12 +168,30 @@ func TestHelpersSharePlantedValues(t *testing.T) {
 	}
 }
 
+func TestWrites(t *testing.T) {
+	for in, want := range map[[3]string]bool{
+		{"GET", "http://h/cards/2/toggle-freeze", ""}: false, {"PUT", "http://h/x", ""}: true, {"DELETE", "http://h/x", ""}: true,
+		{"POST", "http://h/api/cards/2/toggle-freeze", ""}: true, {"POST", "http://h/api/cards/2/update-limit", `{"limit":5}`}: true, {"POST", "http://h/updateLimit?id=2", ""}: true,
+		{"POST", "http://h/x?action=delete", ""}: true, {"POST", "http://h/transfer", ""}: true,
+		{"POST", "http://set.example/login", "a=b"}: false, {"POST", "http://h/search", "q=update"}: false, {"POST", "http://h/settings", ""}: false, {"POST", "http://h/orders", "{}"}: false,
+		{"POST", "http://h/graphql", `{"query":"mutation { x }"}`}: true, {"POST", "http://h/graphql", `{"operationName":"A","variables":{"id":"2"},"query":"\n mutation A { x }"}`}: true,
+		{"POST", "http://h/graphql", `{"query":"{ me { mutation } }"}`}: false,
+	} {
+		if writes(in[0], in[1], in[2]) != want {
+			t.Errorf("%q: want %v", in, want)
+		}
+	}
+}
+
 func TestUnwatchedHuntWritesNothing(t *testing.T) {
 	tl := newTools(t, true)
 	tl.Extra = &Extra{Accounts: map[string]Account{"alice": {Headers: map[string]string{"X-A": "1"}}}, NoWrites: true}
 	for _, m := range []string{"PUT", "patch", "DELETE"} {
 		if r := call(tl, "request_as", map[string]string{"account": "alice", "method": m, "url": "http://127.0.0.1:1/users/2"}); r.Ran || !strings.Contains(r.Out, "-allow-changes") {
 			t.Errorf("%s: %+v", m, r)
+		}
+		if r := call(tl, "http_request", map[string]string{"method": m, "url": "http://127.0.0.1:1/users/2"}); r.Ran || !strings.Contains(r.Out, "-allow-changes") {
+			t.Errorf("http_request %s: %+v", m, r)
 		}
 	}
 }

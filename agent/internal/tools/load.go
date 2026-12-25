@@ -23,7 +23,7 @@ type Extra struct {
 	Memory    string                 // notes file
 	Accounts  map[string]Account     // the user's test accounts on the target
 	Look      bool                   // a read-only hunt (-look): request_as without an account too
-	NoWrites  bool                   // a hunt nobody watches, without -allow-changes: request_as sends no PUT, PATCH or DELETE
+	NoWrites  bool                   // a hunt nobody watches, without -allow-changes: request_as sends nothing that changes the target (writes)
 	Review    bool                   // a source review (-review): only reading, and its report is what the user gets
 	Headers   map[string]string      // the program's rules: headers every request carries,
 	Rate      int                    // and how many requests a second it allows; 0 = no limit

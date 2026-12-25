@@ -219,7 +219,7 @@ func (t *Tools) proveInjection(ctx context.Context, kind, name, method, rawURL, 
 		return t.refuse(in, "bad method")
 	case passwordRE.MatchString(rawURL + "\n" + body):
 		return t.refuse(in, "not in a password: so many wrong ones could lock the account. Try the user name")
-	case method != "GET" && t.Ask == nil && (method != "POST" || riskyURLRE.MatchString(rawURL)):
+	case t.Ask == nil && writes(method, rawURL, body):
 		return t.refuse(in, "it would send this up to 45 times, which may change or delete something, and there is nobody to ask. Report it as a lead")
 	case n != 1:
 		return t.refuse(in, "put "+marker+" once in the url or the body: after a value that works, or for a file in place of its name")
