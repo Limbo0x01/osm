@@ -173,8 +173,8 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
         word(0, 0, 0, says);
         says.clear();
         if (auto r = v.software.find(row); r != v.software.end()) {
-            if (auto& x = r->second; !x.guard.empty()) says = "behind " + x.guard;
-            if (auto& x = r->second; !x.tech.empty()) says += (says.empty() ? "runs " : ", runs ") + x.tech;
+            auto& x = r->second;
+            say(!x.os.empty(), x.os.c_str()), say(!x.guard.empty(), ("behind " + x.guard).c_str()), say(!x.tech.empty(), ("runs " + x.tech).c_str());
         }
         word(0, 0, 0, says);
         const u8 on = type == "domain" ? kOnDomain : type == "subdomain" ? kOnSub : type == "ip" ? kOnIP : type == "url" ? kOnUrl : type == "port" ? kOnPort : type == "security_finding" ? kOnBug : 0;
@@ -189,12 +189,13 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
         live.push_back({px(p.x, c.x), px(p.y, c.y), float(p.r * c.scale), p.color}), at_work.push_back(v.rank[row]);
     }
     for (auto& x : doing.news) word(0, 0, 0, x);
-    // A node's name, and after a tab what stands before it, or else runs on it.
+    // A node's name, after a tab what stands before it, or else runs on it, and after another its system.
     auto name = [&](u32 rank, size_t most) {
         std::string s(g.value(v.row[rank]).substr(0, most));
         if (auto r = v.software.find(v.row[rank]); r != v.software.end()) {
             const std::string& x = r->second.guard.empty() ? r->second.tech : r->second.guard;
             s += "\t" + (x.size() > 24 ? x.substr(0, 22) + ".." : x);
+            if (!r->second.os.empty()) s += "\t" + r->second.os;
         }
         return s;
     };
@@ -295,10 +296,10 @@ void Picture::mark(std::string_view lines) {
             std::vector<std::string_view> w;
             for (auto r = l;; r.remove_prefix(w.back().size() + 1)) if (w.push_back(r.substr(0, r.find('\t'))); w.back().size() == r.size()) break;
             unsigned bits = 0;
-            if (w.size() < 3 || w.size() > 5 || std::from_chars(w[2].data(), w[2].data() + w[2].size(), bits).ptr != w[2].data() + w[2].size() || w[2].empty() || bits > 511) throw std::invalid_argument("that is no mark");
-            w.resize(5);
+            if (w.size() < 3 || w.size() > 6 || std::from_chars(w[2].data(), w[2].data() + w[2].size(), bits).ptr != w[2].data() + w[2].size() || w[2].empty() || bits > 511) throw std::invalid_argument("that is no mark");
+            w.resize(6);
             const u32 type = g.types.find(w[0]), row = type == kNone ? kNone : g.find(type, w[1]);
-            if (row != kNone) to.emplace_back(g.id[row], Mark{u16(bits), {std::string(w[3].substr(0, 200)), std::string(w[4].substr(0, 200))}});
+            if (row != kNone) to.emplace_back(g.id[row], Mark{u16(bits), {std::string(w[3].substr(0, 200)), std::string(w[4].substr(0, 200)), std::string(w[5].substr(0, 60))}});
         }
         return 0;
     });

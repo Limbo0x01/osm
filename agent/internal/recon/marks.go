@@ -163,7 +163,7 @@ func (m *Map) marks(since time.Time, inScope func(string) bool) map[string]Mark 
 }
 
 var (
-	serverIn  = regexp.MustCompile(`^(?::\d+ )?https? \d{3}(?: "([^"]*)")?(?: \(([^)]+)\))?`) // `https 200 "Grafana" (nginx/1.18)`
+	serverIn  = regexp.MustCompile(`^(?::\d+ )?https? \d{3}(?: "([^"]*)")?(?: \(((?:[^()]|\([^()]*\))+)\))?`) // `https 200 "Grafana" (nginx/1.18)`
 	versionRE = regexp.MustCompile(`[/ ]v?\d.*$`)
 	portWhat  = regexp.MustCompile(`(?:^|, )\d{1,5} \S+ ([^,]+)`) // "443 ssl/http Cloudflare http proxy"
 )

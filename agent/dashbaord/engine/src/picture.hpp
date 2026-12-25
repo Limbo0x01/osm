@@ -46,7 +46,7 @@ public:
     // live takes lines: "n TYPE VALUE" or "l TEXT", with tabs between. from: who says it. Once they are gone, so is it.
     void live(const void* from, std::string_view lines);
     void gone(const void* from) { if (std::lock_guard l(m_); from_ == from) from_ = nullptr, live_ = {{}, {}, live_.count + 1, live_.still, live_.pixel, live_.heard}; }
-    void mark(std::string_view lines); // "TYPE VALUE BITS GUARD TECH", with tabs between, the last two may be missing: replaces what was said about these nodes
+    void mark(std::string_view lines); // "TYPE VALUE BITS GUARD TECH OS", with tabs between, the last three may be missing: replaces what was said about these nodes
     std::string wish();                // the node that the user wants tested, "TYPE VALUE", once; mostly ""
 
 private:

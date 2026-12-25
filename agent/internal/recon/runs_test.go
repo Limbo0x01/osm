@@ -20,6 +20,34 @@ func TestRunsIn(t *testing.T) {
 	}
 }
 
+func TestSystem(t *testing.T) {
+	for in, want := range map[string]string{
+		"Apache/2.4.41 (Ubuntu)": "Linux (Ubuntu)", "22 ssh OpenSSH 8.4p1 Debian 5+deb11u1": "Linux (Debian)", "Apache/2.4.6 (Red Hat Enterprise Linux)": "Linux (Red Hat)",
+		"Microsoft-IIS/10.0": "Windows", "Apache/2.4.58 (Win64) PHP/8.2": "Windows", "135 msrpc Microsoft Windows RPC": "Windows", "ASP.NET": "Windows", "3389 ms-wbt-server": "Windows",
+		"3389 ms-wbt-server xrdp": "Linux", "445 microsoft-ds": "", "nginx/1.18": "", "Darwin": "", "winstone": "", "OpenSSH 9.6": ""} {
+		if s := osIn(in); s != want {
+			t.Errorf("%s: %q, not %q", in, s, want)
+		}
+	}
+	m, err := Open(t.TempDir(), "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Record("recon_probe", "x", "probe", "ok", "", []Fact{{To: "acme.test", Kind: "domain", Note: "https 200 \"x\" (Apache/2.4.41 (Ubuntu))"}, {From: "acme.test", Rel: "subdomain", To: "w.acme.test", Kind: "host", Note: OpenPorts + "80 http, 3389 ms-wbt-server"},
+		{From: "acme.test", Rel: "subdomain", To: "n.acme.test", Kind: "host"}, {From: "acme.test", Rel: "subdomain", To: "u.acme.test", Kind: "host"}})
+	m.Record("run_shell", "nmap -sV n.acme.test", "run_shell", "ok", "22/tcp open ssh\nService Info: OS: Linux; CPE: cpe:/o:linux:linux_kernel", nil)
+	m.Record("run_shell", "nmap -sV n.acme.test u.acme.test", "run_shell", "ok", "Service Info: OS: Windows", nil) // whose?
+	all := m.Runs()
+	if s := strings.Join(all["acme.test"].Tech, ", "); s != "Apache/2.4.41 (Ubuntu)" {
+		t.Errorf("the server is %q", s)
+	}
+	for n, want := range map[string]string{"acme.test": "Linux (Ubuntu)", "w.acme.test": "Windows", "n.acme.test": "Linux", "u.acme.test": ""} {
+		if s := strings.Join(all[n].OS, ", "); s != want {
+			t.Errorf("%s: %q, not %q", n, s, want)
+		}
+	}
+}
+
 func TestRunsAndDead(t *testing.T) {
 	m, err := Open(t.TempDir(), "acme.test")
 	if err != nil {

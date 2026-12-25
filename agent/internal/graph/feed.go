@@ -140,8 +140,8 @@ func (d *feed) marks(m *recon.Map, since time.Time, inScope func(string) bool) (
 	var b []byte
 	put := func(kind, name string, k recon.Mark, runs recon.Runs) {
 		key := kind + "\t" + name
-		now := fmt.Sprintf("%d\t%s\t%s", k, line(strings.Join(runs.Guards, ", "), 100), line(strings.Join(runs.Tech, ", "), 200))
-		if was, ok := d.marked[key]; kind == "" || ok && was == now || !ok && now == "0\t\t" {
+		now := fmt.Sprintf("%d\t%s\t%s\t%s", k, line(strings.Join(runs.Guards, ", "), 100), line(strings.Join(runs.Tech, ", "), 200), line(strings.Join(runs.OS, ", "), 60))
+		if was, ok := d.marked[key]; kind == "" || ok && was == now || !ok && now == "0\t\t\t" {
 			return
 		}
 		d.marked[key] = now

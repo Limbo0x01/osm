@@ -11,6 +11,7 @@ import (
 type Runs struct {
 	Guards []string // firewalls and CDNs that requests pass: "Cloudflare". That it blocks something, nobody has shown
 	Tech   []string // "nginx/1.18", "PHP"
+	OS     []string // "Windows", "Linux (Ubuntu)"; two if a balancer has both behind it
 }
 
 type sign struct {
@@ -52,6 +53,41 @@ var (
 	addrRE   = regexp.MustCompile(`https?://([\w.-]+)`)
 )
 
+var (
+	windowsRE = regexp.MustCompile(`(?i)\bwindows\b|\bwin(32|64)\b|microsoft[- ](iis|httpapi|terminal)|\basp\.net\b|\bms-wbt-server\b`)
+	linuxRE   = regexp.MustCompile(`(?i)\b(?:(ubuntu|debian|centos|red ?hat|fedora|alpine|rocky|almalinux|amazon linux|suse)|linux)\b`)
+	osInfo    = regexp.MustCompile(`(?m)^(?:Service Info:.*\bOS|Running|OS details): *([^\n]+)`) // nmap, -sV and -O
+	distros   = map[string]string{"ubuntu": "Ubuntu", "debian": "Debian", "centos": "CentOS", "redhat": "Red Hat", "red hat": "Red Hat", "fedora": "Fedora", "alpine": "Alpine",
+		"rocky": "Rocky", "almalinux": "AlmaLinux", "amazon linux": "Amazon", "suse": "SUSE"}
+)
+
+// osIn is the system that a program's name gives away: "Apache/2.4.41 (Ubuntu)", "Microsoft-IIS/10.0". "" if it doesn't.
+func osIn(s string) string {
+	if strings.Contains(strings.ToLower(s), "xrdp") { // speaks as Windows does, on Linux
+		return "Linux"
+	}
+	if windowsRE.MatchString(s) {
+		return "Windows"
+	}
+	out := ""
+	for _, g := range linuxRE.FindAllStringSubmatch(s, -1) {
+		if g[1] != "" {
+			return "Linux (" + distros[strings.ToLower(g[1])] + ")"
+		}
+		out = "Linux"
+	}
+	return out
+}
+
+func (r *Runs) on(os string) {
+	kind, _, _ := strings.Cut(os, " ")
+	if i := slices.IndexFunc(r.OS, func(x string) bool { return strings.HasPrefix(x, kind) }); os != "" && i < 0 {
+		r.OS = append(r.OS, os)
+	} else if os != "" && len(os) > len(r.OS[i]) {
+		r.OS[i] = os
+	}
+}
+
 func (r *Runs) add(o Runs) {
 	name := func(s string) string { return strings.ToLower(versionRE.ReplaceAllString(s, "")) }
 	put := func(l *[]string, s string) {
@@ -67,7 +103,11 @@ func (r *Runs) add(o Runs) {
 	for _, g := range o.Guards {
 		put(&r.Guards, g)
 	}
+	for _, s := range o.OS {
+		r.on(s)
+	}
 	for _, t := range o.Tech {
+		r.on(osIn(t))
 		if g := guardIn(t); g != "" { // it names itself as the server
 			put(&r.Guards, g)
 		} else {
@@ -142,7 +182,7 @@ func (m *Map) Runs() map[string]Runs {
 	defer m.mu.Unlock()
 	all, theirs := map[string]Runs{}, m.theirs()
 	put := func(name string, o Runs) {
-		if theirs[name] && len(o.Guards)+len(o.Tech) > 0 {
+		if theirs[name] && len(o.Guards)+len(o.Tech)+len(o.OS) > 0 {
 			r := all[name]
 			r.add(o)
 			all[name] = r
@@ -153,6 +193,10 @@ func (m *Map) Runs() map[string]Runs {
 		for _, n := range a.Notes {
 			if l, ok := strings.CutPrefix(n, Behind); ok {
 				o.Guards = append(o.Guards, strings.Split(l, ", ")...)
+			} else if l, ok := strings.CutPrefix(n, OpenPorts); ok {
+				for _, p := range strings.Split(l, ", ") {
+					o.on(osIn(p))
+				}
 			}
 		}
 		t := a.tech()
@@ -169,6 +213,11 @@ func (m *Map) Runs() map[string]Runs {
 			}
 			if h := OnlyHost(s.Input); h != "" {
 				put(h, RunsIn(s.Out))
+			}
+			if on := append(Names(s.Input), Addresses(s.Input)...); len(on) == 1 {
+				for _, g := range osInfo.FindAllStringSubmatch(s.Out, -1) {
+					put(on[0], Runs{OS: []string{osIn(g[1])}})
+				}
 			}
 		}
 	}

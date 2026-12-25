@@ -84,4 +84,4 @@ struct SceneHead {
     u32 rings, pixel; // so many of the spots, the first ones, are no nodes but lie behind them; pixel: the look of a 16-bit game
 };
 static_assert(sizeof(SceneHead) == 200);
-constexpr u32 kSceneMagic = 0x0853474f; // "OGS", 8. Another number for each change of these structs: internal/graph replaces an engine that has another one
+constexpr u32 kSceneMagic = 0x0953474f; // "OGS", 9. Another number for each change of these structs: internal/graph replaces an engine that has another one

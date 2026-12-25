@@ -21,7 +21,7 @@ struct Camera {
     float ui = 1; // how much larger than usual text is, in pixels
 };
 struct Run { u32 from, to; };
-struct Runs { std::string guard, tech; bool operator==(const Runs&) const = default; }; // the firewall or CDN before a node, and its software
+struct Runs { std::string guard, tech, os; bool operator==(const Runs&) const = default; }; // the firewall or CDN before a node, its software, its operating system
 // What the user has changed about the picture, on top of the layout, which never learns of it.
 struct Shown {
     std::vector<u8> off;                      // by row, not 0: isn't shown. Empty: all is

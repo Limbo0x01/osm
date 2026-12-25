@@ -39,7 +39,7 @@ const (
 	kindEvents, kindAsk, kindLive, kindMark, kindWish = 1, 3, 4, 5, 6
 	kindDone, kindAnswer, kindScene, kindFail         = 0x81, 0x82, 0x83, 0xff
 
-	sceneMagic = 0x0853474f // kSceneMagic in dashbaord/engine/src/scene.hpp
+	sceneMagic = 0x0953474f // kSceneMagic in dashbaord/engine/src/scene.hpp
 
 	askSize  = 88
 	maxFind  = 64 // bytes of text to find may follow

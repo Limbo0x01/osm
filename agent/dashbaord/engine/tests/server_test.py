@@ -260,7 +260,7 @@ with tempfile.TemporaryDirectory() as d:
     assert (s["nodes"], s["how"]) == (9, ALIVE | NOTHING), "a filter that leaves nothing hides nothing"
     assert scene(c, flags=ALIVE)["how"] == 0
     say = lambda *l: c.call(5, "".join(f"{t}\t{v}\t{b}\n" for t, v, b in l).encode())[0]
-    assert say(("subdomain", hosts[0], str(1 | 2 | 8 | 64) + "\tCloudflare\tnginx/1.18, PHP"), ("subdomain", hosts[1], 2 | 64 | 128 | 256), ("subdomain", hosts[2], 4), ("subdomain", "nobody.test", 1)) == 0x81
+    assert say(("subdomain", hosts[0], str(1 | 2 | 8 | 64) + "\tCloudflare\tnginx/1.18, PHP\tLinux (Ubuntu)"), ("subdomain", hosts[1], 2 | 64 | 128 | 256), ("subdomain", hosts[2], 4), ("subdomain", "nobody.test", 1)) == 0x81
     s = scene(c)
     assert (s["fresh"], s["missing"]) == (1, 1) and s["spots"] == 9 + 2, s
     s = scene(c, flags=ALIVE)
@@ -283,8 +283,8 @@ with tempfile.TemporaryDirectory() as d:
     assert c.call(6, b"") == (0x82, b""), "so it was not kept"
     s = scene(c, picked=ids[hosts[0]])
     assert s["can"] & TEST and s["can"] >> 30 == 0 and b"new, live, looked at, not tested" in s["raw"], s
-    assert b"behind Cloudflare, runs nginx/1.18, PHP" in s["raw"], "in the box"
-    assert hosts[0].encode() + b"\tCloudflare" in scene(c, find=hosts[0])["raw"], "and beside its name"
+    assert b"Linux (Ubuntu), behind Cloudflare, runs nginx/1.18, PHP" in s["raw"], "in the box"
+    assert hosts[0].encode() + b"\tCloudflare\tLinux (Ubuntu)" in scene(c, find=hosts[0])["raw"], "and beside its name"
     s = scene(c, picked=ids[hosts[2]])
     assert s["can"] == 7 << 25 and b"not in the scope, untouched" in s["raw"], "only what sends the target nothing"
     scene(c, picked=ids[hosts[0]], flags=TEST)
