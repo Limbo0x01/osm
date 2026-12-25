@@ -814,9 +814,11 @@ OSM_API_KEY=sk-... osm -endpoint https://api.openai.com/v1 -model gpt-5 -dir ~/c
 
 It prints one JSON line with the result. Exit code 0 means a flag (or, with `-accounts`, a bug) was proven, 1 means none, 2 means an error.
 `-look` sends GET requests only and proves nothing: its `leads` are places for you to check. It sends one request a second, unless `/rules rate N` says otherwise. It never walks through ids (`/orders/{1-20}`): without your own accounts those are other people's records.
-`-review` reads a folder and changes nothing: no network, only commands that read. It sees far more of each file than a normal run and always
-ends with a report, which a second, fresh conversation then checks against the code: false claims move to "Dropped" (the first version stays in
-`draft`). `-max-calls` and `-max-tokens` count for each of the two. Say in `-desc` who the attacker is, what the framework already guarantees and what the program excludes: a guess about
+`-review` reads a folder and changes nothing: no network, only commands that read. Three readers go through the same code, each for its own kind
+of bug (who may do what; files, commands and addresses; values taken for something else), two at a time, since one reading often misses what the
+next one finds. On two WordPress plugins with a known login bug, 5 of 8 such reviews reported a way to log in as somebody else, against 2 of 7 with a
+single reader: better, from few runs, and still no promise. It costs about three times the tokens. A fresh conversation then checks every claim against the code: false ones move to "Dropped" (the readers' own reports stay in
+`draft`). `-max-calls` and `-max-tokens` count for each of the four. Say in `-desc` who the attacker is, what the framework already guarantees and what the program excludes: a guess about
 the framework is where its false alarms come from. Its finds are claims from reading, so reproduce each one on your own install before you report it.
 With a proven bug, the run folder also holds `report.md` and `report.sarif`. `-caido` lets the run use the
 Caido you connected in the chat. `osm -h` lists every flag. An accounts file: `{"bob": {"headers": {"Cookie": "sid=…"}, "private": ["bob@mail.test"]}}`.
