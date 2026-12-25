@@ -274,10 +274,10 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	}
 	c := &chat{o: o, cfg: cfg, scr: term.NewScreen(out, o.Color), keys: make(chan term.Key, 64),
 		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10, goalMax: goalRounds, asked: map[string]bool{},
-		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"), Lessons: filepath.Join(o.Home, ".osm", "lessons"),
+		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"), Lessons: filepath.Join(o.Home, ".osm", "lessons"), Knowledge: filepath.Join(o.Home, ".osm", "knowledge"),
 			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md"), MCP: cfg.MCP, Accounts: cfg.Accounts,
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: maps.Clone(cfg.Done), ReconDir: reconDir(o.Home), ReconBase: os.Getenv("OSM_RECON_BASE"), Caido: openCaido(cfg, o.CfgPath)}}
-	c.extra.OnDone = saveDone(o.CfgPath)
+	c.extra.OnDone, c.extra.OnAbout = saveDone(o.CfgPath), saveAbout(o.CfgPath)
 	defer c.extra.Close() // the MCP servers osm started
 	c.extra.OnCall = c.tellGraph
 	defer c.closeGraph()

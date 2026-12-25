@@ -92,6 +92,13 @@ The model doesn't decide what counts as a bug. osm checks the evidence itself:
 It looks for other bugs too, with **94 playbooks** (SQLi, SSTI, JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
 see [`agent/skills`](../agent/skills)). Those it reports as leads for you to confirm.
 
+**It picks the playbook itself.** Ask for "sqli in the search" and the steps come with your question. When an answer shows something
+(a database error, a GraphQL endpoint, a parameter that names a file), osm tells the model which playbook that is.
+
+**A knowledge base, searched offline.** The model looks things up instead of trusting its memory: every file of the playbooks, the
+CVEs nuclei has templates for, and whatever you put in `~/.osm/knowledge` (`.md`, `.txt`, or `.jsonl` with a `text` per line; a link
+to a folder or file elsewhere works). A CVE id is also looked up at cve.org, which gets the id and nothing else.
+
 ## What you get
 
 | | |
@@ -813,7 +820,7 @@ Caido you connected in the chat. `osm -h` lists every flag. An accounts file: `{
   written before it runs (`audit.jsonl`), the agent's state and the conversation.
 - **Recon lookups** (`/recon`) leave from your machine, outside the sandbox: only to a fixed list of public services, never to the target, and only
   with names from the investigation. Private addresses, internal names and your accounts' logins are refused.
-- **Not sandboxed:** your own `!cmd` commands, and MCP servers you add. Those run as you.
+- **Not sandboxed:** your own `!cmd` commands, and MCP servers you add. Those run as you, also in goals another agent gives (`osm -mcp`).
 
 ## Where things live
 
@@ -821,6 +828,7 @@ Caido you connected in the chat. `osm -h` lists every flag. An accounts file: `{
 |---|---|
 | `~/.osm/config.json` | providers, keys (or `{env:NAME}` references), model, scope, test accounts, MCP servers, hooks (mode 0600) |
 | `~/.osm/runs/` | one folder per conversation: audit log, state, conversation (for `/resume`) |
+| `~/.osm/knowledge/` | your own references for the agent to search: notes, writeups, an exported index; nothing to build |
 | `~/.osm/skills/<name>/SKILL.md` | playbooks: the bundled ones plus yours; the agent loads one when the bug fits (how to write one: `agent/skills/README.md`) |
 | `~/.osm/recon/` | one map per `/recon` target, as JSON and as markdown to read, and a folder with its tables, lists and reports |
 | `~/.osm/lessons/` | lessons the agent wrote after proven wins; `/lessons` lists them, `/lessons forget <name>` deletes a wrong one |

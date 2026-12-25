@@ -1,0 +1,171 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"osm/internal/mcp"
+)
+
+func TestTaskFindsItsPlaybook(t *testing.T) {
+	x := &Extra{Skills: "../../skills"}
+	for q, want := range map[string]string{
+		"find sqli in http://127.0.0.1/":                                         "sql-injection",
+		"is there an IDOR in the orders api":                                     "idor",
+		"CTF challenge (web): a web app is running at http://127.0.0.1:1. Flag?": "ctf-web",
+		"CTF challenge (crypto): secret.txt contains an encoded flag":            "ctf-crypto",
+		"solve this ctf http://127.0.0.1:8101":                                   "solve-challenge",
+		"What input makes ./crackme print access granted?":                       "ctf-reverse",
+		"look for race conditions in the checkout":                               "race-condition",
+		"test the password reset flow":                                           "account-takeover",
+		"find subdomains of example.com":                                         "recon-names",
+		"hi":                                                                     "", "write simple python code": "", "test ssrf.example.com": "", "push the new update to github": "",
+		"make a todo app in go": "", "review this code for bugs": "", "write a bug report": "", "can I see a php file": "",
+	} {
+		got := ""
+		if fit, _ := x.fitting(q); len(fit) > 0 {
+			got = fit[0].Name
+		}
+		if got != want {
+			t.Errorf("%q: %q, want %q", q, got, want)
+		}
+	}
+	x.MCP = map[string]mcp.Server{"rea": {}}
+	if fit, _ := x.fitting("decompile ./crackme"); fit[0].Name != "rea" {
+		t.Errorf("with the server: %+v", fit)
+	}
+}
+
+func TestOfferGivesThePlaybookOnce(t *testing.T) {
+	tl := newTools(t, true)
+	tl.Extra = &Extra{Skills: "../../skills"}
+	how := tl.OfferPlaybooks("find sqli in http://127.0.0.1/")
+	if !strings.Contains(how, "playbook sql-injection") || strings.Contains(how, "mermaid") || strings.Contains(how, "user-invocable") || !strings.Contains(how, "\nThe rest: ") {
+		t.Errorf("offer: %s", how)
+	}
+	if again := tl.OfferPlaybooks("and more sqli"); strings.Contains(again, "playbook sql-injection") {
+		t.Errorf("again: %s", again)
+	}
+	if tl.Extra.Review = true; tl.OfferPlaybooks("xss") != "" {
+		t.Error("a review has its own method")
+	}
+}
+
+func TestSignNamesThePlaybook(t *testing.T) {
+	tl := newTools(t, true)
+	tl.Extra = &Extra{Skills: "../../skills"}
+	for out, want := range map[string]string{
+		`{"error":"SQLITE_ERROR: near \"x\": syntax error"}`: `"sql-injection"`,
+		`<a href="/view?file=a.pdf">`:                        `"directory-traversal"`,
+		`{"data":{"__typename":"Query"}}`:                    `"graphql"`,
+		`<h1>Welcome</h1>`:                                   "",
+	} {
+		got := tl.Sign(Result{Out: out, Ran: true})
+		if want == "" && got != "" || !strings.Contains(got, want) {
+			t.Errorf("%s: %q", out, got)
+		}
+		if again := tl.Sign(Result{Out: out, Ran: true}); again != "" {
+			t.Errorf("twice: %q", again)
+		}
+	}
+	if tl.Sign(Result{Out: "MongoServerError"}) != "" {
+		t.Error("nothing ran")
+	}
+	for _, s := range signs {
+		if _, err := os.Stat(filepath.Join("../../skills", s.playbook, "SKILL.md")); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func TestKnowledge(t *testing.T) {
+	cve := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/CVE-2021-0001") {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"cveMetadata":{"state":"PUBLISHED","datePublished":"2021-02-03T00:00:00Z"},"containers":{"cna":{"title":"Shop RCE","descriptions":[{"lang":"en","value":"Bad."}],
+			"affected":[{"vendor":"Acme","product":"Shop","versions":[{"version":"1.0","lessThan":"1.4","status":"affected"}]}],
+			"metrics":[{"format":"CVSS","cvssV3_1":{"baseScore":9.8,"baseSeverity":"CRITICAL","vectorString":"CVSS:3.1/X"}}]},
+			"adp":[{"metrics":[{"other":{"type":"kev","content":{}}}],"references":[{"url":"https://e.example/poc","tags":["exploit"]}]}]}}`)
+	}))
+	defer cve.Close()
+	mine, nuclei := t.TempDir(), t.TempDir()
+	t.Setenv("NUCLEI_TEMPLATES_DIR", nuclei)
+	os.WriteFile(filepath.Join(nuclei, "cves.json"), []byte(`{"ID":"CVE-2020-7777","Info":{"Name":"Gizmo 2.4.49 - File Read","Severity":"high","Description":"Reads files."},"file_path":"x"}
+{"ID":"CVE-2020-7778","Info":{"Name":"Gizmo 2.4.4 - XSS","Severity":"low","Description":"Script."},"file_path":"y"}
+`), 0o644)
+	real := filepath.Join(t.TempDir(), "passages.jsonl") // an index kept elsewhere
+	os.WriteFile(real, []byte(`{"id":"1","source":"notes","text":"CWE-639 is what an IDOR is called: zebra"}`+"\n"), 0o644)
+	os.Symlink(real, filepath.Join(mine, "passages.jsonl"))
+	os.Symlink("/nowhere/x.md", filepath.Join(mine, "gone.md"))
+	tl := newTools(t, false)
+	tl.Extra = &Extra{Skills: "../../skills", Knowledge: mine, ReconBase: cve.URL}
+	for q, want := range map[string][]string{
+		"CVE-2021-0001":                  {"Shop RCE", "affected: Acme Shop: 1.0 to before 1.4", "9.8 CRITICAL", "exploited in the wild", "https://e.example/poc"},
+		"CVE-2021-99999":                 {"no such CVE"},
+		"gizmo 2.4.49":                   {"## Gizmo 2.4.49 - File Read\nCVE-2020-7777 (high) Reads files."},
+		"cwe-639":                        {"## notes\nCWE-639", "not read: gone.md"},
+		"blind sql injection mysql time": {"SLEEP(5)"},
+		"jwt none algorithm":             {`"none"`},
+		"qqzzxx":                         {"nothing on that"},
+		"":                               {"give a few words"},
+		"aws metadata ssrf v2":           {"X-aws-ec2-metadata-token"},
+	} {
+		out := call(tl, "knowledge", map[string]string{"query": q}).Out
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%q lacks %q: %s", q, w, out)
+			}
+		}
+		if n := len([]rune(out)); n > MaxOut+100 {
+			t.Errorf("%q: %d chars", q, n)
+		}
+	}
+	if out := call(tl, "knowledge", map[string]string{"query": "gizmo 2.4.4"}).Out; strings.HasPrefix(out, "## Gizmo 2.4.49") {
+		t.Errorf("2.4.4 isn't 2.4.49: %s", out)
+	}
+}
+
+func TestServerSaysWhatItIsFor(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m struct {
+			ID     json.RawMessage
+			Method string
+		}
+		json.NewDecoder(r.Body).Decode(&m)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case m.ID == nil:
+			w.WriteHeader(http.StatusAccepted)
+		case m.Method == "initialize":
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"instructions":"Look up staff.\nCall find first."}}`, m.ID)
+		default:
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"find","description":"find a person"}]}}`, m.ID)
+		}
+	}))
+	defer srv.Close()
+	tl, saved := newTools(t, true), ""
+	tl.Extra = &Extra{MCP: map[string]mcp.Server{"staff": {URL: srv.URL}}, OnAbout: func(n, a string) { saved = n + ": " + a }}
+	defer tl.Extra.Close()
+	if how := tl.OfferPlaybooks("who runs the shop in town"); !strings.Contains(how, `load "mcp"`) || !strings.Contains(how, "- staff") || tl.OfferPlaybooks("hello") != "" || tl.OfferPlaybooks("and who runs the other shop") != "" {
+		t.Errorf("offer: %q", how)
+	}
+	if out := tl.load(context.Background(), "mcp").Out; !strings.Contains(out, "Call find first.") || !strings.Contains(out, "staff: 1 tools: find") {
+		t.Errorf("load: %s", out)
+	}
+	if saved != "staff: Look up staff. Call find first." {
+		t.Errorf("saved %q", saved)
+	}
+	tl.Extra.MCP = map[string]mcp.Server{"staff": {URL: srv.URL, About: "Look up staff."}}
+	if s := string(tl.Schema()); !strings.Contains(s, "staff: Look up staff.") {
+		t.Errorf("schema: %s", s)
+	}
+}

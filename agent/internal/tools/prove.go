@@ -63,6 +63,9 @@ func (t *Tools) Offer(ctx context.Context, task string) string {
 	if s := t.offerProofs(ctx, task); s != "" {
 		how = append(how, s)
 	}
+	if s := t.OfferPlaybooks(task); s != "" && whole == "" { // recon names its own
+		how = append(how, s)
+	}
 	return strings.Join(how, "\n\n")
 }
 

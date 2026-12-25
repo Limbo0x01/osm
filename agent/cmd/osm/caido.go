@@ -244,6 +244,18 @@ func saveDone(path string) func(host, bug string) {
 	}
 }
 
+// saveAbout keeps what an MCP server says it is for, so that later sessions know when to use it.
+func saveAbout(path string) func(server, about string) {
+	return func(server, about string) {
+		config.Update(path, func(f *config.Config) {
+			if s, ok := f.MCP[server]; ok && s.About == "" {
+				s.About = about
+				f.MCP[server] = s
+			}
+		})
+	}
+}
+
 // rules shows or sets what a program asks of every request: a header that says who is testing, and a rate.
 func (c *chat) rules(arg string) {
 	verb, rest, _ := strings.Cut(arg, " ")

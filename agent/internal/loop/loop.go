@@ -585,6 +585,7 @@ func (e *Engine) recordCall(c tools.Call, r tools.Result, out string) string {
 		}
 	}
 	out, _ = e.Sup.After(c.Name, c.Args, out)
+	out += e.Tools.Sign(r)
 	e.emit(Event{Kind: "tool", Tool: c.Name, Args: c.Args, Out: out, Result: r})
 	return out
 }

@@ -32,6 +32,8 @@ type Server struct {
 	Env map[string]string `json:"env,omitempty"`
 	// Hide keeps tools away from the model, by name or pattern: "*gdb*"
 	Hide []string `json:"hide,omitempty"`
+	// About says in a line what the server is for; osm keeps what the server says of itself when it is empty
+	About string `json:"about,omitempty"`
 }
 
 // UnmarshalJSON also takes an entry as other agents write it: Claude Code's command string with args, OpenCode's
@@ -41,12 +43,13 @@ func (s *Server) UnmarshalJSON(b []byte) error {
 		URL              string
 		Command          json.RawMessage
 		Args, Hide       []string
+		About            string
 		Env, Environment map[string]string
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
 		return err
 	}
-	*s = Server{URL: r.URL, Env: r.Env, Hide: r.Hide}
+	*s = Server{URL: r.URL, Env: r.Env, Hide: r.Hide, About: r.About}
 	if s.Env == nil {
 		s.Env = r.Environment
 	}
@@ -86,6 +89,7 @@ type transport interface {
 
 type Conn struct {
 	Tools []Tool
+	About string     // the server's own instructions
 	mu    sync.Mutex // one call at a time
 	id    int64
 	t     transport
@@ -129,11 +133,13 @@ func (c *Conn) handshake(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("initialize: %w", err)
 	}
+	var r struct {
+		ProtocolVersion string `json:"protocolVersion"`
+		Instructions    string `json:"instructions"`
+	}
+	json.Unmarshal(res, &r)
+	c.About = strings.TrimSpace(r.Instructions)
 	if h, ok := c.t.(*httpT); ok {
-		var r struct {
-			ProtocolVersion string `json:"protocolVersion"`
-		}
-		json.Unmarshal(res, &r)
 		h.version = cmpOr(r.ProtocolVersion, protocol)
 	}
 	note, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"})

@@ -57,7 +57,7 @@ func describe(f *os.File) string {
 // playbookList: the playbooks for load's description: their names, or past 30 only how many.
 func playbookList(sk []Skill) string {
 	if len(sk) > 30 {
-		return fmt.Sprintf(" Playbooks: %d (load \"playbooks\" lists them).", len(sk))
+		return fmt.Sprintf(" Playbooks: %d, one for nearly every kind of bug and CTF category (load \"playbooks\" lists them). Before you test for a kind of bug, load its playbook by name: idor, sql-injection, xss, ssrf, jwt, ctf-web...", len(sk))
 	}
 	var n []string
 	for _, s := range sk {
@@ -96,10 +96,24 @@ func (t *Tools) playbook(name string) (string, bool) {
 			if err != nil {
 				return "(cannot read playbook " + name + ": " + cause(err).Error() + ")", true
 			}
-			text := []rune(strings.ToValidUTF8(string(b), "\uFFFD"))
+			t.have(name)
+			whole := strings.ToValidUTF8(string(b), "\uFFFD")
+			if i := strings.Index(whole, "\n---"); strings.HasPrefix(whole, "---\n") && i > 0 { // the front matter is for the list
+				whole = strings.TrimLeft(whole[i+4:], "-\n")
+			}
+			text := []rune(mermaid.ReplaceAllString(whole, ""))
 			out := fmt.Sprintf("playbook %s (its folder, read-only in the box: %s):\n%s", name, s.Dir, string(text[:min(len(text), 4000)]))
 			if len(text) > 4000 { // long playbooks: the start here, the rest on request
 				out += fmt.Sprintf("\n… (the first 4000 of %d chars; read %s for the rest)", len(text), filepath.Join(s.Dir, "SKILL.md"))
+				var more []string
+				for _, l := range strings.Split(string(text[4000:]), "\n") {
+					if h, ok := strings.CutPrefix(l, "## "); ok {
+						more = append(more, strings.TrimSpace(h))
+					}
+				}
+				if len(more) > 0 {
+					out += "\nThe rest: " + cut(strings.Join(more, " · "), 500) + `. knowledge "` + strings.ReplaceAll(name, "-", " ") + ` WORDS" finds the part you need.`
+				}
 			}
 			return out, true
 		}

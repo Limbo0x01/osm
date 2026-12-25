@@ -287,8 +287,11 @@ type Tools struct {
 
 	AllowChanges bool // prove_change may run with nobody to ask (one-shot -allow-changes)
 
-	loaded []string // loaded tools, in load order
-	guided bool     // the model has the Caido guide
+	loaded  []string        // loaded tools, in load order
+	guided  bool            // the model has the Caido guide
+	had     map[string]bool // playbooks it has, or was told of
+	servers bool            // it was told of the MCP servers
+	hints   int             // how often Sign spoke
 	// the model has the recon method, of the investigation that is open
 	reconTold   bool
 	recalled    map[string]bool     // assets whose memory this conversation has
@@ -432,6 +435,10 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 		if t.Extra != nil {
 			return t.load(ctx, str("name"))
 		}
+	case "knowledge":
+		if t.Extra != nil {
+			return t.knowledge(ctx, str("query"))
+		}
 	case "run_shell":
 		c := str("command")
 		if err := t.Scope.CheckCommand(c); err != nil {
@@ -463,7 +470,7 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 	}
 	avail := "run_shell, http_request"
 	if t.Extra != nil {
-		avail = strings.Join(append([]string{avail, "load"}, t.loaded...), ", ")
+		avail = strings.Join(append([]string{avail, "knowledge", "load"}, t.loaded...), ", ")
 	}
 	return Result{Out: fmt.Sprintf("unknown tool '%s'; available: %s", name, avail), Input: args}
 }
@@ -706,7 +713,7 @@ func (t *Tools) ReadOnly(tool, input string) bool {
 		return ok && m.tool.Annotations.ReadOnlyHint
 	}
 	switch tool {
-	case "read", "grep", "glob", "caido_search", "caido_read", "caido_show", "caido_docs",
+	case "read", "grep", "glob", "caido_search", "caido_read", "caido_show", "caido_docs", "knowledge",
 		"recon_lookup", "recon_probe", "recon_map", "recon_note":
 		return true
 	case "http_request": // "curl -s -i -m 20 -X METHOD URL", with no body
@@ -727,7 +734,7 @@ func (t *Tools) Independent(c Call) bool {
 	var a struct{ Command, Method, URL string }
 	json.Unmarshal([]byte(c.Args), &a)
 	switch c.Name {
-	case "read", "grep", "glob", "caido_search", "caido_read", "caido_show", "caido_docs", "recon_lookup":
+	case "read", "grep", "glob", "caido_search", "caido_read", "caido_show", "caido_docs", "knowledge", "recon_lookup":
 		return true
 	case "http_request":
 		m := strings.ToUpper(a.Method)

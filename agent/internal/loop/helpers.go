@@ -173,6 +173,9 @@ func (e *Engine) startHelper(ctx context.Context, msgs []model.Msg, c tools.Call
 		e.emit(ev)
 	}
 	task := []model.Msg{{Role: "user", Content: strings.TrimSpace(kind.Prompt+"\n\n"+a.Task) + "\n\nUse the tools as needed, then end with a short report: what you found, with exact values."}}
+	if how := child.Tools.OfferPlaybooks(a.Task); how != "" {
+		task[0].Content += "\n\n" + how
+	}
 	if len(msgs) > 0 && msgs[0].Role == "system" {
 		task = append([]model.Msg{msgs[0]}, task...)
 	}
