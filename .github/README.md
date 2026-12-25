@@ -57,7 +57,7 @@ mkdir -p ~/hunts/acme && cd ~/hunts/acme && osm
 Then, in osm:
 
 ```
-/connect                                pick a model provider and paste its key
+/connect                                pick a model provider and paste its key (openrouter has free models)
 /scope app.acme.test                    what it may touch
 /mode auto                              ask me before anything that changes something
 find access-control bugs on https://app.acme.test
@@ -234,6 +234,12 @@ Start `osm` and connect a provider once. osm saves it in `~/.osm/config.json`:
 Known providers: `anthropic`, `openai`, `openrouter`, `gemini`, `deepseek`, `mistral`, `xai`, `groq`,
 `cerebras`, `together`, `fireworks`. For any other OpenAI-compatible API, pick `other` and fill in a name,
 its address and a key. osm asks the server for its models before it saves, so a wrong key or address shows right away.
+
+**Free, with nothing to install:** make a key at [openrouter.ai/keys](https://openrouter.ai/keys), type `/connect openrouter`,
+paste it, and press Enter on `openrouter/free` (OpenRouter picks a free model that is up) or choose one under "free".
+OpenRouter allows 20 free requests a minute and 50 a day (1,000 a day once you have bought $10 of credits); each step
+osm takes is at least one. The hosts of free models may keep or train on what they are sent: fine for chatting and CTFs, not for
+private targets or bugs you haven't reported.
 
 **Local models** show up in `/models` by themselves when they are running on their usual port:
 

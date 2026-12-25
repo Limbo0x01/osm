@@ -12,7 +12,7 @@ type Preset struct {
 var Presets = []Preset{
 	{"anthropic", "https://api.anthropic.com/v1", "ANTHROPIC_API_KEY", "Claude"},
 	{"openai", "https://api.openai.com/v1", "OPENAI_API_KEY", "GPT"},
-	{"openrouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "many vendors, one key"},
+	{"openrouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "has free models; key: openrouter.ai/keys"},
 	{"gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY", "Google"},
 	{"deepseek", "https://api.deepseek.com/v1", "DEEPSEEK_API_KEY", "DeepSeek"},
 	{"mistral", "https://api.mistral.ai/v1", "MISTRAL_API_KEY", "Mistral"},
