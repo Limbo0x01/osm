@@ -20,6 +20,7 @@ enum : u32 { kPick = 1, kCoarse = 2, kIfNew = 4,
     kWork = 2048,    // colors say how far the work on a host is, or what a node is again
     // Only these, what hangs on them, and the way to them; the same once more: everything again.
     kFindings = 1 << 12, kAlive = 1 << 13, kScoped = 1 << 14, kNews = 1 << 15, kOnly = kFindings | kAlive | kScoped | kNews,
+    kLook = 1 << 18,  // the look of a 16-bit game, or the usual one again: like kStill, for all. The bit of kNothing, which no viewer sends
     kNext = 1 << 17, // the match after the picked node becomes the picked one
     kNothing = 1 << 18, // only in an answer: the filter would leave nothing, so it hides nothing
     // Jobs for the agent on the picked node, see kJobs.
@@ -78,7 +79,7 @@ struct SceneHead {
     u32 found, can;    // nodes that match; can: those of kJobs that the picked node is for
     u32 fresh, missing; // since the user's last visit: new nodes, and hosts that are no longer there
     double fx, fy, freach; // all matches lie within freach of here
-    u32 rings, spare; // so many of the spots, the first ones, are no nodes but lie behind them
+    u32 rings, pixel; // so many of the spots, the first ones, are no nodes but lie behind them; pixel: the look of a 16-bit game
 };
 static_assert(sizeof(SceneHead) == 200);
-constexpr u32 kSceneMagic = 0x0653474f; // "OGS", 6. Another number for each change of these structs: internal/graph replaces an engine that has another one
+constexpr u32 kSceneMagic = 0x0753474f; // "OGS", 7. Another number for each change of these structs: internal/graph replaces an engine that has another one

@@ -411,11 +411,18 @@ where you put it, with what hangs on it.
 | `A` `Z` | show all again, undo |
 | `C` | copy the node's name |
 | `M` | animation off or on, for a slow computer; it stays so in every graph |
+| `G` | the look of a 16-bit game, or the usual one again; it stays so in every graph |
 
 <p align="center">
   <img src="../agent/dashbaord/docs/img/3-work.png" alt="The graph of a made-up target after W: untouched hosts are blue, looked at yellow, tested green, those with a finding red" width="85%">
   <br>
   <sub>After <code>W</code>: what is still blue, nobody has touched. A made-up target.</sub>
+</p>
+
+<p align="center">
+  <img src="../agent/dashbaord/docs/img/4-16bit.png" alt="The same kind of graph after G, as a 16-bit game: domains are castles, subdomains houses, findings red skulls, and a small wizard stands where the agent works" width="85%">
+  <br>
+  <sub>After <code>G</code>: castles are domains, houses subdomains, skulls findings, and the wizard is the agent.</sub>
 </p>
 
 "Tested" means at least 5 requests, or one and a conclusion of the agent; it doesn't mean safe. What came since you last had the graph open has a green ring; a

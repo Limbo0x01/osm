@@ -67,7 +67,7 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
     const u64 version = v.version + doing.count; // both only grow, so no two pictures share it
     h.version = version, h.nodes = u32(v.spot.size()), h.edges = g.edges();
     h.x = a.x, h.y = a.y, h.scale = a.scale, h.extent = v.extent, h.unit = v.unit() / v.k;
-    h.hidden = v.hidden, h.focus = v.focus, h.cx = v.cx, h.cy = v.cy, h.still = doing.still, h.how = v.how, h.found = u32(found.at.size());
+    h.hidden = v.hidden, h.focus = v.focus, h.cx = v.cx, h.cy = v.cy, h.still = doing.still, h.pixel = doing.pixel, h.how = v.how, h.found = u32(found.at.size());
     for (u32 i : v.fresh) (v.mark_of(v.row[i]) & kMissing ? h.missing : h.fresh)++;
     auto bytes = [](std::string& s, const auto& items) { s.append(reinterpret_cast<const char*>(items.data()), items.size() * sizeof items[0]); };
     std::string out;
@@ -244,7 +244,7 @@ void Picture::live(const void* from, std::string_view lines) {
     std::lock_guard k(m_);
     from_ = from;
     if (n.nodes == live_.nodes && n.news == live_.news) return;
-    n.count = live_.count + 1, n.still = live_.still, n.heard = live_.heard, live_ = std::move(n);
+    n.count = live_.count + 1, n.still = live_.still, n.pixel = live_.pixel, n.heard = live_.heard, live_ = std::move(n);
 }
 
 void Picture::mark(std::string_view lines) {
@@ -276,7 +276,7 @@ std::string Picture::wish() {
 
 // A line per change: "m ID X Y", "h ID" hidden, "d ID" deleted.
 void Picture::load_edits() {
-    live_.still = still_seen_ = access(still_file().c_str(), F_OK) == 0;
+    for (size_t i = 0; i < std::size(kKept); i++) live_.*kKept[i].is = seen_[i] = kept(kKept[i]);
     std::ifstream f(file_ + ".edits");
     char what;
     u64 id;
@@ -289,7 +289,8 @@ void Picture::load_edits() {
         if (what == 'm' && in >> x >> y && std::isfinite(x + y)) edits_.moved[id] = {x, y};
     }
 }
-std::string Picture::still_file() const { return (std::filesystem::absolute(file_).parent_path().parent_path() / "graph-still").string(); }
+std::string Picture::kept_file(const Kept& k) const { return (std::filesystem::absolute(file_).parent_path().parent_path() / k.file).string(); }
+bool Picture::kept(const Kept& k) const { return access(kept_file(k).c_str(), F_OK) == 0; }
 void Picture::save_edits() {
     if (edits_saved_) return;
     const std::string to = file_ + ".edits", tmp = to + ".tmp";
@@ -305,11 +306,12 @@ void Picture::save_edits() {
 
 // edit does what the user wants with the picked node. m_ is held.
 void Picture::edit(const Ask& a) {
-    if (a.flags & kStill) {
-        live_.still = !live_.still, live_.count++;
-        if (live_.still) std::ofstream(still_file()).flush(); // if it can't be written, it holds until the engine ends
-        else std::remove(still_file().c_str());
-        still_seen_ = access(still_file().c_str(), F_OK) == 0;
+    for (size_t i = 0; i < std::size(kKept); i++) if (auto& k = kKept[i]; a.flags & k.what) {
+        bool& is = live_.*k.is;
+        is = !is, live_.count++;
+        if (is) std::ofstream(kept_file(k)).flush(); // if it can't be written, it holds until the engine ends
+        else std::remove(kept_file(k).c_str());
+        seen_[i] = kept(k);
     }
     for (auto& j : kJobs) if (a.flags & j.what && live_.heard)
         store_.read([&](const Graph& g) { if (u32 r = g.find(a.picked); r != kNone) wish_ = std::string(j.name) + "\t" + g.types.names[g.type[r]] + "\t" + std::string(g.value(r)); return 0; });
@@ -351,7 +353,8 @@ std::string Picture::answer(const Ask& a, std::string_view find) {
     Live doing;
     {
         std::lock_guard l(m_);
-        if (const bool off = access(still_file().c_str(), F_OK) == 0; off != still_seen_) still_seen_ = off, live_.count += live_.still != off, live_.still = off; // also in another graph
+        for (size_t i = 0; i < std::size(kKept); i++) // also changed in another graph
+            if (const bool on = kept(kKept[i]); on != seen_[i]) seen_[i] = on, live_.count += live_.*kKept[i].is != on, live_.*kKept[i].is = on;
         edit(a);
         if (!edits_saved_ && (!(a.flags & kMove) || now() - edits_saved_at_ > 1)) save_edits(); // the end of a move: with the next question
         const double idle = now() - ended_;

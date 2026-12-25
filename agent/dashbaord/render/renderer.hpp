@@ -11,26 +11,30 @@
 #include <vector>
 
 #include "font.h"
+#include "pixel_font.h"
 #include "source.hpp"
+#include "sprites.hpp"
 
 struct Eye { // the middle in the layout's units, and pixels per unit
     double x = 0, y = 0, scale = 0;
     int w = 1, h = 1;
 };
 
+// It has two looks, and the engine keeps which one (SceneHead::pixel). The other one is that of a game of the 16-bit
+// consoles: the world is drawn small, pixel by pixel, and then enlarged.
 class Renderer {
 public:
     explicit Renderer(Source& s) : source_(s) {
-        bg_ = program("out vec2 p; void main(){ p=vec2((gl_VertexID<<1)&2,gl_VertexID&2); gl_Position=vec4(p*2.-1.,0,1); }",
+        usual_.bg = program("out vec2 p; void main(){ p=vec2((gl_VertexID<<1)&2,gl_VertexID&2); gl_Position=vec4(p*2.-1.,0,1); }",
                       "in vec2 p; out vec4 o; float n(vec2 q){return fract(sin(dot(q,vec2(12.9898,78.233)))*43758.5453);}"
                       "void main(){ float d=length(p-vec2(.5,.55)); vec3 c=mix(vec3(.047,.063,.106),vec3(.012,.016,.031),smoothstep(0.,.8,d)); o=vec4(c+(n(gl_FragCoord.xy)-.5)/255.,1); }");
         // A point: a disc with a clean edge, and a soft glow around it once it is large enough to have one.
-        spot_ = program("layout(location=0) in vec3 a; layout(location=1) in vec4 c; uniform vec4 cam; uniform vec4 opt; out vec4 k; flat out float r;"
+        usual_.spot = program("layout(location=0) in vec3 a; layout(location=1) in vec4 c; uniform vec4 cam; uniform vec4 opt; out vec4 k; flat out float r;"
                         "void main(){ gl_Position=vec4(a.xy*cam.xy+cam.zw,0,1); r=clamp(a.z*opt.x,opt.z,opt.w); float s=r<3.?r+.5:r*2.; r/=s; gl_PointSize=2.*s; k=vec4(c.rgb,c.a*opt.y); }",
                         "in vec4 k; flat in float r; out vec4 o; void main(){ float d=length(gl_PointCoord*2.-1.); if(d>1.) discard;"
                         "float w=fwidth(d); float core=1.-smoothstep(r-w,r+w,d); float g=1.-d; float glow=r<.6?g*g*.42:0.;"
                         "vec3 c=k.rgb*(r<.6?1.12-.35*d/r:1.); o=vec4((c*core+k.rgb*glow*(1.-core))*k.a,core*k.a); }");
-        line_ = program("layout(location=0) in vec4 e; layout(location=1) in vec4 c0; layout(location=2) in vec4 c1; uniform vec4 cam; uniform vec4 opt; out vec4 k; out float d;"
+        usual_.line = program("layout(location=0) in vec4 e; layout(location=1) in vec4 c0; layout(location=2) in vec4 c1; uniform vec4 cam; uniform vec4 opt; out vec4 k; out float d;"
                         "void main(){ vec2 a=e.xy*cam.xy+cam.zw,b=e.zw*cam.xy+cam.zw; vec2 t=(b-a)*opt.xy; float l=max(length(t),1e-4); vec2 n=vec2(-t.y,t.x)/l;"
                         "float s=float(gl_VertexID&1)*2.-1.; bool f=gl_VertexID<2; d=s*opt.z; gl_Position=vec4((f?a:b)+n*d/opt.xy,0,1); k=f?c0:c1; k.a*=opt.w; }",
                         "in vec4 k; in float d; uniform vec4 opt; out vec4 o; void main(){ float a=k.a*clamp(opt.z-abs(d),0.,1.); o=vec4(k.rgb*a,a*.6); }");
@@ -39,7 +43,7 @@ public:
                         "uniform sampler2D f; in vec2 t; in vec4 k; out vec4 o; void main(){ float a=texture(f,t).r*k.a; o=vec4(k.rgb*a,a); }");
         // What the agent works on: a warm glow that beats like a heart, and rings that run out from it. at: middle and
         // size in the screen's units, opt: how large the node is in that square, seconds, 1 = hold still.
-        beat_ = program("uniform vec4 at; out vec2 q; void main(){ q=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.; gl_Position=vec4(at.xy+q*at.zw,0,1); }",
+        usual_.beat = program(kBeat,
                         "in vec2 q; uniform vec4 opt; out vec4 o; float ring(float d,float t){ return smoothstep(.035,0.,abs(d-mix(opt.x,.96,t)))*(1.-t)*(1.-t); }"
                         "void main(){ float d=length(q); if(d>1.) discard; float t=opt.y*1.1, b=fract(t); float h=opt.z>0.?.5:exp(-b*7.)+.7*exp(-fract(b-.22)*7.);"
                         "float g=max(0.,1.-d/(opt.x+.16+.2*h)); float a=g*g*(.35+.55*h); a+=opt.z>0.?smoothstep(.05,0.,abs(d-.6))*.8:ring(d,fract(t*.5))+ring(d,fract(t*.5+.5));"
@@ -48,22 +52,31 @@ public:
         glBindVertexArray(vao_);
         glGenBuffers(1, &text_buf_), glGenBuffers(1, &links_);
         for (auto& x : shown_) glGenBuffers(1, &x.spots), glGenBuffers(1, &x.lines);
-        glGenTextures(1, &font_);
-        glBindTexture(GL_TEXTURE_2D, font_);
-        for (auto p : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, p, GL_NEAREST);
+        for (auto& f : faces_) f.font = texture();
         float advance[96];
         std::copy(kAdvance, kAdvance + 96, advance);
-        letters(1, 16, 18, 256, 128, kFont, advance);
+        letters(false, 1, 16, 18, 256, 128, kFont, advance);
+        pixel_letters(1);
     }
 
     // letters sets how many pixels of the screen one unit of text and lines has, and letters drawn for just that: w x h
     // pixels each, 16 in a row, from the space on; the last is a full block. So they are never stretched.
-    void letters(double ui, int w, int h, int across, int down, const void* px, const float* advance) {
-        ui_ = float(ui), lw_ = float(w), lh_ = float(h);
-        for (int i = 0; i < 96; i++) advance_[i] = advance[i] / ui_;
+    void letters(bool pixel, double ui, int w, int h, int across, int down, const void* px, const float* advance) {
+        Face& f = faces_[pixel];
+        ui_ = float(ui), f.w = float(w), f.h = float(h);
+        for (int i = 0; i < 96; i++) f.advance[i] = advance[i] / ui_;
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        glBindTexture(GL_TEXTURE_2D, font_);
+        glBindTexture(GL_TEXTURE_2D, f.font);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, across, down, 0, GL_RED, GL_UNSIGNED_BYTE, px);
+    }
+    // Those of the 16-bit look: each of the font's pixels is a whole number of the screen's.
+    void pixel_letters(double ui) {
+        const int by = std::max(1, int(std::lround(ui))), across = 256 * by, down = 108 * by;
+        std::vector<u8> px(size_t(across) * size_t(down));
+        for (int y = 0; y < down; y++) for (int x = 0; x < across; x++) px[size_t(y * across + x)] = kPixelFont[y / by * 256 + x / by];
+        float advance[96];
+        for (int i = 0; i < 96; i++) advance[i] = float(kPixelAdvance[i] * by);
+        letters(true, ui, 16 * by, 18 * by, across, down, px.data(), advance);
     }
     float ui() const { return ui_; }
 
@@ -81,12 +94,15 @@ public:
     bool lost = false; // the engine does not answer
     struct { u64 spots, lines, calls; } stats{};
 
-    void pick(double x, double y, bool copy = false) { wish_ = kPick, px_ = x, py_ = y, copy_ = copy, menu.clear(), held_ = false; } // the node there, or none
+    void pick(double x, double y, bool copy = false) { // the node there, or none
+        if (const Spot* s = sprite_at(x, y)) x = shown_[cur_].at.x + s->x / shown_[cur_].at.scale, y = shown_[cur_].at.y + s->y / shown_[cur_].at.scale; // the engine knows only its middle and radius
+        wish_ = kPick, px_ = x, py_ = y, copy_ = copy, menu.clear(), held_ = false;
+    }
     // hit: a node is drawn at this very pixel of the screen, or its middle is 4 away. Which one, the engine knows.
     bool hit(const Eye& c, double x, double y) const {
         const Eye& at = shown_[cur_].at;
         const double k = c.scale / at.scale, sx = (x - c.w / 2.) / k + (c.x - at.x) * at.scale, sy = (y - c.h / 2.) / k + (c.y - at.y) * at.scale;
-        return std::any_of(near_.begin(), near_.end(), [&](const Spot& s) { return std::hypot(s.x - sx, s.y - sy) * k < std::clamp(s.r * k, std::max(least(), 4. * ui_), 30. * ui_); });
+        return sprite_at(c.x + (x - c.w / 2.) / c.scale, c.y + (y - c.h / 2.) / c.scale) || std::any_of(near_.begin(), near_.end(), [&](const Spot& s) { return std::hypot(s.x - sx, s.y - sy) * k < std::clamp(s.r * k, std::max(least(), 4. * ui_), 30. * ui_); });
     }
     // grab takes the node at a place, drag moves it as the pointer goes. The engine moves it, so every viewer sees it.
     void grab(double x, double y) { pick(x, y), gx_ = x, gy_ = y, grabbing_ = first_ = true, want_ = false; }
@@ -103,7 +119,7 @@ public:
     std::vector<Item> menu;
     int item(double x, double y) const {
         const double i = (y / ui_ - menu_y_ - 5) / kRow;
-        return x / ui_ >= menu_x_ && x / ui_ < menu_x_ + kMenu && i >= 0 && i < double(menu.size()) ? int(i) : -1;
+        return x / ui_ >= menu_x_ && x / ui_ < menu_x_ + menu_w() && i >= 0 && i < double(menu.size()) ? int(i) : -1;
     }
     int at_item = -1; // under the pointer
     double menu_at_x = 0, menu_at_y = 0; // where it opens when no node is picked
@@ -131,6 +147,7 @@ public:
                     menu.push_back({"Color by work done", "W", kWork});
                 }
                 menu.push_back({"Undo", "Z", kUndo});
+                menu.push_back({head.pixel ? "Usual look" : "16-bit look", "G", kLook});
                 if (!calm) menu.push_back({still ? "Animation on" : "Animation off", "M", kStill});
                 at_item = -1;
             }
@@ -170,15 +187,35 @@ public:
         return now - since_ < .2 || now < until_ + .1 || (live() && !still && now - drawn_ > (coarse_ ? .1 : .03));
     }
 
-    void draw(const Eye& c, double now, const std::string& note = "") {
+    void draw(const Eye& full, double now, const std::string& note = "") {
         stats = {}, drawn_ = now;
+        // In the 16-bit look the world goes into a picture with a pixel for each by x by of the screen's, and all sizes are in its pixels. Else by is 1.
+        const int by = zoom();
+        const Eye c{full.x, full.y, full.scale / by, (full.w + by - 1) / by, (full.h + by - 1) / by};
+        const float ui = ui_ / float(by);
+        GLint screen = 0;
+        if (head.pixel) {
+            if (!pixel_.bg) make_pixel();
+            glGetIntegerv(GL_FRAMEBUFFER_BINDING, &screen);
+            glBindFramebuffer(GL_FRAMEBUFFER, fb_);
+            glBindTexture(GL_TEXTURE_2D, small_);
+            if (c.w != small_w_ || c.h != small_h_) {
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, small_w_ = c.w, small_h_ = c.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, small_, 0);
+            }
+        }
+        const Look l = look(); // a uniform that only one look has is no error in the other
         glViewport(0, 0, c.w, c.h);
         glDisable(GL_BLEND);
+        if (sky_.scale > 0) sky_x_ += (c.x - sky_.x) * c.scale, sky_y_ -= (c.y - sky_.y) * c.scale;
+        sky_ = c;
         if (coarse_) { // without a GPU every shaded pixel counts: a plain background
             glClearColor(.03f, .04f, .068f, 1), glClear(GL_COLOR_BUFFER_BIT);
         } else {
-            glUseProgram(bg_);
+            glUseProgram(l.bg);
             for (u32 i = 0; i < 3; i++) glDisableVertexAttribArray(i);
+            auto off = [](double v) { return float(v - std::floor(v / 1024) * 1024); };
+            glUniform4f(glGetUniformLocation(l.bg, "at"), off(sky_x_ * .15), off(sky_y_ * .15), off(sky_x_ * .4), off(sky_y_ * .4));
             glDrawArrays(GL_TRIANGLES, 0, 3);
         }
         glEnable(GL_BLEND);
@@ -190,27 +227,45 @@ public:
         lines(c, s.at, s.lines, s.nlines, fade * dim);
         lines(c, s.at, links_, head.links, 1);
 
+        if (head.pixel) glBindTexture(GL_TEXTURE_2D, art_);
         if (s.nspots) {
-            glUseProgram(spot_);
-            camera(spot_, c, s.at);
-            glUniform4f(glGetUniformLocation(spot_, "opt"), float(c.scale / s.at.scale), head.picked ? .6f : 1.f, float(least()), 30 * ui_);
+            glUseProgram(l.spot);
+            camera(l.spot, c, s.at);
+            glUniform4f(glGetUniformLocation(l.spot, "opt"), float(c.scale / s.at.scale), head.picked ? .6f : 1.f, float(least() / by), 30 * ui);
             glBindBuffer(GL_ARRAY_BUFFER, s.spots);
             attrib(0, 3, GL_FLOAT, sizeof(Spot), 0, 0), attrib(1, 4, GL_UNSIGNED_BYTE, sizeof(Spot), 12, 0);
-            glDrawArrays(GL_POINTS, 0, GLsizei(s.nspots));
-            stats.spots = s.nspots, stats.calls++;
+            for (int frames : {1, 0}) { // the first head.rings are frames around nodes
+                glUniform4f(glGetUniformLocation(l.spot, "to"), float(c.w), float(c.h), float(frames), 0);
+                if (GLsizei n = GLsizei(frames ? head.rings : s.nspots - head.rings)) glDrawArrays(GL_POINTS, frames ? 0 : GLint(head.rings), n), stats.calls++;
+            }
+            stats.spots = s.nspots;
         }
         if (live()) {
-            glUseProgram(beat_);
+            const double k = c.scale / s.at.scale;
+            glUseProgram(l.beat);
             for (u32 i = 0; i < 3; i++) glDisableVertexAttribArray(i);
             for (auto& b : beats_) {
-                const double k = c.scale / s.at.scale, r = std::clamp(b.r * k, 3. * ui_, 30. * ui_), R = r + 60 * ui_;
-                glUniform4f(glGetUniformLocation(beat_, "at"), float((b.x * k + (s.at.x - c.x) * c.scale) * 2 / c.w), float((b.y * k + (s.at.y - c.y) * c.scale) * -2 / c.h), float(2 * R / c.w), float(2 * R / c.h));
-                glUniform4f(glGetUniformLocation(beat_, "opt"), float(r / R), float(std::fmod(now, 1000.)), still, 0);
+                const double r = std::clamp(b.r * k, 3. * ui, 30. * ui), R = r + 60 * ui;
+                glUniform4f(glGetUniformLocation(l.beat, "at"), float((b.x * k + (s.at.x - c.x) * c.scale) * 2 / c.w), float((b.y * k + (s.at.y - c.y) * c.scale) * -2 / c.h), float(2 * R / c.w), float(2 * R / c.h));
+                glUniform4f(glGetUniformLocation(l.beat, "opt"), float(r / R), float(std::fmod(now, 1000.)), still, 0);
                 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
                 stats.calls++;
             }
+            const double hop = still ? 0 : std::floor(std::fmod(now * 3, 2)); // the wizard stands to the left, and hops
+            if (head.pixel) for (auto& b : beats_) sprite((b.x * k + (s.at.x - c.x) * c.scale) / c.w * 2 - 36. / c.w, -((b.y * k + (s.at.y - c.y) * c.scale) / c.h * 2) + 2 * hop / c.h, c.w, c.h, 0xffc247, 1);
         }
-        words(c, s.at, note, now < until_ ? said_ : "C copies the name");
+        if (head.pixel) {
+            glBindFramebuffer(GL_FRAMEBUFFER, GLuint(screen));
+            glViewport(0, 0, full.w, full.h);
+            glDisable(GL_BLEND);
+            glBindTexture(GL_TEXTURE_2D, small_);
+            glUseProgram(big_);
+            glUniform1i(glGetUniformLocation(big_, "by"), by);
+            for (u32 i = 0; i < 3; i++) glDisableVertexAttribArray(i);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            glEnable(GL_BLEND);
+        }
+        words(full, s.at, note, now < until_ ? said_ : "C copies the name");
     }
 
     struct Filter { const char *menu, *key, *none; u32 what; };
@@ -221,9 +276,34 @@ private:
     struct Glyph { float x, y, u, v; u32 color; float w, h; };
     struct Shown { Eye at; GLuint spots, lines; u32 nspots, nlines; };
     Source& source_;
-    GLuint bg_, spot_, line_, text_, beat_, vao_ = 0, font_ = 0, text_buf_ = 0, links_ = 0;
+    struct Look { GLuint bg = 0, spot = 0, line = 0, beat = 0; } usual_, pixel_;
+    const Look& look() const { return head.pixel ? pixel_ : usual_; }
+    static constexpr const char* kBeat = "uniform vec4 at; out vec2 q; void main(){ q=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.; gl_Position=vec4(at.xy+q*at.zw,0,1); }";
+    struct Face { GLuint font = 0; float w = 16, h = 18, advance[96] = {}; } faces_[2]; // the letters: usual, 16-bit
+    const Face& face() const { return faces_[head.pixel != 0]; }
+    GLuint text_, vao_ = 0, text_buf_ = 0, links_ = 0;
+    GLuint big_ = 0, art_ = 0, small_ = 0, fb_ = 0; // of the 16-bit look
     Shown shown_[2] = {}; // the scene, and the one before, which fades out
     int cur_ = 0;
+    int small_w_ = 0, small_h_ = 0;
+    Eye sky_;
+    double sky_x_ = 0, sky_y_ = 0; // how far the picture was ever moved
+    static constexpr int kArtFrom = 2; // a node of this radius has its sprite
+    // sprite_at finds the sprite that covers a place in the layout's units, the nearest one, in the 16-bit look.
+    const Spot* sprite_at(double x, double y) const {
+        const Eye& at = shown_[cur_].at;
+        const Spot* hit = nullptr;
+        if (!head.pixel || sky_.scale <= 0) return hit;
+        const double k = sky_.scale / at.scale; // sky_: what was drawn last, in pixels of the world
+        double best = 8;
+        for (auto& s : near_) {
+            const double d = std::max(std::abs((x - at.x) * at.scale - s.x), std::abs((y - at.y) * at.scale - s.y)) * k;
+            if (d < best && std::max(s.r * k, least() / zoom()) >= kArtFrom) best = d, hit = &s;
+        }
+        return hit;
+    }
+    int zoom() const { return head.pixel ? std::max(1, int(std::lround(kPixel * ui_))) : 1; }
+    static constexpr double kPixel = 2; // of the screen, for one of the world. The letters are finer: names must be easy to read
     bool coarse_ = false, coarse_asked_ = false, busy_ = false, copy_ = false, copying_ = false, found_ = false;
     u32 wish_ = 0;
     std::string asked_find_;
@@ -236,11 +316,12 @@ private:
     double gx_ = 0, gy_ = 0, tx_ = 0, ty_ = 0, ox_ = 0, oy_ = 0; // where it was grabbed, where it shall go, and the node's place from the pointer
     bool grabbing_ = false, held_ = false, want_ = false, first_ = false, picking_ = false, moving_ = false;
     Fly fly_ = kStay, flying_ = kStay, arrived_ = kStay;
-    static constexpr float kMenu = 216, kRow = 24;
+    static constexpr float kRow = 24;
+    float menu_w() const { return head.pixel ? 270 : 216; }
     float menu_x_ = 0, menu_y_ = 0;
     std::string text_of_;
     std::vector<Glyph> glyphs_;
-    float ui_ = 1, lw_ = 16, lh_ = 18, advance_[96] = {};
+    float ui_ = 1;
 
     // least is the smallest radius that a node is drawn with, in pixels. Among few nodes, none is a mere speck.
     double least() const { return std::max(.75, std::clamp(2.6 - shown_[cur_].nspots / 2000., .75, 2.6) * ui_); }
@@ -275,6 +356,63 @@ private:
         return true;
     }
 
+    void make_pixel() { // when it is first wanted: most never need it
+        // A night sky: clouds of few colors, mixed as a checkerboard mixes them, and two layers of stars. at: how far each
+        // layer has moved; all repeats every 1024 pixels.
+        pixel_.bg = program("void main(){ gl_Position=vec4(vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.-1.,0,1); }",
+                      "uniform vec4 at; out vec4 o; float n(vec2 q,float m){ q=mod(q,m); uvec2 u=uvec2(q); uint h=u.x*374761393u+u.y*668265263u; h=(h^(h>>13u))*1274126177u; return float((h^(h>>16u))&65535u)/65535.; }"
+                      "float cloud(vec2 p,float c){ vec2 q=p/c,i=floor(q),f=fract(q); f=f*f*(3.-2.*f); float m=1024./c; return mix(mix(n(i,m),n(i+vec2(1,0),m),f.x),mix(n(i+vec2(0,1),m),n(i+vec2(1),m),f.x),f.y); }"
+                      "float star(vec2 p,float c,out vec2 d,out float h){ vec2 i=floor(p/c); h=n(i,1024./c); d=abs(floor(mod(p,c))-floor(3.+(c-6.)*vec2(n(i+17.,1024./c),n(i+43.,1024./c)))); return d.x+d.y; }"
+                      "const float B[16]=float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);"
+                      "const vec3 K[5]=vec3[5](vec3(1,1,4),vec3(2,2,6),vec3(3,2,8),vec3(5,3,10),vec3(7,4,12));"
+                      "void main(){ vec2 g=floor(gl_FragCoord.xy),p=g+floor(at.xy),q=g+floor(at.zw); ivec2 b=ivec2(p)&3;"
+                      "float v=.55*cloud(p,128.)+.3*cloud(p,64.)+.15*cloud(p,32.); v=clamp((v-.38)*8.,0.,3.99); vec3 c=K[int(v+(B[b.y*4+b.x]+.5)/16.)];"
+                      "vec2 d; float h; float s=star(p,32.,d,h); if(h>.55&&s==0.) c=h>.8?vec3(17,18,24):vec3(9,9,17);"
+                      "s=star(q,128.,d,h); if(h>.5){ if(s==0.) c=vec3(31); else if(s==1.) c=vec3(17,20,28); else if(s==2.&&d.x*d.y==0.) c=vec3(8,9,18); }"
+                      "o=vec4(c/31.,1); }");
+        // A node: its sprite once it is large enough for one, else a ball, or a dot. All sit on whole pixels.
+        // opt: size, alpha, least and largest radius. to: the picture's size, 1 = a frame around a node, pixels per pixel of art.
+        const std::string size = "float half_of(float r,bool art){ return r>=" + std::to_string(kArtFrom) + ".&&art?8.:r<.8?.5:r<1.4?1.:r<2.6?2.5:r<4.5?3.5:r<7.?5.5:7.5; }";
+        pixel_.spot = program(("layout(location=0) in vec3 a; layout(location=1) in vec4 c; uniform vec4 cam; uniform vec4 opt; uniform vec4 to; flat out vec4 k; flat out int art; flat out float n;" + size +
+                         "const int kind[8]=int[8](0x22d3ee,0x2dd4bf,0x3b82f6,0xa855f7,0x6d83b8,0x94a3b8,0xff3b5c,0xffc247);"
+                         "void main(){ ivec3 q=ivec3(c.rgb*255.+.5); int id=q.r<<16|q.g<<8|q.b; art=-1; for(int i=0;i<8;i++) if(kind[i]==id) art=i; if(id==0xfb923c) art=6;"
+                         "float r=clamp(a.z*opt.x,opt.z,opt.w); if(to.w>0.) r=8.; n=2.*half_of(r,art>=0); if(n!=16.) art=-1; if(to.z>0.) art=-2,n=2.*floor(r)+4.;"
+                         "vec2 p=((a.xy*cam.xy+cam.zw)*.5+.5)*to.xy; float z=max(to.w,1.); p=floor(p)+fract(n*z*.5); gl_Position=vec4(p/to.xy*2.-1.,0,1); gl_PointSize=n*z; k=vec4(c.rgb,c.a*opt.y); }").c_str(),
+                        "precision highp usampler2D; flat in vec4 k; flat in int art; flat in float n; uniform usampler2D f; out vec4 o;"
+                        "vec3 tone(int i){ return i==1?k.rgb*vec3(.04,.04,.1)+vec3(.02,.02,.05):i==2?k.rgb*vec3(.34,.36,.5)+vec3(.02,.0,.06):i==3?k.rgb*vec3(.66,.68,.78):i==4?k.rgb:mix(k.rgb,vec3(1,1,.94),.68); }"
+                        "const vec3 own[6]=vec3[6](vec3(1,.88,.4),vec3(.94,.88,.74),vec3(.5,.29,.16),vec3(1,.78,.25),vec3(.31,.36,.8),vec3(.18,.19,.5));" // y l b g v u
+                        "void main(){ ivec2 t=ivec2(gl_PointCoord*n); int m=int(n); vec3 c;"
+                        "if(art>=0){ int i=int(texelFetch(f,ivec2(art*16,0)+t,0).r); if(i==0) discard; c=i<6?tone(i):own[i-6]; }"
+                        "else if(art==-2){ ivec2 e=min(t,m-1-t); if(min(e.x,e.y)>0||max(e.x,e.y)>max(2,m/4)) discard; c=k.rgb; }" // four corners
+                        "else if(m<3) c=k.rgb;"
+                        "else { vec2 d=(vec2(t)+.5)/n*2.-1.; float l=length(d); if(l>1.02) discard; float s=dot(d,vec2(-.6,-.8)); c=l>1.-2./n&&m>5?tone(1):s>.42?tone(5):s>-.1?tone(4):s>-.5?tone(3):tone(2); }"
+                        "o=vec4(c*k.a,k.a); }");
+        pixel_.line = program("layout(location=0) in vec4 e; layout(location=1) in vec4 c0; layout(location=2) in vec4 c1; uniform vec4 cam; uniform float alpha; out vec4 k;"
+                        "void main(){ bool f=gl_VertexID<1; gl_Position=vec4((f?e.xy:e.zw)*cam.xy+cam.zw,0,1); k=f?c0:c1; k.a*=alpha; }",
+                        "in vec4 k; out vec4 o; void main(){ o=vec4(k.rgb*k.a,k.a*.6); }");
+        // The small picture, enlarged, in the 32 steps of red, green and blue that such a console had.
+        big_ = program("void main(){ gl_Position=vec4(vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.-1.,0,1); }",
+                       "uniform sampler2D f; uniform int by; out vec4 o; void main(){ o=vec4(floor(texelFetch(f,ivec2(gl_FragCoord.xy)/by,0).rgb*31.+.5)/31.,1); }");
+        pixel_.beat = program(kBeat,
+                        "in vec2 q; uniform vec4 opt; out vec4 o; float ring(float d,float t){ return step(abs(d-mix(opt.x,.96,t)),.025)*(1.-t)*(1.-t); }"
+                        "void main(){ float d=length(q); if(d>1.) discard; float t=opt.y*1.1, b=fract(t); float h=opt.z>0.?.5:exp(-b*7.)+.7*exp(-fract(b-.22)*7.);"
+                        "float g=max(0.,1.-d/(opt.x+.16+.2*h)); float a=g*g*(.35+.55*h); a+=opt.z>0.?smoothstep(.05,0.,abs(d-.6))*.8:ring(d,fract(t*.5))+ring(d,fract(t*.5+.5));"
+                        "a=floor(min(a,1.)*5.+.5)/5.; o=vec4(vec3(1.,.76,.28)*a,a*.7); }");
+        u8 art[16 * kSprites * 16];
+        for (int i = 0; i < kSprites * 256; i++) art[i / 16 % 16 * 16 * kSprites + i / 256 * 16 + i % 16] = u8(kInks.find(kArt[i / 256][size_t(i % 256)]));
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glGenFramebuffers(1, &fb_);
+        small_ = texture(), art_ = texture();
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R8UI, 16 * kSprites, 16, 0, GL_RED_INTEGER, GL_UNSIGNED_BYTE, art);
+    }
+
+    static GLuint texture() { // bound, and never smoothed
+        GLuint t;
+        glGenTextures(1, &t);
+        glBindTexture(GL_TEXTURE_2D, t);
+        for (auto p : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, p, GL_NEAREST);
+        return t;
+    }
     static GLuint program(const char* vs, const char* fs) {
         GLuint p = glCreateProgram();
         for (auto [kind, src] : {std::pair{GL_VERTEX_SHADER, vs}, {GL_FRAGMENT_SHADER, fs}}) {
@@ -308,13 +446,26 @@ private:
     }
     void lines(const Eye& c, const Eye& at, GLuint buf, u32 n, float alpha) {
         if (!n) return;
-        glUseProgram(line_);
-        camera(line_, c, at);
-        glUniform4f(glGetUniformLocation(line_, "opt"), float(c.w) / 2, float(c.h) / 2, ui_ + .5f, alpha);
+        const GLuint p = look().line;
+        glUseProgram(p);
+        camera(p, c, at);
+        if (head.pixel) glUniform1f(glGetUniformLocation(p, "alpha"), alpha);
+        else glUniform4f(glGetUniformLocation(p, "opt"), float(c.w) / 2, float(c.h) / 2, ui_ + .5f, alpha);
         glBindBuffer(GL_ARRAY_BUFFER, buf);
         attrib(0, 4, GL_FLOAT, sizeof(Line), 0, 1), attrib(1, 4, GL_UNSIGNED_BYTE, sizeof(Line), 16, 1), attrib(2, 4, GL_UNSIGNED_BYTE, sizeof(Line), 20, 1);
-        glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, GLsizei(n));
+        head.pixel ? glDrawArraysInstanced(GL_LINES, 0, 2, GLsizei(n)) : glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, GLsizei(n));
         stats.lines += n, stats.calls++;
+    }
+    // sprite draws one alone, at x, y from -1 to 1, in a picture of w x h, each of its pixels z wide.
+    void sprite(double x, double y, int w, int h, u32 rgb, int z) {
+        glUseProgram(pixel_.spot);
+        for (u32 i = 0; i < 3; i++) glDisableVertexAttribArray(i);
+        glVertexAttrib3f(0, 0, 0, 0), glVertexAttrib4f(1, float(rgb >> 16) / 255, float(rgb >> 8 & 255) / 255, float(rgb & 255) / 255, 1);
+        glUniform4f(glGetUniformLocation(pixel_.spot, "cam"), 1, 1, float(x), float(y));
+        glUniform4f(glGetUniformLocation(pixel_.spot, "opt"), 1, 1, 8, 8);
+        glUniform4f(glGetUniformLocation(pixel_.spot, "to"), float(w), float(h), 0, float(z));
+        glDrawArrays(GL_POINTS, 0, 1);
+        stats.calls++;
     }
 
     float write(float x, float y, std::string_view s, u32 color, size_t most = 48) {
@@ -322,16 +473,36 @@ private:
         for (unsigned char ch : s) {
             if (n++ == most) { x = write(x, y, "...", color); break; }
             u32 i = ch >= 32 && ch < 127 ? ch - 32 : '?' - 32;
-            glyphs_.push_back({std::round(x * ui_), std::round(y * ui_), float(i % 16) * lw_, float(i / 16) * lh_, color, lw_, lh_});
-            x += advance_[i];
+            glyphs_.push_back({std::round(x * ui_), std::round(y * ui_), float(i % 16) * face().w, float(i / 16) * face().h, color, face().w, face().h});
+            x += face().advance[i];
         }
         return x;
     }
-    float width(std::string_view s) const { float w = 0; for (unsigned char c : s) w += advance_[c >= 32 && c < 127 ? c - 32 : '?' - 32]; return w; }
-    void box(float x, float y, float w, float h, u32 color) { glyphs_.push_back({x * ui_, y * ui_, 15 * lw_, 5 * lh_, color, w * ui_, h * ui_}); } // the full block
+    float width(std::string_view s) const { float w = 0; for (unsigned char c : s) w += face().advance[c >= 32 && c < 127 ? c - 32 : '?' - 32]; return w; }
+    void box(float x, float y, float w, float h, u32 color) { glyphs_.push_back({x * ui_, y * ui_, 15 * face().w, 5 * face().h, color, w * ui_, h * ui_}); } // the full block
+
+    // pane is what text lies on: in the usual look a box with a bar at its left, in the other a window as those games have
+    // them, a white frame without corners, and blue that gets darker.
+    void pane(float x, float y, float w, float h, u32 color, u32 bar) {
+        if (!head.pixel) {
+            box(x, y, w, h, color);
+            if (bar) box(x, y, 3, h, bar);
+            return;
+        }
+        x = std::round(x / 2) * 2, y = std::round(y / 2) * 2, w = std::round(w / 2) * 2, h = std::round(h / 2) * 2;
+        box(x - 2, y, w + 4, h, 0xff201008), box(x, y - 2, w, h + 4, 0xff201008);
+        box(x, y + 2, w, h - 4, 0xfff8f0e8), box(x + 2, y, w - 4, h, 0xfff8f0e8);
+        box(x + 2, y + 4, w - 4, h - 8, 0xffb09890), box(x + 4, y + 2, w - 8, h - 4, 0xffb09890);
+        const int n = 8;
+        for (int i = 0; i < n; i++) {
+            const float a = std::round((h - 8) / 2 * float(i) / n) * 2, b = std::round((h - 8) / 2 * float(i + 1) / n) * 2;
+            box(x + 4, y + 4 + a, w - 8, b - a, 0xff000000 | u32(168 - i * 14) << 16 | u32(56 - i * 5) << 8 | u32(40 - i * 4));
+        }
+    }
 
     void words(const Eye& eye, const Eye& at, const std::string& note, const char* hint) { // counts in units of ui_ pixels
         glyphs_.clear();
+        const u32 faint = head.pixel ? 0xffd0b0a0 : 0xff908478;
         const Eye c{eye.x, eye.y, eye.scale / ui_, int(float(eye.w) / ui_), int(float(eye.h) / ui_)};
         const double k = c.scale / at.scale, ox = (at.x - c.x) * c.scale + c.w / 2., oy = (at.y - c.y) * c.scale + c.h / 2.;
         std::string_view rest = text_of_, about[4];
@@ -345,64 +516,74 @@ private:
             if (at_word < first) { about[i++] = s; continue; }
             if (at_word < first + head.news) { news.push_back(s); continue; }
             const bool at_work = at_word < first + head.news + head.live;
-            float w = width(s), lx = float(l.x * k + ox) - w / 2, ly = float(l.y * k + oy) + std::clamp(float(l.r * k), 1.f, 30.f) + 4;
+            float w = width(s), lx = float(l.x * k + ox) - w / 2, ly = float(l.y * k + oy) + std::max(std::clamp(float(l.r * k), 1.f, 30.f), head.pixel && std::max(l.r * k, least() / ui_) * ui_ >= kArtFrom * zoom() ? 8 * float(zoom()) / ui_ : 0.f) + 4;
             if (lx > float(c.w) || lx + w < 0 || ly > float(c.h) || ly < -18) continue;
-            if (!l.dim) write(lx + 1, ly + 1, s, 0xd0080402);
+            if (!l.dim && head.pixel) write(lx + 1, ly, s, 0xff180804), write(lx, ly + 1, s, 0xff180804), write(lx + 1, ly + 1, s, 0xff180804);
+            else if (!l.dim) write(lx + 1, ly + 1, s, 0xd0080402);
             write(lx, ly, s, at_work ? 0xff8fdcff : l.dim ? 0x90a09488 : head.picked && !head.found ? 0x70f0e8e2 : 0xf0f0e8e2);
         }
         const float tall = menu.empty() ? 0 : float(menu.size()) * kRow + 10;
-        menu_x_ = std::clamp(float(menu_at_x) / ui_, 4.f, std::max(4.f, float(c.w) - kMenu - 4)), menu_y_ = std::clamp(float(menu_at_y) / ui_, 4.f, std::max(4.f, float(c.h) - tall - 44));
+        menu_x_ = std::clamp(float(menu_at_x) / ui_, 4.f, std::max(4.f, float(c.w) - menu_w() - 4)), menu_y_ = std::clamp(float(menu_at_y) / ui_, 4.f, std::max(4.f, float(c.h) - tall - 44));
         if (head.picked) {
             float x = float(head.picked_x * k + ox), y = float(head.picked_y * k + oy);
             float w = std::max({std::min(width(about[0]), 340.f), width(about[1]), width(about[2]), width(about[3]), width(hint)}) + 34, th = about[3].empty() ? 89.f : 108.f, bx = std::min(x + 22, float(c.w) - w - 8), by = std::clamp(y - 34, 8.f, std::max(8.f, float(c.h) - 48 - th - tall));
-            menu_x_ = std::min(bx, std::max(4.f, float(c.w) - kMenu - 4)), menu_y_ = by + th + 2;
-            if (by + th + tall + 46 > float(c.h)) menu_x_ = bx + w + kMenu + 6 < float(c.w) ? bx + w + 2 : std::max(4.f, bx - kMenu - 2), menu_y_ = std::max(4.f, float(c.h) - 44 - tall); // beside it
-            box(bx, by, w, th, 0xf0241a12), box(bx, by, 3, th, head.picked_color | 0xff000000);
-            write(bx + 14, by + 7, about[0], 0xffffffff), write(bx + 14, by + 26, about[1], 0xffc8b8a8), write(bx + 14, by + 45, about[2], 0xffc8b8a8), write(bx + 14, by + 64, about[3], 0xff8fdcff, 90), write(bx + 14, by + th - 25, hint, hint == said_ ? 0xffffffff : 0xff908478);
+            menu_x_ = std::min(bx, std::max(4.f, float(c.w) - menu_w() - 4)), menu_y_ = by + th + 2;
+            if (by + th + tall + 46 > float(c.h)) menu_x_ = bx + w + menu_w() + 6 < float(c.w) ? bx + w + 2 : std::max(4.f, bx - menu_w() - 2), menu_y_ = std::max(4.f, float(c.h) - 44 - tall); // beside it
+            pane(bx, by, w, th, 0xf0241a12, head.picked_color | 0xff000000);
+            if (head.pixel) box(bx + 6, by + 8, 4, th - 16, head.picked_color | 0xff000000);
+            write(bx + 14, by + 7, about[0], 0xffffffff), write(bx + 14, by + 26, about[1], 0xffc8b8a8), write(bx + 14, by + 45, about[2], 0xffc8b8a8), write(bx + 14, by + 64, about[3], 0xff8fdcff, 90), write(bx + 14, by + th - 25, hint, hint == said_ ? 0xffffffff : faint);
         }
         if (!menu.empty()) {
-            box(menu_x_, menu_y_, kMenu, tall, 0xf8302418);
+            pane(menu_x_, menu_y_, menu_w(), tall, 0xf8302418, 0);
             for (size_t i = 0; i < menu.size(); i++) {
                 const float y = menu_y_ + 5 + float(i) * kRow;
-                if (int(i) == at_item) box(menu_x_, y, kMenu, kRow, 0xff5a4632);
-                write(menu_x_ + 14, y + 4, menu[i].text, menu[i].what == kDelete ? 0xff8090ff : menu[i].what & (head.how | kAnyJob) ? 0xff8fdcff : 0xfff0e8e2);
-                write(menu_x_ + kMenu - 14 - width(menu[i].key), y + 4, menu[i].key, 0xff908478);
+                if (int(i) == at_item) head.pixel ? box(menu_x_ + 6, y, menu_w() - 12, kRow, 0xffd88048) : box(menu_x_, y, menu_w(), kRow, 0xff5a4632);
+                write(menu_x_ + 14, y + 4, menu[i].text, menu[i].what == kDelete ? 0xff8090ff : menu[i].what & ((head.how & ~kNothing) | kAnyJob) ? 0xff8fdcff : 0xfff0e8e2);
+                write(menu_x_ + menu_w() - 14 - width(menu[i].key), y + 4, menu[i].key, faint);
             }
         }
         if (!news.empty()) { // what the agent does, the newest at the bottom
             const float w = std::min(float(c.w) - 24, 620.f);
-            box(12, 12, w, float(news.size()) * 18 + 34, 0xd8181008), box(12, 12, 3, float(news.size()) * 18 + 34, live() ? 0xff47c2ff : 0xff908478);
+            pane(12, 12, w, float(news.size()) * 18 + 34, 0xd8181008, live() ? 0xff47c2ff : faint);
             write(26, 18, live() ? "agent at work" : "agent, last calls", live() ? 0xff8fdcff : 0xffc8b8a8);
             for (size_t k = 0; k < news.size(); k++) {
                 size_t fit = 0;
                 for (float x = 0; fit < news[k].size() && (x += width(news[k].substr(fit, 1))) < w - 44;) fit++;
-                write(26, 38 + float(k) * 18, news[k], k + 1 == news.size() ? 0xfff0e8e2 : 0xffa89888, fit);
+                write(26, 38 + float(k) * 18, news[k], k + 1 == news.size() ? 0xfff0e8e2 : head.pixel ? 0xffe0c8b8 : 0xffa89888, fit);
             }
         }
         if (menu.empty() && (typing || !find.empty())) {
             const std::string left = "/ " + find + (typing ? "_" : ""), right = find.empty() ? "part of a name" : asked_find_ != find || (busy_ && flying_) ? "..." : !head.found ? "no match" :
                 std::to_string(head.found) + (head.found >= 100000 ? "+" : "") + (head.found == 1 ? " match" : " matches") + (typing ? "   Enter: the first" : "   N: the next   Esc: done");
             const float w = std::max(300.f, width(left) + width(right) + 52), x = std::max(4.f, (float(c.w) - w) / 2);
-            box(x, float(c.h) - 78, w, 30, 0xf8302418), box(x, float(c.h) - 78, 3, 30, 0xffffffff);
+            pane(x, float(c.h) - 78, w, 30, 0xf8302418, 0xffffffff);
             write(x + 14, float(c.h) - 72, left, 0xffffffff, 70), write(x + w - 14 - width(right), float(c.h) - 72, right, 0xffc8b8a8);
         }
+        std::vector<std::pair<float, u32>> icons;
         if (!note.empty()) {
             using Legend = std::vector<std::pair<const char*, u32>>;
             static const Legend work = {{"untouched", 0x60a5fa}, {"looked at", 0xfacc15}, {"tested, nothing proven", 0x22c55e}, {"has a finding", 0xff3b5c}, {"not theirs", 0x4a5262}};
             static const Legend kinds = {{"domain", 0x22d3ee}, {"subdomain", 0x2dd4bf}, {"address", 0x3b82f6}, {"port, service", 0xa855f7}, {"url, endpoint", 0x6d83b8}, {"technology", 0x94a3b8}, {"finding", 0xff3b5c}, {"not theirs", 0x4a5262}};
             float x = 16, y = float(c.h) - 32;
-            box(0, y - 8, float(c.w), 40, 0xb0120c08);
-            for (auto& [n, k] : head.how & kWork ? work : kinds) box(x, y + 5, 9, 9, (k >> 16 | (k & 0xff00) | (k & 255) << 16 | 0xff000000)), x = write(x + 15, y, n, 0xffc8b8a8) + 18;
+            box(0, y - 8, float(c.w), 40, head.pixel ? 0xff201008 : 0xb0120c08);
+            if (head.pixel) box(0, y - 8, float(c.w), 2, 0xffb09890);
+            for (auto& [n, k] : head.how & kWork ? work : kinds) {
+                if (head.pixel) icons.push_back({x + 14, k}), x = write(x + 38, y, n, 0xffe0d0c0) + 14;
+                else box(x, y + 5, 9, 9, (k >> 16 | (k & 0xff00) | (k & 255) << 16 | 0xff000000)), x = write(x + 15, y, n, 0xffc8b8a8) + 18;
+            }
             float nx = float(c.w) - width(note) - 16;
-            write(nx, nx > x ? y : 12, note, 0xffc8b8a8, 200); // at the top if the bottom is full
+            write(nx, nx > x ? y : news.empty() || nx > 644 ? 12 : 54 + float(news.size()) * 18, note, 0xffc8b8a8, 200); // at the top if the bottom is full, but not on the news
         }
         if (glyphs_.empty()) return;
         glUseProgram(text_);
-        glUniform4f(glGetUniformLocation(text_, "opt"), float(eye.w), float(eye.h), lw_, lh_);
+        glBindTexture(GL_TEXTURE_2D, face().font);
+        glUniform4f(glGetUniformLocation(text_, "opt"), float(eye.w), float(eye.h), face().w, face().h);
         glBindBuffer(GL_ARRAY_BUFFER, text_buf_);
         glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(glyphs_.size() * sizeof(Glyph)), glyphs_.data(), GL_STREAM_DRAW);
         attrib(0, 4, GL_FLOAT, sizeof(Glyph), 0, 1), attrib(1, 4, GL_UNSIGNED_BYTE, sizeof(Glyph), 16, 1), attrib(2, 2, GL_FLOAT, sizeof(Glyph), 20, 1);
         glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, GLsizei(glyphs_.size()));
         stats.calls++;
+        if (head.pixel) glBindTexture(GL_TEXTURE_2D, art_);
+        for (auto& [x, k] : icons) sprite(x * ui_ / float(eye.w) * 2 - 1, 38 * ui_ / float(eye.h) - 1, eye.w, eye.h, k, zoom());
     }
 };
