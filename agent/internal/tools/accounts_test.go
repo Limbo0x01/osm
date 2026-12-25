@@ -167,3 +167,13 @@ func TestHelpersSharePlantedValues(t *testing.T) {
 		}
 	}
 }
+
+func TestUnwatchedHuntWritesNothing(t *testing.T) {
+	tl := newTools(t, true)
+	tl.Extra = &Extra{Accounts: map[string]Account{"alice": {Headers: map[string]string{"X-A": "1"}}}, NoWrites: true}
+	for _, m := range []string{"PUT", "patch", "DELETE"} {
+		if r := call(tl, "request_as", map[string]string{"account": "alice", "method": m, "url": "http://127.0.0.1:1/users/2"}); r.Ran || !strings.Contains(r.Out, "-allow-changes") {
+			t.Errorf("%s: %+v", m, r)
+		}
+	}
+}

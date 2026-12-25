@@ -246,6 +246,9 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 	if !headerName.MatchString(method) {
 		return Result{Input: in, Out: "(not run: bad method)"}
 	}
+	if t.Extra.NoWrites && (method == "PUT" || method == "PATCH" || method == "DELETE") {
+		return Result{Input: in, Blocked: "changes are not allowed", Out: "(not run: nobody watches this hunt, so it may not change or delete anything. Name the address in your report as a lead: the user can check it, or run again with -allow-changes)"}
+	}
 	a, err := t.login(name, rawURL)
 	if err != nil {
 		return Result{Input: in, Blocked: err.Error(), Out: "(not run: " + err.Error() + ")"}

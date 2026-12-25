@@ -13,7 +13,8 @@ Test
 2. Try id variants: number +1/-1, the uuid from B, an email or username instead of the id, an array
    ([123,124]), a second copy of the parameter (id=A&id=B), and the old API version (/v1/ for /v2/).
 3. Reads: does A see B's object? Writes: can A change or delete B's object (PUT/PATCH/DELETE/POST)?
-   Test a write only on B's object, and put it back afterwards.
+   In osm, prove a write with prove_change, which puts the value back. Only a harmless text field of B's
+   object: never a password, email, login, role or price, and nothing that deletes.
 4. Check every response: the status alone lies. A 200 with an empty body or A's own data is not a bug.
 
 Proof
