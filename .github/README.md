@@ -307,7 +307,9 @@ command yourself; its output joins the conversation. (`!cmd` runs in your own sh
 
 ### Scope and network
 
-`/scope` alone shows the scope. `/scope <targets>` **replaces** it, and it stays set the next time you start osm.
+`/scope` alone shows the scope and how to write one. `/scope <targets>` **replaces** it, and it stays set the next time you start osm.
+`/scope file ~/acme/scope.txt` reads it from a file: one or more targets on a line, `#` starts a comment. osm reads the file once, so run it again
+after a change. One entry it can't read, and the old scope stays.
 
 | Write | Covers |
 |---|---|
@@ -315,7 +317,7 @@ command yourself; its output joins the conversation. (`!cmd` runs in your own sh
 | `*.acme.test` | every subdomain, not `acme.test` itself: add that too if the program lists it |
 | `!pay.acme.test`, `!10.10.11.9` | never this one, even when something else covers it |
 | `10.10.11.5`, `10.10.11.0/24` | an address, a network |
-| `app.acme.test,api.acme.test,10.10.11.0/24` | all of them: commas between |
+| `app.acme.test *.acme.test 10.10.11.0/24` | all of them: spaces or commas between |
 
 Not accepted: URLs, ports. List each host a wildcard doesn't cover, including the ones the app needs, such as
 its login or API host; a redirect to a host that isn't listed goes nowhere.
@@ -751,7 +753,7 @@ typo.
 | `/models`, `/connect [provider]` | pick the model, add a provider |
 | `/new`, `/clear` | fresh conversation (`/clear` also empties the screen); `/resume` brings old ones back |
 | `/resume`, `/retry` | continue an earlier conversation; send your last message again |
-| `/scope [targets]`, `/mode [mode]`, `/plan <task>` | what it may touch, what runs without asking, plan first |
+| `/scope [targets]`, `/scope file PATH`, `/mode [mode]`, `/plan <task>` | what it may touch, what runs without asking, plan first |
 | `/goal <text>`, `/goal max N`, `/goal resume` | [work in rounds until the goal is reached](#goals); the most rounds it may take; go on with one that stopped |
 | `/think [level]`, `/steps [N]` | reasoning effort; tool steps per message |
 | `/recon [target]` | map what belongs to a domain, AS number or "company" from public sources; bare: the map so far |

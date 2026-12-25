@@ -63,7 +63,7 @@ var commands = []term.Item{
 	{Label: "/graph", Detail: "[TARGET]  see a recon map as a live graph; a space after it lists what you worked on; again: closes it"},
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
-	{Label: "/scope", Detail: "[TARGETS]  hosts and networks the agent may touch (replaces the list; *.acme.com for subdomains, !HOST leaves one out)"},
+	{Label: "/scope", Detail: "[TARGETS | file PATH]  hosts and networks the agent may touch (replaces the list; *.acme.com for subdomains, !HOST leaves one out)"},
 	{Label: "/accounts", Detail: "[add NAME | from ID NAME | private NAME VALUE | renew NAME COMMAND | forget NAME]  your test accounts on the target, to prove access bugs; from: the login in request ID of your Caido history"},
 	{Label: "/mode", Detail: "[yolo|auto|ask|plan]  run every command, ask for those that may change something, ask for all, or only look"},
 	{Label: "/plan", Detail: "<task>  look only: the agent reads and plans, changes nothing until you say yes"},
@@ -123,7 +123,7 @@ var examples = map[string]string{
 	"/ctf":           "e.g. /ctf http://127.0.0.1:8080 login page, flag in the admin panel",
 	"/think":         "e.g. a quick question that needs no reasoning: /think off",
 	"/steps":         "e.g. a long recon that stops too early: /steps 30",
-	"/scope":         "e.g. /scope 10.10.11.0/24,app.example.com before testing that program",
+	"/scope":         "e.g. /scope *.acme.com acme.com !blog.acme.com, or /scope file ~/scope.txt",
 	"/accounts":      "e.g. /accounts add alice, then bob: the agent tests what alice sees of bob's",
 	"/rules":         "e.g. /rules header X-Bug-Bounty: yourname, then /rules rate 5",
 	"/caido":         "e.g. /caido connect, browse the app as alice, then /accounts from ID alice",
@@ -974,10 +974,10 @@ func (c *chat) command(text string) bool {
 		c.job(arg)
 	case "/scope":
 		if arg != "" {
-			c.setScope(arg)
+			c.scopeFrom(arg)
 			break
 		}
-		c.say(term.Dim, "scope: "+c.cfg.Scope)
+		c.say(term.Dim, "scope: "+c.cfg.Scope+"\n"+scopeHow)
 	case "/accounts":
 		c.accounts(arg)
 	case "/caido":
