@@ -62,7 +62,7 @@ func TestManyPlaybooksAreCounted(t *testing.T) {
 	}
 	tl := newFiles(t)
 	tl.Extra = &Extra{Skills: dir}
-	if s := string(tl.Schema()); !strings.Contains(s, `Playbooks: 31 (load \"playbooks\" lists them).`) {
+	if s := string(tl.Schema()); !strings.Contains(s, `Playbooks: 31, one for nearly every kind of bug`) {
 		t.Fatalf("description: %s", s)
 	}
 }

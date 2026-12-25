@@ -90,9 +90,9 @@ func sortedNames[V any](m map[string]V) []string {
 	return n
 }
 
-// connectAll reaches the servers not connected yet; each failure is one line, the others go on.
+// connectAll reaches the servers not connected yet: what each says of itself, or why it failed; the others go on.
 func (x *Extra) connectAll(ctx context.Context) []string {
-	var fails []string
+	var says []string
 	for _, n := range sortedNames(x.MCP) {
 		if x.conns[n] != nil {
 			continue
@@ -101,18 +101,24 @@ func (x *Extra) connectAll(ctx context.Context) []string {
 		c, err := mcp.Connect(cctx, x.MCP[n])
 		cancel()
 		if err != nil {
-			fails = append(fails, n+": "+err.Error())
+			says = append(says, n+": "+err.Error())
 			continue
 		}
 		if x.conns == nil {
 			x.conns, x.mcpTools = map[string]*mcp.Conn{}, map[string]mcpTool{}
 		}
 		x.conns[n] = c
+		if c.About != "" {
+			says = append(says, n+" says how to use it: "+cut(c.About, 1200))
+			if x.OnAbout != nil && x.about(n) == "" { // for the next session: this one just read it
+				x.OnAbout(n, cut(strings.Join(strings.Fields(c.About), " "), 160))
+			}
+		}
 		for _, tl := range c.Tools {
 			x.mcpTools["mcp__"+n+"__"+tl.Name] = mcpTool{n, tl}
 		}
 	}
-	return fails
+	return says
 }
 
 func cut(s string, n int) string {

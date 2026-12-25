@@ -503,7 +503,7 @@ func run() int {
 	defer os.RemoveAll(spill)
 	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: spill, Hide: hide, Show: append(shown(home, hide),
 		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: net, Timeout: *timeout},
-		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"),
+		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"), Knowledge: filepath.Join(home, ".osm", "knowledge"),
 			Memory: filepath.Join(home, ".osm", "memory", "notes.md"), MCP: map[string]mcp.Server{}, Accounts: accounts,
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: cfg.Done,
 			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}
@@ -515,7 +515,11 @@ func run() int {
 	if *look && tl.Extra.Rate == 0 { // a live site's bot protection shuts out a faster stranger; /rules rate N changes it
 		tl.Extra.Rate = 1
 	}
-	tl.Extra.OnDone = saveDone(filepath.Join(home, ".osm", "config.json"))
+	tl.Extra.OnDone, tl.Extra.OnAbout = saveDone(filepath.Join(home, ".osm", "config.json")), saveAbout(filepath.Join(home, ".osm", "config.json"))
+	if *goal != "" { // a goal works with what the chat would: the user's servers too
+		tl.Extra.MCP = cfg.MCP
+		defer tl.Extra.Close()
+	}
 	if *useCaido {
 		tl.Extra.Caido = openCaido(cfg, filepath.Join(home, ".osm", "config.json"))
 	}

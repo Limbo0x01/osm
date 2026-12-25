@@ -17,27 +17,29 @@ import (
 // starts with none of their schemas: the model asks for a group with load, so the first job's prompt stays small.
 // nil (one-shot) offers only the trained tools.
 type Extra struct {
-	Skills   string                 // folder of playbooks (human-written), <name>/SKILL.md
-	Lessons  string                 // folder of learned lessons (agent-written), same shape
-	Memory   string                 // notes file
-	Accounts map[string]Account     // the user's test accounts on the target
-	Look     bool                   // a read-only hunt (-look): request_as without an account too
-	Review   bool                   // a source review (-review): only reading, and its report is what the user gets
-	Headers  map[string]string      // the program's rules: headers every request carries,
-	Rate     int                    // and how many requests a second it allows; 0 = no limit
-	Callback Callback               // where a target's server can reach osm
-	OneBug   bool                   // the program wants testing of an application to stop at its first bug
-	Done     map[string]string      // host -> its bug: with OneBug nothing goes there again, also after Resume
-	OnDone   func(host, bug string) // saves a new one
-	Caido    *caido.Client          // the user's Caido; nil = not connected
-	Recon    *recon.Map             // the investigation that is open (/recon, or a wish for recon); nil = none
-	ReconDir string                 // where investigations are kept; "" = no recon
+	Skills    string                 // folder of playbooks (human-written), <name>/SKILL.md
+	Lessons   string                 // folder of learned lessons (agent-written), same shape
+	Knowledge string                 // folder of the user's own references, for the knowledge tool: .md, .txt, .jsonl
+	Memory    string                 // notes file
+	Accounts  map[string]Account     // the user's test accounts on the target
+	Look      bool                   // a read-only hunt (-look): request_as without an account too
+	Review    bool                   // a source review (-review): only reading, and its report is what the user gets
+	Headers   map[string]string      // the program's rules: headers every request carries,
+	Rate      int                    // and how many requests a second it allows; 0 = no limit
+	Callback  Callback               // where a target's server can reach osm
+	OneBug    bool                   // the program wants testing of an application to stop at its first bug
+	Done      map[string]string      // host -> its bug: with OneBug nothing goes there again, also after Resume
+	OnDone    func(host, bug string) // saves a new one
+	Caido     *caido.Client          // the user's Caido; nil = not connected
+	Recon     *recon.Map             // the investigation that is open (/recon, or a wish for recon); nil = none
+	ReconDir  string                 // where investigations are kept; "" = no recon
 	// WholeRecon: recon itself was asked for. A question about some hosts keeps the usual call limit and isn't sent back
 	// to the open leads, or it grows into an investigation nobody asked for.
 	WholeRecon bool
 	// ReconBase stands in for every public source of recon_lookup, in tests and benchmarks: BASE/crt.sh/...
 	ReconBase string
-	MCP       map[string]mcp.Server // config.json's servers; none starts before a load asks for its tools
+	OnAbout   func(server, about string) // saves what a server says of itself
+	MCP       map[string]mcp.Server      // config.json's servers; none starts before a load asks for its tools
 
 	// OnCall hears of each call before it runs; what it returns hears the result. nil = nobody listens.
 	OnCall func(name, args string) func(Result)
@@ -141,8 +143,15 @@ func (t *Tools) loadSchema() string {
 		lead += " Learned lessons are past runs' verified steps for this bug kind: before brute-forcing, load the one whose description matches what you see."
 	}
 	mcpPart := ""
+	var servers []string
+	for _, n := range sortedNames(t.Extra.MCP) {
+		if a := t.Extra.about(n); a != "" {
+			n += ": " + a
+		}
+		servers = append(servers, n)
+	}
 	if len(t.Extra.MCP) > 0 {
-		mcpPart = ` MCP tools of your servers (` + strings.Join(sortedNames(t.Extra.MCP), ", ") + `): "mcp" plus words, e.g. "mcp decompile", loads those whose name or description holds every word, or several by exact name; "mcp" alone lists them.`
+		mcpPart = ` MCP tools of your servers (` + strings.Join(servers, "; ") + `): "mcp" plus words, e.g. "mcp decompile", loads those whose name or description holds every word, or several by exact name; "mcp" alone lists them.`
 	}
 	desc, _ := json.Marshal(lead + " Tools: " + strings.Join(parts, ", ") + "." + mcpPart + playbookList(sk) + lessonList(ls))
 	return `{"type": "function", "function": {"name": "load", "description": ` + string(desc) +
@@ -151,7 +160,7 @@ func (t *Tools) loadSchema() string {
 
 // extraSchemas: load, then each loaded tool, in load order (a new load only appends: the start stays the same).
 func (t *Tools) extraSchemas() []string {
-	out := append(append(t.accountSchemas(), t.caidoSchemas()...), t.loadSchema())
+	out := append(append(t.accountSchemas(), t.caidoSchemas()...), knowledgeSchema, t.loadSchema())
 	for _, n := range t.loaded {
 		if s, ok := schemas[n]; ok {
 			out = append(out, s)
