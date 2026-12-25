@@ -588,6 +588,8 @@ func run() int {
 			if e := st.Save(); err == nil {
 				err = e
 			}
+		} else if *review != "" {
+			eng.Answer, err = readAll(ctx, eng)
 		} else {
 			status, err = eng.Run(ctx)
 		}
@@ -596,11 +598,10 @@ func run() int {
 		}
 		answer = eng.Answer
 		if *review != "" && answer != "" && ctx.Err() == nil && !al.Killed() { // whoever wrote a report believes it: a fresh conversation checks it
-			fmt.Fprintln(os.Stderr, "osm: checking the report's claims")
+			fmt.Fprintln(os.Stderr, "osm: checking the reports' claims")
 			c := &loop.Engine{Model: mc, Tools: tl, Audit: al, Cfg: eng.Cfg,
 				State: blackboard.New(filepath.Join(absRun, "check.json"), checkTask(*desc, answer), st.Scope, st.Assets),
 				Sup:   &supervisor.Supervisor{Dir: absDir, MaxCalls: *maxCalls, MaxTokens: *maxTokens}}
-			c.Cfg.MaxSteps = max(*maxSteps/2, 1)
 			if _, err := c.Run(ctx); err != nil {
 				fmt.Fprintf(os.Stderr, "osm: the check failed, so the report is unchecked: %v\n", err)
 			}
