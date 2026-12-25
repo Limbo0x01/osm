@@ -417,7 +417,7 @@ func (t *Tools) Call(ctx context.Context, name, args string) (r Result) {
 	}
 	var a struct{ Method, URL, Body, Command string }
 	json.Unmarshal([]byte(args), &a)
-	sends := slices.Contains([]string{"http_request", "request_as", "prove_access", "prove_change", "prove_xss", "prove_callback", "nuclei", "crawl"}, name) || strings.HasPrefix(name, "mcp__")
+	sends := slices.Contains([]string{"http_request", "request_as", "prove_access", "prove_change", "prove_xss", "prove_callback", "prove_injection", "nuclei", "crawl"}, name) || strings.HasPrefix(name, "mcp__")
 	shell := name == "run_shell" || name == "job_start"
 	before := t.Stopped()
 	if sends {

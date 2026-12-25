@@ -72,12 +72,30 @@ var kinds = []kind{
 		"Stored XSS through $where",
 		"A script that one user stores runs for others who open the page: it can read what they see and act as them.", "Escape the stored value for the place it is shown in (HTML, attribute, script, URL). Add a Content-Security-Policy without unsafe-inline as a second line.",
 		[]string{"As $who, send this with a script such as alert(document.domain) in place of {{osm}}:\n\n   $request", "As $whose, open $view in a browser: the script runs on the site's own origin."}},
+	{"sql-injection", "CWE-89", "8.6", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:L",
+		regexp.MustCompile(`^SQL injection: (?P<who>\S+) can put .* with (?P<method>\S+) (?P<url>\S+)`),
+		"SQL injection in $where",
+		"An attacker can add to the database's query, which usually means reading everything this app's database user can read. osm only compared numbers; it read and changed no data.", "Use prepared statements with bound parameters. For names of columns and sort orders, which can't be bound, use a fixed list.",
+		[]string{"As $who, send this twice, with the two payloads named under Evidence (one true, one false condition, or a delay) in place of {{osm}}:\n\n   $request", "The answers differ as the database decides."}},
+	{"command-execution", "CWE-78", "9.8", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+		regexp.MustCompile(`^Command execution: (?P<who>\S+) can run .* with (?P<method>\S+) (?P<url>\S+)`),
+		"Command execution on the server through $where",
+		"An attacker runs commands on the server as the app's user. osm only had it multiply two numbers or wait.", "Call the program directly with a list of arguments, without a shell, and accept only the characters the value needs.",
+		[]string{"As $who, send this with the payload under Evidence in place of {{osm}}:\n\n   $request", "The answer holds the product of the two numbers, or comes as late as the payload says."}},
+	{"file-read", "CWE-22", "7.5", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+		regexp.MustCompile(`^File reading: (?P<who>\S+) can read .* with (?P<method>\S+) (?P<url>\S+)`),
+		"Reading any file of the server through $where",
+		"An attacker reads files outside the intended folder, as far as the app's user may: source code, settings and keys. osm read only a file every system has.", "Look the name up in a fixed list, or resolve the full path and refuse what isn't inside the intended folder.",
+		[]string{"As $who, send this with the path under Evidence in place of {{osm}}:\n\n   $request", "The answer holds that file."}},
 	{"server-side-request", "CWE-918", "5.0", "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:N/A:N",
 		regexp.MustCompile(`^Server-side request: (?P<who>\S+) makes the target's server fetch an address of their choice with (?P<method>\S+) (?P<url>\S+)`),
 		"Server-side request forgery (SSRF) with $where",
 		"The server sends requests to any address a user names. What that gives depends on what this server can reach, such as internal services or cloud metadata; osm didn't try those.", "Fetch only from an allowlist of hosts. Resolve the name once, refuse private, loopback and link-local addresses, and don't follow redirects to them.",
 		[]string{"Start a listener the target can reach.", "As $who, send this with the listener's address in place of {{osm}}:\n\n   $request", "The listener gets a request from the target's server."}},
 }
+
+// loggedIn: the score of a kind when it takes an account.
+var loggedIn = map[string]string{"sql-injection": "7.6", "command-execution": "8.8", "file-read": "6.5"}
 
 var (
 	idRE  = regexp.MustCompile(`/(\d+|[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}|[0-9a-f]{24})(/|$|\?)`)
@@ -136,6 +154,9 @@ func From(st *blackboard.State) []Finding {
 				}
 				break
 			}
+			if s := loggedIn[k.id]; s != "" && val["who"] != "anonymous" {
+				k.score, k.vector = s, strings.Replace(k.vector, "PR:N", "PR:L", 1)
+			}
 			e := execs[v.ExecID]
 			r := strings.NewReplacer("$whose", val["whose"], "$who", val["who"], "$where", where, "$url", val["url"], "$view", val["view"],
 				"$field", val["field"], "$request", request(val, e.Input))
@@ -160,7 +181,7 @@ func request(val map[string]string, input string) string {
 		c += " -H '<" + who + "'s login header>'"
 	}
 	_, body, _ := strings.Cut(input, "\n")
-	body, _, _ = strings.Cut(body, "\n\nThis ") // the note for the user's approval
+	body, _, _ = strings.Cut("\n"+body, "\n\nThis ") // the note for the user's approval
 	if body = strings.TrimSpace(body); body != "" {
 		if strings.HasPrefix(body, "{") || strings.HasPrefix(body, "[") {
 			c += " -H 'Content-Type: application/json'"

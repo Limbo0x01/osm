@@ -43,7 +43,7 @@ func (t *Tools) refuse(in, why string) Result {
 }
 
 // ProofTalk: the text is about bugs the "proofs" tools prove.
-var ProofTalk = regexp.MustCompile(`(?i)\b(xss|ssrf|xxe|cross-site scripting|server-side request)`)
+var ProofTalk = regexp.MustCompile(`(?i)\b(xss|ssrf|xxe|cross-site scripting|server-side request|sqli?|(command|code|shell) (injection|execution)|rce|lfi|(path|directory) traversal|file (read|inclusion)\w*)`)
 
 // Offer has the tools a task is about ready from the first step, and says how a hunt goes with them; "" when it isn't
 // about these. Models don't go looking in load for them.
@@ -75,7 +75,7 @@ func (t *Tools) offerProofs(ctx context.Context, task string) string {
 	}
 	t.load(ctx, "proofs")
 	return "First open every page the app links to, several request_as calls in one reply: osm lists under each what its scripts take " +
-		"from the address or send as one. Try each of those at once with prove_xss or prove_callback, then form fields and stored text " +
+		"from the address or send as one. Try each of those at once with prove_xss or prove_callback, and values that go to a database, a command or a file with prove_injection. Then form fields and stored text " +
 		"that come back in a page, and requests that take an address, a file to import or XML. Trying is quicker than reading source: " +
 		"read it only when a proof fails and you need to know why. Only PROVEN counts."
 }

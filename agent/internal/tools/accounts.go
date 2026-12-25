@@ -183,9 +183,12 @@ func (t *Tools) request(ctx context.Context, a Account, method, rawURL, body str
 	if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
 		return "tool error: " + err.Error(), -1
 	}
-	s := strings.TrimSpace(out.String())
+	s, took := strings.TrimSpace(out.String()), time.Since(start)
+	if p, ok := ctx.Value(tookKey{}).(*time.Duration); ok {
+		*p = took
+	}
 	t.see(s)
-	t.record(ctx, a, method, rawURL, body, s, time.Since(start))
+	t.record(ctx, a, method, rawURL, body, s, took)
 	return s, cmd.ProcessState.ExitCode()
 }
 

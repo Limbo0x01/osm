@@ -141,28 +141,29 @@ func (x *Extra) about(name string) string {
 type sign struct {
 	re             *regexp.Regexp
 	playbook, what string
+	proof          bool // prove_injection is for it
 }
 
 // signs: what in an answer gives a kind of bug away, the clearest first.
 var signs = []sign{
-	{regexp.MustCompile(`(?i)you have an error in your sql syntax|unterminated quoted string|unclosed quotation mark|sqlite3?\.\w*error|sqlite_error|sqlstate\[|pg::syntaxerror|psycopg2\.errors|\bORA-\d{5}\b|syntax error at or near`), "sql-injection", "a database error"},
-	{regexp.MustCompile(`MongoServerError|MongoError|Cast to ObjectId failed|unknown operator: \$`), "nosql-injection", "a MongoDB error"},
-	{regexp.MustCompile(`jinja2\.exceptions|TemplateSyntaxError|freemarker\.(core|template)|Twig\\Error|org\.thymeleaf`), "ssti", "a template engine's error"},
-	{regexp.MustCompile(`(?i)failed to open stream|failed opening (required )?'|include\(\): `), "file-inclusion", "a PHP include error"},
-	{regexp.MustCompile(`(?m)^ref: refs/heads/`), "insecure-source-code-management", "a readable .git folder"},
-	{regexp.MustCompile(`rO0AB[A-Za-z0-9+/]|name="__VIEWSTATE"|\bO:\d+:"[\w\\]+":\d+:\{`), "insecure-deserialization", "a serialized object"},
-	{regexp.MustCompile(`name="?SAML(Request|Response)|[?&]SAMLRequest=`), "saml-injection", "a SAML login"},
-	{regexp.MustCompile(`(?i)"__typename"|must have a selection of subfields|must provide (a )?query string|["'/]graphql\b`), "graphql", "a GraphQL endpoint"},
-	{regexp.MustCompile(`\.nocache\.js`), "google-web-toolkit", "a GWT app"},
-	{regexp.MustCompile(`"/?actuator/|/actuator/(health|env)`), "insecure-management-interface", "Spring's actuator"},
-	{regexp.MustCompile(`(?i)[?&"](redirect_uri|response_type)=|openid-configuration`), "oauth", "an OAuth login"},
-	{regexp.MustCompile(`(?i)<input[^>]+type=["']?file\b`), "file-upload", "a file upload"},
-	{regexp.MustCompile(`(?i)new WebSocket\(|["']wss?://|/socket\.io/`), "web-sockets", "a WebSocket"},
-	{regexp.MustCompile(`(?i)cf-mitigated:|Attention Required! \| Cloudflare|request (was )?blocked by|Incapsula incident`), "waf-bypass", "a firewall's block page"},
-	{regexp.MustCompile(`(?i)[?&](file|filename|path|template|document|download)=[\w%./-]`), "directory-traversal", "a parameter that names a file"},
-	{regexp.MustCompile(`(?i)[?&](url|uri|webhook|feed|proxy|imageurl|callback_url)=[\w%:/]`), "ssrf", "a parameter that takes an address"},
-	{regexp.MustCompile(`(?i)access-control-allow-credentials: *true`), "cors-misconfiguration", "CORS with credentials"},
-	{regexp.MustCompile(`\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.`), "jwt", "a JWT"},
+	{regexp.MustCompile(`(?i)you have an error in your sql syntax|unterminated quoted string|unclosed quotation mark|sqlite3?\.\w*error|sqlite_error|sqlstate\[|pg::syntaxerror|psycopg2\.errors|\bORA-\d{5}\b|syntax error at or near`), "sql-injection", "a database error", true},
+	{regexp.MustCompile(`MongoServerError|MongoError|Cast to ObjectId failed|unknown operator: \$`), "nosql-injection", "a MongoDB error", false},
+	{regexp.MustCompile(`jinja2\.exceptions|TemplateSyntaxError|freemarker\.(core|template)|Twig\\Error|org\.thymeleaf`), "ssti", "a template engine's error", false},
+	{regexp.MustCompile(`(?i)failed to open stream|failed opening (required )?'|include\(\): `), "file-inclusion", "a PHP include error", true},
+	{regexp.MustCompile(`(?m)^ref: refs/heads/`), "insecure-source-code-management", "a readable .git folder", false},
+	{regexp.MustCompile(`rO0AB[A-Za-z0-9+/]|name="__VIEWSTATE"|\bO:\d+:"[\w\\]+":\d+:\{`), "insecure-deserialization", "a serialized object", false},
+	{regexp.MustCompile(`name="?SAML(Request|Response)|[?&]SAMLRequest=`), "saml-injection", "a SAML login", false},
+	{regexp.MustCompile(`(?i)"__typename"|must have a selection of subfields|must provide (a )?query string|["'/]graphql\b`), "graphql", "a GraphQL endpoint", false},
+	{regexp.MustCompile(`\.nocache\.js`), "google-web-toolkit", "a GWT app", false},
+	{regexp.MustCompile(`"/?actuator/|/actuator/(health|env)`), "insecure-management-interface", "Spring's actuator", false},
+	{regexp.MustCompile(`(?i)[?&"](redirect_uri|response_type)=|openid-configuration`), "oauth", "an OAuth login", false},
+	{regexp.MustCompile(`(?i)<input[^>]+type=["']?file\b`), "file-upload", "a file upload", false},
+	{regexp.MustCompile(`(?i)new WebSocket\(|["']wss?://|/socket\.io/`), "web-sockets", "a WebSocket", false},
+	{regexp.MustCompile(`(?i)cf-mitigated:|Attention Required! \| Cloudflare|request (was )?blocked by|Incapsula incident`), "waf-bypass", "a firewall's block page", false},
+	{regexp.MustCompile(`(?i)[?&](file|filename|path|template|document|download)=[\w%./-]`), "directory-traversal", "a parameter that names a file", true},
+	{regexp.MustCompile(`(?i)[?&](url|uri|webhook|feed|proxy|imageurl|callback_url)=[\w%:/]`), "ssrf", "a parameter that takes an address", false},
+	{regexp.MustCompile(`(?i)access-control-allow-credentials: *true`), "cors-misconfiguration", "CORS with credentials", false},
+	{regexp.MustCompile(`\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.`), "jwt", "a JWT", false},
 }
 
 // Sign: a line for the model under an answer of the target that shows what a playbook is about; "" when there is nothing
@@ -180,7 +181,11 @@ func (t *Tools) Sign(r Result) string {
 		}
 		t.have(s.playbook)
 		t.hints++
-		return fmt.Sprintf("\n(osm: this shows %s. load %q has the steps, knowledge finds payloads)", s.what, s.playbook)
+		how := "knowledge finds payloads"
+		if s.proof {
+			how = `prove_injection (load "proofs") settles it`
+		}
+		return fmt.Sprintf("\n(osm: this shows %s. load %q has the steps, %s)", s.what, s.playbook, how)
 	}
 	return ""
 }

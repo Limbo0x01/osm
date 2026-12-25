@@ -63,8 +63,15 @@ def ping(host):  # hole: ; id
     return "<pre>" + html.escape((r.stdout + r.stderr)[:4000] or "not found") + "</pre>"
 
 
+def convert(name):  # hole: a command whose output nobody sees
+    if not (SAFE and not re.fullmatch(r"[\w.-]+", name)):
+        subprocess.run(["true", name] if SAFE else f"true {name}", shell=not SAFE, timeout=15)
+    return "the document will be sent by mail"
+
+
 PAGES = {"/items": ("q", "pen", items), "/stock": ("id", "1", stock), "/price": ("id", "1", price), "/doc": ("name", "terms.txt", doc),
-         "/help": ("topic", "orders", help_), "/tools/resolve": ("host", "localhost", ping)}
+         "/help": ("topic", "orders", help_), "/tools/resolve": ("host", "localhost", ping),
+         "/convert": ("name", "terms.txt", convert)}
 
 
 class Shop(BaseHTTPRequestHandler):

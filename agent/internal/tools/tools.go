@@ -387,6 +387,8 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 			return t.proveXSS(ctx, str("victim"), str("url"), str("attacker"), str("method"), str("inject_url"), str("body"))
 		case "prove_callback":
 			return t.proveCallback(ctx, str("account"), str("method"), str("url"), str("body"))
+		case "prove_injection":
+			return t.proveInjection(ctx, str("kind"), str("account"), str("method"), str("url"), str("body"))
 		case "nuclei":
 			return t.nuclei(ctx, str("url"), str("check"), str("account"))
 		case "remember":
