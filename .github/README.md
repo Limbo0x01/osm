@@ -616,6 +616,43 @@ Checks that need a public callback server are off. A match is a lead, not a prov
 When osm asks, click `[ run ]`, `[ skip ]` or `[ always ]`, or press y, n or a. Use `auto` or `ask` on live
 targets.
 
+### Goals
+
+`/goal write a parser for log.bin and a test that passes` keeps osm working in rounds until the goal is reached. After each
+round, a fresh conversation that can only look compares the result with the goal and says what is missing; the next round starts from
+a short summary, so a small context lasts for a long job. A round has at least 40 steps and 120 tool calls.
+
+It ends when the goal is reached, when two rounds in a row bring nothing new, after 10 rounds (`/goal max N` changes that), or with
+Esc. What you type meanwhile guides it. A flag or a bug only counts as reached when osm proved it. For anything else the check is the
+model's own opinion, and osm says so.
+
+In a terminal: `osm -goal "…" -rounds 5` works in the current folder with the chat's model, scope, rules and accounts, and keeps a copy of
+the folder in the run folder first. Nobody is there to ask, so requests that may change something on a target are refused.
+
+### Let Claude Code guide osm
+
+osm can be an MCP server. A strong model then sets the goal, reads about a page per round and corrects the course, while your
+own model does the reading and the work:
+
+```sh
+claude mcp add osm -- osm -mcp        # any other agent that speaks MCP: the command is "osm -mcp"
+```
+
+Then ask Claude, for example: "use osm to find access bugs on http://127.0.0.1:8000, and guide it".
+
+| Tool | |
+|---|---|
+| `start_goal` | start on a goal, in the folder Claude Code runs in |
+| `status` | wait for news, then a short summary; or one call's output, whole |
+| `guide` | a correction, which osm reads at its next step |
+| `stop` | end it |
+
+- The supervisor can't change the scope, the model or the rules. Set them in the osm chat first (`/scope`, `/models`, `/rules`).
+- It works like `osm -goal`: it changes files in that folder, and requests that may change something on a target are refused.
+- The summaries go to the supervisor's provider, with your API keys masked. They can hold details of the target and of
+  bugs you haven't reported.
+- The goal ends when the supervisor's session does.
+
 ### Agents
 
 The model can split work between helper agents, and you can ask for it: "use 3 agents to map these endpoints". Each
@@ -661,6 +698,7 @@ typo.
 | `/new`, `/clear` | fresh conversation (`/clear` also empties the screen); `/resume` brings old ones back |
 | `/resume`, `/retry` | continue an earlier conversation; send your last message again |
 | `/scope [targets]`, `/mode [mode]`, `/plan <task>` | what it may touch, what runs without asking, plan first |
+| `/goal <text>`, `/goal max N` | [work in rounds until the goal is reached](#goals); the most rounds it may take |
 | `/think [level]`, `/steps [N]` | reasoning effort; tool steps per message |
 | `/recon [target]` | map what belongs to a domain, AS number or "company" from public sources; bare: the map so far |
 | `/graph [target]` | [see the map as a live graph](#the-graph); again: closes it |

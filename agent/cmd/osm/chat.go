@@ -57,6 +57,7 @@ var commands = []term.Item{
 	{Label: "/resume", Detail: "continue an earlier conversation"},
 	{Label: "/retry", Detail: "send your last message again (after an error, a stop or a bad answer)"},
 	{Label: "/compact", Detail: "keep what was said, drop tool output and thinking (no tokens)"},
+	{Label: "/goal", Detail: "[max N | TEXT]  work in rounds until the goal is reached"},
 	{Label: "/ctf", Detail: "[URL] [description]  solve the challenge in this folder, or at URL"},
 	{Label: "/recon", Detail: "[TARGET] [wishes]  map what belongs to a domain, AS number or \"company\" from public sources; bare: the map so far"},
 	{Label: "/graph", Detail: "[TARGET]  see a recon map as a live graph; a space after it lists what you worked on; again: closes it"},
@@ -118,6 +119,7 @@ var examples = map[string]string{
 	"/export":        "e.g. keep the whole session with the report: /export h1-1234.md",
 	"/resume":        "e.g. continue yesterday's recon on the same program: /resume",
 	"/compact":       "e.g. the context is nearly full after long scans: /compact, then go on",
+	"/goal":          "e.g. /goal write a parser for log.bin and a test that passes, then report",
 	"/ctf":           "e.g. /ctf http://127.0.0.1:8080 login page, flag in the admin panel",
 	"/think":         "e.g. a quick question that needs no reasoning: /think off",
 	"/steps":         "e.g. a long recon that stops too early: /steps 30",
@@ -201,6 +203,8 @@ type chat struct {
 	net      bool                        // the jail has network: the conversation named an in-scope target
 	effort   string                      // off|low|medium|high|xhigh
 	steps    int
+	goalMax  int        // the most rounds a /goal takes
+	pursue   int        // the next job is a goal of so many rounds; 0 = a plain message
 	hunting  bool       // this conversation has accessHow
 	steps0   int        // steps of the conversation before this message
 	btws     []btwEntry // side questions, in memory only: answers never join c.msgs
@@ -225,8 +229,11 @@ type chat struct {
 	gen        int                          // bytes of the reply being streamed, thinking included
 	win        int                          // the current model's context window, 0 = unknown
 	spent      struct{ calls, in, out int } // this conversation's model calls and tokens, helpers included (/cost)
-	again      struct{ msg, sent string }   // the last job's message, and what reached the model ("" if nothing did) (/retry)
-	live       []*liveRun                   // jailed commands running now, drawn under the history until their view replaces them
+	again      struct {                     // for /retry
+		msg, sent string // the last job's message, and what reached the model ("" if nothing did)
+		rounds    int    // it was a goal
+	}
+	live []*liveRun // jailed commands running now, drawn under the history until their view replaces them
 
 	vmu       sync.Mutex // views: the job's goroutine adds them while clicks toggle them
 	views     []toolView // the conversation's tool events, expandable (Ctrl+O / Ctrl+B / Ctrl+N / click)
@@ -266,7 +273,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 		return 2
 	}
 	c := &chat{o: o, cfg: cfg, scr: term.NewScreen(out, o.Color), keys: make(chan term.Key, 64),
-		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10, asked: map[string]bool{},
+		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10, goalMax: goalRounds, asked: map[string]bool{},
 		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"), Lessons: filepath.Join(o.Home, ".osm", "lessons"),
 			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md"), MCP: cfg.MCP, Accounts: cfg.Accounts,
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: maps.Clone(cfg.Done), ReconDir: reconDir(o.Home), ReconBase: os.Getenv("OSM_RECON_BASE"), Caido: openCaido(cfg, o.CfgPath)}}
@@ -890,6 +897,8 @@ func (c *chat) command(text string) bool {
 	case "/new":
 		c.endConversation()
 		c.say(term.Dim, "new conversation")
+	case "/goal":
+		c.goal(arg)
 	case "/ctf":
 		c.ctf(arg)
 	case "/recon":
@@ -2013,7 +2022,9 @@ func (c *chat) targetLists(msg string) string {
 }
 
 func (c *chat) job(msg string) {
-	c.again.msg, c.again.sent = msg, ""
+	rounds := c.pursue
+	c.pursue = 0
+	c.again.msg, c.again.sent, c.again.rounds = msg, "", rounds
 	cl, p, ctxSize, win, err := c.client()
 	if err != nil {
 		c.say(term.Red, err.Error())
@@ -2068,6 +2079,9 @@ func (c *chat) job(msg string) {
 			e.Sup.MaxCalls = reconCalls
 		}
 	}
+	if rounds > 0 {
+		e.Cfg.MaxSteps, e.Sup.MaxCalls = max(e.Cfg.MaxSteps, goalSteps), max(e.Sup.MaxCalls, goalCalls)
+	}
 	if len(c.extra.Accounts) > 1 && c.net && !c.hunting && huntTalk.MatchString(msg) && accessTalk.MatchString(msg) {
 		c.hunting = true
 		sent += "\n\n" + accessHow + "Several calls fit in one reply. Only what osm proves is a finding. Before you stop, name the addresses you haven't tried and try them."
@@ -2106,6 +2120,7 @@ func (c *chat) job(msg string) {
 	t0 := time.Now()
 	done := make(chan struct{})
 	var r turnResult
+	g := &loop.Goal{Rounds: rounds, Prove: needsProof(msg)}
 	c.again.sent = sent
 	go func() {
 		defer close(done)
@@ -2114,6 +2129,13 @@ func (c *chat) job(msg string) {
 				r = turnResult{bug: p}
 			}
 		}()
+		if rounds > 0 {
+			r.out, r.answer, r.err = e.Pursue(ctx, append(c.msgs, model.Msg{Role: "user", Content: sent}), g)
+			if g.Status == "stopped" {
+				r.stop = "killed"
+			}
+			return
+		}
 		r.out, r.answer, r.stop, r.err = e.Turn(ctx, append(c.msgs, model.Msg{Role: "user", Content: sent}))
 		if r.err == nil && r.answer == "" && r.stop != "killed" { // out of steps or calls: the user still gets an answer
 			r.out, r.answer, _, r.err = e.LastWord(ctx, r.out, "answer my request now with what you found so far, and say what is left.")
@@ -2162,6 +2184,9 @@ func (c *chat) job(msg string) {
 	case r.stop != "":
 		c.say(term.Dim, "stopped: "+r.stop)
 	}
+	if rounds > 0 && r.stop == "" && r.err == nil && r.bug == nil {
+		c.say(map[bool]term.Style{true: term.Green, false: term.Yellow}[g.Status == "met"], term.Clean(g.Says()))
+	}
 	if left := e.Coverage(before); left != "" {
 		c.say(term.Dim, term.Clean(left))
 		c.tell("After your last answer the user was shown this:\n" + left)
@@ -2169,7 +2194,9 @@ func (c *chat) job(msg string) {
 	solved := false
 	if r.answer != "" {
 		e.Tools.Conclude(msg, r.answer)
-		solved = e.Gate(r.answer, e.State.Task) // the task: what the user typed, added during the job too
+		if solved = len(g.Proven) > 0; rounds == 0 { // a goal's rounds went through the gate already
+			solved = e.Gate(r.answer, e.State.Task) // the task: what the user typed, added during the job too
+		}
 	}
 	// stale-decay bookkeeping, once per job
 	lessons.RecordUse(c.extra.Lessons, e.State.Execs[before:], solved)
