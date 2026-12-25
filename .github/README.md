@@ -400,6 +400,17 @@ osm -graph acme.test          # without the chat; the jobs below need the chat
 explained at the bottom. What nobody has shown to be theirs is see-through; what is somebody else's, such as a CDN, is dark gray. Drag a node and it stays
 where you put it, with what hangs on it.
 
+- **Double-click a node** to open it alone, with what is around it, in a new tab (in the window: a second window). The first one stays as it is.
+- **A dark node with a light ring doesn't respond:** it has no address, or osm found no web server or open port there. The ring goes when it answers.
+- **The orange word beside a name** is the firewall or CDN before it, such as `Cloudflare`, or else its software. A click shows both. osm reads them from the
+  headers, cookies and pages it gets, from port scans, and from `wafw00f`. "Behind Cloudflare" means that requests pass it, not that its firewall rules are on.
+
+<p align="center">
+  <img src="../agent/dashbaord/docs/img/5-hosts.png" alt="The graph of a made-up target: hosts that don't respond are dark with a light ring, orange words name Cloudflare, Akamai or nginx, and the endpoints found in JavaScript hang on their host" width="85%">
+  <br>
+  <sub>Dark with a ring: not responding. Orange: the firewall, CDN or software. Around <code>app.acme.test</code>: endpoints from its JavaScript. A made-up target.</sub>
+</p>
+
 **4. Find what matters.**
 
 | Key | |
@@ -431,15 +442,19 @@ host that lost its address or stopped answering has an orange one. Delete takes 
 **5. Give the agent a job.** Right-click a node. That copies its name (right-click in osm pastes it) and opens a menu; the yellow lines are jobs.
 
 <p align="center">
-  <img src="../agent/dashbaord/docs/img/2-menu.png" alt="The menu of a host: test this, curl it, find its pages, read its JavaScript, scan with nuclei and more, each with its key" width="85%">
+  <img src="../agent/dashbaord/docs/img/2-menu.png" alt="The menu of a host: test this, curl it, find its pages, find JavaScript, scan with nuclei and more, each with its key" width="85%">
 </p>
 
 A job puts its task on osm's input line, such as `curl support.acme.test and show me the status, the headers and what it is`. Nothing runs yet: change it if you
-like, and press Enter to start it.
+like, and press Enter to start it. One job starts without Enter, because it only reads: **Find JavaScript, endpoints** (`J`). While the agent works on
+something else, it comes next.
+
+The API addresses found in the scripts appear as nodes on their host, up to 40 a host, those that sound like accounts, money or files first. They are
+see-through until somebody asks for one. `:id` stands for what the script fills in.
 
 | Node | Jobs (and their keys) |
 |---|---|
-| host, address | test (`T`), curl (`U`), find its pages (`P`), read its JavaScript (`J`), scan with nuclei (`X`), scan its ports (`O`), what runs here and its CVEs (`V`) |
+| host, address | test (`T`), curl (`U`), find its pages (`P`), find JavaScript and endpoints (`J`), scan with nuclei (`X`), scan its ports (`O`), what runs here and its CVEs (`V`) |
 | subdomain | also: check for a takeover (`K`) |
 | page | test, curl, JavaScript, nuclei, access control (`L`) |
 | port | test, curl, nuclei, what runs here |

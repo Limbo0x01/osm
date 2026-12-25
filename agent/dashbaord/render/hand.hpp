@@ -78,6 +78,7 @@ struct Desk {
         if (std::exchange(node_, false)) { if (far_) r.drag(hand.worldx(x), hand.worldy(y)); }
         else if (hand.release()) r.pick(hand.worldx(x), hand.worldy(y));
     }
+    void twice(double x, double y) { node_ = false, hand.release(), r.open(hand.worldx(x), hand.worldy(y)); } // a double click
     void lost() { node_ = false, hand.release(); } // the button went up elsewhere
     // toggles: such a key, held down, would go on and off.
     static bool toggles(char k) { return k == 'm' || k == 'g' || k == 'w' || (k >= '1' && k <= '4') || std::any_of(std::begin(kJobs), std::end(kJobs), [&](auto& j) { return j.key[0] + 32 == k; }); }

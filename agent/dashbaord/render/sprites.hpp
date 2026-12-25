@@ -4,7 +4,7 @@
 #include <string_view>
 
 inline constexpr std::string_view kInks = ".k123wylbgvu"; // y: light in a window, l: wall, paper, b: wood, g: gold, v u: cloth
-inline constexpr int kSprites = 8, kWizard = 7;
+inline constexpr int kSprites = 9, kWizard = 7;
 inline constexpr std::string_view kArt[kSprites] = {
     // domain: a castle
     ".......kyy......" ".......kyyy....." ".......kyy......" "kkk.kkkkkkkk.kkk" "kwkkkw33332kkk2k" "kw3333333322222k" "k33333333322222k" "k3kyk33333kyk22k"
@@ -29,7 +29,10 @@ inline constexpr std::string_view kArt[kSprites] = {
     "k33kkkk33kkkk22k" ".k33333kk33222k." ".kk3333333322kk." "..kk33k33k22kk.." "...k33k33k22k..." "...k33k33k22k..." "...kkkkkkkkkk..." "................",
     // the agent: a wizard
     "........kkk....." "......kk33k....." ".....k3w33k....." "....k3w332k....." "...k3333322k...." ".kkkkkkkkkkkkk.." ".k33333333222k.." "..kkkkkkkkkkk..."
-    "...kkykkykkk...." "...kkykkykkk...." "...kkkkkkkkk...." "..kvvvvvvvvvk..." ".kvvvuvvvuvvvk.." ".kkvvuvvvuvvkk.." "..kvvuvvvuvvk..." "..kkkkkkkkkkk..."};
+    "...kkykkykkk...." "...kkykkykkk...." "...kkkkkkkkk...." "..kvvvvvvvvvk..." ".kvvvuvvvuvvvk.." ".kkvvuvvvuvvkk.." "..kvvuvvvuvvk..." "..kkkkkkkkkkk...",
+    // not responding: a gravestone
+    "................" ".....kkkkkk....." "...kk3w3332kk..." "..k3w33333322k.." "..k3333kk3322k.." "..k3333kk3322k.." "..k33kkkkkk22k.." "..k33kkkkkk22k.."
+    "..k3333kk3322k.." "..k3333kk3322k.." "..k3333kk3322k.." "..k3333333322k.." "..k3233333222k.." ".kkkkkkkkkkkkkk." "k11211211211211k" "kkkkkkkkkkkkkkkk"};
 static_assert([] { // a slip in the drawing does not compile
     for (auto a : kArt) { if (a.size() != 256) return false; for (char c : a) if (kInks.find(c) == kInks.npos) return false; }
     return true;

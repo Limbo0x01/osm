@@ -440,8 +440,21 @@ func (t *Tools) reconSee(name string, r Result) {
 		}
 	}
 	t.scopeRecon()
+	if u := linkRE.FindString(r.Input); recon.OnlyHost(r.Input) != "" && scriptIn.MatchString(r.Input) { // the agent reads a script by itself
+		t.keepPaths(u, APIPaths(r.Out))
+	}
 	t.Extra.Recon.Record(name, r.Input, name, "ok", r.Out, fs)
 	t.Extra.Recon.Save()
+}
+
+var scriptIn = regexp.MustCompile(`(?i)https?://[^\s'"]+\.m?js\b`)
+
+// keepPaths puts the addresses that a script names into the map: the graph shows them on their host.
+func (t *Tools) keepPaths(from string, paths []string) {
+	if t.Extra == nil || t.Extra.Recon == nil || len(paths) == 0 {
+		return
+	}
+	t.Extra.Recon.Record(recon.Scripts, from, "http_request", "ok", strings.Join(paths, "\n"), nil)
 }
 
 // probeScript looks at one address: its certificate, then its start page, over TLS if it can. The program's headers
@@ -621,6 +634,17 @@ func (t *Tools) reconProbe(ctx context.Context, m *recon.Map, targets string) Re
 				note += " [" + strings.Join(signs, ", ") + "]"
 			}
 			line = h + ": " + note
+			on := recon.RunsIn(page)
+			on.Tech = slices.DeleteFunc(on.Tech, func(s string) bool { return strings.Contains(note, "("+s+")") })
+			runs := on.Notes()
+			if n, k := recon.Normal(host); k != "" {
+				for _, r := range runs {
+					a.facts = append(a.facts, recon.Fact{To: n, Kind: k, Note: r})
+				}
+			}
+			if len(runs) > 0 {
+				line += "\n  " + strings.Join(runs, "; ")
+			}
 			if slices.Contains(signs, "bot check") {
 				guarded = append(guarded, h)
 			}

@@ -1,20 +1,26 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
+	"net/http"
 	"os"
-	"osm/internal/config"
-	"osm/internal/tools"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"osm/internal/config"
+	"osm/internal/recon"
+	"osm/internal/tools"
 )
 
 // An open graph hears what a job works on while it runs, and that it is over.
@@ -124,6 +130,12 @@ func TestGraphJobs(t *testing.T) {
 	if s := ch.line.Text(); s != "scan the ports of shop.acme.test with recon_ports" {
 		t.Error(s)
 	}
+	if !ch.wished("scripts\tsubdomain\tshop.acme.test") || !strings.Contains(ch.line.Text(), "JavaScript files of shop.acme.test") {
+		t.Error("it only reads, so it starts at once:", ch.line.Text())
+	}
+	if ch.wished("scripts\tsubdomain\tother.test") || ch.wished("test\tsubdomain\tshop.acme.test") {
+		t.Error("what is out of scope, or sends attacks, never starts by itself")
+	}
 	ch.line.Set("scan the ports of shop.acme.test and more")
 	ch.wished("test\tsubdomain\tshop.acme.test")
 	if s := ch.line.Text(); s != "scan the ports of shop.acme.test and more" {
@@ -216,4 +228,62 @@ func TestNextChatRemembersTheTarget(t *testing.T) {
 			t.Errorf("the model wasn't told %q", want)
 		}
 	}
+}
+
+// "Find JavaScript, endpoints" in the graph's menu: the agent starts on it without Enter. The whole way: page, engine, chat.
+func TestGraphStartsOnScripts(t *testing.T) {
+	if _, err := exec.LookPath("osm-graph"); err != nil {
+		t.Skip("osm-graph is not in the PATH")
+	}
+	t.Setenv("DISPLAY", "") // no window
+	r := newChat(t, "", reply("no scripts there", ""))
+	b, _ := os.ReadFile(r.cfgPath)
+	os.WriteFile(r.cfgPath, []byte(strings.Replace(string(b), "{", `{"scope":"*.acme.test",`, 1)), 0o600)
+	m, err := recon.Open(reconDir(r.opts.Home), "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Record("recon_lookup", "x", "x", "ok", "x", []recon.Fact{{From: "acme.test", Rel: "subdomain", To: "a.acme.test", Kind: "host"}})
+	if err := m.Save(); err != nil {
+		t.Fatal(err)
+	}
+	r.start()
+	r.typeKeys("/graph acme.test\r")
+	const scripts, next = 1 << 21, 1 << 17
+	page, picked := "", make([]byte, 8)
+	for begun := time.Now(); !strings.Contains(r.screen(), "find the JavaScript files of a.acme.test"); time.Sleep(50 * time.Millisecond) {
+		if time.Since(begun) > 15*time.Second {
+			t.Fatal("the agent never started\n", r.screen())
+		}
+		if page == "" {
+			page = regexp.MustCompile(`http://127\.0\.0\.1:\d+/[0-9a-f]{32}/`).FindString(r.screen())
+			continue
+		}
+		q := make([]byte, 88)
+		binary.LittleEndian.PutUint64(q[16:], math.Float64bits(10))
+		copy(q[48:], picked)
+		binary.LittleEndian.PutUint32(q[64:], 800)
+		binary.LittleEndian.PutUint32(q[68:], 600)
+		flags := uint32(next)
+		if !bytes.Equal(picked, make([]byte, 8)) {
+			flags = scripts
+		}
+		binary.LittleEndian.PutUint32(q[72:], flags)
+		res, err := http.Post(page+"scene", "", bytes.NewReader(append(q, "a.acme"...)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode == 200 && len(s) > 72 {
+			copy(picked, s[64:72])
+		}
+	}
+	for begun := time.Now(); !strings.Contains(r.screen(), "no scripts there"); time.Sleep(50 * time.Millisecond) {
+		if time.Since(begun) > 15*time.Second {
+			t.Fatal("it is on the input line, and waits\n", r.screen())
+		}
+	}
+	r.typeKeys("/graph\r")
+	r.exit(t)
 }

@@ -17,7 +17,7 @@ Shown Edits::shown(const Graph& g, const Layout& l, const Marks& marks) const {
         if (u32 r = g.find(id); r < n && std::hypot(to.first, to.second) <= 23 * l.extent) s.moved.push_back({r, to});
     if (!marks.empty()) {
         s.mark.resize(n);
-        for (auto& [id, bits] : marks) if (u32 r = g.find(id); r < n) s.mark[r] = bits;
+        for (auto& [id, bits] : marks) if (u32 r = g.find(id); r < n) { s.mark[r] = bits.bits; if (bits.runs != Runs{}) s.runs[r] = bits.runs; }
     }
     if (hidden.empty() && deleted.empty() && !focus && !(how & kOnly)) return s;
     // With a node goes what hangs on it. 1: hidden, 2: out of focus, 3: deleted.
@@ -101,17 +101,22 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
     // Around what is new, and around matches, lies a ring: a larger disc behind the node.
     const double wide = c.w * (.5 + View::kGrow), high = c.h * (.5 + View::kGrow);
     std::vector<Spot> back;
-    auto ring = [&](const std::vector<u32>& at, bool again, auto&& color) {
+    auto ring = [&](const std::vector<u32>& at, bool again, auto&& color, float wider = 3.5f) {
         size_t n = 0;
         for (u32 i : at) {
             const Spot& p = v.spot[i];
             const float x = px(p.x, c.x), y = px(p.y, c.y), r = float(p.r * c.scale);
             if (std::abs(x) > wide || std::abs(y) > high) continue;
             if (n++ == 4096) break;
-            back.push_back({x, y, std::clamp(r, 2.6f * c.ui, 24 * c.ui) + 3.5f * c.ui, color(i)});
+            back.push_back({x, y, std::clamp(r, 2.6f * c.ui, 24 * c.ui) + wider * c.ui, color(i)});
             if (again) spots.push_back({x, y, r, p.color});
         }
     };
+    if (l == View::kLevels) { // from afar a ring around each would hide the others. What went since the last visit has its own, below
+        std::vector<u32> old;
+        for (u32 i : v.dead) if (const u16 m = v.mark_of(v.row[i]); !(m & kNew && m & kMissing)) old.push_back(i);
+        ring(old, false, [](u32) { return View::rgb(0xcbd5e1, 235); }, 2);
+    }
     ring(v.fresh, false, [&](u32 i) { return View::rgb(v.mark_of(v.row[i]) & kMissing ? 0xfb923c : 0xbef264, 170); });
     if (!found.at.empty()) {
         auto dim = [](u32& k) { k = (k & 0xffffff) | (k >> 24) * 90 / 255 << 24; };
@@ -159,12 +164,18 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
         word(0, 0, 0, g.value(row));
         word(0, 0, 0, g.types.names[g.type[row]] + ", " + status[int(w.status())] + states[int(w.state())] + " " + std::to_string(w.conf) + "%");
         word(0, 0, 0, "from " + g.sources.names[w.source] + ", " + std::to_string(all) + (all == 1 ? " link" : " links"));
-        const u8 m = v.mark_of(row);
+        const u16 m = v.mark_of(row);
         const std::string& type = g.types.names[g.type[row]];
         std::string says;
         auto say = [&](bool is, const char* what) { if (is) says += (says.empty() ? "" : ", ") + std::string(what); };
-        say(m & kNew && !(m & kMissing), "new"), say(m & kMissing, "no longer there"), say(m & kLives, "live"), say(m & kOutside, "not in the scope");
+        say(m & kNew && !(m & kMissing), "new"), say(m & kMissing, "no longer there"), say(m & kDead && !(m & kMissing), "not responding"), say(m & kLives, "live"), say(m & kOutside, "not in the scope");
         if (m && View::is_host(type)) say(true, m & kFinding ? "has a finding" : m & kTested ? "tested, nothing proven" : m & kLooked ? "looked at, not tested" : "untouched");
+        word(0, 0, 0, says);
+        says.clear();
+        if (auto r = v.software.find(row); r != v.software.end()) {
+            if (auto& x = r->second; !x.guard.empty()) says = "behind " + x.guard;
+            if (auto& x = r->second; !x.tech.empty()) says += (says.empty() ? "runs " : ", runs ") + x.tech;
+        }
         word(0, 0, 0, says);
         const u8 on = type == "domain" ? kOnDomain : type == "subdomain" ? kOnSub : type == "ip" ? kOnIP : type == "url" ? kOnUrl : type == "port" ? kOnPort : type == "security_finding" ? kOnBug : 0;
         if (doing.heard) for (auto& j : kJobs) if (j.on & on && (j.quiet || (!(m & kOutside) && w.status() != Status::Refuted))) h.can |= j.what;
@@ -178,7 +189,16 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
         live.push_back({px(p.x, c.x), px(p.y, c.y), float(p.r * c.scale), p.color}), at_work.push_back(v.rank[row]);
     }
     for (auto& x : doing.news) word(0, 0, 0, x);
-    for (size_t i = 0; i < live.size(); i++) word(live[i].x, live[i].y, live[i].r, g.value(v.row[at_work[i]]).substr(0, 64)); // always named
+    // A node's name, and after a tab what stands before it, or else runs on it.
+    auto name = [&](u32 rank, size_t most) {
+        std::string s(g.value(v.row[rank]).substr(0, most));
+        if (auto r = v.software.find(v.row[rank]); r != v.software.end()) {
+            const std::string& x = r->second.guard.empty() ? r->second.tech : r->second.guard;
+            s += "\t" + (x.size() > 24 ? x.substr(0, 22) + ".." : x);
+        }
+        return s;
+    };
+    for (size_t i = 0; i < live.size(); i++) word(live[i].x, live[i].y, live[i].r, name(at_work[i], 64)); // always named
     std::vector<std::pair<float, float>> named; // matches come before other names, but none over another
     size_t looked = 0;
     for (u32 i : found.at) {
@@ -188,11 +208,20 @@ std::string compose(const Graph& g, const View& v, const Ask& a, const Live& doi
         if (named.size() == 40 || ++looked > 5000) break;
         if (std::any_of(named.begin(), named.end(), [&](auto& o) { return std::abs(o.first - x) < 190 * c.ui && std::abs(o.second - y) < 17 * c.ui; })) continue;
         named.push_back({x, y});
-        word(x, y, float(p.r * c.scale), g.value(v.row[i]).substr(0, 48)), at_work.push_back(i);
+        word(x, y, float(p.r * c.scale), name(i, 48)), at_work.push_back(i);
     }
     if (!found.at.empty()) s.labels.clear();
     std::erase_if(s.labels, [&](auto& q) { return std::find(at_work.begin(), at_work.end(), q.rank) != at_work.end(); });
-    for (auto& q : s.labels) word(px(q.x, c.x), px(q.y, c.y), float(q.r * c.scale), g.value(v.row[q.rank]).substr(0, 32), v.spot[q.rank].color == View::kGone);
+    struct Box { float x, y, half; };
+    std::vector<Box> taken; // the larger clusters come first, and no name lies on another
+    for (auto& q : s.labels) {
+        const std::string n = name(q.rank, 32);
+        const float r = float(q.r * c.scale);
+        const Box b{px(q.x, c.x), px(q.y, c.y) + std::clamp(r, c.ui, 30 * c.ui), float(n.size()) * 3.7f * c.ui};
+        if (std::any_of(taken.begin(), taken.end(), [&](auto& o) { return std::abs(o.x - b.x) < o.half + b.half && std::abs(o.y - b.y) < 16 * c.ui; })) continue;
+        taken.push_back(b);
+        word(b.x, px(q.y, c.y), r, n, v.spot[q.rank].color == View::kGone);
+    }
 
     h.spots = u32(spots.size()), h.lines = u32(s.lines.size()), h.links = u32(links.size()), h.words = u32(words.size()), h.text = u32(text.size());
     h.live = u32(live.size()), h.news = u32(doing.news.size());
@@ -216,18 +245,28 @@ void Picture::save() {
 
 // shortcut: places are kept, but the sorted arrays of a View are made anew: 0.4 s for a million nodes, on another thread
 // and at most a sixth of the time. Merge them if live graphs get much larger.
-std::shared_ptr<const View> Picture::build(u64& at, const Edits& e, const Marks& marks) {
+std::shared_ptr<const View> Picture::build(u64& at, const Edits& e, const Marks& marks, std::vector<Alone>& alone) {
+    std::vector<Shown> only;
     Shown s = store_.read([&](const Graph& g) {
         at = store_.log_size();
         if (layout_.at.empty()) layout_.load(file_, g);
         saved_ &= layout_.at.size() == g.nodes();
         layout_.update(g);
+        for (auto& a : alone) {
+            Edits one = e;
+            one.focus = a.id, one.how &= kWork, one.hidden.clear();
+            only.push_back(one.shown(g, layout_, marks));
+        }
         return e.shown(g, layout_, marks);
     });
-    auto v = std::make_shared<View>();
-    v->build(layout_, s);
     static std::atomic<u64> made = u64(std::chrono::system_clock::now().time_since_epoch() / std::chrono::microseconds(1)); // a viewer may have seen an earlier engine
-    v->version = ++made;
+    auto make = [&](const Shown& s) {
+        auto v = std::make_shared<View>();
+        v->build(layout_, s), v->version = ++made;
+        return v;
+    };
+    for (size_t i = 0; i < alone.size(); i++) alone[i].view = only[i].focus ? make(only[i]) : nullptr;
+    auto v = make(s); // the last: who comes back to it from one node sees a higher version
     if (now() - saved_at_ > 10) save();
     return v;
 }
@@ -248,22 +287,24 @@ void Picture::live(const void* from, std::string_view lines) {
 }
 
 void Picture::mark(std::string_view lines) {
-    std::vector<std::pair<u64, u8>> to;
+    std::vector<std::pair<u64, Mark>> to;
     store_.read([&](const Graph& g) {
         while (!lines.empty()) {
             auto l = lines.substr(0, lines.find('\n'));
             lines.remove_prefix(std::min(l.size() + 1, lines.size()));
-            const size_t a = l.find('\t'), b = l.rfind('\t');
+            std::vector<std::string_view> w;
+            for (auto r = l;; r.remove_prefix(w.back().size() + 1)) if (w.push_back(r.substr(0, r.find('\t'))); w.back().size() == r.size()) break;
             unsigned bits = 0;
-            if (a == l.npos || a == b || std::from_chars(l.data() + b + 1, l.data() + l.size(), bits).ptr != l.data() + l.size() || bits > 255) throw std::invalid_argument("that is no mark");
-            const u32 type = g.types.find(l.substr(0, a)), row = type == kNone ? kNone : g.find(type, l.substr(a + 1, b - a - 1));
-            if (row != kNone) to.emplace_back(g.id[row], u8(bits));
+            if (w.size() < 3 || w.size() > 5 || std::from_chars(w[2].data(), w[2].data() + w[2].size(), bits).ptr != w[2].data() + w[2].size() || w[2].empty() || bits > 511) throw std::invalid_argument("that is no mark");
+            w.resize(5);
+            const u32 type = g.types.find(w[0]), row = type == kNone ? kNone : g.find(type, w[1]);
+            if (row != kNone) to.emplace_back(g.id[row], Mark{u16(bits), {std::string(w[3].substr(0, 200)), std::string(w[4].substr(0, 200))}});
         }
         return 0;
     });
     std::lock_guard k(m_);
     bool other = false;
-    for (auto [id, bits] : to) { u8& is = marks_[id]; other |= std::exchange(is, bits) != bits; }
+    for (auto& [id, m] : to) if (Mark& is = marks_[id]; is != m) is = std::move(m), other = true;
     if (other) edit_++;
 }
 
@@ -347,6 +388,26 @@ void Picture::edit(const Ask& a) {
     edit_++, edits_saved_ = false;
 }
 
+// alone gives the view of one node and what is around it. The first time there is none yet: the next build makes it. m_ is held.
+std::shared_ptr<const View> Picture::alone(u64 id) {
+    const double t = now();
+    std::erase_if(alone_, [&](auto& a) { return t - a.asked > 10 && a.id != id; }); // its viewer is gone, or hidden
+    auto a = std::find_if(alone_.begin(), alone_.end(), [&](auto& a) { return a.id == id; });
+    if (a == alone_.end()) {
+        if (alone_.size() == 16) return nullptr; // so many at a time
+        alone_.push_back({id, t, nullptr}), edit_++;
+        return nullptr;
+    }
+    a->asked = t;
+    return a->view;
+}
+
+// shown takes in what build made. m_ is held.
+void Picture::shown(std::shared_ptr<const View> v, const std::vector<Alone>& made) {
+    view_ = std::move(v);
+    for (auto& m : made) for (auto& a : alone_) if (a.id == m.id) a.view = m.view;
+}
+
 std::string Picture::answer(const Ask& a, std::string_view find) {
     std::shared_ptr<const View> v;
     std::shared_ptr<const Found> found;
@@ -356,28 +417,33 @@ std::string Picture::answer(const Ask& a, std::string_view find) {
         for (size_t i = 0; i < std::size(kKept); i++) // also changed in another graph
             if (const bool on = kept(kKept[i]); on != seen_[i]) seen_[i] = on, live_.count += live_.*kKept[i].is != on, live_.*kKept[i].is = on;
         edit(a);
+        if (a.only) alone(a.only);
         if (!edits_saved_ && (!(a.flags & kMove) || now() - edits_saved_at_ > 1)) save_edits(); // the end of a move: with the next question
         const double idle = now() - ended_;
         const bool news = view_ && !busy_ && ((store_.log_size() != at_ && idle > std::max(.5, 5 * took_)) || (edit_ != edit_shown_ && (took_ < .01 || idle > took_)));
         if (!view_ || (news && took_ < .01)) { // a small graph: at once
             double t = now();
-            view_ = build(at_, edits_, marks_), edit_shown_ = edit_;
+            auto one = alone_;
+            auto all = build(at_, edits_, marks_, one);
+            shown(std::move(all), one), edit_shown_ = edit_;
             ended_ = now(), took_ = ended_ - t;
         } else if (news) {
             if (t_.joinable()) t_.join();
             busy_ = true;
-            t_ = std::thread([this, e = edits_, n = edit_, marks = marks_] {
+            t_ = std::thread([this, e = edits_, n = edit_, marks = marks_, one = alone_]() mutable {
                 double t = now();
                 u64 at = 0;
                 std::shared_ptr<const View> v;
-                try { v = build(at, e, marks); } catch (const std::exception&) {} // out of memory: the old picture stays
+                try { v = build(at, e, marks, one); } catch (const std::exception&) {} // out of memory: the old picture stays
                 std::lock_guard l(m_);
-                if (v) view_ = v, at_ = at, edit_shown_ = n;
+                if (v) shown(v, one), at_ = at, edit_shown_ = n;
                 busy_ = false, ended_ = now(), took_ = ended_ - t;
             });
         }
         live_.heard &= now() - heard_ < 5;
-        v = view_, doing = live_, found = found_;
+        v = a.only ? alone(a.only) : nullptr;
+        if (!v) v = view_;
+        doing = live_, found = found_;
     }
     const auto had = found;
     std::string out = store_.read([&](const Graph& g) {

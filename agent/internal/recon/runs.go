@@ -1,0 +1,247 @@
+package recon
+
+import (
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// Runs is what stands before a host and what runs on it, as its answers give it away.
+type Runs struct {
+	Guards []string // firewalls and CDNs that requests pass: "Cloudflare". That it blocks something, nobody has shown
+	Tech   []string // "nginx/1.18", "PHP"
+}
+
+type sign struct {
+	name string
+	re   *regexp.Regexp
+}
+
+func signs(list [][2]string) (out []sign) {
+	for _, s := range list {
+		out = append(out, sign{s[0], regexp.MustCompile(`(?im)` + s[1])})
+	}
+	return out
+}
+
+// Notes about a host that begin so: what recon_probe saw of it.
+const (
+	Behind = "behind "
+	RunsOn = "runs "
+)
+
+var (
+	// In the headers of an answer, each of which starts a line.
+	guards = signs([][2]string{
+		{"Cloudflare", `^cf-ray:|^server: *cloudflare|^set-cookie: *__cf`}, {"Akamai", `^server: *akamai|^x-akamai|^akamai-|^set-cookie: *(ak_bmsc|_abck|bm_sz)=`},
+		{"CloudFront", `^x-amz-cf-(id|pop):|^server: *cloudfront`}, {"AWS WAF", `^x-amzn-waf-|^set-cookie: *aws-waf-token=`}, {"Fastly", `^x-fastly|^x-served-by: *cache-|^server: *fastly`},
+		{"Imperva", `^x-iinfo:|^x-cdn: *(imperva|incapsula)|^set-cookie: *(incap_ses|visid_incap)`}, {"Sucuri", `^x-sucuri|^server: *sucuri`}, {"F5 BIG-IP", `^server: *big-?ip|^set-cookie: *bigipserver`},
+		{"Azure Front Door", `^x-azure-ref:`}, {"DataDome", `^x-datadome|^set-cookie: *datadome=`}, {"HUMAN", `^set-cookie: *_px\w*=`}, {"FortiWeb", `^set-cookie: *fortiwafsid=`},
+		{"Barracuda", `^set-cookie: *barra_counter_session=`}, {"ModSecurity", `^server:.*mod_security`}, {"Wallarm", `^server: *nginx-wallarm`}, {"Vercel", `^x-vercel-id:|^server: *vercel`}, {"Netlify", `^x-nf-request-id:|^server: *netlify`}})
+	inHead = signs([][2]string{
+		{"PHP", `^set-cookie: *phpsessid=`}, {"Java", `^set-cookie: *jsessionid=`}, {"ASP.NET", `^set-cookie: *asp\.net_sessionid=|^x-aspnet`}, {"Laravel", `^set-cookie: *laravel_session=`},
+		{"Express", `^set-cookie: *connect\.sid=`}, {"Django", `^set-cookie: *csrftoken=`}, {"Jenkins", `^x-jenkins:`}, {"Drupal", `^x-drupal|^x-generator: *drupal`}, {"Next.js", `^x-nextjs`}})
+	inPage = signs([][2]string{
+		{"WordPress", `/wp-(content|includes)/`}, {"Next.js", `/_next/static/|__NEXT_DATA__`}, {"Nuxt", `/_nuxt/`}, {"Angular", `\sng-version=`}, {"Drupal", `/sites/default/files/`},
+		{"Shopify", `cdn\.shopify\.com`}, {"Magento", `/static/version\d+/frontend/`}})
+	namesIt  = regexp.MustCompile(`(?im)^(?:server|x-powered-by): *([^\r\n]{1,40})`)
+	headRE   = regexp.MustCompile(`(?m)^HTTP/[\d.]+ \d{3}[^\n]*\n(?:[\w-]+:[^\n]*(?:\n|\z))*`)
+	wafw00f  = regexp.MustCompile(`(?m)https?://([\w.-]+)\S* is behind ([^(\n]{2,40}?)(?: \(| WAF)`)
+	colorsRE = regexp.MustCompile("\x1b\\[[0-9;]*m")
+	addrRE   = regexp.MustCompile(`https?://([\w.-]+)`)
+)
+
+func (r *Runs) add(o Runs) {
+	name := func(s string) string { return strings.ToLower(versionRE.ReplaceAllString(s, "")) }
+	put := func(l *[]string, s string) {
+		if s = strings.TrimSpace(s); s == "" {
+			return
+		}
+		if i := slices.IndexFunc(*l, func(x string) bool { return name(x) == name(s) }); i < 0 {
+			*l = append(*l, s)
+		} else if len(s) > len((*l)[i]) { // the one with a version says more
+			(*l)[i] = s
+		}
+	}
+	for _, g := range o.Guards {
+		put(&r.Guards, g)
+	}
+	for _, t := range o.Tech {
+		if g := guardIn(t); g != "" { // it names itself as the server
+			put(&r.Guards, g)
+		} else {
+			put(&r.Tech, t)
+		}
+	}
+}
+
+// guardIn: a server's own name is that of a firewall or CDN: "cloudflare", "Cloudflare http proxy".
+func guardIn(server string) string {
+	for _, g := range guards {
+		if strings.HasPrefix(strings.ToLower(server), strings.ToLower(g.name)) || g.re.MatchString("server: "+server) {
+			return g.name
+		}
+	}
+	return ""
+}
+
+// RunsIn reads one answer with its headers. Of several, as after a redirect, only the first is from the host that was asked.
+func RunsIn(answer string) (r Runs) {
+	answer = strings.ReplaceAll(answer, "\r\n", "\n")
+	at := headRE.FindStringIndex(answer)
+	if at == nil {
+		return r
+	}
+	head, page := answer[at[0]:at[1]], answer[at[1]:]
+	if headRE.MatchString(page) {
+		page = ""
+	}
+	var o Runs
+	for _, m := range namesIt.FindAllStringSubmatch(head, -1) {
+		o.Tech = append(o.Tech, m[1])
+	}
+	for _, l := range []struct {
+		to    *[]string
+		signs []sign
+		in    string
+	}{{&o.Guards, guards, head}, {&o.Tech, inHead, head}, {&o.Tech, inPage, page}} {
+		for _, s := range l.signs {
+			if s.re.MatchString(l.in) && !slices.ContainsFunc(o.Tech, func(t string) bool { return strings.HasPrefix(strings.ToLower(t), strings.ToLower(s.name)) }) {
+				*l.to = append(*l.to, s.name)
+			}
+		}
+	}
+	r.add(o)
+	return r
+}
+
+// Notes are the notes that keep it with a host.
+func (r Runs) Notes() (out []string) {
+	if len(r.Guards) > 0 {
+		out = append(out, Behind+strings.Join(r.Guards, ", "))
+	}
+	if len(r.Tech) > 0 {
+		out = append(out, RunsOn+strings.Join(r.Tech, ", "))
+	}
+	return out
+}
+
+// theirs: the assets that aren't somebody else's. Not idx: the graph reads a map from its file, without one.
+func (m *Map) theirs() map[string]bool {
+	out := map[string]bool{}
+	for _, a := range m.Assets {
+		out[a.Name] = a.Own != No
+	}
+	return out
+}
+
+// Runs tells it for each asset of which something is known: from its notes, and from the answers to calls about one host.
+func (m *Map) Runs() map[string]Runs {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	all, theirs := map[string]Runs{}, m.theirs()
+	put := func(name string, o Runs) {
+		if theirs[name] && len(o.Guards)+len(o.Tech) > 0 {
+			r := all[name]
+			r.add(o)
+			all[name] = r
+		}
+	}
+	for _, a := range m.Assets {
+		var o Runs
+		for _, n := range a.Notes {
+			if l, ok := strings.CutPrefix(n, Behind); ok {
+				o.Guards = append(o.Guards, strings.Split(l, ", ")...)
+			}
+		}
+		t := a.tech()
+		for _, k := range sortedKeys(t) {
+			o.Tech = append(o.Tech, t[k])
+		}
+		put(a.Name, o)
+	}
+	for _, s := range m.Steps {
+		switch s.Tool {
+		case "http_request", "request_as", "run_shell":
+			for _, g := range wafw00f.FindAllStringSubmatch(colorsRE.ReplaceAllString(s.Out, ""), -1) {
+				put(strings.ToLower(g[1]), Runs{Guards: []string{g[2]}})
+			}
+			if h := OnlyHost(s.Input); h != "" {
+				put(h, RunsIn(s.Out))
+			}
+		}
+	}
+	return all
+}
+
+// OnlyHost is the host that all addresses in a call are on, "" if there are several, or none.
+func OnlyHost(input string) (host string) {
+	for _, g := range addrRE.FindAllStringSubmatch(input, -1) {
+		if h := strings.ToLower(strings.TrimSuffix(g[1], ".")); host != "" && h != host {
+			return ""
+		} else {
+			host = h
+		}
+	}
+	return host
+}
+
+// Scripts is the tool of a step that holds what a script names: its input is the script's or page's address, its output the addresses, a line each.
+const Scripts = "scripts"
+
+// weighty: an endpoint worth a look before others.
+var weighty = regexp.MustCompile(`(?i)admin|internal|debug|graphql|auth|login|token|session|passw|secret|key|user|account|role|permission|invite|payment|billing|order|refund|upload|import|export|download|file|webhook|callback|proxy|redirect`)
+
+// slotRE: a place in an address that the script fills in: "/notes/${e.id}", "/notes/{id}", "/notes/<id>". It becomes "/notes/:id".
+var slotRE = regexp.MustCompile(`\$?\{(?:\w+\.)*(\w+)\}|<(\w+)>`)
+
+// Endpoints gives those that scripts name, on the hosts of the map, the weighty ones first, at most `most` on a host.
+func (m *Map) Endpoints(most int) (out []Endpoint) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	seen, theirs := map[string]bool{}, m.theirs()
+	var all []Endpoint
+	for _, s := range m.Steps {
+		base, err := url.Parse(s.Input)
+		if s.Tool != Scripts || err != nil || base.Host == "" {
+			continue
+		}
+		for _, l := range strings.Split(s.Out, "\n") {
+			l = slotRE.ReplaceAllString(strings.TrimSpace(l), ":$1$2")
+			if l == "" || strings.ContainsAny(l, "…${}`*") {
+				continue
+			}
+			if !strings.Contains(l, "://") && l[0] != '/' { // "api/v1/users": from the root, as apps mean it
+				l = "/" + l
+			}
+			u, err := base.Parse(l)
+			if err != nil {
+				continue
+			}
+			u.RawQuery, u.Fragment, u.User, u.Host = "", "", nil, strings.ToLower(u.Host)
+			host := u.Hostname()
+			if k := u.String(); theirs[host] && !seen[k] {
+				seen[k] = true
+				all = append(all, Endpoint{k, host, s})
+			}
+		}
+	}
+	slices.SortStableFunc(all, func(x, y Endpoint) int {
+		return map[bool]int{false: 1}[weighty.MatchString(x.path())] - map[bool]int{false: 1}[weighty.MatchString(y.path())]
+	})
+	on := map[string]int{}
+	for _, e := range all {
+		if on[e.Host]++; on[e.Host] <= most {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+type Endpoint struct {
+	URL, Host string
+	Step      Step // that found it
+}
+
+func (e Endpoint) path() string { _, p, _ := strings.Cut(e.URL, e.Host); return p }

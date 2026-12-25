@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"math"
 	"net/http"
@@ -26,7 +27,7 @@ func ask(x, y, scale float64, flags uint32) []byte {
 	for _, v := range []uint32{800, 600, flags, 0} {
 		b = binary.LittleEndian.AppendUint32(b, v)
 	}
-	return b
+	return append(b, make([]byte, 8)...)
 }
 
 func TestFeedGivesOnlyWhatIsNew(t *testing.T) {
@@ -93,6 +94,57 @@ func TestFeedGivesShodansPorts(t *testing.T) {
 	}
 	if fs := d.frames(m); len(fs) != 0 {
 		t.Error("nothing is new")
+	}
+}
+
+// fromFile is a map as watch gets it.
+func fromFile(t *testing.T, m *recon.Map) *recon.Map {
+	t.Helper()
+	var out recon.Map
+	b, err := json.Marshal(m)
+	if err == nil {
+		err = json.Unmarshal(b, &out)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &out
+}
+
+// What a script names hangs see-through on its host, unless somebody has asked for it; then it is there as any page.
+func TestFeedGivesEndpointsOfScripts(t *testing.T) {
+	m, err := recon.Open(t.TempDir(), "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Record("http_request", "curl https://acme.test/api/seen", "http_request", "ok", "HTTP/2 200 \nserver: cloudflare\n", nil)
+	m.Record(recon.Scripts, "https://acme.test/app.js?t=hush", "http_request", "ok", "/api/seen\n/api/admin", nil)
+	m = fromFile(t, m)
+	d := &feed{given: map[string]string{}, marked: map[string]string{}}
+	state := map[string]byte{}
+	for _, f := range d.frames(m) {
+		for _, r := range f.recs {
+			if r.op == opEdge && f.strs[r.a] == "acme.test" {
+				state[f.strs[r.b]] = r.state
+			}
+		}
+		if strings.Contains(strings.Join(f.strs, " "), "hush") {
+			t.Error("a query may hold a secret")
+		}
+	}
+	if len(state) != 2 || state["https://acme.test/api/seen"] != observed || state["https://acme.test/api/admin"] != inferred {
+		t.Error(state)
+	}
+	if b := string(bytes.Join(d.marks(m, m.Opened.Add(-time.Hour), nil), nil)); !strings.Contains(b, "domain\tacme.test\t73\tCloudflare\t\n") || !strings.Contains(b, "https://acme.test/api/admin\t64\t\t\n") {
+		t.Errorf("%q", b)
+	}
+	m.Record("http_request", "curl https://acme.test/api/admin", "http_request", "ok", "HTTP/2 403 \n", nil)
+	for _, f := range d.frames(m) {
+		for _, r := range f.recs {
+			if r.op == opEdge && r.state != observed {
+				t.Error("it answered now")
+			}
+		}
 	}
 }
 

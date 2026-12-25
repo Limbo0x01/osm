@@ -35,10 +35,10 @@ func TestMarks(t *testing.T) {
 	for n, want := range map[string]Mark{
 		"shop.acme.test":  Live | InScope | Looked | Tested,
 		"api.acme.test":   Live | InScope | Looked | Finding,
-		"old.acme.test":   InScope | New | Gone,
-		"idle.acme.test":  InScope, // it never had an address, so it isn't gone
-		"far.acme.test":   Outside, // named to the probe, which left it alone
-		"quiet.acme.test": InScope | Looked,
+		"old.acme.test":   InScope | New | Gone | Dead,
+		"idle.acme.test":  InScope | Dead, // it never had an address, so it isn't gone
+		"far.acme.test":   Outside,        // named to the probe, which left it alone
+		"quiet.acme.test": InScope | Looked | Dead,
 		"new.acme.test":   InScope | New,
 	} {
 		if got[n] != want {

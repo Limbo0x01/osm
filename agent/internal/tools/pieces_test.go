@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"osm/internal/recon"
 )
 
 // An app split into pieces, as SvelteKit and Vite ship it: the addresses are in files only other files name.
@@ -38,9 +40,25 @@ func TestScriptsInPiecesAreFollowed(t *testing.T) {
 	defer srv.Close()
 	tl := newTools(t, true)
 	tl.Extra = &Extra{Accounts: map[string]Account{"bob": {Headers: map[string]string{"Cookie": "sid=12345678"}}}}
+	m, err := recon.Open(t.TempDir(), "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl.Extra.Recon = m
 	out := call(tl, "request_as", map[string]string{"account": "bob", "method": "GET", "url": srv.URL + "/"}).Out
 	if !strings.Contains(out, "/api/v2/notes/${id}") || !strings.Contains(out, "/api/v2/users/all") || strings.Contains(out, "not-there") {
 		t.Errorf("%s", out)
+	}
+	if n := len(m.Steps); n != 3 || m.Steps[0].Tool != recon.Scripts || !strings.Contains(m.Steps[0].Out, "/api/v2/users/all") {
+		t.Errorf("the map has what the two scripts name, then the call: %+v", m.Steps)
+	}
+	// A script that the agent reads by itself, but not two hosts at once: whose are they?
+	for in, want := range map[string]int{"curl -s https://acme.test/a.js | grep api": 2, "curl https://acme.test/a.js https://b.test/": 1, "curl https://acme.test/": 1} {
+		n := len(m.Steps)
+		tl.reconSee("run_shell", Result{Ran: true, Input: in, Out: `get("/api/v2/users")`})
+		if got := len(m.Steps) - n; got != want {
+			t.Errorf("%s: %d steps, not %d", in, got, want)
+		}
 	}
 	if got.Load() != 5 {
 		t.Errorf("%d scripts read, want each of 5 once", got.Load())

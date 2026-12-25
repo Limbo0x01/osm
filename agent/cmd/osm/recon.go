@@ -138,7 +138,7 @@ func (c *chat) graph(target string) {
 				c.say(term.Yellow, "osm runs on a server: first run this on your own computer and leave it open\n  "+t)
 			}
 		}
-		c.say(term.Dim, "drag a node to move it, or the picture beside it; the wheel zooms, a click shows a node's links. A right click copies its name (another one in osm pastes it) and has a menu: jobs for the agent, such as curl it, find its pages or scan its ports, which go on the input line; and focus, hide, delete. / finds nodes by name; 1 to 4 show only findings, live hosts, what is in scope, or what is new; W colors hosts by the work done on them. F shows everything, M turns animation off for a slow computer, G gives it the look of a 16-bit game. /graph closes it")
+		c.say(term.Dim, "drag a node to move it, or the picture beside it; the wheel zooms, a click shows a node's links. A right click copies its name (another one in osm pastes it) and has a menu: jobs for the agent, such as curl it, find its pages or scan its ports, which go on the input line; find JavaScript and endpoints, which starts at once; and focus, hide, delete. A double click opens a node alone in a new tab. / finds nodes by name; 1 to 4 show only findings, live hosts, what is in scope, or what is new; W colors hosts by the work done on them. F shows everything, M turns animation off for a slow computer, G gives it the look of a 16-bit game. /graph closes it")
 		if test {
 			c.say(term.Plain, "zoom and drag, and watch the last number at the bottom right: how long a picture takes. Under 16 ms is smooth")
 		}
@@ -196,7 +196,7 @@ var jobs = map[string]struct {
 	"test":     {"test %s", false},
 	"curl":     {"curl %s and show me the status, the headers and what it is", false},
 	"pages":    {"find the pages, endpoints and parameters of %s: crawl it, and read robots.txt and sitemap.xml", false},
-	"scripts":  {"read the JavaScript of %s for endpoints, parameters and secrets", false},
+	"scripts":  {"find the JavaScript files of %s, read them all, and list the endpoints, parameters and secrets in them, the important ones first. start with http_request on its pages: osm reads their scripts and lists the API addresses", false},
 	"access":   {"test access control on %s: without a login, and as each test account", false},
 	"nuclei":   {"scan %s with nuclei and confirm what it reports", false},
 	"ports":    {"scan the ports of %s with recon_ports", false},
@@ -209,8 +209,11 @@ var jobs = map[string]struct {
 	"known":    {"what do we know about %s? ask recon_map, send no requests", true},
 }
 
-// wished puts the task on the input line, where the user reads it and starts it with Enter, or doesn't.
-func (c *chat) wished(text string) {
+// atOnce: a job that only reads. It starts without Enter, on what is in the scope.
+const atOnce = "scripts"
+
+// wished puts the task on the input line, where the user reads it and starts it with Enter, or doesn't. start: it is atOnce.
+func (c *chat) wished(text string) (start bool) {
 	job, rest, _ := strings.Cut(text, "\t")
 	kind, name, _ := strings.Cut(rest, "\t")
 	do, known := jobs[job]
@@ -229,7 +232,9 @@ func (c *chat) wished(text string) {
 		c.wishedFor = fmt.Sprintf(do.task, name)
 		c.line.Set(c.wishedFor)
 		c.notice = "from the graph: Enter starts it, Ctrl-U clears it"
+		return job == atOnce
 	}
+	return false
 }
 
 // tellGraph shows on an open graph what a call works on, while it runs.

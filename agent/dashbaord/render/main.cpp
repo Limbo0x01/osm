@@ -1,8 +1,10 @@
-// graph-view DIR                        a window on the engine that runs on DIR
+// graph-view DIR [--only ID]            a window on the engine that runs on DIR; of one node and what is around it
 // graph-view [NODES:EDGES]              a window with a synthetic graph (1000000:5000000)
 // graph-view NODES:EDGES --bench GPU    frame times without a window; GPU is a part of its name: 4090, Intel, llvmpipe
 //            [--size WxH] [--shots DIR] also pictures, as .ppm; [--16bit] in that look
 #include <poll.h>
+#include <signal.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -184,7 +186,19 @@ static int bench(const Graph& g, const View& v, const std::string& gpu, int w, i
 
 // ---- the window
 
-static int window(Source::Get get) {
+// Another window, of one node. It ends with this one.
+static void open_alone(const std::string& dir, u64 id) {
+    char hex[17];
+    std::snprintf(hex, sizeof hex, "%016llx", (unsigned long long)id);
+    const pid_t us = getpid();
+    if (fork()) return;
+    prctl(PR_SET_PDEATHSIG, SIGTERM);
+    if (getppid() == us) execl("/proc/self/exe", "graph-view", dir.c_str(), "--only", hex, nullptr);
+    _exit(1);
+}
+
+static int window(Source::Get get, const std::string& dir = "", u64 only = 0) {
+    signal(SIGCHLD, SIG_IGN); // nobody waits for the other windows
     Display* x = XOpenDisplay(nullptr);
     if (!x) throw std::runtime_error("no X display");
     EGLDisplay d = eglGetDisplay(EGLNativeDisplayType(x));
@@ -216,6 +230,9 @@ static int window(Source::Get get) {
     Source source(std::move(get));
     Renderer r(source);
     Desk desk(r);
+    r.only = only;
+    Time before = 0; // of the last press
+    int at_x = 0, at_y = 0;
     Hand& hand = desk.hand;
     hand.size(1600, 950);
     double last = clock_s(), ms = 0;
@@ -223,7 +240,7 @@ static int window(Source::Get get) {
     char down = 0; // the last of Desk::toggles, until it is let go
     XkbSetDetectableAutoRepeat(x, True, nullptr);
     auto copy = [&](Time at) { clip = r.name(), XSetSelectionOwner(x, clipboard, win, at), r.copied(clock_s()); };
-    std::printf("%s\ndrag: a node, or the picture, wheel: zoom, click: a node and its links, right click: copy its name, and a menu, C: copy, /: find by name, 1 to 4: only findings, live hosts, what is in scope, what is new, W: color by work done, F: everything, M: animation off or on, G: 16-bit look or the usual one, Q: quit\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+    std::printf("%s\ndrag: a node, or the picture, wheel: zoom, click: a node and its links, double click: it alone in another window, right click: copy its name, and a menu, C: copy, /: find by name, 1 to 4: only findings, live hosts, what is in scope, what is new, W: color by work done, F: everything, M: animation off or on, G: 16-bit look or the usual one, Q: quit\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
     for (;;) {
         while (XPending(x)) {
             XEvent e;
@@ -255,7 +272,11 @@ static int window(Source::Get get) {
                 else a.xselection.property = 0;
                 XSendEvent(x, q.requestor, False, 0, &a);
             }
-            if (e.type == ButtonPress && e.xbutton.button == 1) desk.left(e.xbutton.x, e.xbutton.y);
+            if (e.type == ButtonPress && e.xbutton.button == 1) {
+                const auto& b = e.xbutton;
+                if (b.time - before < 400 && std::abs(b.x - at_x) + std::abs(b.y - at_y) < 6 && r.menu.empty() && !dir.empty()) desk.twice(b.x, b.y), before = 0;
+                else before = b.time, at_x = b.x, at_y = b.y, desk.left(b.x, b.y);
+            }
             if (e.type == ButtonPress && (e.xbutton.button == 4 || e.xbutton.button == 5)) hand.zoom(e.xbutton.button == 4 ? 1.3 : 1 / 1.3, e.xbutton.x, e.xbutton.y, r.head);
             if (e.type == ButtonPress && e.xbutton.button == 3) clicked = e.xbutton.time, desk.right(e.xbutton.x, e.xbutton.y);
             if (e.type == ButtonRelease && e.xbutton.button == 1) desk.up(e.xbutton.x, e.xbutton.y);
@@ -265,6 +286,7 @@ static int window(Source::Get get) {
         last = now;
         bool moving = hand.step(dt, r.head), fresh = desk.follow(now);
         if (r.to_copy()) copy(clicked);
+        if (const u64 id = r.to_open()) open_alone(dir, id);
         if (!dirty && !moving && !fresh && !r.fading(now)) { // nothing changes: no work at all
             pollfd p{ConnectionNumber(x), POLLIN, 0};
             poll(&p, 1, r.waiting() ? 4 : r.live() && !r.still ? 15 : 250);
@@ -286,18 +308,20 @@ int main(int argc, char** argv) try {
     int w = 1920, h = 1080;
     bool pixel = false;
     std::string gpu, shots, dir;
+    u64 only = 0;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         bool more = i + 1 < argc;
         if (a == "--16bit") pixel = true;
+        else if (a == "--only" && more) only = std::strtoull(argv[++i], nullptr, 16);
         else if (a == "--bench" && more) gpu = argv[++i];
         else if (a == "--shots" && more) shots = argv[++i];
         else if (a == "--size" && more && std::sscanf(argv[i + 1], "%dx%d", &w, &h) == 2) i++;
         else if (access((a + "/sock").c_str(), F_OK) == 0) dir = a;
         else if (access(a.c_str(), F_OK) == 0) throw std::runtime_error("no engine runs on " + a + ": /graph in osm starts one");
-        else if (std::sscanf(a.c_str(), "%u:%u", &N, &E) != 2 || N < 1000 || E < N) throw std::runtime_error("usage: graph-view DIR of a running engine, or [NODES:EDGES] [--bench GPU [--size WxH] [--shots DIR]] [--16bit]");
+        else if (std::sscanf(a.c_str(), "%u:%u", &N, &E) != 2 || N < 1000 || E < N) throw std::runtime_error("usage: graph-view DIR of a running engine [--only ID], or [NODES:EDGES] [--bench GPU [--size WxH] [--shots DIR]] [--16bit]");
     }
-    if (!dir.empty()) return window(engine(dir));
+    if (!dir.empty()) return window(engine(dir), dir, only);
     auto t = Clock::now();
     Graph g;
     synthetic(g, N, E);

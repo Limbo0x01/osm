@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <string>
+#include <unordered_map>
 
 #include "layout.hpp"
 #include "scene.hpp"
@@ -19,11 +21,13 @@ struct Camera {
     float ui = 1; // how much larger than usual text is, in pixels
 };
 struct Run { u32 from, to; };
+struct Runs { std::string guard, tech; bool operator==(const Runs&) const = default; }; // the firewall or CDN before a node, and its software
 // What the user has changed about the picture, on top of the layout, which never learns of it.
 struct Shown {
     std::vector<u8> off;                      // by row, not 0: isn't shown. Empty: all is
     std::vector<std::pair<u32, std::pair<double, double>>> moved; // row, its place from its parent
-    std::vector<u8> mark;                     // by row, or empty: what osm says about it
+    std::vector<u16> mark;                    // by row, or empty: what osm says about it
+    std::unordered_map<u32, Runs> runs;       // by row
     u32 hidden = 0, focus = 0, how = 0;       // as in SceneHead
 };
 struct Scene { // picked for a camera; good for views near it
@@ -37,6 +41,7 @@ class View {
 public:
     static constexpr int kLevels = 14, kFirst = 5;
     static constexpr u32 kGone = 0x9656473f; // dark gray, in the scene's order of bytes
+    static constexpr u32 kNoAnswer = 0xff39302b; // darker, and not see-through; a light ring lies around it
     static constexpr double kGrow = .25; // how much more than the screen a scene covers, on each side
     // By rank, the place on the curve.
     std::vector<Spot> spot;
@@ -63,14 +68,16 @@ public:
     }
 
     static bool is_host(std::string_view type) { return type == "domain" || type == "subdomain" || type == "ip"; }
-    static u32 work_color(u8 mark) {
+    static u32 work_color(u16 mark) {
         return rgb(mark & kFinding ? 0xff3b5c : mark & kTested ? 0x22c55e : mark & kLooked ? 0xfacc15 : 0x60a5fa);
     }
 
-    std::vector<u8> mark;   // by row, or empty
+    std::vector<u16> mark;  // by row, or empty
+    std::unordered_map<u32, Runs> software; // by row
+    std::vector<u32> dead;  // ranks of what answers nothing
     std::vector<u32> fresh; // ranks of what is new, or missing, since the last visit
     u32 how = 0;
-    u8 mark_of(u32 r) const { return r < mark.size() ? mark[r] : 0; }
+    u16 mark_of(u32 r) const { return r < mark.size() ? mark[r] : 0; }
 
     double cx = 0, cy = 0, room = 1; // the middle of what is shown; the layout's own extent
     u32 hidden = 0, focus = 0;
@@ -91,7 +98,7 @@ public:
         }
         auto shown = [&](u32 i) { return s.off.empty() || !s.off[i]; };
         double reach = room = extent = a.extent;
-        cx = cy = 0, hidden = s.hidden, focus = s.focus, how = s.how, mark = s.mark, fresh.clear();
+        cx = cy = 0, hidden = s.hidden, focus = s.focus, how = s.how, mark = s.mark, software = s.runs, fresh.clear(), dead.clear();
         std::vector<char> host(color.size());
         if (how & kWork) for (u32 t = 0; t < color.size(); t++) host[t] = is_host(a.types[t]), color[t] = rgb(a.cats[t] == "security" ? 0xff3b5c : 0x3b4a63);
         if (!s.off.empty() || !s.moved.empty()) {
@@ -113,8 +120,9 @@ public:
             u32 o = row[i], t = a.type[o], p = a.up[o];
             // What nobody has proven is see-through, and what is gone is gray.
             const u32 own = host[t] ? work_color(mark_of(o)) : color[t];
-            u32 c = a.look[o] == 2 ? kGone : a.look[o] ? (own & 0xffffff) | 110u << 24 : own;
+            u32 c = a.look[o] == 2 ? kGone : mark_of(o) & kDead ? kNoAnswer : a.look[o] ? (own & 0xffffff) | 110u << 24 : own;
             if (mark_of(o) & kNew) fresh.push_back(i);
+            if (mark_of(o) & kDead && a.look[o] != 2) dead.push_back(i);
             spot[i] = {float(x[o] * k + .5), float(y[o] * k + .5), float(size[t] * k), c};
             if (p != kNone) above[i] = {float(x[p]), float(y[p])};
             cluster[i] = float(a.at[o].r * k);
