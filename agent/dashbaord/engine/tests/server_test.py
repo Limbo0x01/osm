@@ -58,7 +58,7 @@ def scene(c, **k):
     kind, b = c.call(3, ask(**k))
     assert kind == 0x83, b
     h = struct.unpack_from("<10I4f2Q5d2I2I2d6I3d2I", b)
-    return dict(same=h[1], nodes=h[7], version=h[14], size=len(b), live=h[21], news=h[22], raw=b, hidden=h[23], still=h[27], focus=h[24], picked=h[15], x=h[10], y=h[11], how=h[28], found=h[29], can=h[30], fresh=h[31], missing=h[32], reach=h[35], spots=h[2])
+    return dict(same=h[1], nodes=h[7], version=h[14], size=len(b), live=h[21], news=h[22], raw=b, hidden=h[23], still=h[27], focus=h[24], picked=h[15], x=h[10], y=h[11], how=h[28], found=h[29], can=h[30], fresh=h[31], missing=h[32], reach=h[35], pixel=h[37], spots=h[2])
 
 
 # A picture while the graph grows: it follows, no viewer gets a broken one, and without news it is only a head.
@@ -102,38 +102,44 @@ with tempfile.TemporaryDirectory() as d:
     p.send_signal(signal.SIGTERM)
     assert p.wait(20) == 0 and os.path.getsize(d + "/layout") > 4000 * 32
 
-# Without animation: at once, for every viewer, after a restart, and for the graph beside it.
-with tempfile.TemporaryDirectory() as top:
+
+# Without animation, or in the look of a 16-bit game: at once, for every viewer, after a restart, and for the graph beside it.
+def kept(name, flag, file, top):
     d = top + "/a.graph"
     p = start(d)
     c = Client(d)
     assert c.call(1, frame(1, 1, [host(0)]))[0] == 0x81
     v = scene(c)
-    assert v["still"] == 0
-    assert scene(c, flags=1024)["still"] == 1
+    assert v[name] == 0
+    assert scene(c, flags=flag)[name] == 1
     s = scene(Client(d), flags=4, version=v["version"])
-    assert (s["same"], s["still"]) == (0, 1)
-    assert Client(d).call(4, b"n\tsubdomain\th0.acme.test\n")[0] == 0x81 and scene(c)["still"] == 1
+    assert (s["same"], s[name]) == (0, 1)
+    assert Client(d).call(4, b"n\tsubdomain\th0.acme.test\n")[0] == 0x81 and scene(c)[name] == 1
     p.send_signal(signal.SIGTERM)
     p.wait(20)
     for d in (d, top + "/b.graph"):
         p = start(d)
         c = Client(d)
-        assert scene(c)["still"] == 1, d
+        assert scene(c)[name] == 1, d
         if d.endswith("b.graph"):
-            assert scene(c, flags=1024)["still"] == 0 and not os.path.exists(top + "/graph-still")
+            assert scene(c, flags=flag)[name] == 0 and not os.path.exists(top + "/" + file)
             os.makedirs(top + "/c.graph", exist_ok=True)
             p2 = start(top + "/c.graph") # two graphs are open: turned off in one, it is off in the other, whose viewer hears of it
             c2 = Client(top + "/c.graph")
             v = scene(c2)["version"]
-            assert scene(c, flags=1024)["still"] == 1
+            assert scene(c, flags=flag)[name] == 1
             s = scene(c2, flags=4, version=v)
-            assert (s["same"], s["still"]) == (0, 1)
-            assert scene(c2, flags=1024)["still"] == 0 and scene(c)["still"] == 0
+            assert (s["same"], s[name]) == (0, 1)
+            assert scene(c2, flags=flag)[name] == 0 and scene(c)[name] == 0
             p2.send_signal(signal.SIGTERM)
             p2.wait(20)
         p.send_signal(signal.SIGTERM)
         p.wait(20)
+
+
+for what in (("still", 1024, "graph-still"), ("pixel", 1 << 18, "graph-16bit")):
+    with tempfile.TemporaryDirectory() as top:
+        kept(*what, top)
 
 # What the user does with a node is there for every viewer, can be undone, and is still there after a restart.
 MOVE, FIRST, HIDE, DELETE, FOCUS, SHOW, UNDO = 8, 16, 32, 64, 128, 256, 512

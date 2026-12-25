@@ -8,7 +8,7 @@ A message, either way, is `u32 length`, `u8 kind`, 3 zero bytes, then `length` b
 |---|---|---|
 | 0x01 | client | an event frame, at most 64 MiB |
 | 0x02 | client | a question, at most 1 MiB |
-| 0x03 | client | a view: `Ask` in `engine/src/scene.hpp`, 80 bytes, and up to 64 bytes of text: nodes whose names hold it are shown among the others. Its flags also move, hide, delete or focus the picked node, show all, undo, turn animation off or on, filter (findings, live, in scope, new), color by work done, go to the next match, and give osm a job on the picked node (`kJobs`) |
+| 0x03 | client | a view: `Ask` in `engine/src/scene.hpp`, 80 bytes, and up to 64 bytes of text: nodes whose names hold it are shown among the others. Its flags also move, hide, delete or focus the picked node, show all, undo, turn animation off or on, change the look, filter (findings, live, in scope, new), color by work done, go to the next match, and give osm a job on the picked node (`kJobs`) |
 | 0x04 | client | what an agent does now: lines `n TYPE VALUE` (a node it works on) and `l TEXT` (a call), with tabs between. Never kept, and gone when the client hangs up |
 | 0x05 | client | what osm says about nodes: lines `TYPE VALUE BITS` with tabs between, the bits as in `scene.hpp`: live, in or out of the scope, looked at, tested, finding, new, gone. Replaces what was said about these nodes. Kept until the engine ends |
 | 0x06 | client | which job has the user chosen? The answer (0x82) is `JOB TYPE VALUE` with tabs between, once, or empty. Only while somebody asks this do viewers offer it |

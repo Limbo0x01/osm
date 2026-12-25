@@ -80,7 +80,7 @@ struct Desk {
     }
     void lost() { node_ = false, hand.release(); } // the button went up elsewhere
     // toggles: such a key, held down, would go on and off.
-    static bool toggles(char k) { return k == 'm' || k == 'w' || (k >= '1' && k <= '4') || std::any_of(std::begin(kJobs), std::end(kJobs), [&](auto& j) { return j.key[0] + 32 == k; }); }
+    static bool toggles(char k) { return k == 'm' || k == 'g' || k == 'w' || (k >= '1' && k <= '4') || std::any_of(std::begin(kJobs), std::end(kJobs), [&](auto& j) { return j.key[0] + 32 == k; }); }
     // key takes a letter in lower case; "" is the Delete key. It returns whether it means anything.
     bool key(std::string_view k) {
         const bool on = r.head.picked;
@@ -88,6 +88,7 @@ struct Desk {
         else if (k == "a") r.act(kShow);
         else if (k == "z") r.act(kUndo);
         else if (k == "m") r.act(kStill);
+        else if (k == "g") r.act(kLook);
         else if (k == "s" && on) r.act(kFocus);
         else if (k == "h" && on) r.act(kHide);
         else if (k == "" && on) r.act(kDelete);

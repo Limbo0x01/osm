@@ -1,7 +1,7 @@
 // graph-view DIR                        a window on the engine that runs on DIR
 // graph-view [NODES:EDGES]              a window with a synthetic graph (1000000:5000000)
 // graph-view NODES:EDGES --bench GPU    frame times without a window; GPU is a part of its name: 4090, Intel, llvmpipe
-//            [--size WxH] [--shots DIR] also pictures, as .ppm
+//            [--size WxH] [--shots DIR] also pictures, as .ppm; [--16bit] in that look
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -68,8 +68,8 @@ static Source::Get engine(const std::string& dir) {
 }
 
 // From a graph of our own, which finds nothing by name.
-static Source::Get local(const Graph& g, const View& v) {
-    return [&](const std::string& m) { Ask a; std::memcpy(&a, m.data(), sizeof a); return compose(g, v, a); };
+static Source::Get local(const Graph& g, const View& v, bool pixel) {
+    return [&, pixel](const std::string& m) { Ask a; std::memcpy(&a, m.data(), sizeof a); return compose(g, v, a, {.pixel = pixel}); };
 }
 
 static EGLConfig config(EGLDisplay d, EGLint surface) {
@@ -108,7 +108,7 @@ static void headless(const std::string& gpu) {
 
 static void finish() { u32 px; glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, &px); } // waits for the GPU
 
-static int bench(const Graph& g, const View& v, const std::string& gpu, int w, int h, const std::string& shots) {
+static int bench(const Graph& g, const View& v, const std::string& gpu, int w, int h, const std::string& shots, bool pixel) {
     headless(gpu);
     GLuint fb, rb;
     glGenFramebuffers(1, &fb), glGenRenderbuffers(1, &rb);
@@ -117,7 +117,7 @@ static int bench(const Graph& g, const View& v, const std::string& gpu, int w, i
     glBindFramebuffer(GL_FRAMEBUFFER, fb);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rb);
     auto t0 = Clock::now();
-    Source source(local(g, v));
+    Source source(local(g, v, pixel));
     Renderer r(source);
     finish();
     std::printf("%s, %dx%d, ready in %.2f s\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)), w, h, since(t0));
@@ -223,7 +223,7 @@ static int window(Source::Get get) {
     char down = 0; // the last of Desk::toggles, until it is let go
     XkbSetDetectableAutoRepeat(x, True, nullptr);
     auto copy = [&](Time at) { clip = r.name(), XSetSelectionOwner(x, clipboard, win, at), r.copied(clock_s()); };
-    std::printf("%s\ndrag: a node, or the picture, wheel: zoom, click: a node and its links, right click: copy its name, and a menu, C: copy, /: find by name, 1 to 4: only findings, live hosts, what is in scope, what is new, W: color by work done, F: everything, M: animation off or on, Q: quit\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+    std::printf("%s\ndrag: a node, or the picture, wheel: zoom, click: a node and its links, right click: copy its name, and a menu, C: copy, /: find by name, 1 to 4: only findings, live hosts, what is in scope, what is new, W: color by work done, F: everything, M: animation off or on, G: 16-bit look or the usual one, Q: quit\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
     for (;;) {
         while (XPending(x)) {
             XEvent e;
@@ -284,16 +284,18 @@ static int window(Source::Get get) {
 int main(int argc, char** argv) try {
     u32 N = 1'000'000, E = 5'000'000;
     int w = 1920, h = 1080;
+    bool pixel = false;
     std::string gpu, shots, dir;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         bool more = i + 1 < argc;
-        if (a == "--bench" && more) gpu = argv[++i];
+        if (a == "--16bit") pixel = true;
+        else if (a == "--bench" && more) gpu = argv[++i];
         else if (a == "--shots" && more) shots = argv[++i];
         else if (a == "--size" && more && std::sscanf(argv[i + 1], "%dx%d", &w, &h) == 2) i++;
         else if (access((a + "/sock").c_str(), F_OK) == 0) dir = a;
         else if (access(a.c_str(), F_OK) == 0) throw std::runtime_error("no engine runs on " + a + ": /graph in osm starts one");
-        else if (std::sscanf(a.c_str(), "%u:%u", &N, &E) != 2 || N < 1000 || E < N) throw std::runtime_error("usage: graph-view DIR of a running engine, or [NODES:EDGES] [--bench GPU [--size WxH] [--shots DIR]]");
+        else if (std::sscanf(a.c_str(), "%u:%u", &N, &E) != 2 || N < 1000 || E < N) throw std::runtime_error("usage: graph-view DIR of a running engine, or [NODES:EDGES] [--bench GPU [--size WxH] [--shots DIR]] [--16bit]");
     }
     if (!dir.empty()) return window(engine(dir));
     auto t = Clock::now();
@@ -305,7 +307,7 @@ int main(int argc, char** argv) try {
     Layout l;
     l.update(g), v.build(l);
     std::printf("laid out in %.1f s\n", since(t));
-    return gpu.empty() ? window(local(g, v)) : bench(g, v, gpu, w, h, shots);
+    return gpu.empty() ? window(local(g, v, pixel)) : bench(g, v, gpu, w, h, shots, pixel);
 } catch (const std::exception& e) {
     std::fprintf(stderr, "graph-view: %s\n", e.what());
     return 1;

@@ -71,7 +71,8 @@ static bool resized(int, const EmscriptenUiEvent*, void*) {
         std::vector<u8> px(size_t(lw * 16) * size_t(lh * 6));
         float advance[96];
         draw_letters(now, lw, lh, px.data(), advance);
-        r->letters(now, lw, lh, lw * 16, lh * 6, px.data(), advance);
+        r->letters(false, now, lw, lh, lw * 16, lh * 6, px.data(), advance);
+        r->pixel_letters(now);
     }
     touched();
     return true;

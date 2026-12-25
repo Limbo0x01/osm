@@ -138,7 +138,7 @@ func (c *chat) graph(target string) {
 				c.say(term.Yellow, "osm runs on a server: first run this on your own computer and leave it open\n  "+t)
 			}
 		}
-		c.say(term.Dim, "drag a node to move it, or the picture beside it; the wheel zooms, a click shows a node's links. A right click copies its name (another one in osm pastes it) and has a menu: jobs for the agent, such as curl it, find its pages or scan its ports, which go on the input line; and focus, hide, delete. / finds nodes by name; 1 to 4 show only findings, live hosts, what is in scope, or what is new; W colors hosts by the work done on them. F shows everything, M turns animation off for a slow computer. /graph closes it")
+		c.say(term.Dim, "drag a node to move it, or the picture beside it; the wheel zooms, a click shows a node's links. A right click copies its name (another one in osm pastes it) and has a menu: jobs for the agent, such as curl it, find its pages or scan its ports, which go on the input line; and focus, hide, delete. / finds nodes by name; 1 to 4 show only findings, live hosts, what is in scope, or what is new; W colors hosts by the work done on them. F shows everything, M turns animation off for a slow computer, G gives it the look of a 16-bit game. /graph closes it")
 		if test {
 			c.say(term.Plain, "zoom and drag, and watch the last number at the bottom right: how long a picture takes. Under 16 ms is smooth")
 		}

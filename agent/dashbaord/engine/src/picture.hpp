@@ -13,6 +13,7 @@ struct Live {
     std::vector<std::string> news;                          // its latest calls, the newest last
     u64 count = 0;                                          // of changes
     bool still = false;                                     // the user wants no animation
+    bool pixel = false;                                     // the user wants the look of a 16-bit game
     bool heard = false;                                     // an osm takes wishes
 };
 using Marks = std::unordered_map<u64, u8>; // by the nodes' IDs
@@ -43,7 +44,7 @@ public:
     std::string answer(const Ask& a, std::string_view find = {});
     // live takes lines: "n TYPE VALUE" or "l TEXT", with tabs between. from: who says it. Once they are gone, so is it.
     void live(const void* from, std::string_view lines);
-    void gone(const void* from) { if (std::lock_guard l(m_); from_ == from) from_ = nullptr, live_ = {{}, {}, live_.count + 1, live_.still, live_.heard}; }
+    void gone(const void* from) { if (std::lock_guard l(m_); from_ == from) from_ = nullptr, live_ = {{}, {}, live_.count + 1, live_.still, live_.pixel, live_.heard}; }
     void mark(std::string_view lines); // "TYPE VALUE BITS", with tabs between: replaces what was said about these nodes
     std::string wish();                // the node that the user wants tested, "TYPE VALUE", once; mostly ""
 
@@ -70,12 +71,16 @@ private:
     u64 edit_ = 0, edit_shown_ = 0; // how often edits_ changed, and what of it view_ knows
     bool edits_saved_ = true;
     double edits_saved_at_ = 0;
-    bool still_seen_ = false; // still_file was there at the last answer
+    // What holds for all graphs beside this one: it is so while the file is there, beside the graphs.
+    struct Kept { u32 what; bool Live::*is; const char* file; };
+    static constexpr Kept kKept[] = {{kStill, &Live::still, "graph-still"}, {kLook, &Live::pixel, "graph-16bit"}};
+    bool seen_[std::size(kKept)] = {}; // the file was there at the last answer
 
     std::shared_ptr<const View> build(u64& at, const Edits& e, const Marks& marks);
     void edit(const Ask& a);
     void load_edits();
-    std::string still_file() const; // is there: no animation. Beside the graphs, so it holds for all of them
+    std::string kept_file(const Kept& k) const;
+    bool kept(const Kept& k) const;
     void save_edits();
     void save();
 };
