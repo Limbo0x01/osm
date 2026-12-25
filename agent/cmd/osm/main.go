@@ -448,7 +448,7 @@ func run() int {
 			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}
 	tl.Plan, tl.Extra.Look = *look, *look
 	if *review != "" {
-		tl.Plan, tl.Extra.Review, tl.Box.Max = true, true, max(tools.MaxOut, min(*ctxSize/5, 24000))
+		tl.Plan, tl.Extra.Review, tl.Box.Fixed, tl.Box.Max = true, true, true, max(tools.MaxOut, min(*ctxSize/5, 24000))
 		tl.Preload("read", "grep", "glob")
 	}
 	if *look && tl.Extra.Rate == 0 { // a live site's bot protection shuts out a faster stranger; /rules rate N changes it

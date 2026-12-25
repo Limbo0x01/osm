@@ -42,6 +42,10 @@ func checkTask(desc, report string) string {
 		"- The check it says is missing: is it done earlier (router, middleware, caller) or later (store, framework)?\n" +
 		"- What it says about anything outside this folder (the framework, a browser, a server, another plugin) is a guess, unless the lines above " +
 		"say so. Name each such step. \"By default it isn't escaped\" is such a guess, and often wrong.\n" +
+		"- What the language or the operating system does with an odd value (a path with .. in it, a class name with slashes, a text where a list is " +
+		"expected) is a guess too, until you run it with run_shell: a few lines of your own in /tmp that do to the exact value what the code does, up to " +
+		"the dangerous call itself (make the same folders, then include the joined path; call class_exists with an autoloader that prints). Never run the " +
+		"project's code. Give the version you ran, and say if another version that the project supports may differ.\n" +
 		"- If the dangerous place is real but the way to it is wrong or a guess, keep the claim, and name every other place where an attacker's text " +
 		"could get in.\n" +
 		"- The gain: would the attacker have it anyway?\n" +

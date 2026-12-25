@@ -70,6 +70,7 @@ type Box struct {
 	Show      []string
 	Env       []string // "K=V" set in the jail besides the basics
 	Spill     string   // where an output longer than MaxOut is saved whole (inside Home, so later calls read it); "" = dropped
+	Fixed     bool     // nothing can write to Dir
 	Net       bool
 	Scope     scope.Scope // what Net reaches; Tools fills it in from its own
 	Timeout   time.Duration
@@ -190,7 +191,11 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	for _, p := range b.Show {
 		jail = append(jail, "--ro-bind-try", p, p)
 	}
-	jail = append(jail, "--bind", b.Dir, b.Dir, "--bind", b.Home, b.Home, "--clearenv", "--setenv", "HOME", b.Home)
+	how := "--bind"
+	if b.Fixed {
+		how = "--ro-bind"
+	}
+	jail = append(jail, how, b.Dir, b.Dir, "--bind", b.Home, b.Home, "--clearenv", "--setenv", "HOME", b.Home)
 	jail = append(jail, nucleiBinds(b.Home)...)
 	if b.Home != "" { // scans need a word list, and few machines have one
 		if !exists(filepath.Join(b.Home, "words.txt")) {
@@ -471,7 +476,8 @@ func (t *Tools) scopeBlocked(in string, err error) Result {
 
 // allowed asks the user (t.Ask) about a call that passed its checks; false comes with the result the model sees.
 func (t *Tools) allowed(ctx context.Context, name, in string) (Result, bool) {
-	if t.Plan && !t.ReadOnly(name, in) {
+	// a review may run anything: its jail has no network and can't write to the folder
+	if t.Plan && !t.ReadOnly(name, in) && !(t.Box.Fixed && !t.Box.Net && name == "run_shell") {
 		return Result{Input: in, Blocked: "plan mode", Out: "(not run: plan mode: only looking. Put this step in the plan or report. What works: read, grep, glob, GET requests, and shell commands made of ls, cat, head, tail, grep, find, sed -n 10,20p, file, stat, strings, jq and the like, without > or $().)"}, false
 	}
 	if t.Ask != nil && !t.Ask(ctx, name, in) {
