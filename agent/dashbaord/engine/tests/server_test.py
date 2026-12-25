@@ -61,6 +61,17 @@ def scene(c, **k):
     return dict(same=h[1], nodes=h[7], version=h[14], size=len(b), live=h[21], news=h[22], raw=b, hidden=h[23], still=h[27], focus=h[24], picked=h[15], x=h[10], y=h[11], how=h[28], found=h[29], can=h[30], fresh=h[31], missing=h[32], reach=h[35], pixel=h[37], spots=h[2])
 
 
+# The first answer after an edit or a mark may still be the old picture, if the last one took long to make: ask again, as a viewer does.
+def soon(c, want, **k):
+    s, until = scene(c, **k), time.time() + 10
+    k.pop("flags", None)
+    while any(s[n] != v for n, v in want.items()):
+        assert time.time() < until, (want, {n: s[n] for n in want})
+        time.sleep(0.02)
+        s = scene(c, **k)
+    return s
+
+
 # A picture while the graph grows: it follows, no viewer gets a broken one, and without news it is only a head.
 with tempfile.TemporaryDirectory() as d:
     p = start(d)
@@ -152,23 +163,24 @@ with tempfile.TemporaryDirectory() as d:
     a, b, ip = ids[hosts[0]], ids[hosts[1]], ids["10.0.0.0"]
     where = lambda n: (lambda s: (s["x"], s["y"]))(scene(c, picked=n))
     near = lambda p, q: abs(p[0] - q[0]) + abs(p[1] - q[1]) < 0.01
+    def comes(n, to):
+        until = time.time() + 10
+        while not near(where(n), to) and time.time() < until: time.sleep(0.02)
+        return near(where(n), to)
     assert scene(c)["nodes"] == 7
     a0, b0, ip0 = where(a), where(b), where(ip)
     for i, to in enumerate([(5, 5), (20, -10), (40, 30)]):  # a drag, in steps
         scene(c, flags=MOVE | (0 if i else FIRST), picked=a, px=to[0], py=to[1])
-    assert near(where(a), (40, 30)) and near(where(b), b0)
+    assert comes(a, (40, 30)) and near(where(b), b0)
     assert near(where(ip), (40 + ip0[0] - a0[0], 30 + ip0[1] - a0[1])), "its address comes along"
     scene(c, flags=UNDO)
-    assert near(where(a), a0), "the whole drag is one step"
+    assert comes(a, a0), "the whole drag is one step"
     scene(c, flags=MOVE | FIRST, picked=a, px=40, py=30)
-    s = scene(c, flags=HIDE, picked=b)
-    assert (s["nodes"], s["hidden"], s["picked"]) == (5, 2, 0), s
-    s = scene(c, flags=FOCUS, picked=a)
-    assert (s["nodes"], s["focus"]) == (3, 1), "the node, its address and its domain"
-    assert scene(c, flags=SHOW)["nodes"] == 7
-    assert scene(c, flags=HIDE, picked=b)["nodes"] == 5
-    s = scene(c, flags=DELETE, picked=ids[hosts[2]])
-    assert (s["nodes"], s["hidden"]) == (3, 2)
+    soon(c, dict(nodes=5, hidden=2, picked=0), flags=HIDE, picked=b)
+    soon(c, dict(nodes=3, focus=1), flags=FOCUS, picked=a)  # the node, its address and its domain
+    soon(c, dict(nodes=7), flags=SHOW)
+    soon(c, dict(nodes=5), flags=HIDE, picked=b)
+    soon(c, dict(nodes=3, hidden=2), flags=DELETE, picked=ids[hosts[2]])
     assert scene(c, flags=HIDE, picked=12345)["nodes"] == 3  # nobody
     p.send_signal(signal.SIGTERM)
     assert p.wait(20) == 0
@@ -181,8 +193,7 @@ with tempfile.TemporaryDirectory() as d:
         assert time.time() < until, scene(c)["nodes"]
         time.sleep(0.05)
     assert near(where(a), (40, 30))
-    s = scene(c, flags=SHOW)
-    assert (s["nodes"], s["hidden"]) == (6, 0), "what was deleted stays away"
+    soon(c, dict(nodes=6, hidden=0), flags=SHOW)  # what was deleted stays away
     p.send_signal(signal.SIGTERM)
     p.wait(20)
 
@@ -256,28 +267,23 @@ with tempfile.TemporaryDirectory() as d:
         s = scene(c, flags=NEXT, find="acme", picked=s["picked"])
     assert len(met - {0}) == 5, "each match in turn"
 
-    s = scene(c, flags=ALIVE)
-    assert (s["nodes"], s["how"]) == (9, ALIVE | NOTHING), "a filter that leaves nothing hides nothing"
-    assert scene(c, flags=ALIVE)["how"] == 0
+    soon(c, dict(nodes=9, how=ALIVE | NOTHING), flags=ALIVE)  # a filter that leaves nothing hides nothing
+    soon(c, dict(how=0), flags=ALIVE)
     say = lambda *l: c.call(5, "".join(f"{t}\t{v}\t{b}\n" for t, v, b in l).encode())[0]
     assert say(("subdomain", hosts[0], str(1 | 2 | 8 | 64) + "\tCloudflare\tnginx/1.18, PHP\tLinux (Ubuntu)"), ("subdomain", hosts[1], 2 | 64 | 128 | 256), ("subdomain", hosts[2], 4), ("subdomain", "nobody.test", 1)) == 0x81
-    s = scene(c)
-    assert (s["fresh"], s["missing"]) == (1, 1) and s["spots"] == 9 + 2, s
-    s = scene(c, flags=ALIVE)
-    assert (s["nodes"], s["hidden"], s["how"]) == (3, 6, ALIVE), "the host, its address and its domain"
-    s = scene(c, flags=SCOPED)  # another filter takes its place
-    assert (s["nodes"], s["how"]) == (5, SCOPED), s
-    assert scene(c, flags=NEWS)["nodes"] == 3
-    assert scene(c, flags=NEWS | WORK)["how"] in (0, WORK)
+    soon(c, dict(fresh=1, missing=1, spots=9 + 2))
+    soon(c, dict(nodes=3, hidden=6, how=ALIVE), flags=ALIVE)  # the host, its address and its domain
+    soon(c, dict(nodes=5, how=SCOPED), flags=SCOPED)  # another filter takes its place
+    soon(c, dict(nodes=3), flags=NEWS)
+    soon(c, dict(how=0), flags=NEWS | WORK)
     scene(c, flags=SHOW)
     assert c.call(1, frame(1, 2, [(2, "subdomain", hosts[3], "AFFECTED_BY", "security_finding", "IDOR", OBSERVED)]))[0] == 0x81
     until = time.time() + 5
     while scene(c)["nodes"] != 10:
         assert time.time() < until
         time.sleep(0.05)
-    s = scene(c, flags=FINDINGS)
-    assert s["nodes"] == 3, "the finding, and the way to it"
-    assert scene(c, flags=SHOW)["nodes"] == 10
+    soon(c, dict(nodes=3), flags=FINDINGS)  # the finding, and the way to it
+    soon(c, dict(nodes=10), flags=SHOW)
 
     assert scene(c, picked=ids[hosts[0]], flags=TEST)["can"] == 0, "nobody listens"
     assert c.call(6, b"") == (0x82, b""), "so it was not kept"
@@ -293,17 +299,18 @@ with tempfile.TemporaryDirectory() as d:
     # What answers nothing has a ring, also if it never did; it goes once it answers.
     rings = scene(c)["spots"] - 10
     assert say(("subdomain", hosts[3], 256)) == 0x81
-    s = scene(c, picked=ids[hosts[3]])
-    assert s["spots"] == 10 + rings + 1 and b"not responding" in s["raw"], s
-    assert say(("subdomain", hosts[3], 1)) == 0x81 and scene(c)["spots"] == 10 + rings
+    s = soon(c, dict(spots=10 + rings + 1), picked=ids[hosts[3]])
+    assert b"not responding" in s["raw"], s
+    assert say(("subdomain", hosts[3], 1)) == 0x81
+    soon(c, dict(spots=10 + rings))
 
     # A viewer of one node sees that and what is around it, whatever is hidden; the others see all.
     one = ids[hosts[3]]
-    s = scene(c, only=one)
-    assert (s["nodes"], s["focus"]) == (4, 1), "the host, its address, its finding and its domain"
+    s = soon(c, dict(nodes=4, focus=1), only=one)  # the host, its address, its finding and its domain
     assert scene(c)["nodes"] == 10 and scene(c)["focus"] == 0
     assert scene(c, only=one, flags=4, version=s["version"])["same"] == 1
-    assert scene(c, flags=HIDE, picked=one)["nodes"] == 7 and scene(c, only=one)["nodes"] == 4
+    soon(c, dict(nodes=7), flags=HIDE, picked=one)
+    soon(c, dict(nodes=4), only=one)
     assert c.call(1, frame(1, 3, [(2, "subdomain", hosts[3], "CONTAINS", "url", "https://h3.acme.test/api", OBSERVED)]))[0] == 0x81
     until = time.time() + 5
     while scene(c, only=one)["nodes"] != 5:
