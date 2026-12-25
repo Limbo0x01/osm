@@ -109,8 +109,11 @@ var secretRE = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?
 
 // mask hides keys in text bound for a hosted API: the shapes above, its own key and the values in c.Mask.
 // shortcut: "hosted" means "has a key"; a remote server without one gets the text as is.
-func (c *Client) mask(s string) string {
-	for _, k := range append(c.Mask, c.Key) {
+func (c *Client) mask(s string) string { return Mask(s, append(c.Mask, c.Key)) }
+
+// Mask hides key-shaped text and the given secrets.
+func Mask(s string, secrets []string) string {
+	for _, k := range secrets {
 		if len(k) >= 8 {
 			s = strings.ReplaceAll(s, k, "[masked]")
 		}

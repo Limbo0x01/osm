@@ -185,6 +185,7 @@ func (c *chat) retry() {
 		}
 	}
 	c.say(term.Dim, "retrying: "+c.again.msg)
+	c.pursue = c.again.rounds
 	c.job(c.again.msg)
 }
 

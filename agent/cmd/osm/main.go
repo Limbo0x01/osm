@@ -244,6 +244,9 @@ func run() int {
 	graphOf := flag.String("graph", "", "show the recon map of this target as a graph, in a window or the browser, while it grows, until Ctrl-C")
 	reconFor := flag.String("recon", "", "do recon on a domain, AS number or company name: public sources, and the target itself only as far as an explicit -scope allows")
 	allowChanges := flag.Bool("allow-changes", false, "with -accounts: let osm prove write bugs by changing one harmless text field of a test account and putting it back")
+	goal := flag.String("goal", "", "work in rounds until this goal is reached, in the current folder; model and scope come from the chat's settings unless given")
+	rounds := flag.Int("rounds", goalRounds, "with -goal: the most rounds")
+	serve := flag.Bool("mcp", false, "be an MCP server on stdin/stdout, so that another agent (Claude Code, Codex, ...) can give osm goals and guide it")
 	agents := flag.Bool("agents", false, "let the model split the work between helper agents (up to 4 at a time)")
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
 	ver := flag.Bool("version", false, "print the version and exit")
@@ -321,8 +324,62 @@ func run() int {
 		}
 		return 0
 	}
-	if *dir == "" && *url == "" && *task == "" && *resume == "" {
+	if *serve {
+		return mcpMain(home, *kill, *jailHome)
+	}
+	if *dir == "" && *url == "" && *task == "" && *resume == "" && *goal == "" {
 		return chatMain(home, *kill, *jailHome, *timeout)
+	}
+	cfg, err := config.Load(filepath.Join(home, ".osm", "config.json")) // the program's rules hold here too
+	if err != nil {
+		return fail("%v", err)
+	}
+	apiKey := os.Getenv("OSM_API_KEY")
+	if *goal != "" {
+		if net || *resume != "" || *task != "" || *accountsFile != "" || *look || *rounds < 1 {
+			return fail("-goal goes with -dir, -scope, -rounds and the model's flags only: name the target in the goal")
+		}
+		given := map[string]bool{}
+		flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
+		if !given["endpoint"] && os.Getenv("OSM_ENDPOINT") == "" {
+			_, id, p, n, err := cfg.Current()
+			if err == nil {
+				apiKey, err = p.Key()
+			}
+			if err != nil {
+				return fail("model: %v (/models or /connect in the chat)", err)
+			}
+			if *endpoint = p.Options.BaseURL; !given["model"] {
+				*modelName = id
+			}
+			if !given["ctx"] {
+				*ctxSize = n
+				if w := config.ServerWindow(context.Background(), p, nil); w > 0 && p.Models[id].Limit.Context == 0 {
+					*ctxSize = w
+				}
+			}
+		}
+		if !given["scope"] {
+			*scopeList = cfg.Scope
+		}
+		if !given["max-steps"] {
+			*maxSteps = goalSteps
+		}
+		if !given["max-calls"] {
+			*maxCalls = goalCalls
+		}
+		sc, err := scope.Parse(*scopeList)
+		if err != nil {
+			return fail("%v", err)
+		}
+		if why := outside(sc, *goal); why != "" {
+			return fail("%s", why)
+		}
+		net = sc.Mentions(*goal)
+		if cwd, _ := os.Getwd(); *dir == "" && !exposesHome(cwd, home) {
+			*dir = cwd
+		}
+		*task = *goal
 	}
 	var st *blackboard.State
 	var runDir string
@@ -365,10 +422,6 @@ func run() int {
 			return fail("the network sandbox is not usable, so the target can't be reached: %v", err)
 		}
 	}
-	cfg, err := config.Load(filepath.Join(home, ".osm", "config.json")) // the program's rules hold here too
-	if err != nil {
-		return fail("%v", err)
-	}
 	if *useCaido && cfg.Caido == nil {
 		return fail("-caido: not connected yet: /caido connect in the chat")
 	}
@@ -388,6 +441,9 @@ func run() int {
 		if accounts == nil {
 			accounts = map[string]tools.Account{}
 		}
+	}
+	if *goal != "" {
+		accounts = cfg.Accounts
 	}
 	absDir, _ := filepath.Abs(*dir)
 	absRun, _ := filepath.Abs(runDir)
@@ -420,7 +476,12 @@ func run() int {
 		}
 		st = blackboard.New(filepath.Join(absRun, "state.json"), *task, sc.String(), assets)
 	}
-	named := !strings.Contains(st.Task, defaultFmt) // qwen_agent.py: a format the task names is kept as written
+	if *goal != "" { // nobody watches: what it breaks must be repairable
+		if err := snapshot(absDir, filepath.Join(absRun, "checkpoints", "1")); err != nil {
+			fmt.Fprintf(os.Stderr, "osm: no copy of the work folder was made: %v\n", err)
+		}
+	}
+	named := *goal == "" && !strings.Contains(st.Task, defaultFmt) // qwen_agent.py: a format the task names is kept as written
 	if st.Status == "solved" {
 		fmt.Fprintln(os.Stderr, "osm: this run is already solved")
 	}
@@ -432,7 +493,7 @@ func run() int {
 	defer al.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if net && config.HostTools(ctx, config.Provider{Options: config.Options{BaseURL: *endpoint, APIKey: os.Getenv("OSM_API_KEY")}}, nil) {
+	if net && config.HostTools(ctx, config.Provider{Options: config.Options{BaseURL: *endpoint, APIKey: apiKey}}, nil) {
 		return fail("the model server %s was started with llama-server's --tools: anything on this machine can run commands through it, so a web job could escape the sandbox. Restart it without --tools", *endpoint)
 	}
 	hide, spill := hidden(home), filepath.Join(*jailHome, "out", filepath.Base(absRun)) // the jail's own home, and long outputs, whole
@@ -469,11 +530,12 @@ func run() int {
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens,
 		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons"))}
 	status, answer := st.Status, ""
+	g := &loop.Goal{}
 	draft, checked := "", false // a review's report before its check
 	wallSeconds := 0.0          // seconds in eng.Run; 0 when the run was already solved
 	if status != "solved" {
 		st.Status = "running"
-		mc := &model.Client{URL: *endpoint, Key: os.Getenv("OSM_API_KEY"), Model: *modelName,
+		mc := &model.Client{URL: *endpoint, Key: apiKey, Model: *modelName,
 			Busy: func(why string) { fmt.Fprintln(os.Stderr, "osm: "+term.Clean(why)) },
 			HTTP: &http.Client{Timeout: 10 * time.Minute}} // a hung server can't block forever
 		eng := &loop.Engine{Model: mc, Tools: tl, State: st, Audit: al, Sup: sup,
@@ -489,10 +551,27 @@ func run() int {
 		if *review != "" { // the report is one reply
 			eng.Cfg.Reply = min(8192, *ctxSize/4)
 		}
+		if *goal != "" {
+			eng.Cfg.NoFlagCheck, eng.Cfg.Reply, eng.Hooks = !flagTalk.MatchString(*goal), min(8192, *ctxSize/4), cfg.Hooks
+			eng.Cfg.Inbox = guideReader(filepath.Join(absRun, guideFile))
+		}
 		fmt.Fprintf(os.Stderr, "osm %s\nosm: %s\nosm: model %s %s\nosm: run folder %s\n",
 			versionString(), st.Task, *endpoint, *modelName, absRun)
 		t0, before := time.Now(), len(st.Execs)
-		if status, err = eng.Run(ctx); err != nil {
+		if *goal != "" {
+			g.Rounds, g.Prove = *rounds, needsProof(*goal)
+			al.Write("start", map[string]any{"task": st.Task, "scope": st.Scope, "assets": st.Assets, "rounds": *rounds})
+			_, eng.Answer, err = eng.Pursue(ctx, []model.Msg{{Role: "user", Content: st.Task}}, g)
+			status, st.Status = g.Status, g.Status
+			al.Write("end", map[string]any{"status": status, "rounds": g.Round})
+			fmt.Fprintln(os.Stderr, "osm: "+term.Clean(g.Says()))
+			if e := st.Save(); err == nil {
+				err = e
+			}
+		} else {
+			status, err = eng.Run(ctx)
+		}
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "osm: %v\n", err)
 		}
 		answer = eng.Answer
@@ -538,7 +617,10 @@ func run() int {
 	if *reconFor != "" {
 		res["report"], res["map"] = answer, tl.Extra.Recon.File()
 	}
-	if *review != "" {
+	if *goal != "" {
+		delete(res, "attempts")
+		res["report"], res["rounds"], res["proven"], res["missing"] = answer, g.Round, g.Proven, g.Missing
+	} else if *review != "" {
 		res["report"], res["checked"] = answer, checked
 		if checked {
 			res["draft"] = draft
@@ -570,9 +652,9 @@ func run() int {
 	b, _ := json.Marshal(res)
 	fmt.Println(string(b))
 	switch status {
-	case "solved", "done":
+	case "solved", "done", "met":
 		return 0
-	case "unsolved":
+	case "unsolved", "unproven", "stuck", "limit":
 		return 1
 	}
 	return 2
