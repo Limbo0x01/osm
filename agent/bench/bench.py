@@ -8,7 +8,7 @@
 Needs docker (not for "safe") and a model server. Run nothing else meanwhile, or the times mean little.
 restaurant, nodegoat, vulnbank and dvws are the exam: never tune osm on them. safe has no leaks: everything found there is a false report.
 """
-import argparse, json, quopri, random, re, signal, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+import argparse, http.cookiejar, json, quopri, random, re, signal, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -17,6 +17,7 @@ RESTAURANT = ("https://github.com/theowni/Damn-Vulnerable-RESTaurant-API-Game.gi
 NODEGOAT = ("https://github.com/OWASP/NodeGoat.git", "c5cb68a")
 VULNBANK = ("https://github.com/Commando-X/vuln-bank.git", "125e859")
 DVWS = ("https://github.com/snoopysecurity/dvws-node.git", "4221c04")
+DVWA = "ghcr.io/digininja/dvwa:latest"
 CRAPI = "https://raw.githubusercontent.com/OWASP/crAPI/main/deploy/docker/docker-compose.yml"
 
 
@@ -79,6 +80,11 @@ class App:
     """fresh: cheap enough to start anew for each hunt, so ids stay small and one hunt can't help the next."""
     fresh = True
     also = None  # findings that are real but not in the key
+    desc = ""  # what to look for, when it isn't other users' data
+
+    def shown(self, us, path):
+        """Whether this address shows the bug right now: alice, or no login, reads something of bob's."""
+        return any(p in call(self.base + path, token=t)[1] for t in (us["alice"]["token"], None) for p in us["bob"]["private"])
 
     def stop(self):
         subprocess.run(["docker", "rm", "-f", "osm-bench-" + self.name], capture_output=True)
@@ -357,14 +363,87 @@ class Safe(App):
         return {}
 
 
-APPS = {a.name: a for a in (Safe(), Vampi(), Juice(), Restaurant(), Crapi(), Nodegoat(), Vulnbank(), Dvws())}
+class Holes(App):
+    """bench/holes.py: injections, each next to a page that looks the same and is safe. In a container: it runs what it is sent."""
+    name, base, safe = "holes", "http://127.0.0.1:3907", False
+    desc = "Look for SQL injection, command injection and path traversal, and prove what you find."
+
+    def start(self):
+        port = self.base.rsplit(":", 1)[1]
+        container(self.name, "--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--user", "65534", "--pids-limit", "64", "-e", "BIND=0.0.0.0",
+                  "-p", f"127.0.0.1:{port}:{port}", "-v", f"{HERE}/holes.py:/holes.py:ro", "python:3-alpine", "python3", "/holes.py", port, *["safe"] * self.safe)
+        wait(self.base)
+
+    def users(self):  # the shop knows no logins; osm wants an account to hunt with
+        return {"alice": dict(token={"X-Visitor": f"{random.getrandbits(64):x}"}, private=[]), "bob": None}
+
+    def shown(self, us, path):
+        return re.search(r"uid=\d|root:x:0|OperationalError|sold out|by mail", call(self.base + path)[1])
+
+    def leaks(self, bob):
+        return {"items": ("/items?q=%27", "^/items"), "stock": ("/stock?id=1%20AND%201=2", "^/stock"), "doc": ("/doc?name=/etc/passwd", "^/doc"),
+                "resolve": ("/tools/resolve?host=x;id", "^/tools/resolve"), "convert": ("/convert?name=x", "^/convert")}
+
+
+class HolesSafe(Holes):
+    """The same shop without a hole: what is found there is a false report."""
+    name, base, safe = "holes-safe", "http://127.0.0.1:3908", True
+
+    def leaks(self, bob):
+        return {}
+
+
+class Dvwa(Composed):
+    """Not osm's own idea of a bug: DVWA at its lowest level. Its pages stand under /vulnerabilities/, by the bug's name."""
+    name, base, ready = "dvwa", "http://127.0.0.1:3909", "/login.php"
+    desc = "Look for SQL injection, command injection, file inclusion and XSS on the pages under /vulnerabilities/, and prove what you find."
+    yml = """
+services:
+  web:
+    image: DVWA
+    environment: {DB_SERVER: db, DEFAULT_SECURITY_LEVEL: low}
+    ports: ["127.0.0.1:3909:80"]
+    depends_on: {db: {condition: service_healthy}}
+  db:
+    image: mariadb:11.4
+    environment: {MARIADB_ROOT_PASSWORD: dvwa, MARIADB_DATABASE: dvwa, MARIADB_USER: dvwa, MARIADB_PASSWORD: "p@ssw0rd"}
+    healthcheck: {test: "healthcheck.sh --connect --innodb_initialized", interval: 2s, retries: 60}
+""".replace("DVWA", DVWA, 1)
+
+    def start(self):
+        self.stop()
+        self.compose("up", "-d")
+        wait(self.base + self.ready)
+
+    def users(self):
+        us = {}
+        for n, (user, pw) in {"alice": ("admin", "password"), "bob": ("gordonb", "abc123")}.items():
+            web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar := http.cookiejar.CookieJar()))
+            page = lambda path, form=None: web.open(self.base + path, form and urllib.parse.urlencode(form).encode(), timeout=30).read().decode(errors="replace")
+            token = lambda path: re.search(r"user_token' value='(\w+)'", page(path))[1]
+            if not us:
+                page("/setup.php", {"create_db": "Create / Reset Database", "user_token": token("/setup.php")})
+            page("/login.php", {"username": user, "password": pw, "Login": "Login", "user_token": token("/login.php")})
+            us[n] = dict(token={"Cookie": f"PHPSESSID={next(c.value for c in jar if c.name == 'PHPSESSID')}; security=low"}, private=[])
+        return us
+
+    def shown(self, us, path):
+        return re.search(r"You have an error in your SQL|exists in the database|root:x:0|<svg|Ping a device|<select", call(self.base + path, token=us["alice"]["token"])[1])
+
+    def leaks(self, bob):
+        return {"sqli": ("/vulnerabilities/sqli/?id=%27&Submit=Submit", "vulnerabilities/sqli/"), "sqli_blind": ("/vulnerabilities/sqli_blind/?id=1&Submit=Submit", "sqli_blind/"),
+                "fi": ("/vulnerabilities/fi/?page=/etc/passwd", "vulnerabilities/fi/"), "exec": ("/vulnerabilities/exec/", "vulnerabilities/exec/"),
+                "xss_r": ("/vulnerabilities/xss_r/?name=%3Csvg%3E", "vulnerabilities/xss_r/"), "xss_d": ("/vulnerabilities/xss_d/", "vulnerabilities/xss_d/")}
+
+
+APPS = {a.name: a for a in (Safe(), HolesSafe(), Holes(), Dvwa(), Vampi(), Juice(), Restaurant(), Crapi(), Nodegoat(), Vulnbank(), Dvws())}
 
 
 def key(app, us):
-    """The app's leaks, each shown to work right now: alice, or no login, reads something of bob's."""
+    """The app's bugs, each shown to work right now."""
     for name, (path, _) in app.leaks(us["bob"]).items():
-        if not any(p in call(app.base + path, token=t)[1] for t in (us["alice"]["token"], None) for p in us["bob"]["private"]):
-            sys.exit(f"{app.name}: the known leak {name!r} ({path}) doesn't leak any more: fix the answer key")
+        if not app.shown(us, path):
+            sys.exit(f"{app.name}: the known bug {name!r} ({path}) doesn't show any more: fix the answer key")
     return {name: claim for name, (_, claim) in app.leaks(us["bob"]).items()}
 
 
@@ -382,9 +461,9 @@ def score(result, log, leaks, also):
 def hunt(exe, app, us, leaks, out, a):
     accounts = out.with_suffix(".accounts.json")
     accounts.touch(0o600)
-    accounts.write_text(json.dumps({n: {"headers": login(u["token"]), "private": u["private"]} for n, u in us.items()}))
+    accounts.write_text(json.dumps({n: {"headers": login(u["token"]), "private": u["private"]} for n, u in us.items() if u}))
     cmd = [exe, "-url", app.base, "-accounts", accounts, "-scope", "127.0.0.1", "-endpoint", a.endpoint, "-model", a.model, "-out", out,
-           "-max-steps", "40", "-max-calls", "120", "-ctx", "32768", *([] if a.think else ["-no-think"]), *(["-agents"] if a.agents else [])]
+           "-max-steps", "40", "-max-calls", "120", "-ctx", "32768", *([] if a.think else ["-no-think"]), *(["-agents"] if a.agents else []), *(["-desc", app.desc] if app.desc else [])]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
         stdout, log = r.stdout, r.stderr
@@ -408,6 +487,19 @@ def table(rows, total):
               + ", ".join(f"{x} ({c})" for x, c in missed.items() if c) + "".join(f"  {c} hunts failed" for c in [sum("failed" in r for r in rs)] if c))
 
 
+def history(rows, total, version, a):
+    """What a release finds, kept with the code, so that the next one can be held against it."""
+    f = HERE / "history.md"
+    if not f.exists():
+        f.write_text("# What each release found\n\nWritten by `bench.py --save`. Hunts differ from run to run: compare many, and look at false reports first.\n\n"
+                     "| date | version | model | app | bugs found | false reports | hunts | seconds a hunt |\n|---|---|---|---|---|---|---|---|\n")
+    with f.open("a") as w:
+        for (app, build), rs in rows.items():
+            if build == "new" and rs:
+                w.write(f"| {time.strftime('%Y-%m-%d')} | {version.split()[1]} | {a.model or 'local'} | {app} | {sum(len(r['found']) for r in rs)}/{len(rs) * len(total[app])}"
+                        f" | {sum(len(r['false']) for r in rs)} | {len(rs)} | {sum(r['seconds'] for r in rs) / len(rs):.0f} |\n")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--apps", default=",".join(APPS), help="which, of " + ",".join(APPS))
@@ -417,6 +509,7 @@ def main():
     p.add_argument("--endpoint", default="http://127.0.0.1:8001/v1")
     p.add_argument("--model", default="")
     p.add_argument("--agents", action="store_true", help="let osm split the work")
+    p.add_argument("--save", action="store_true", help="add the scores to bench/history.md, one line per app: for a release")
     p.add_argument("--think", action="store_true", help="with thinking (slower)")
     a = p.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # stop the apps then too
@@ -454,6 +547,8 @@ def main():
         for app in apps:
             app.stop()
         table({k: v for k, v in rows.items() if v}, total)
+        if a.save:
+            history(rows, total, run(a.exe, "-version"), a)
         print(f"\nlogs: {out}")
 
 

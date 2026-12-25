@@ -87,9 +87,12 @@ The model doesn't decide what counts as a bug. osm checks the evidence itself:
 | **Changing another user's data** | the attacker's request changes a harmless field on the owner's page, then osm puts the old value back |
 | **XSS** | the page [runs a script](#prove-xss-and-ssrf) in a real browser, with a result only osm knows |
 | **SSRF, XXE** | the target's server calls a one-time address |
+| **SQL injection** | the page [follows conditions](#prove-injections) osm makes true and false, or answers as late as osm says |
+| **Command execution** | the server's shell multiplies two numbers of osm's, or waits as long as osm says |
+| **File reading** | `/etc/passwd` or `win.ini` comes back, and a name that doesn't exist brings nothing like it |
 | **CTF flags** | the flag stands in a command's real output |
 
-It looks for other bugs too, with **94 playbooks** (SQLi, SSTI, JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
+It looks for other bugs too, with **94 playbooks** (SSTI, JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
 see [`agent/skills`](../agent/skills)). Those it reports as leads for you to confirm.
 
 **It picks the playbook itself.** Ask for "sqli in the search" and the steps come with your question. When an answer shows something
@@ -163,7 +166,8 @@ XSS in the same hunt share its steps, and XSS then comes too short.
 We wrote these companies, around the method osm follows, so this shows that the method works and not how much it finds at a real one. osm also
 asks far more questions and takes two to three minutes. Run it: `python3 agent/bench/recon.py --runs 6`.
 
-Run it yourself: `python3 agent/bench/bench.py -n 3` (needs Docker and a model server).
+Run it yourself: `python3 agent/bench/bench.py -n 3` (needs Docker and a model server). `--save` keeps the scores in `agent/bench/history.md`, so
+that releases can be compared.
 `python3 agent/bench/chat.py` checks the chat with everyday questions; `--caido PROGRAM` runs a whole hunt through a throwaway Caido.
 `--tools` gives it ten jobs in which one program's output has to go into the next, against a small local shop with planted answers.
 
@@ -560,6 +564,16 @@ request with a value only osm knows, looks at the owner's page, and puts the old
 - Any other request as a test account that may change something (POST, PUT, PATCH, DELETE) asks as well, in every mode.
   `[ always ]` allows those for this chat, until you change the mode. Shell commands still run freely in `yolo`, and a
   one-shot run has nobody to ask: use `/mode auto` or `/mode ask` on a target where that matters.
+
+### Prove injections
+
+Ask "find SQL injection on http://127.0.0.1:8000". The model says where a value may reach the database, a shell or a file; osm writes
+every payload itself, so none of them reads data, changes anything or runs more than a multiplication or a wait. One proof takes up to 45
+requests at your `/rules rate`.
+- **SQL**: six conditions in a row, true and false in turn and with new numbers each time, must decide what the page shows. Blind ones
+  are timed: 4 seconds, 0, 6, 0 and 4 again. Checked on MariaDB, PostgreSQL and SQLite.
+- "Not proven" doesn't mean safe: a filter may stand in the way, or the value may go into a part of the query osm doesn't try, such as a
+  sort order. What the model finds by hand there is a lead.
 
 ### Prove XSS and SSRF
 

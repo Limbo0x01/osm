@@ -431,7 +431,7 @@ func (c *chat) prompt() (text string, ok bool) {
 			c.drawPrompt()
 			continue
 		case term.CtrlO:
-			c.toggleView(c.sel)
+			c.toggleView(-1)
 			c.drawPrompt()
 			continue
 		case term.CtrlB:
@@ -1603,7 +1603,7 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 			case c.answer != nil && !isMouse(k.Code):
 				// other keys don't reach the input line while a call waits (clicks, copies and scrolling do)
 			case k.Code == term.CtrlO:
-				c.toggleView(c.sel)
+				c.toggleView(-1)
 			case k.Code == term.CtrlB:
 				c.navView(-1)
 			case k.Code == term.CtrlN:
@@ -1661,7 +1661,8 @@ func (c *chat) allow(ctx context.Context, tool, input string) bool {
 	c.mu.Unlock()
 	// a request as a test account that may change something on the target asks in every mode, until the user allows them
 	// for this conversation. prove_change writes to another account's data: always.
-	change := tool == "prove_change" || c.eng.Tools.Acts(tool, input) || tools.Guesses(tool, input) || tool == "request_as" && !c.eng.Tools.ReadOnly(tool, input)
+	change := tool == "prove_change" || c.eng.Tools.Acts(tool, input) || tools.Guesses(tool, input) || tool == "request_as" && !c.eng.Tools.ReadOnly(tool, input) ||
+		tool == "prove_injection" && !strings.HasPrefix(input, "GET ")
 	switch {
 	case change && tool == "request_as" && changes,
 		!change && (mode == "yolo" || mode == "plan"), // plan: the tools let only reads through
@@ -2372,6 +2373,9 @@ func (c *chat) jump(dir int) {
 func (c *chat) toggleView(i int) {
 	c.vmu.Lock()
 	defer c.vmu.Unlock()
+	if i < 0 { // the one Ctrl+O acts on
+		i = c.sel
+	}
 	if i < 0 || i >= len(c.views) {
 		return
 	}
