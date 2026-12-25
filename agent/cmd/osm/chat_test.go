@@ -2025,7 +2025,7 @@ func TestNoModelServerSaysWhatToDo(t *testing.T) {
 	r.start()
 	r.typeKeys("hello\r")
 	r.waitFor(t, "connection refused")
-	r.waitFor(t, "start the model server, /models to pick another, or /connect a provider")
+	r.waitFor(t, "start the model server, /models to pick another, or /connect openrouter for free models")
 	r.exit(t)
 }
 

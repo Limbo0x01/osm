@@ -1265,6 +1265,9 @@ func (c *chat) models(only string) {
 		} else if e.New {
 			g += "  (found running)"
 		}
+		if e.Free {
+			g += "  free"
+		}
 		it := term.Item{Group: g, Label: e.ID, Value: e.Provider + "/" + e.ID,
 			Now: e.Provider == prov && e.ID != "" && (e.ID == id || id == "" && served[prov] == 1)}
 		if e.Name != e.ID {
@@ -1323,6 +1326,9 @@ func (c *chat) models(only string) {
 		c.save(use)
 	}
 	c.say(term.Green, "model: "+pick.Value+note)
+	if found[pick.Value].Free {
+		c.say(term.Yellow, "a free model: requests per day are limited, and its host may keep or train on what you send. Keep private targets and unreported bugs out of it.")
+	}
 	if len(c.msgs) > 0 {
 		c.tell("You now run on the model " + pick.Value)
 	}
@@ -2147,7 +2153,7 @@ func (c *chat) job(msg string) {
 	case r.err != nil:
 		c.say(term.Red, r.err.Error())              // the model client names the server in every error
 		if errors.Is(r.err, syscall.ECONNREFUSED) { // a first run with no model server started yet, most often
-			c.say(term.Dim, "nothing runs there: start the model server, /models to pick another, or /connect a provider")
+			c.say(term.Dim, "nothing runs there: start the model server, /models to pick another, or /connect openrouter for free models")
 		}
 	case r.stop == "killed" && ctx.Err() != nil:
 		c.say(term.Dim, "stopped ("+c.stopKey+")")

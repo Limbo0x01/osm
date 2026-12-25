@@ -261,3 +261,41 @@ func TestUpdateKeepsOthersChanges(t *testing.T) {
 		t.Fatalf("file changed: %s", b)
 	}
 }
+
+func TestFreeModelsComeFirst(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":[{"id":"a/paid"},{"id":"b/x:free"},{"id":"openrouter/free"},{"id":"a/y:free"}]}`))
+	}))
+	defer srv.Close()
+	old := Presets
+	defer func() { Presets = old }()
+	Presets = nil
+	var got []string
+	for _, e := range Discover(context.Background(), &Config{Provider: map[string]Provider{"p": {Options: Options{BaseURL: srv.URL}}}}, nil) {
+		if e.Free != (e.ID != "a/paid") {
+			t.Fatalf("free: %+v", e)
+		}
+		got = append(got, e.ID)
+	}
+	if want := []string{"openrouter/free", "a/y:free", "b/x:free", "a/paid"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// OpenRouter lists its models to anyone, so the list alone says nothing about the key.
+func TestCheckRefusesAWrongOpenRouterKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/openrouter.ai/v1/key" && r.Header.Get("Authorization") != "Bearer good" {
+			w.WriteHeader(401)
+			return
+		}
+		w.Write([]byte(`{"data":[{"id":"openrouter/free"}]}`))
+	}))
+	defer srv.Close()
+	for key, ok := range map[string]bool{"good": true, "bad": false} {
+		_, err := Check(context.Background(), Provider{Options: Options{BaseURL: srv.URL + "/openrouter.ai/v1", APIKey: key}})
+		if (err == nil) != ok {
+			t.Fatalf("key %s: %v", key, err)
+		}
+	}
+}

@@ -177,6 +177,9 @@ func names(c *Config) []string {
 	return ns
 }
 
+// freeRouter is OpenRouter's id for "any free model that is up": it outlives the single free models, so it comes first.
+const freeRouter = "openrouter/free"
+
 // Entry is one pickable model. Offline: the provider's server didn't answer (an Entry with no ID stands for a
 // provider that is offline and lists no models).
 type Entry struct {
@@ -184,11 +187,12 @@ type Entry struct {
 	Context                 int
 	Offline                 bool
 	Why                     string // Offline: what went wrong
+	Free                    bool   // OpenRouter's free models: rate-limited, and their hosts may log what they are sent
 	New                     bool   // a local server found on a usual port (Presets), not in the config yet
 }
 
 // Discover asks every provider, in parallel and for at most 2 s each, which models it serves, and merges them with
-// the configured ones; local servers that answer on a usual port join as New. Sorted by provider, then id.
+// the configured ones; local servers that answer on a usual port join as New. Sorted by provider, free models first, then id.
 func Discover(ctx context.Context, c *Config, hc *http.Client) []Entry {
 	if hc == nil {
 		hc = http.DefaultClient
@@ -223,6 +227,7 @@ func Discover(ctx context.Context, c *Config, hc *http.Client) []Entry {
 		}
 		for i := range es {
 			es[i].URL = p.Options.BaseURL
+			es[i].Free = es[i].ID == freeRouter || strings.HasSuffix(es[i].ID, ":free")
 		}
 		mu.Lock()
 		out = append(out, es...)
@@ -244,6 +249,12 @@ func Discover(ctx context.Context, c *Config, hc *http.Client) []Entry {
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Provider != out[j].Provider {
 			return out[i].Provider < out[j].Provider
+		}
+		if out[i].Free != out[j].Free {
+			return out[i].Free
+		}
+		if out[i].Free && (out[i].ID == freeRouter) != (out[j].ID == freeRouter) {
+			return out[i].ID == freeRouter
 		}
 		return out[i].ID < out[j].ID
 	})
@@ -355,5 +366,11 @@ func Check(ctx context.Context, p Provider) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	ms, err := serves(ctx, http.DefaultClient, p)
+	if err == nil && strings.Contains(p.Options.BaseURL, "openrouter.ai/") { // its model list is public: /key tells a wrong key
+		p.Options.BaseURL = strings.TrimSuffix(p.Options.BaseURL, "/")
+		if err = serverGet(ctx, p, nil, "/v1/key", &struct{}{}); err != nil {
+			return 0, fmt.Errorf("key not accepted, %v", err)
+		}
+	}
 	return len(ms), err
 }
