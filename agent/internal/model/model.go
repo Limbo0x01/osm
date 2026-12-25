@@ -134,6 +134,14 @@ var answered sync.Map
 
 var errCut = errors.New("the stream ended before the reply finished")
 
+// errGarbled: llama-server could not parse what the model wrote (a tool call gone wrong) and says HTTP 500. The next
+// reply is another one, so it is asked again at once.
+var errGarbled = errors.New("the model's reply was garbled")
+
+func garbled(b []byte) bool {
+	return bytes.Contains(b, []byte("output that does not match the expected"))
+}
+
 // again: err may pass with time. after: the wait the server named, -1 = none.
 type again struct {
 	err   error
@@ -218,7 +226,7 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 			answered.Store(c.URL, true)
 			return rep, nil
 		}
-		if errors.Is(err, errCut) { // every try costs the whole reply again
+		if errors.Is(err, errCut) || errors.Is(err, errGarbled) { // every try costs the whole reply again
 			cuts++
 		}
 		if !errors.As(err, &a) || try == busyTries || cuts > 2 {
@@ -272,6 +280,9 @@ func (c *Client) send(ctx context.Context, hc *http.Client, body []byte) (Reply,
 			return Reply{}, c.dropped(ctx, fmt.Errorf("model server: %w: %w", errCut, err))
 		}
 		if resp.StatusCode != 200 {
+			if garbled(raw) {
+				return Reply{}, again{fmt.Errorf("model server: %w: HTTP %d: %.300s", errGarbled, resp.StatusCode, raw), 0}
+			}
 			err := fmt.Errorf("model server: HTTP %d: %.300s", resp.StatusCode, raw)
 			if slices.Contains([]int{429, 502, 503, 529}, resp.StatusCode) {
 				after := time.Duration(-1)
@@ -343,6 +354,9 @@ func (c *Client) readStream(r io.Reader) (Reply, error) {
 			return rep, fmt.Errorf("model server: bad stream chunk: %.300s", data)
 		}
 		if len(ch.Error) > 0 && string(ch.Error) != "null" {
+			if garbled(ch.Error) {
+				return rep, again{fmt.Errorf("model server: %w: %.300s", errGarbled, ch.Error), 0}
+			}
 			return rep, fmt.Errorf("model server: %.300s", ch.Error)
 		}
 		got = true

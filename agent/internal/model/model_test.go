@@ -391,6 +391,36 @@ func TestBusyServerIsAskedAgain(t *testing.T) {
 	}
 }
 
+// A reply llama-server can't parse is asked for again, streamed or not, but not for ever.
+func TestGarbledReplyIsAskedForAgain(t *testing.T) {
+	const bad = `{"error":{"code":500,"message":"The model produced output that does not match the expected peg-native format","type":"server_error"}}`
+	for _, stream := range []bool{false, true} {
+		for fails, ok := range map[int]bool{2: true, 9: false} {
+			n := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if n++; n > fails {
+					w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"hi"}}]}`))
+				} else if stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					io.WriteString(w, "data: "+bad+"\n\n")
+				} else {
+					w.WriteHeader(500)
+					io.WriteString(w, bad)
+				}
+			}))
+			c := &Client{URL: srv.URL}
+			if stream {
+				c.Stream = func(bool, string) {}
+			}
+			rep, err := c.Chat(context.Background(), []Msg{{Role: "user", Content: "hello"}}, nil, Params{})
+			srv.Close()
+			if n != 3 || (err == nil) != ok || ok && rep.Msg.Content != "hi" {
+				t.Errorf("stream %v, %d fails: asked %d times, %v", stream, fails, n, err)
+			}
+		}
+	}
+}
+
 // A server that worked and then goes down, also in the middle of a reply, is waited for; one that never answered isn't.
 func TestRestartedServerIsWaitedFor(t *testing.T) {
 	old := busyWait
