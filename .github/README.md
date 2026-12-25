@@ -24,6 +24,7 @@
   <a href="#what-it-can-prove">What it proves</a> ·
   <a href="#how-well-it-finds-access-bugs">Results</a> ·
   <a href="#recon">Recon</a> ·
+  <a href="#the-graph">Graph</a> ·
   <a href="#use-it">Manual</a> ·
   <a href="#safety-what-the-agent-can-and-cant-touch">Safety</a> ·
   <a href="#questions">Questions</a> ·
@@ -107,9 +108,9 @@ see [`agent/skills`](../agent/skills)). Those it reports as leads for you to con
 ### See the attack surface
 
 <p align="center">
-  <a href="#recon"><img src="../agent/dashbaord/docs/img/1-everything.png" alt="osm's attack surface graph: domains, subdomains, addresses, ports and URLs as a map" width="100%"></a>
+  <a href="#the-graph"><img src="../agent/dashbaord/docs/img/1-everything.png" alt="osm's attack surface graph: domains, subdomains, addresses, ports and URLs as a map" width="100%"></a>
   <br>
-  <sub><code>/graph acme.test</code> shows the recon map as a graph that grows while the agent works. Here a large one from its benchmark, with made-up companies.</sub>
+  <sub><code>/graph acme.test</code> shows the recon map as a graph that grows while the agent works. Here a large one from its benchmark, with made-up companies. <a href="#the-graph">How to use it</a>.</sub>
 </p>
 
 ## How well it finds access bugs
@@ -194,7 +195,7 @@ cd osm/agent
 ```
 
 `setup.sh` installs bubblewrap, prlimit, passt and nftables if they're missing. On Ubuntu 24.04 and later it also adds the AppArmor
-rule bubblewrap needs there; this affects only bubblewrap. Then it builds osm and its [graph](#recon) (for which it installs a C++ compiler, cmake and SQLite if they're missing), links osm as `~/.local/bin/osm` and
+rule bubblewrap needs there; this affects only bubblewrap. Then it builds osm and its [graph](#the-graph) (for which it installs a C++ compiler, cmake and SQLite if they're missing), links osm as `~/.local/bin/osm` and
 copies the bundled playbooks to `~/.osm/skills` and lessons to `~/.osm/lessons`, never over one you already have. It asks for sudo only for the system-wide parts, and it is safe to run again.
 At the end it offers to install the programs [recon](#recon) uses (subfinder, BBOT, Amass, naabu, nmap) if you miss some. `osm -install-tools` does that later.
 
@@ -360,11 +361,65 @@ domains, networks, hosts and how each was found, with the leads still open, in `
   from an answer. A bought company may be theirs and still not in the program: check its rules.
 - Better with keys: `GITHUB_TOKEN` (no rights needed) for code search, and Chaos, GitHub and Shodan keys in subfinder's own config.
 
-**See it as a graph:** `/graph acme.test` (or `osm -graph acme.test`) opens a window, and prints an address for your browser. `/graph` and a space lists the targets you worked on, the latest first. `/graph test-your-pc` opens a made-up graph of 1 million nodes and 5 million edges, to see how fast your computer draws. The graph grows while recon goes on; what
-nobody has shown to be theirs is see-through, what is somebody else's is dark gray. Click a node to see its links, right-click a node (or
-press `C`) to copy its name, then right-click in osm to paste it. Drag a node anywhere: what hangs on it comes along, and it stays there. The right-click menu also
-has **Focus** (only this node and what is around it), **Hide**, **Delete** and **Undo**. Delete takes a node off the graph for good; the agent's memory of it stays.
-The yellow lines of the menu are jobs for the agent. One puts its task on osm's input line, such as `curl shop.acme.test and show me the status, the headers and what it is`; you may change it, and start it with Enter:
+**See it as a graph:** `/graph acme.test`. [Here is how to use it](#the-graph).
+
+The map is also the agent's memory of a target. Name a target in any message and osm opens its map, or starts one if the target is in the scope, and
+tells the model what was tried there, what came back, what was proven and what it concluded, so a new chat goes on instead of starting over. The model
+looks up the rest itself: one asset, a word such as `nginx`, or the whole answer of an earlier call. Several osms can share a map. Targets given only as an IP address aren't remembered yet.
+
+One-shot: `osm -recon acme.test`, with `-scope` to allow looking at hosts. The method follows Jason Haddix's talk
+["Recon like an adversary"](https://www.youtube.com/watch?v=SVfFpVig-nw).
+
+### The graph
+
+`/graph` shows the recon map of a target as a picture that grows while the agent works. You can start the agent's next job from it.
+
+**1. Have a map.** `/recon acme.test` makes one. A target in your `/scope` that you name in a message gets one too.
+
+**2. Open it.**
+
+```
+/graph acme.test              # opens a window, and prints an address for your browser
+/graph                        # then a space: the targets you worked on, the latest first
+/graph test-your-pc           # a made-up graph of 1 million nodes: is this computer fast enough?
+osm -graph acme.test          # without the chat; the jobs below need the chat
+```
+
+`/graph` again closes it. On a server without a screen it prints only the address, and the `ssh -L` command that you run on your own computer to open it there.
+
+**3. Look around.** Drag the background to move, turn the wheel to zoom, press `F` to see everything. Click a node for its details and links. The colors are
+explained at the bottom. What nobody has shown to be theirs is see-through; what is somebody else's, such as a CDN, is dark gray. Drag a node and it stays
+where you put it, with what hangs on it.
+
+**4. Find what matters.**
+
+| Key | |
+|---|---|
+| `/` | find nodes by a part of their name, such as `admin`; Enter or `N` goes to the next one, Esc ends it |
+| `1` `2` `3` `4` | only findings, live hosts, what is in scope, or what is new; the same key again, or `A`, shows all |
+| `W` | color hosts by the work done: untouched, looked at, tested with nothing proven, has a finding |
+| `S` `H` `Del` | with a node picked: focus on it and what is around it, hide it, delete it |
+| `A` `Z` | show all again, undo |
+| `C` | copy the node's name |
+| `M` | animation off or on, for a slow computer; it stays so in every graph |
+
+<p align="center">
+  <img src="../agent/dashbaord/docs/img/3-work.png" alt="The graph of a made-up target after W: untouched hosts are blue, looked at yellow, tested green, those with a finding red" width="85%">
+  <br>
+  <sub>After <code>W</code>: what is still blue, nobody has touched. A made-up target.</sub>
+</p>
+
+"Tested" means at least 5 requests, or one and a conclusion of the agent; it doesn't mean safe. What came since you last had the graph open has a green ring; a
+host that lost its address or stopped answering has an orange one. Delete takes a node off the graph for good; the agent's memory of it stays.
+
+**5. Give the agent a job.** Right-click a node. That copies its name (right-click in osm pastes it) and opens a menu; the yellow lines are jobs.
+
+<p align="center">
+  <img src="../agent/dashbaord/docs/img/2-menu.png" alt="The menu of a host: test this, curl it, find its pages, read its JavaScript, scan with nuclei and more, each with its key" width="85%">
+</p>
+
+A job puts its task on osm's input line, such as `curl support.acme.test and show me the status, the headers and what it is`. Nothing runs yet: change it if you
+like, and press Enter to start it.
 
 | Node | Jobs (and their keys) |
 |---|---|
@@ -375,27 +430,12 @@ The yellow lines of the menu are jobs for the agent. One puts its task on osm's 
 | finding | prove it again (`V`), write the report (`R`) |
 | any of these, also outside your `/scope` | what osm knows of it (`I`); of a host what shares its address (`E`), of a name its subdomains (`D`). These send the target nothing |
 
-| Key | On the graph |
-|---|---|
-| `/` | find nodes by a part of their name, such as `admin`; Enter or `N` goes to the next one, Esc ends it |
-| `1` `2` `3` `4` | only findings, live hosts, what is in scope, or what is new; the same key again, or `A`, shows all |
-| `W` | color hosts by the work done: untouched, looked at, tested with nothing proven, has a finding |
-| `S` `H` `Del` `Z` | focus, hide, delete, undo |
+Only `I`, `E` and `D` in the menu of a host? Then it isn't in your `/scope`.
 
-What came since you last had the graph open has a green ring; a host that lost its address or stopped answering has an orange one. "Tested" means at least 5 requests,
-or one and a conclusion of the agent; it doesn't mean safe.
-On a slow computer press `M`: nothing moves by itself any more, in any graph, until you press it again. While the agent works, the node it tests beats, its calls are
-listed, and pages and proven findings appear as they come. On a server without a screen it
-prints only the address, and the `ssh -L` command that makes it work on your own computer. `setup.sh` and `/update` build it.
+**6. Watch it work.** The node that the agent tests beats, its calls are listed, and pages and proven findings appear as they come.
 
-The agent can ask the map, too: what else shares an address or certificate, what else runs the same software as a host with a finding, which live hosts nobody has tested, and which are gone.
-
-The map is also the agent's memory of a target. Name a target in any message and osm opens its map, or starts one if the target is in the scope, and
-tells the model what was tried there, what came back, what was proven and what it concluded, so a new chat goes on instead of starting over. The model
-looks up the rest itself: one asset, a word such as `nginx`, or the whole answer of an earlier call. Several osms can share a map. Targets given only as an IP address aren't remembered yet.
-
-One-shot: `osm -recon acme.test`, with `-scope` to allow looking at hosts. The method follows Jason Haddix's talk
-["Recon like an adversary"](https://www.youtube.com/watch?v=SVfFpVig-nw).
+You can also ask the agent about the map in plain words: what else shares an address or certificate, what else runs the same software as a host with a
+finding, which live hosts nobody has tested, and which are gone.
 
 ### Prove access bugs with two test accounts
 
@@ -617,6 +657,7 @@ typo.
 | `/scope [targets]`, `/mode [mode]`, `/plan <task>` | what it may touch, what runs without asking, plan first |
 | `/think [level]`, `/steps [N]` | reasoning effort; tool steps per message |
 | `/recon [target]` | map what belongs to a domain, AS number or "company" from public sources; bare: the map so far |
+| `/graph [target]` | [see the map as a live graph](#the-graph); again: closes it |
 | `/accounts` | your test accounts on the target: `add`, `from`, `private`, `renew`, `forget` |
 | `/rules` | what the program asks for: a header, a request rate; where targets can call osm back |
 | `/caido` | connect to Caido, use one of its scopes |
@@ -731,6 +772,7 @@ Run `/doctor` first. It checks the model server, the key, the sandbox, the kill 
 | `not run: the model server … --tools` | restart `llama-server` without `--tools` |
 | every job stops at once | delete `~/.osm/KILL` |
 | a copy doesn't reach the clipboard | install `xclip` or `wl-copy`; `/clip` shows the last copy |
+| `the graph isn't built yet` | run `agent/setup.sh` once, in the folder you cloned osm into |
 | a new command says "unknown command" | restart osm after updating |
 
 ## Questions
