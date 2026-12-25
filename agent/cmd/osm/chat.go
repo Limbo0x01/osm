@@ -409,7 +409,10 @@ func (c *chat) prompt() (text string, ok bool) {
 			continue
 		}
 		if k.Code == term.Wish {
-			c.wished(k.Text)
+			if c.wished(k.Text) {
+				c.notice = ""
+				return c.submit()
+			}
 			c.drawPrompt()
 			continue
 		}
@@ -1589,7 +1592,9 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 				c.decide(false)
 				cancel()
 			case k.Code == term.Wish:
-				c.wished(k.Text)
+				if c.wished(k.Text) { // next, when this task is done
+					c.queued, c.notice = true, ""
+				}
 			case c.answer != nil && k.Code == term.Rune && strings.ContainsRune("yna", k.Rune):
 				c.answerWith(k.Rune)
 			case c.answer != nil && k.Code == term.Click && c.buttonAt(k.X, k.Y) != 0:

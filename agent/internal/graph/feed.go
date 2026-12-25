@@ -20,6 +20,8 @@ const (
 
 	maxRecords = 8000 // the engine takes 16384
 	maxValue   = 8000 // and strings of 8192 bytes
+
+	maxEndpoints = 40 // a host's, of those that its scripts name: the ones worth a look, not a cloud of them
 )
 
 type record struct {
@@ -73,9 +75,9 @@ func (f *frame) bytes(producer, seq uint64) []byte {
 // feed turns a recon map into frames. It remembers what it gave, so the next call gives only what is new.
 type feed struct {
 	given  map[string]string
-	file   string                // of the map: the evidence is kept there
-	marked map[string]recon.Mark // the same for marks, which the engine forgets when it ends
-	found  map[string]string     // finding -> where it was found; nil: nobody asks
+	file   string            // of the map: the evidence is kept there
+	marked map[string]string // the same for marks, which the engine forgets when it ends
+	found  map[string]string // finding -> where it was found; nil: nobody asks
 }
 
 var kinds = map[string]string{"org": "organization", "domain": "domain", "host": "subdomain", "ip": "ip", "asn": "asn", "range": "network_range",
@@ -136,56 +138,69 @@ func pagesOf(s recon.Step) []string {
 // marks tells the engine how things stand with each node: lines for Picture::mark, only those that changed since the last call.
 func (d *feed) marks(m *recon.Map, since time.Time, inScope func(string) bool) (out [][]byte) {
 	var b []byte
-	put := func(kind, name string, k recon.Mark) {
+	put := func(kind, name string, k recon.Mark, runs recon.Runs) {
 		key := kind + "\t" + name
-		if was, ok := d.marked[key]; kind == "" || ok && was == k || !ok && k == 0 {
+		now := fmt.Sprintf("%d\t%s\t%s", k, line(strings.Join(runs.Guards, ", "), 100), line(strings.Join(runs.Tech, ", "), 200))
+		if was, ok := d.marked[key]; kind == "" || ok && was == now || !ok && now == "0\t\t" {
 			return
 		}
-		d.marked[key] = k
-		if b = fmt.Appendf(b, "%s\t%d\n", strings.ReplaceAll(key, "\n", " "), k); len(b) > 1<<19 {
+		d.marked[key] = now
+		if b = fmt.Appendf(b, "%s\t%s\n", strings.ReplaceAll(key, "\n", " "), now); len(b) > 1<<19 {
 			out, b = append(out, b), nil
 		}
 	}
-	all, kind := m.Marks(since, inScope), map[string]string{}
+	all, runs, kind := m.Marks(since, inScope), m.Runs(), map[string]string{}
+	none := recon.Runs{}
 	for _, a := range m.Assets {
 		if a.Own != recon.No {
 			kind[a.Name] = kinds[a.Kind]
-			put(kinds[a.Kind], a.Name, all[a.Name])
+			put(kinds[a.Kind], a.Name, all[a.Name], runs[a.Name])
 		}
 	}
 	for _, a := range m.Assets { // the names between, as in frames, and ports, which are where their host is
 		for n := above(a.Name); a.Kind == "host" && inScope != nil && kind[recon.Apex(a.Name)] != "" && strings.Count(n, ".") > strings.Count(recon.Apex(a.Name), "."); n = above(n) {
 			if kind[n] == "" {
-				put("subdomain", n, map[bool]recon.Mark{true: recon.InScope, false: recon.Outside}[inScope(n)])
+				put("subdomain", n, map[bool]recon.Mark{true: recon.InScope, false: recon.Outside}[inScope(n)], none)
 			}
 		}
 		for _, n := range a.Notes {
 			for _, pre := range []string{recon.OpenPorts, recon.ShodanPorts} {
 				if ports, ok := strings.CutPrefix(n, pre); ok {
 					for _, p := range strings.Split(ports, ", ") {
-						num, _, _ := strings.Cut(p, " ")
-						put("port", a.Name+":"+num, all[a.Name]&recon.Outside)
+						num, what, _ := strings.Cut(p, " ")
+						on := recon.Runs{}
+						if what != "" {
+							on.Tech = []string{what}
+						}
+						put("port", a.Name+":"+num, all[a.Name]&recon.Outside, on)
 					}
 				}
 			}
 		}
 	}
 	first := map[string]bool{}
+	url := func(p, host string, at time.Time) {
+		if p != "" && kind[host] != "" && !first[p] {
+			first[p] = true
+			k := all[host] & recon.Outside
+			if !since.IsZero() && at.After(since) {
+				k |= recon.New
+			}
+			put("url", p, k, none)
+		}
+	}
 	for _, s := range m.Steps {
 		for _, raw := range pagesOf(s) {
-			if p, host := page(raw); p != "" && kind[host] != "" && !first[p] {
-				first[p] = true
-				k := all[host] & recon.Outside
-				if !since.IsZero() && s.Time.After(since) {
-					k |= recon.New
-				}
-				put("url", p, k)
-			}
+			p, host := page(raw)
+			url(p, host, s.Time)
 		}
+	}
+	for _, e := range m.Endpoints(maxEndpoints) {
+		url(e.URL, e.Host, e.Step.Time)
 	}
 	for _, n := range m.Memory {
 		if n.Proven && !since.IsZero() && n.Time.After(since) && kind[n.About] != "" {
-			put("security_finding", line(n.Text, 300), recon.New)
+			put("security_finding", line(n.Text, 300), recon.New, none)
 		}
 	}
 	if len(b) > 0 {
@@ -327,6 +342,23 @@ func (d *feed) frames(m *recon.Map) (out []*frame) {
 				})
 			}
 		}
+	}
+	// What scripts name, and nobody has asked for yet: see-through.
+	for _, e := range m.Endpoints(maxEndpoints) {
+		p, a := e.URL, have[e.Host]
+		if _, asked := d.given["u "+p]; asked || a == nil || kinds[a.Kind] == "" {
+			continue
+		}
+		put("j "+p, "", func() {
+			t, v := node(a)
+			r := record{op: opNode, state: inferred, conf: 60, aType: f.str("url"), a: f.str(p), source: f.str("JavaScript"), scan: f.str(scan), stamp: uint32(max(1, e.Step.Time.Unix()))}
+			f.recs = append(f.recs, r)
+			from := r
+			from.op, from.b, from.rel = opProp, f.str("named in"), f.str(line(strings.SplitN(e.Step.Input, "?", 2)[0], 300))
+			f.recs = append(f.recs, from)
+			r.op, r.aType, r.a, r.bType, r.b, r.rel = opEdge, t, v, r.aType, r.a, f.str("CONTAINS")
+			f.recs = append(f.recs, r)
+		})
 	}
 	// Ports that only Shodan saw, some time ago: nobody has checked them, so they are see-through. After the scans, which know better.
 	for _, a := range m.Assets {

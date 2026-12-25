@@ -10,7 +10,7 @@ import (
 )
 
 // Mark says how things stand with an asset. The graph shows it, so the values are those of dashbaord/engine/src/scene.hpp.
-type Mark uint8
+type Mark uint16
 
 const (
 	Live    Mark = 1 << iota // it answered a request or a scan
@@ -21,6 +21,7 @@ const (
 	Finding                  // a proof tool has proven something there
 	New                      // since the last visit; with Gone: that it went
 	Gone                     // it had an address, or answered, and no longer does
+	Dead                     // it has no address, or nothing answers there: Gone, or it never did
 )
 
 // tries: so many calls to a host count as a test of it; one is enough if the agent also came to a conclusion there.
@@ -28,6 +29,7 @@ const tries = 5
 
 var (
 	saysRE   = regexp.MustCompile(`(?m)^([^\s:]+\.[^\s:]+): (.*)$`) // "a.acme.test: no address", a line of a lookup or a probe
+	downRE   = regexp.MustCompile(`curl: \((?:6|7)\)`)              // no address, nobody listens
 	silentRE = regexp.MustCompile(`(?m)^(No web server on 443 and 80|Not touched, out of scope): (.*)$`)
 )
 
@@ -109,6 +111,7 @@ func (m *Map) marks(since time.Time, inScope func(string) bool) map[string]Mark 
 					}
 				}
 			}
+		case Scripts: // what a request has brought
 		default:
 			on := append(Names(s.Input), Addresses(s.Input)...)
 			for _, n := range on {
@@ -116,6 +119,8 @@ func (m *Map) marks(since time.Time, inScope func(string) bool) map[string]Mark 
 			}
 			if len(on) == 1 && codeRE.MatchString(s.Out) {
 				says(of(on[0]), &of(on[0]).web, true, s.Time)
+			} else if len(on) == 1 && downRE.MatchString(s.Out) {
+				says(of(on[0]), &of(on[0]).web, false, s.Time)
 			}
 		}
 	}
@@ -141,6 +146,8 @@ func (m *Map) marks(since time.Time, inScope func(string) bool) map[string]Mark 
 		answered := slices.ContainsFunc(a.Notes, func(n string) bool { return pageRE.MatchString(n) || strings.HasPrefix(n, OpenPorts) })
 		put(s.gone.IsZero() && (s.web > 0 || s.web == 0 && answered), Live)
 		put(!s.gone.IsZero(), Gone)
+		open := slices.ContainsFunc(a.Notes, func(n string) bool { return strings.HasPrefix(n, OpenPorts) }) // no web server, but something else
+		put(!s.gone.IsZero() || b&Live == 0 && (s.dns < 0 || s.web < 0 && !open), Dead)
 		put(s.looked || s.calls > 0, Looked)
 		put(s.calls >= tries || s.calls > 0 && concluded[a.Name], Tested)
 		put(proven[a.Name], Finding)
@@ -174,6 +181,10 @@ func (a *Asset) tech() map[string]string {
 			put(g[2])
 			if strings.Contains(n, "panel") {
 				put(g[1])
+			}
+		} else if l, ok := strings.CutPrefix(n, RunsOn); ok {
+			for _, x := range strings.Split(l, ", ") {
+				put(x)
 			}
 		} else if ps, ok := strings.CutPrefix(n, OpenPorts); ok {
 			for _, g := range portWhat.FindAllStringSubmatch(ps, -1) {
@@ -287,7 +298,7 @@ func (m *Map) Ask(q, about string) string {
 	return strings.Join(out, "\n")
 }
 
-func sortedKeys(m map[string]bool) (out []string) {
+func sortedKeys[V any](m map[string]V) (out []string) {
 	for k := range m {
 		out = append(out, k)
 	}

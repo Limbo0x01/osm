@@ -16,7 +16,8 @@ struct Live {
     bool pixel = false;                                     // the user wants the look of a 16-bit game
     bool heard = false;                                     // an osm takes wishes
 };
-using Marks = std::unordered_map<u64, u8>; // by the nodes' IDs
+struct Mark { u16 bits = 0; Runs runs; bool operator==(const Mark&) const = default; };
+using Marks = std::unordered_map<u64, Mark>; // by the nodes' IDs
 
 // The nodes whose names hold a text: by rank, in the order of the ranks.
 struct Found {
@@ -45,7 +46,7 @@ public:
     // live takes lines: "n TYPE VALUE" or "l TEXT", with tabs between. from: who says it. Once they are gone, so is it.
     void live(const void* from, std::string_view lines);
     void gone(const void* from) { if (std::lock_guard l(m_); from_ == from) from_ = nullptr, live_ = {{}, {}, live_.count + 1, live_.still, live_.pixel, live_.heard}; }
-    void mark(std::string_view lines); // "TYPE VALUE BITS", with tabs between: replaces what was said about these nodes
+    void mark(std::string_view lines); // "TYPE VALUE BITS GUARD TECH", with tabs between, the last two may be missing: replaces what was said about these nodes
     std::string wish();                // the node that the user wants tested, "TYPE VALUE", once; mostly ""
 
 private:
@@ -53,6 +54,8 @@ private:
     std::string file_; // of the layout
     std::mutex m_;
     std::shared_ptr<const View> view_;
+    struct Alone { u64 id; double asked; std::shared_ptr<const View> view; };
+    std::vector<Alone> alone_; // the views of those who look at one node only, while they do
     Live live_;
     const void* from_ = nullptr;
     Layout layout_; // only build touches it, and only one runs at a time
@@ -76,7 +79,9 @@ private:
     static constexpr Kept kKept[] = {{kStill, &Live::still, "graph-still"}, {kLook, &Live::pixel, "graph-16bit"}};
     bool seen_[std::size(kKept)] = {}; // the file was there at the last answer
 
-    std::shared_ptr<const View> build(u64& at, const Edits& e, const Marks& marks);
+    std::shared_ptr<const View> build(u64& at, const Edits& e, const Marks& marks, std::vector<Alone>& alone);
+    std::shared_ptr<const View> alone(u64 id);
+    void shown(std::shared_ptr<const View> v, const std::vector<Alone>& alone);
     void edit(const Ask& a);
     void load_edits();
     std::string kept_file(const Kept& k) const;

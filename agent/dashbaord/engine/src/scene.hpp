@@ -27,15 +27,15 @@ enum : u32 { kPick = 1, kCoarse = 2, kIfNew = 4,
     kTest = 1 << 16, kCurl = 1 << 19, kPages = 1 << 20, kScripts = 1 << 21, kNuclei = 1 << 22, kPorts = 1 << 23, kTakeover = 1 << 24,
     kNames = 1 << 25, kShared = 1 << 26, kKnown = 1 << 27, kRuns = 1 << 28, kAccess = 1 << 29, kProve = 1 << 30, kReport = 1u << 31 };
 
-// A job goes by its name to the osm that feeds the graph, which puts the task on its input line: cmd/osm/recon.go has the
-// words. on: the nodes it is for. quiet: the target sees nothing of it, so it is also for what is not in the scope.
+// A job goes by its name to the osm that feeds the graph, which puts the task on its input line, or starts it (kScripts):
+// cmd/osm/recon.go has the words. on: the nodes it is for. quiet: the target sees nothing of it, so it is also for what is not in the scope.
 enum : u8 { kOnDomain = 1, kOnSub = 2, kOnIP = 4, kOnUrl = 8, kOnPort = 16, kOnBug = 32, kOnName = kOnDomain | kOnSub, kOnHost = kOnName | kOnIP };
 struct Job { u32 what; const char *name, *text, *key; u8 on; bool quiet; };
 inline constexpr Job kJobs[] = {
     {kTest, "test", "Test this", "T", kOnHost | kOnUrl | kOnPort, false},
     {kCurl, "curl", "Curl it", "U", kOnHost | kOnUrl | kOnPort, false},
     {kPages, "pages", "Find its pages", "P", kOnHost, false},
-    {kScripts, "scripts", "Read its JavaScript", "J", kOnHost | kOnUrl, false},
+    {kScripts, "scripts", "Find JavaScript, endpoints", "J", kOnHost | kOnUrl, false},
     {kAccess, "access", "Test access control", "L", kOnUrl, false},
     {kNuclei, "nuclei", "Scan with nuclei", "X", kOnHost | kOnUrl | kOnPort, false},
     {kPorts, "ports", "Scan its ports", "O", kOnHost, false},
@@ -55,15 +55,17 @@ struct Ask {
     u64 picked, version; // the picked node's ID, or 0. With kIfNew: only if there is a newer picture than version
     int32_t w, h;
     u32 flags, ui; // ui: screen pixels per 100 of the size that text is meant to have; 0 = 100
+    u64 only = 0;  // the ID of a node: this viewer sees nothing but that and what is around it. Like kFocus, but not for the others
 };
-static_assert(sizeof(Ask) == 80);
+static_assert(sizeof(Ask) == 88);
 constexpr u32 kMaxFind = 64; // bytes that may follow an Ask: show the nodes whose names hold them
 
-// What osm says about a node, one byte. The picture shows it; it is not part of the graph.
-enum : u8 { kLives = 1, kInScope = 2, kOutside = 4, kLooked = 8, kTested = 16, kFinding = 32, kNew = 64, kMissing = 128 };
+// What osm says about a node. The picture shows it; it is not part of the graph. kDead: nothing answers there, now or ever.
+enum : u16 { kLives = 1, kInScope = 2, kOutside = 4, kLooked = 8, kTested = 16, kFinding = 32, kNew = 64, kMissing = 128, kDead = 256 };
+constexpr u32 kAbout = 5; // so many words are about the picked node
 
-// Then spots, lines, the picked node's links, the nodes that an agent works on now, words, text. The first 4 words are
-// about the picked node, if there is one; then come `news` lines of what the agent does.
+// Then spots, lines, the picked node's links, the nodes that an agent works on now, words, text. The first kAbout words
+// are about the picked node, if there is one; then come `news` lines of what the agent does.
 struct SceneHead {
     u32 magic, same; // same: nothing new, nothing follows
     u32 spots, lines, links, words, text;
@@ -82,4 +84,4 @@ struct SceneHead {
     u32 rings, pixel; // so many of the spots, the first ones, are no nodes but lie behind them; pixel: the look of a 16-bit game
 };
 static_assert(sizeof(SceneHead) == 200);
-constexpr u32 kSceneMagic = 0x0753474f; // "OGS", 7. Another number for each change of these structs: internal/graph replaces an engine that has another one
+constexpr u32 kSceneMagic = 0x0853474f; // "OGS", 8. Another number for each change of these structs: internal/graph replaces an engine that has another one

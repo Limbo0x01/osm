@@ -39,9 +39,9 @@ const (
 	kindEvents, kindAsk, kindLive, kindMark, kindWish = 1, 3, 4, 5, 6
 	kindDone, kindAnswer, kindScene, kindFail         = 0x81, 0x82, 0x83, 0xff
 
-	sceneMagic = 0x0753474f // kSceneMagic in dashbaord/engine/src/scene.hpp
+	sceneMagic = 0x0853474f // kSceneMagic in dashbaord/engine/src/scene.hpp
 
-	askSize  = 80
+	askSize  = 88
 	maxFind  = 64 // bytes of text to find may follow
 	maxReply = 256 << 20
 )
@@ -231,7 +231,7 @@ type Chat struct {
 // watch sends what is new in the map's file whenever recon has saved it, and passes the user's wishes on. since: the last visit.
 func watch(ctx context.Context, c *conn, file string, since time.Time, chat Chat) {
 	producer, seq := newProducer(), uint64(0)
-	d := &feed{given: map[string]string{}, file: file, marked: map[string]recon.Mark{}, found: map[string]string{}}
+	d := &feed{given: map[string]string{}, file: file, marked: map[string]string{}, found: map[string]string{}}
 	var m *recon.Map
 	marked, scope := false, ""
 	var seen time.Time
@@ -264,7 +264,7 @@ func watch(ctx context.Context, c *conn, file string, since time.Time, chat Chat
 				}
 			}
 			if !c.open() { // perhaps another engine, which knows none
-				d.marked, marked = map[string]recon.Mark{}, false
+				d.marked, marked = map[string]string{}, false
 			}
 			if !marked {
 				marked = true

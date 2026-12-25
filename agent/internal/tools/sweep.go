@@ -464,6 +464,7 @@ func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
 		js := t.pieces(ctx, src)
 		if paths := APIPaths(js); len(paths) > 0 {
 			text = scriptText(src.Path, js, paths)
+			t.keepPaths(u, paths)
 		}
 		code.WriteString(js)
 		s.sentMu.Lock()

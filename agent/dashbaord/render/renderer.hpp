@@ -96,8 +96,13 @@ public:
 
     void pick(double x, double y, bool copy = false) { // the node there, or none
         if (const Spot* s = sprite_at(x, y)) x = shown_[cur_].at.x + s->x / shown_[cur_].at.scale, y = shown_[cur_].at.y + s->y / shown_[cur_].at.scale; // the engine knows only its middle and radius
-        wish_ = kPick, px_ = x, py_ = y, copy_ = copy, menu.clear(), held_ = false;
+        wish_ = kPick, px_ = x, py_ = y, copy_ = copy, open_ = false, menu.clear(), held_ = false;
     }
+    // open is for a double click: the node there is to be seen alone, elsewhere. Once it is known, to_open gives its ID, once.
+    void open(double x, double y) { pick(x, y), open_ = true; }
+    u64 to_open() { return std::exchange(alone_, 0); }
+    u64 only = 0; // this viewer shows that node and what is around it
+    void blocked(double now) { say("the browser blocked the new tab: allow pop-ups here", now + 6); }
     // hit: a node is drawn at this very pixel of the screen, or its middle is 4 away. Which one, the engine knows.
     bool hit(const Eye& c, double x, double y) const {
         const Eye& at = shown_[cur_].at;
@@ -107,7 +112,10 @@ public:
     // grab takes the node at a place, drag moves it as the pointer goes. The engine moves it, so every viewer sees it.
     void grab(double x, double y) { pick(x, y), gx_ = x, gy_ = y, grabbing_ = first_ = true, want_ = false; }
     void drag(double x, double y) { tx_ = x, ty_ = y, want_ = true; }
-    void act(u32 what) { wish_ = what, px_ = py_ = 0, copy_ = false, want_ = held_ = false, menu.clear(), fly_ = what & (kFocus | kShow | kOnly) ? kToAll : what & kNext ? kToPicked : kStay; }
+    void act(u32 what) {
+        if (what == kShow && only) return only = 0, fly_ = kToAll, menu.clear(); // all of it here; what the user hid elsewhere stays so
+        wish_ = what, px_ = py_ = 0, copy_ = false, want_ = held_ = false, menu.clear(), fly_ = what & (kFocus | kShow | kOnly) ? kToAll : what & kNext ? kToPicked : kStay;
+    }
     enum Fly { kStay, kToAll, kToFound, kToPicked };
     Fly to_fly() { return std::exchange(arrived_, kStay); } // what there is to look at now is elsewhere
 
@@ -136,6 +144,7 @@ public:
             fresh |= was != lost;
             const bool right = std::exchange(copying_, false) && !lost;
             found_ = right && head.picked;
+            if (std::exchange(opening_, false) && !lost && head.picked != only) alone_ = head.picked;
             if (right) {
                 menu.clear();
                 for (auto& j : kJobs) if (head.can & j.what) menu.push_back({j.text, j.key, j.what});
@@ -157,6 +166,7 @@ public:
             }
             arrived_ = lost ? kStay : flying_;
             flying_ = kStay;
+            if (std::exchange(arrived_first_, false)) arrived_ = kToAll;
             if (arrived_ == kToFound && !head.found) arrived_ = kStay;
         }
         if (busy_ || (lost && now - heard_ < 1)) return fresh;
@@ -164,13 +174,14 @@ public:
         const Eye& a = asked_;
         bool far = a.w != c.w || a.h != c.h || std::abs(std::log(a.scale / c.scale)) > .14 || std::abs(a.x - c.x) * c.scale > c.w * .12 || std::abs(a.y - c.y) * c.scale > c.h * .12;
         double px = quality * std::min(double(c.w) * c.h, std::max(3e5, std::pow(c.scale * head.extent * 2, 2) * .8)); // of the graph's own area, if that is smaller
-        bool other = far || !since_ || px < asked_px_ * .7 || px > asked_px_ * 1.6 || coarse_ != coarse_asked_ || wish_ || find != asked_find_;
+        bool other = far || !since_ || px < asked_px_ * .7 || px > asked_px_ * 1.6 || coarse_ != coarse_asked_ || wish_ || find != asked_find_ || only != asked_only_;
         if (!other && now - heard_ < .25) return fresh;
-        Ask q{c.x, c.y, c.scale, px, px_, py_, head.picked, head.version, c.w, c.h, wish_ | (coarse_ ? u32(kCoarse) : 0u) | (other ? 0u : u32(kIfNew)), u32(ui_ * 100 + .5f)};
+        Ask q{c.x, c.y, c.scale, px, px_, py_, head.picked, head.version, c.w, c.h, wish_ | (coarse_ ? u32(kCoarse) : 0u) | (other ? 0u : u32(kIfNew)), u32(ui_ * 100 + .5f), only};
+        if (!since_ && only) q.picked = only;
         picking_ = wish_ & kPick, moving_ = wish_ & kMove, flying_ = std::exchange(fly_, kStay);
         if (find != asked_find_ && !flying_ && !find.empty()) flying_ = kToFound;
-        if (wish_ & kAnyJob) say("it is on osm's input line", now + 5);
-        asked_ = c, asked_px_ = px, coarse_asked_ = coarse_, wish_ = 0, busy_ = true, copying_ = std::exchange(copy_, false), asked_find_ = find;
+        if (wish_ & kAnyJob) say(wish_ & kScripts ? "osm was asked to read it" : "it is on osm's input line", now + 5);
+        asked_ = c, asked_px_ = px, coarse_asked_ = coarse_, wish_ = 0, busy_ = true, copying_ = std::exchange(copy_, false), opening_ = std::exchange(open_, false), asked_find_ = find, asked_only_ = only;
         source_.ask(std::string(reinterpret_cast<const char*>(&q), sizeof q) + find);
         return fresh;
     }
@@ -265,7 +276,7 @@ public:
             glDrawArrays(GL_TRIANGLES, 0, 3);
             glEnable(GL_BLEND);
         }
-        words(full, s.at, note, now < until_ ? said_ : "C copies the name");
+        words(full, s.at, note, now < until_ ? said_ : "C copies, double click: alone");
     }
 
     struct Filter { const char *menu, *key, *none; u32 what; };
@@ -304,7 +315,8 @@ private:
     }
     int zoom() const { return head.pixel ? std::max(1, int(std::lround(kPixel * ui_))) : 1; }
     static constexpr double kPixel = 2; // of the screen, for one of the world. The letters are finer: names must be easy to read
-    bool coarse_ = false, coarse_asked_ = false, busy_ = false, copy_ = false, copying_ = false, found_ = false;
+    bool coarse_ = false, coarse_asked_ = false, busy_ = false, copy_ = false, copying_ = false, found_ = false, open_ = false, opening_ = false;
+    u64 alone_ = 0, asked_only_ = 0;
     u32 wish_ = 0;
     std::string asked_find_;
     const char* said_ = ""; // beside the picked node, until then
@@ -315,7 +327,9 @@ private:
     std::vector<Spot> beats_, near_; // near_: what is drawn, if it is few enough to grab one
     double gx_ = 0, gy_ = 0, tx_ = 0, ty_ = 0, ox_ = 0, oy_ = 0; // where it was grabbed, where it shall go, and the node's place from the pointer
     bool grabbing_ = false, held_ = false, want_ = false, first_ = false, picking_ = false, moving_ = false;
+    bool arrived_first_ = false;
     Fly fly_ = kStay, flying_ = kStay, arrived_ = kStay;
+    static constexpr u32 kSilent = 0x2b3039; // View::kNoAnswer
     static constexpr float kRow = 24;
     float menu_w() const { return head.pixel ? 270 : 216; }
     float menu_x_ = 0, menu_y_ = 0;
@@ -334,6 +348,7 @@ private:
         u64 all = sizeof h + (u64(h.spots) + h.live) * sizeof(Spot) + (u64(h.lines) + h.links) * sizeof(Line) + u64(h.words) * sizeof(Word) + h.text;
         if (h.magic != kSceneMagic || all != s.size()) return false;
         if (h.same) return true;
+        if (only && h.focus && !head.focus) arrived_first_ = true; // it was not made yet, and all was shown
         fresh = true, head = h, still = calm || h.still, since_ = moving_ ? now - .2 : now, cur_ = !cur_; // what is dragged doesn't fade in
         Shown& n = shown_[cur_];
         n.at = {h.x, h.y, h.scale, 1, 1}, n.nspots = h.spots, n.nlines = h.lines;
@@ -374,10 +389,10 @@ private:
         // opt: size, alpha, least and largest radius. to: the picture's size, 1 = a frame around a node, pixels per pixel of art.
         const std::string size = "float half_of(float r,bool art){ return r>=" + std::to_string(kArtFrom) + ".&&art?8.:r<.8?.5:r<1.4?1.:r<2.6?2.5:r<4.5?3.5:r<7.?5.5:7.5; }";
         pixel_.spot = program(("layout(location=0) in vec3 a; layout(location=1) in vec4 c; uniform vec4 cam; uniform vec4 opt; uniform vec4 to; flat out vec4 k; flat out int art; flat out float n;" + size +
-                         "const int kind[8]=int[8](0x22d3ee,0x2dd4bf,0x3b82f6,0xa855f7,0x6d83b8,0x94a3b8,0xff3b5c,0xffc247);"
-                         "void main(){ ivec3 q=ivec3(c.rgb*255.+.5); int id=q.r<<16|q.g<<8|q.b; art=-1; for(int i=0;i<8;i++) if(kind[i]==id) art=i; if(id==0xfb923c) art=6;"
+                         "const int kind[9]=int[9](0x22d3ee,0x2dd4bf,0x3b82f6,0xa855f7,0x6d83b8,0x94a3b8,0xff3b5c,0xffc247,0x2b3039);"
+                         "void main(){ vec3 c2=c.rgb; ivec3 q=ivec3(c.rgb*255.+.5); int id=q.r<<16|q.g<<8|q.b; art=-1; for(int i=0;i<9;i++) if(kind[i]==id) art=i; if(art==8) c2=vec3(.62,.66,.72); if(id==0xfb923c) art=6;"
                          "float r=clamp(a.z*opt.x,opt.z,opt.w); if(to.w>0.) r=8.; n=2.*half_of(r,art>=0); if(n!=16.) art=-1; if(to.z>0.) art=-2,n=2.*floor(r)+4.;"
-                         "vec2 p=((a.xy*cam.xy+cam.zw)*.5+.5)*to.xy; float z=max(to.w,1.); p=floor(p)+fract(n*z*.5); gl_Position=vec4(p/to.xy*2.-1.,0,1); gl_PointSize=n*z; k=vec4(c.rgb,c.a*opt.y); }").c_str(),
+                         "vec2 p=((a.xy*cam.xy+cam.zw)*.5+.5)*to.xy; float z=max(to.w,1.); p=floor(p)+fract(n*z*.5); gl_Position=vec4(p/to.xy*2.-1.,0,1); gl_PointSize=n*z; k=vec4(art==8?c2:c.rgb,c.a*opt.y); }").c_str(),
                         "precision highp usampler2D; flat in vec4 k; flat in int art; flat in float n; uniform usampler2D f; out vec4 o;"
                         "vec3 tone(int i){ return i==1?k.rgb*vec3(.04,.04,.1)+vec3(.02,.02,.05):i==2?k.rgb*vec3(.34,.36,.5)+vec3(.02,.0,.06):i==3?k.rgb*vec3(.66,.68,.78):i==4?k.rgb:mix(k.rgb,vec3(1,1,.94),.68); }"
                         "const vec3 own[6]=vec3[6](vec3(1,.88,.4),vec3(.94,.88,.74),vec3(.5,.29,.16),vec3(1,.78,.25),vec3(.31,.36,.8),vec3(.18,.19,.5));" // y l b g v u
@@ -505,9 +520,9 @@ private:
         const u32 faint = head.pixel ? 0xffd0b0a0 : 0xff908478;
         const Eye c{eye.x, eye.y, eye.scale / ui_, int(float(eye.w) / ui_), int(float(eye.h) / ui_)};
         const double k = c.scale / at.scale, ox = (at.x - c.x) * c.scale + c.w / 2., oy = (at.y - c.y) * c.scale + c.h / 2.;
-        std::string_view rest = text_of_, about[4];
+        std::string_view rest = text_of_, about[kAbout];
         size_t i = 0, n = 0;
-        const size_t first = head.picked ? 4 : 0;
+        const size_t first = head.picked ? kAbout : 0;
         std::vector<std::string_view> news;
         for (auto& l : words_) {
             auto s = rest.substr(0, l.len);
@@ -516,22 +531,28 @@ private:
             if (at_word < first) { about[i++] = s; continue; }
             if (at_word < first + head.news) { news.push_back(s); continue; }
             const bool at_work = at_word < first + head.news + head.live;
-            float w = width(s), lx = float(l.x * k + ox) - w / 2, ly = float(l.y * k + oy) + std::max(std::clamp(float(l.r * k), 1.f, 30.f), head.pixel && std::max(l.r * k, least() / ui_) * ui_ >= kArtFrom * zoom() ? 8 * float(zoom()) / ui_ : 0.f) + 4;
+            // After a tab: the firewall or CDN before it, or its software.
+            const size_t tab = std::min(s.find('\t'), s.size());
+            const std::string_view on = s.substr(std::min(tab + 1, s.size()));
+            s = s.substr(0, tab);
+            const float gap = on.empty() ? 0 : 7;
+            float w = width(s) + gap + width(on), lx = float(l.x * k + ox) - w / 2, ly = float(l.y * k + oy) + std::max(std::clamp(float(l.r * k), 1.f, 30.f), head.pixel && std::max(l.r * k, least() / ui_) * ui_ >= kArtFrom * zoom() ? 8 * float(zoom()) / ui_ : 0.f) + 4;
             if (lx > float(c.w) || lx + w < 0 || ly > float(c.h) || ly < -18) continue;
             if (!l.dim && head.pixel) write(lx + 1, ly, s, 0xff180804), write(lx, ly + 1, s, 0xff180804), write(lx + 1, ly + 1, s, 0xff180804);
             else if (!l.dim) write(lx + 1, ly + 1, s, 0xd0080402);
-            write(lx, ly, s, at_work ? 0xff8fdcff : l.dim ? 0x90a09488 : head.picked && !head.found ? 0x70f0e8e2 : 0xf0f0e8e2);
+            const float end = write(lx, ly, s, at_work ? 0xff8fdcff : l.dim ? 0x90a09488 : head.picked && !head.found ? 0x70f0e8e2 : 0xf0f0e8e2, 64);
+            if (!on.empty()) write(end + gap, ly, on, l.dim ? 0x9080a0b8 : head.picked && !head.found ? 0x7060b0ff : 0xf060b0ff);
         }
         const float tall = menu.empty() ? 0 : float(menu.size()) * kRow + 10;
         menu_x_ = std::clamp(float(menu_at_x) / ui_, 4.f, std::max(4.f, float(c.w) - menu_w() - 4)), menu_y_ = std::clamp(float(menu_at_y) / ui_, 4.f, std::max(4.f, float(c.h) - tall - 44));
         if (head.picked) {
             float x = float(head.picked_x * k + ox), y = float(head.picked_y * k + oy);
-            float w = std::max({std::min(width(about[0]), 340.f), width(about[1]), width(about[2]), width(about[3]), width(hint)}) + 34, th = about[3].empty() ? 89.f : 108.f, bx = std::min(x + 22, float(c.w) - w - 8), by = std::clamp(y - 34, 8.f, std::max(8.f, float(c.h) - 48 - th - tall));
+            float w = std::max({std::min(width(about[0]), 340.f), width(about[1]), width(about[2]), width(about[3]), std::min(width(about[4]), 340.f), width(hint)}) + 34, th = 89.f + (about[3].empty() ? 0 : 19) + (about[4].empty() ? 0 : 19), bx = std::min(x + 22, float(c.w) - w - 8), by = std::clamp(y - 34, 8.f, std::max(8.f, float(c.h) - 48 - th - tall));
             menu_x_ = std::min(bx, std::max(4.f, float(c.w) - menu_w() - 4)), menu_y_ = by + th + 2;
             if (by + th + tall + 46 > float(c.h)) menu_x_ = bx + w + menu_w() + 6 < float(c.w) ? bx + w + 2 : std::max(4.f, bx - menu_w() - 2), menu_y_ = std::max(4.f, float(c.h) - 44 - tall); // beside it
             pane(bx, by, w, th, 0xf0241a12, head.picked_color | 0xff000000);
             if (head.pixel) box(bx + 6, by + 8, 4, th - 16, head.picked_color | 0xff000000);
-            write(bx + 14, by + 7, about[0], 0xffffffff), write(bx + 14, by + 26, about[1], 0xffc8b8a8), write(bx + 14, by + 45, about[2], 0xffc8b8a8), write(bx + 14, by + 64, about[3], 0xff8fdcff, 90), write(bx + 14, by + th - 25, hint, hint == said_ ? 0xffffffff : faint);
+            write(bx + 14, by + 7, about[0], 0xffffffff), write(bx + 14, by + 26, about[1], 0xffc8b8a8), write(bx + 14, by + 45, about[2], 0xffc8b8a8), write(bx + 14, by + 64, about[3], 0xff8fdcff, 90), write(bx + 14, by + (about[3].empty() ? 64 : 83), about[4], 0xff60b0ff, 46), write(bx + 14, by + th - 25, hint, hint == said_ ? 0xffffffff : faint);
         }
         if (!menu.empty()) {
             pane(menu_x_, menu_y_, menu_w(), tall, 0xf8302418, 0);
@@ -562,13 +583,14 @@ private:
         std::vector<std::pair<float, u32>> icons;
         if (!note.empty()) {
             using Legend = std::vector<std::pair<const char*, u32>>;
-            static const Legend work = {{"untouched", 0x60a5fa}, {"looked at", 0xfacc15}, {"tested, nothing proven", 0x22c55e}, {"has a finding", 0xff3b5c}, {"not theirs", 0x4a5262}};
-            static const Legend kinds = {{"domain", 0x22d3ee}, {"subdomain", 0x2dd4bf}, {"address", 0x3b82f6}, {"port, service", 0xa855f7}, {"url, endpoint", 0x6d83b8}, {"technology", 0x94a3b8}, {"finding", 0xff3b5c}, {"not theirs", 0x4a5262}};
+            static const Legend work = {{"untouched", 0x60a5fa}, {"looked at", 0xfacc15}, {"tested, nothing proven", 0x22c55e}, {"has a finding", 0xff3b5c}, {"not responding", kSilent}, {"not theirs", 0x4a5262}};
+            static const Legend kinds = {{"domain", 0x22d3ee}, {"subdomain", 0x2dd4bf}, {"address", 0x3b82f6}, {"port, service", 0xa855f7}, {"url, endpoint", 0x6d83b8}, {"technology", 0x94a3b8}, {"finding", 0xff3b5c}, {"not responding", kSilent}, {"not theirs", 0x4a5262}};
             float x = 16, y = float(c.h) - 32;
             box(0, y - 8, float(c.w), 40, head.pixel ? 0xff201008 : 0xb0120c08);
             if (head.pixel) box(0, y - 8, float(c.w), 2, 0xffb09890);
             for (auto& [n, k] : head.how & kWork ? work : kinds) {
                 if (head.pixel) icons.push_back({x + 14, k}), x = write(x + 38, y, n, 0xffe0d0c0) + 14;
+                else if (k == kSilent) box(x - 1, y + 4, 11, 11, 0xffe1d5cb), box(x + 1, y + 6, 7, 7, 0xff000000 | (k >> 16 | (k & 0xff00) | (k & 255) << 16)), x = write(x + 15, y, n, 0xffc8b8a8) + 18;
                 else box(x, y + 5, 9, 9, (k >> 16 | (k & 0xff00) | (k & 255) << 16 | 0xff000000)), x = write(x + 15, y, n, 0xffc8b8a8) + 18;
             }
             float nx = float(c.w) - width(note) - 16;

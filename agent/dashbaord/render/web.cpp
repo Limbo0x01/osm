@@ -11,6 +11,11 @@ static double last, ms;
 
 EM_JS(void, copy_text, (const char* s), { navigator.clipboard.writeText(UTF8ToString(s)).then(() => _graph_copied(), () => {}); });
 
+// The new tab shows one node: the same page, with the node's ID after the #.
+EM_JS(int, open_alone, (const char* id), { return window.open(location.pathname + "#" + UTF8ToString(id), "_blank") ? 1 : 0; });
+EM_JS(int, asked_for, (int half), { return /^#[0-9a-f]{16}$/.test(location.hash) ? parseInt(location.hash.substr(1 + 8 * half, 8), 16) | 0 : 0; });
+EM_JS(void, name_tab, (const char* s), { document.title = s ? UTF8ToString(s) + " - OSM graph" : "OSM graph"; });
+
 static bool frame(double, void*) {
     asked = false;
     double now = emscripten_get_now() / 1000, dt = std::min(.05, now - last);
@@ -19,6 +24,13 @@ static bool frame(double, void*) {
     bool moving = hand.step(dt, r->head);
     bool fresh = desk->follow(now);
     if (r->to_copy()) copy_text(r->name().c_str());
+    if (const u64 id = r->to_open()) { // the browser allows it for some seconds after a click
+        char hex[17];
+        std::snprintf(hex, sizeof hex, "%016llx", (unsigned long long)id);
+        if (!open_alone(hex)) r->blocked(now);
+    }
+    static u64 named = 0;
+    if (r->only != named && (!r->only || r->head.picked == r->only)) named = r->only, name_tab(named ? r->name().c_str() : nullptr);
     if (dirty || moving || fresh || r->fading(now)) {
         dirty = false;
         auto t = emscripten_get_now();
@@ -91,6 +103,10 @@ static bool mouse(int type, const EmscriptenMouseEvent* e, void*) {
     touched();
     return true;
 }
+static bool twice(int, const EmscriptenMouseEvent* e, void*) {
+    if (e->button == 0 && r->item(e->clientX * ratio, e->clientY * ratio) < 0) desk->twice(e->clientX * ratio, e->clientY * ratio), touched();
+    return true;
+}
 static bool wheel(int, const EmscriptenWheelEvent* e, void*) {
     double d = e->deltaY * (e->deltaMode == DOM_DELTA_PIXEL ? 1 : e->deltaMode == DOM_DELTA_LINE ? 33 : 400);
     Hand& hand = desk->hand;
@@ -129,6 +145,7 @@ int main() {
     emscripten_webgl_make_context_current(gl);
     r = new Renderer(source);
     desk = new Desk(*r);
+    r->only = u64(u32(asked_for(0))) << 32 | u32(asked_for(1));
     r->still = r->calm = EM_ASM_INT({ return matchMedia("(prefers-reduced-motion: reduce)").matches; });
     last = emscripten_get_now() / 1000;
     resized(0, nullptr, nullptr);
@@ -137,6 +154,7 @@ int main() {
     EM_ASM({ document.getElementById("c").oncontextmenu = () => false; }); // a right click copies
     emscripten_set_mousemove_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, false, mouse);
     emscripten_set_mouseup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, false, mouse);
+    emscripten_set_dblclick_callback("#c", nullptr, false, twice);
     emscripten_set_wheel_callback("#c", nullptr, false, wheel);
     emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, false, key);
     emscripten_set_interval([](void*) { graph_wake(); }, 250, nullptr); // has the graph changed? A hidden tab gets no frame, so it doesn't ask
