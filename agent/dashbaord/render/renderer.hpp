@@ -531,17 +531,19 @@ private:
             if (at_word < first) { about[i++] = s; continue; }
             if (at_word < first + head.news) { news.push_back(s); continue; }
             const bool at_work = at_word < first + head.news + head.live;
-            // After a tab: the firewall or CDN before it, or its software.
+            // After a tab: the firewall or CDN before it, or its software. After another: its system.
             const size_t tab = std::min(s.find('\t'), s.size());
-            const std::string_view on = s.substr(std::min(tab + 1, s.size()));
+            std::string_view on = s.substr(std::min(tab + 1, s.size())), os;
+            if (const size_t t = on.find('\t'); t != on.npos) os = on.substr(t + 1), on = on.substr(0, t);
             s = s.substr(0, tab);
-            const float gap = on.empty() ? 0 : 7;
-            float w = width(s) + gap + width(on), lx = float(l.x * k + ox) - w / 2, ly = float(l.y * k + oy) + std::max(std::clamp(float(l.r * k), 1.f, 30.f), head.pixel && std::max(l.r * k, least() / ui_) * ui_ >= kArtFrom * zoom() ? 8 * float(zoom()) / ui_ : 0.f) + 4;
+            const float gap = on.empty() ? 0 : 7, gap2 = os.empty() ? 0 : 7;
+            float w = width(s) + gap + width(on) + gap2 + width(os), lx = float(l.x * k + ox) - w / 2, ly = float(l.y * k + oy) + std::max(std::clamp(float(l.r * k), 1.f, 30.f), head.pixel && std::max(l.r * k, least() / ui_) * ui_ >= kArtFrom * zoom() ? 8 * float(zoom()) / ui_ : 0.f) + 4;
             if (lx > float(c.w) || lx + w < 0 || ly > float(c.h) || ly < -18) continue;
             if (!l.dim && head.pixel) write(lx + 1, ly, s, 0xff180804), write(lx, ly + 1, s, 0xff180804), write(lx + 1, ly + 1, s, 0xff180804);
             else if (!l.dim) write(lx + 1, ly + 1, s, 0xd0080402);
-            const float end = write(lx, ly, s, at_work ? 0xff8fdcff : l.dim ? 0x90a09488 : head.picked && !head.found ? 0x70f0e8e2 : 0xf0f0e8e2, 64);
-            if (!on.empty()) write(end + gap, ly, on, l.dim ? 0x9080a0b8 : head.picked && !head.found ? 0x7060b0ff : 0xf060b0ff);
+            float end = write(lx, ly, s, at_work ? 0xff8fdcff : l.dim ? 0x90a09488 : head.picked && !head.found ? 0x70f0e8e2 : 0xf0f0e8e2, 64);
+            if (!on.empty()) end = write(end + gap, ly, on, l.dim ? 0x9080a0b8 : head.picked && !head.found ? 0x7060b0ff : 0xf060b0ff);
+            if (!os.empty()) write(end + gap2, ly, os, l.dim ? 0x90b8a080 : head.picked && !head.found ? 0x70ffc890 : 0xf0ffc890);
         }
         const float tall = menu.empty() ? 0 : float(menu.size()) * kRow + 10;
         menu_x_ = std::clamp(float(menu_at_x) / ui_, 4.f, std::max(4.f, float(c.w) - menu_w() - 4)), menu_y_ = std::clamp(float(menu_at_y) / ui_, 4.f, std::max(4.f, float(c.h) - tall - 44));

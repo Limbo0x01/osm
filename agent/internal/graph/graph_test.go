@@ -135,7 +135,7 @@ func TestFeedGivesEndpointsOfScripts(t *testing.T) {
 	if len(state) != 2 || state["https://acme.test/api/seen"] != observed || state["https://acme.test/api/admin"] != inferred {
 		t.Error(state)
 	}
-	if b := string(bytes.Join(d.marks(m, m.Opened.Add(-time.Hour), nil), nil)); !strings.Contains(b, "domain\tacme.test\t73\tCloudflare\t\n") || !strings.Contains(b, "https://acme.test/api/admin\t64\t\t\n") {
+	if b := string(bytes.Join(d.marks(m, m.Opened.Add(-time.Hour), nil), nil)); !strings.Contains(b, "domain\tacme.test\t73\tCloudflare\t\t\n") || !strings.Contains(b, "https://acme.test/api/admin\t64\t\t\t\n") {
 		t.Errorf("%q", b)
 	}
 	m.Record("http_request", "curl https://acme.test/api/admin", "http_request", "ok", "HTTP/2 403 \n", nil)

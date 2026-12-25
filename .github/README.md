@@ -409,13 +409,15 @@ where you put it, with what hangs on it.
 
 - **Double-click a node** to open it alone, with what is around it, in a new tab (in the window: a second window). The first one stays as it is.
 - **A dark node with a light ring doesn't respond:** it has no address, or osm found no web server or open port there. The ring goes when it answers.
+- **The blue word beside a name** is the operating system: `Windows`, or `Linux (Ubuntu)` if the distribution is known too. osm takes it from what the host's
+  programs say, such as `Apache/2.4.41 (Ubuntu)`, `Microsoft-IIS` or an SSH banner, and from nmap. Many hosts don't tell, so they have none.
 - **The orange word beside a name** is the firewall or CDN before it, such as `Cloudflare`, or else its software. A click shows both. osm reads them from the
   headers, cookies and pages it gets, from port scans, and from `wafw00f`. "Behind Cloudflare" means that requests pass it, not that its firewall rules are on.
 
 <p align="center">
-  <img src="../agent/dashbaord/docs/img/5-hosts.png" alt="The graph of a made-up target: hosts that don't respond are dark with a light ring, orange words name Cloudflare, Akamai or nginx, and the endpoints found in JavaScript hang on their host" width="85%">
+  <img src="../agent/dashbaord/docs/img/5-hosts.png" alt="The graph of a made-up target: hosts that don't respond are dark with a light ring, orange words name Cloudflare, Akamai or nginx, blue words Windows or Linux, and the endpoints found in JavaScript hang on their host" width="85%">
   <br>
-  <sub>Dark with a ring: not responding. Orange: the firewall, CDN or software. Around <code>app.acme.test</code>: endpoints from its JavaScript. A made-up target.</sub>
+  <sub>Dark with a ring: not responding. Orange: the firewall, CDN or software. Blue: the system. Around <code>app.acme.test</code>: endpoints from its JavaScript. A made-up target.</sub>
 </p>
 
 **4. Find what matters.**
