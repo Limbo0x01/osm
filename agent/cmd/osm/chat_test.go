@@ -2185,6 +2185,8 @@ func TestYoloStillAsksBeforeAChange(t *testing.T) {
 		{"request_as", write, 'y', true, true},
 		{"request_as", write, 'a', true, true},
 		{"request_as", write, 'n', true, false}, // allowed for this chat
+		{"prove_injection", "GET http://h/x?q={{osm}} as alice", 'n', true, false},
+		{"prove_injection", "POST http://h/x as alice", 'n', false, true},
 		{"prove_change", "PATCH http://h/x as alice", 'n', false, true},
 		{"prove_change", "PATCH http://h/x as alice", 'a', false, true}, // no "always" for these
 	} {

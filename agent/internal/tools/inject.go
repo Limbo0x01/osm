@@ -195,6 +195,8 @@ func (i *injection) file() (proof, why string) {
 	return "", "no file outside came back"
 }
 
+var passwordRE = regexp.MustCompile(`(?i)(passw|pwd|pin|otp)\w*["']?\s*[=:>]\s*["']?[^&,"'\s]*(\{\{|%7B%7B)osm`)
+
 var injectionClaims = map[string]string{
 	"sql":     "SQL injection: %s can put conditions of their own in the database's query with %s %s",
 	"command": "Command execution: %s can run commands on the target's server with %s %s",
@@ -215,6 +217,10 @@ func (t *Tools) proveInjection(ctx context.Context, kind, name, method, rawURL, 
 		return t.refuse(in, "kind is sql, command or file. For NoSQL, templates and others test by hand and report a lead")
 	case !headerName.MatchString(method):
 		return t.refuse(in, "bad method")
+	case passwordRE.MatchString(rawURL + "\n" + body):
+		return t.refuse(in, "not in a password: so many wrong ones could lock the account. Try the user name")
+	case method != "GET" && t.Ask == nil && (method != "POST" || riskyURLRE.MatchString(rawURL)):
+		return t.refuse(in, "it would send this up to 45 times, which may change or delete something, and there is nobody to ask. Report it as a lead")
 	case n != 1:
 		return t.refuse(in, "put "+marker+" once in the url or the body: after a value that works, or for a file in place of its name")
 	}

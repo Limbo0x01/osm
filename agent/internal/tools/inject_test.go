@@ -70,6 +70,9 @@ func TestProveInjectionRefuses(t *testing.T) {
 	call(tl, "load", map[string]string{"name": "proofs"})
 	for _, a := range []map[string]string{
 		{"kind": "sql", "url": "http://127.0.0.1:1/?q=1"}, {"kind": "nosql", "url": "http://127.0.0.1:1/?q={{osm}}"},
+		{"kind": "sql", "url": "http://127.0.0.1:1/login", "method": "POST", "body": "user=a&password=x{{osm}}"},
+		{"kind": "sql", "url": "http://127.0.0.1:1/login", "method": "POST", "body": `{"password": "{{osm}}"}`},
+		{"kind": "sql", "url": "http://127.0.0.1:1/orders/pay", "method": "POST", "body": "id=1{{osm}}"}, {"kind": "sql", "url": "http://127.0.0.1:1/orders/1{{osm}}", "method": "DELETE"},
 		{"kind": "sql", "url": "http://evil.test/?q={{osm}}"}, {"kind": "sql", "url": "http://127.0.0.1:1/?q={{osm}}", "body": "{{osm}}"},
 	} {
 		a["account"] = anonymous
