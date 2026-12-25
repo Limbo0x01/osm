@@ -680,7 +680,9 @@ One that stopped short goes on with `/goal resume`, with a hint if you like: `/g
 found and starts after its last round. From an earlier session: `osm -resume ~/.osm/runs/ID/state.json`, with `-rounds` for how many more.
 
 In a terminal: `osm -goal "…" -rounds 5` works in the current folder with the chat's model, scope, rules and accounts, and keeps a copy of
-the folder in the run folder first. Nobody is there to ask, so requests that may change something on a target are refused.
+the folder in the run folder first. Nobody is there to ask, so as a test account osm sends
+no PUT, PATCH or DELETE, and no POST whose address or GraphQL mutation says that it changes something (`-allow-changes` lifts that). Other POSTs, such as a login, a
+search or a new order, are sent. **A script the model runs in the shell isn't checked this way**: on a live target use `/goal` in the chat with `/mode ask`.
 
 ### Let Claude Code guide osm
 
@@ -704,7 +706,7 @@ Start a new Claude Code session and ask, for example: "use osm to find access bu
 | `stop` | end it |
 
 - The supervisor can't change the scope, the model or the rules. Set them in the osm chat first (`/scope`, `/models`, `/rules`).
-- It works like `osm -goal`: it changes files in that folder, and requests that may change something on a target are refused.
+- It works like `osm -goal`: it changes files in that folder, and the same requests to a target are refused. The same gap applies, too: scripts in the shell.
 - The summaries go to the supervisor's provider, with your API keys masked. They can hold details of the target and of
   bugs you haven't reported.
 - The goal ends when the supervisor's session does.

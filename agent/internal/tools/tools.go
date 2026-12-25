@@ -462,6 +462,9 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 		if err := t.Scope.CheckURL(str("url")); err != nil {
 			return t.scopeBlocked(in, err)
 		}
+		if t.Extra != nil && t.Extra.NoWrites && writes(strings.ToUpper(m), str("url"), str("body")) {
+			return noWrite(in)
+		}
 		b, start := t.box(), time.Now()
 		b.Whole = func(out string) {
 			t.record(ctx, Account{}, m, str("url"), str("body"), out, time.Since(start))

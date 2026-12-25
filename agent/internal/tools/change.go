@@ -27,7 +27,26 @@ var (
 	// fields and addresses that lock someone out, move money or can't be undone. Matched anywhere in a name: fails closed
 	riskyRE    = regexp.MustCompile(`(?i)mail|user_?name|login|phone|mobile|passw|pwd|secret|token|otp|role|admin|permission|status|price|amount|quantity|balance`)
 	riskyURLRE = regexp.MustCompile(`(?i)delete|remove|destroy|cancel|close|disable|deactivate|transfer|pay|refund|withdraw|checkout|log-?out|reset|send|invite`)
+	// other words for a change in an address: /cards/2/toggle-freeze, /updateLimit; not /settings or /updates
+	changeURLRE = regexp.MustCompile(`(^|[^a-zA-Z])(?i:toggle|freeze|unfreeze|update|edit|modify|change|set|replace|approve|reject|block|unblock|lock|unlock|enable|activate|assign|revoke|grant|merge|publish|archive|verify)([^a-z]|$)`)
+	mutationRE  = regexp.MustCompile(`^\s*(\{\s*("\w+"\s*:\s*("[^"]*"|\{[^{}]*\}|null)\s*,\s*)*"query"\s*:\s*")?(\s|\\n)*mutation\b`)
 )
+
+// writes: a request that by its method, address or body changes something. A POST that only might (a login, a search, a
+// new object of one's own) is not one: without those little can be tested.
+func writes(method, rawURL, body string) bool {
+	switch method {
+	case "GET", "HEAD", "OPTIONS":
+		return false
+	case "POST":
+		path := rawURL
+		if u, err := url.Parse(rawURL); err == nil {
+			path = u.RequestURI()
+		}
+		return riskyURLRE.MatchString(path) || changeURLRE.MatchString(path) || mutationRE.MatchString(body)
+	}
+	return true
+}
 
 // canChange: a call may only change the target when the user is asked, or allowed it for a one-shot run.
 func (t *Tools) canChange() bool { return !t.Plan && (t.Ask != nil || t.AllowChanges) }

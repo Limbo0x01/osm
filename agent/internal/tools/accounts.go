@@ -235,6 +235,11 @@ func (t *Tools) maskLogins(s string) string {
 	return s
 }
 
+// noWrite refuses a call that nobody is there to approve.
+func noWrite(in string) Result {
+	return Result{Input: in, Blocked: "changes are not allowed", Out: "(not run: nobody watches this run, so it may not change or delete anything. Name the address in your report as a lead: the user can check it, or run again with -allow-changes)"}
+}
+
 func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string) Result {
 	if method = strings.ToUpper(method); method == "" {
 		method = "GET"
@@ -249,8 +254,8 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 	if !headerName.MatchString(method) {
 		return Result{Input: in, Out: "(not run: bad method)"}
 	}
-	if t.Extra.NoWrites && (method == "PUT" || method == "PATCH" || method == "DELETE") {
-		return Result{Input: in, Blocked: "changes are not allowed", Out: "(not run: nobody watches this hunt, so it may not change or delete anything. Name the address in your report as a lead: the user can check it, or run again with -allow-changes)"}
+	if t.Extra.NoWrites && writes(method, rawURL, body) {
+		return noWrite(in)
 	}
 	a, err := t.login(name, rawURL)
 	if err != nil {
