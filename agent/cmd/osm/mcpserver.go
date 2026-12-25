@@ -37,6 +37,7 @@ const mcpHow = "osm is a security agent that works on a goal with the user's own
 
 const mcpTools = `[
 {"name":"start_goal","description":"Give osm a goal and start working on it, in the folder this server was started in. One goal at a time. Say everything it needs: it sees nothing of your conversation. Name a target by its full URL.","inputSchema":{"type":"object","properties":{"goal":{"type":"string","description":"what must be true at the end, and how to tell"},"rounds":{"type":"integer","minimum":1,"maximum":50,"description":"the most rounds, default 10"}},"required":["goal"]}},
+{"name":"resume","description":"Go on with the last goal of this folder that ended without being reached (stopped, stuck, out of rounds), also one of an earlier session: it keeps what was found.","inputSchema":{"type":"object","properties":{"rounds":{"type":"integer","minimum":1,"maximum":50,"description":"how many more, default 10"},"text":{"type":"string","description":"a correction or a hint to go on with"}}}},
 {"name":"status","description":"A short summary: round, last report, what is missing, what is proven, latest calls. Returns when a round ends, or after wait_s.","inputSchema":{"type":"object","properties":{"wait_s":{"type":"integer","minimum":0,"maximum":600,"description":"seconds to wait for news, default 50; 0 answers at once"},"call":{"type":"string","description":"the id of one call (e12) to read its whole input and output instead"}}},"annotations":{"readOnlyHint":true}},
 {"name":"guide","description":"Send osm a correction or a hint; it reads it at its next step. Be concrete: what to stop, what to try next, and why.","inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}},
 {"name":"stop","description":"Stop the goal. What was found stays in the run folder.","inputSchema":{"type":"object","properties":{}}}
@@ -152,6 +153,8 @@ func (s *goalServer) serve(ctx context.Context, in io.Reader, out io.Writer) {
 				switch m.Params.Name {
 				case "start_goal":
 					text, err = s.start(ctx, a.Goal, cmp.Or(a.Rounds, goalRounds))
+				case "resume":
+					text, err = s.resume(ctx, a.Text, cmp.Or(a.Rounds, goalRounds))
 				case "status":
 					wait := 50
 					if a.Wait != nil {
@@ -215,6 +218,57 @@ func (s *goalServer) start(ctx context.Context, goal string, rounds int) (string
 	if goal = strings.TrimSpace(goal); goal == "" {
 		return "", errors.New("the goal is empty")
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running() {
+		return "", errors.New("not started: a goal is still running. Guide it, or stop it first")
+	}
+	return s.spawn(ctx, goal, "", 0, rounds)
+}
+
+// last: the run folder of the newest goal in this folder that can go on, and the goal.
+func (s *goalServer) last() (run string, last *loop.Goal) {
+	cwd, _ := os.Getwd()
+	files, _ := filepath.Glob(filepath.Join(s.home, ".osm", "runs", "*", "goal.json"))
+	for _, f := range files {
+		g := loop.LoadGoal(filepath.Dir(f))
+		if g == nil || last != nil && g.Updated.Before(last.Updated) {
+			continue
+		}
+		if st, err := blackboard.Load(filepath.Join(filepath.Dir(f), "state.json")); err == nil && len(st.Assets) > 0 && st.Assets[0] == cwd {
+			run, last = filepath.Dir(f), g
+		}
+	}
+	if last == nil || last.Status == "met" { // what came before a goal that was reached is done with
+		return "", nil
+	}
+	return run, last
+}
+
+func (s *goalServer) resume(ctx context.Context, text string, rounds int) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running() {
+		return "", errors.New("not started: a goal is still running. Guide it, or stop it first")
+	}
+	run, g := s.last()
+	if g == nil {
+		return "", errors.New("no goal of this folder is left to go on with: start_goal")
+	}
+	if text = strings.TrimSpace(text); text != "" {
+		if err := addGuide(run, text); err != nil {
+			return "", err
+		}
+	}
+	out, err := s.spawn(ctx, g.Goal, run, g.Round, rounds)
+	if err == nil {
+		out += "\ngoal: " + oneLine(g.Goal, 500) + "\nit had ended: " + oneLine(g.Says(), 500)
+	}
+	return out, err
+}
+
+// spawn runs osm on a new goal, or on the one of run after its round. s.mu is held.
+func (s *goalServer) spawn(ctx context.Context, goal, run string, round, rounds int) (string, error) {
 	cfg, err := config.Load(filepath.Join(s.home, ".osm", "config.json"))
 	if err != nil {
 		return "", err
@@ -226,21 +280,19 @@ func (s *goalServer) start(ctx context.Context, goal string, rounds int) (string
 	if why := outside(sc, goal); why != "" {
 		return "", errors.New("not started: " + why)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.running() {
-		return "", errors.New("not started: a goal is still running. Guide it, or stop it first")
+	what := []string{"-resume", filepath.Join(run, "state.json")}
+	if run == "" {
+		if run, err = newRunDir(s.home); err != nil {
+			return "", err
+		}
+		what = []string{"-goal=" + goal, "-out", run}
 	}
-	run, err := newRunDir(s.home)
-	if err != nil {
-		return "", err
-	}
-	logf, err := os.OpenFile(filepath.Join(run, "goal.log"), os.O_CREATE|os.O_WRONLY, 0o600)
+	logf, err := os.OpenFile(filepath.Join(run, "goal.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err
 	}
 	defer logf.Close()
-	cmd := exec.Command(s.exe, append([]string{"-goal=" + goal, "-rounds", fmt.Sprint(min(max(rounds, 1), 50)), "-out", run}, s.args...)...)
+	cmd := exec.Command(s.exe, append(append(what, "-rounds", fmt.Sprint(min(max(rounds, 1), 50))), s.args...)...)
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // Ctrl-C in the supervisor's terminal is not meant for it
 	if err := cmd.Start(); err != nil {
@@ -248,9 +300,9 @@ func (s *goalServer) start(ctx context.Context, goal string, rounds int) (string
 	}
 	done := make(chan struct{})
 	go func() { cmd.Wait(); close(done) }()
-	s.run, s.cmd, s.done, s.told = run, cmd, done, "1 working"
+	s.run, s.cmd, s.done, s.told = run, cmd, done, fmt.Sprint(round+1, " working")
 	for t := time.Now(); time.Since(t) < 20*time.Second && ctx.Err() == nil; time.Sleep(50 * time.Millisecond) {
-		if _, err := os.Stat(filepath.Join(run, "goal.json")); err == nil {
+		if g := loop.LoadGoal(run); g != nil && g.Round > round {
 			net := "no network, since the goal names no target in the scope"
 			if sc.Mentions(goal) {
 				net = "network: the scope only"
@@ -290,16 +342,20 @@ func (s *goalServer) guide(text string) (string, error) {
 	if !s.running() {
 		return "", errors.New("no goal is running")
 	}
-	f, err := os.OpenFile(filepath.Join(s.run, guideFile), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return "", err
-	}
-	b, _ := json.Marshal(text)
-	_, err = f.Write(append(b, '\n'))
-	if err = errors.Join(err, f.Close()); err != nil {
+	if err := addGuide(s.run, text); err != nil {
 		return "", err
 	}
 	return "sent: osm reads it at its next step", nil
+}
+
+func addGuide(run, text string) error {
+	f, err := os.OpenFile(filepath.Join(run, guideFile), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	b, _ := json.Marshal(text)
+	_, err = f.Write(append(b, '\n'))
+	return errors.Join(err, f.Close())
 }
 
 // look: the last goal as its run folder shows it. g and st are nil before its process wrote them.

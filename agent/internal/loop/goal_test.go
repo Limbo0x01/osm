@@ -105,3 +105,27 @@ func TestLateGuidanceIsNotLost(t *testing.T) {
 		t.Fatalf("%+v\n%s", g, sentText(r, 1))
 	}
 }
+
+func TestGoalGoesOnWhereItStopped(t *testing.T) {
+	r := newRig(t, shellCall("echo one > a.txt; cat a.txt"), answer("a.txt is written"), answer("GOAL: NOT MET. b.txt is missing"),
+		answer("both are written"), answer("GOAL: MET"))
+	r.state.Task = "write a.txt and b.txt"
+	r.eng.Cfg.NoFlagCheck = true
+	pursue(t, r, &Goal{Rounds: 1})
+	g := LoadGoal(r.run)
+	if g == nil || g.Status != "limit" {
+		t.Fatalf("%+v", g)
+	}
+	g.Rounds, g.Proven, g.Added = 3, []string{"an earlier proof"}, "\n\nThe user added: hurry"
+	r.state.Task = g.Goal + g.Added
+	pursue(t, r, g)
+	if g.Status != "met" || g.Round != 2 || g.Rounds != 4 || len(g.Proven) != 1 || g.Goal != "write a.txt and b.txt" {
+		t.Fatalf("%+v", g)
+	}
+	if s := sentText(r, 3); !strings.Contains(s, "Round 2") || !strings.Contains(s, "b.txt is missing") || !strings.Contains(s, "hurry") || !strings.Contains(s, "a.txt is written") {
+		t.Fatalf("it began anew: %s", s)
+	}
+	if LoadGoal(t.TempDir()) != nil {
+		t.Fatal("a goal from nowhere")
+	}
+}

@@ -335,8 +335,17 @@ func run() int {
 		return fail("%v", err)
 	}
 	apiKey := os.Getenv("OSM_API_KEY")
+	g := &loop.Goal{} // the one that goes on, with -resume
+	if *resume != "" {
+		if old := loop.LoadGoal(filepath.Dir(*resume)); old != nil {
+			if old.Status == "met" {
+				return fail("that goal is reached already: %s", old.Goal)
+			}
+			g, *goal = old, old.Goal
+		}
+	}
 	if *goal != "" {
-		if net || *resume != "" || *task != "" || *accountsFile != "" || *look || *rounds < 1 {
+		if net || *resume != "" && g.Round == 0 || *task != "" || *accountsFile != "" || *look || *rounds < 1 {
 			return fail("-goal goes with -dir, -scope, -rounds and the model's flags only: name the target in the goal")
 		}
 		given := map[string]bool{}
@@ -391,7 +400,12 @@ func run() int {
 		if len(st.Assets) == 0 {
 			return fail("resume: %s has no target", *resume)
 		}
-		runDir, *dir, *scopeList = filepath.Dir(*resume), st.Assets[0], st.Scope
+		runDir, *dir = filepath.Dir(*resume), st.Assets[0]
+		if *goal == "" {
+			*scopeList = st.Scope
+		} else { // the scope is what the user's settings say today
+			st.Scope, st.Task = *scopeList, g.Goal+g.Added
+		}
 		if len(st.Assets) > 1 {
 			*url, net = st.Assets[1], true
 		}
@@ -477,7 +491,7 @@ func run() int {
 		st = blackboard.New(filepath.Join(absRun, "state.json"), *task, sc.String(), assets)
 	}
 	if *goal != "" { // nobody watches: what it breaks must be repairable
-		if err := snapshot(absDir, filepath.Join(absRun, "checkpoints", "1")); err != nil {
+		if err := snapshot(absDir, filepath.Join(absRun, "checkpoints", fmt.Sprint(g.Round+1))); err != nil {
 			fmt.Fprintf(os.Stderr, "osm: no copy of the work folder was made: %v\n", err)
 		}
 	}
@@ -528,13 +542,15 @@ func run() int {
 			return fail("-recon: %v", err)
 		}
 	}
+	ask := st.Task
 	if how := tl.Offer(context.Background(), st.Task); how != "" && !strings.Contains(st.Task, how) { // -resume has it already
-		st.Task += "\n" + how
+		if ask += "\n" + how; *goal == "" { // what a goal is checked against is the user's words alone
+			st.Task = ask
+		}
 	}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens,
 		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons"))}
 	status, answer := st.Status, ""
-	g := &loop.Goal{}
 	draft, checked := "", false // a review's report before its check
 	wallSeconds := 0.0          // seconds in eng.Run; 0 when the run was already solved
 	if status != "solved" {
@@ -557,7 +573,7 @@ func run() int {
 		}
 		if *goal != "" {
 			eng.Cfg.NoFlagCheck, eng.Cfg.Reply, eng.Hooks = !flagTalk.MatchString(*goal), min(8192, *ctxSize/4), cfg.Hooks
-			eng.Cfg.Inbox = guideReader(filepath.Join(absRun, guideFile))
+			eng.Cfg.Inbox = guideReader(filepath.Join(absRun, guideFile), st.Task)
 		}
 		fmt.Fprintf(os.Stderr, "osm %s\nosm: %s\nosm: model %s %s\nosm: run folder %s\n",
 			versionString(), st.Task, *endpoint, *modelName, absRun)
@@ -565,7 +581,7 @@ func run() int {
 		if *goal != "" {
 			g.Rounds, g.Prove = *rounds, needsProof(*goal)
 			al.Write("start", map[string]any{"task": st.Task, "scope": st.Scope, "assets": st.Assets, "rounds": *rounds})
-			_, eng.Answer, err = eng.Pursue(ctx, []model.Msg{{Role: "user", Content: st.Task}}, g)
+			_, eng.Answer, err = eng.Pursue(ctx, []model.Msg{{Role: "user", Content: ask}}, g)
 			status, st.Status = g.Status, g.Status
 			al.Write("end", map[string]any{"status": status, "rounds": g.Round})
 			fmt.Fprintln(os.Stderr, "osm: "+term.Clean(g.Says()))

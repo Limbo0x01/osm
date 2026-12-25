@@ -20,7 +20,8 @@ import (
 // conversation.
 type Goal struct {
 	Goal    string    `json:"goal"`
-	Status  string    `json:"status"` // working | met | unproven | stuck | limit | stopped | error
+	Added   string    `json:"added,omitempty"` // what the user said meanwhile
+	Status  string    `json:"status"`          // working | met | unproven | stuck | limit | stopped | error
 	Round   int       `json:"round"`
 	Rounds  int       `json:"rounds"`            // the most it may take
 	Report  string    `json:"report,omitempty"`  // the last finished round's
@@ -64,12 +65,18 @@ var verdictRE = regexp.MustCompile(`(?i)GOAL:[\s*_]*(NOT\s+)?MET\b`)
 
 // Pursue works on the goal in msgs' last message, in rounds, until it is reached, two rounds in a row bring nothing new,
 // or the rounds run out. Each round starts from the goal and a summary, so a small context lasts for a long job. out is
-// msgs with the last report appended. g.Prove and g.Rounds are the caller's to set.
+// msgs with the last report appended. g.Prove and g.Rounds are the caller's to set. A g that was worked on before goes on
+// after its last round, for g.Rounds more; the state's task is then g.Goal + g.Added.
 func (e *Engine) Pursue(ctx context.Context, msgs []model.Msg, g *Goal) (out []model.Msg, answer string, err error) {
 	st, base, start := e.State, len(e.State.Task), len(e.State.Findings)
 	steps := e.Cfg.MaxSteps
 	defer func() { e.Cfg.MaxSteps = steps }()
-	g.Goal, g.Status = st.Task, "working"
+	earlier := g.Proven
+	if g.Round == 0 {
+		g.Goal = st.Task
+	}
+	base = min(len(g.Goal), base)
+	g.Status, g.Err, g.Rounds = "working", "", g.Rounds+g.Round
 	head, ask := msgs[:len(msgs)-1], msgs[len(msgs)-1].Content
 	seen, idle := map[string]bool{}, 0
 	for _, x := range st.Log() {
@@ -83,16 +90,35 @@ func (e *Engine) Pursue(ctx context.Context, msgs []model.Msg, g *Goal) (out []m
 		g.save(st.Path())
 		return append(msgs[:len(msgs):len(msgs)], model.Msg{Role: "assistant", Content: cmp.Or(g.Report, "(no report)") + "\n\n[osm] " + g.Says()}), g.Report, err
 	}
-	recap := ""
-	for g.Round = 1; ; g.Round++ {
+	recap := func() string {
+		return st.Task[base:] + fmt.Sprintf("\n\n[osm] Round %d. Earlier rounds are over; go on from here and don't repeat what failed.\nYour last report:\n%s\n\nA check found missing: %s\n\n%s",
+			g.Round+1, cmp.Or(cutTo(g.Report, 3000), "(none: it was stopped before)"), cmp.Or(g.Missing, "(nothing was checked yet)"), st.Summary(summaryChars))
+	}
+	past, first := "", g.Round+1
+	hear := func() (added bool) {
+		if e.Cfg.Inbox != nil {
+			for _, text := range e.Cfg.Inbox() {
+				st.AddTask(text)
+				e.Audit.Write("user", map[string]any{"text": text})
+				e.emit(Event{Kind: "user", Text: text})
+				added, g.Added = true, st.Task[base:]
+			}
+		}
+		return added
+	}
+	if g.Round > 0 {
+		hear() // the hint it goes on with
+		past = recap()
+	}
+	for g.Round = first; ; g.Round++ {
 		g.save(st.Path())
-		if g.Round > 1 {
+		if g.Round > first {
 			e.Sup.NewJob()
 			e.note("[goal] round %d of %d. Missing: %s", g.Round, g.Rounds, g.Missing)
 		}
 		e.Cfg.MaxSteps = steps
 		from := len(st.Log())
-		conv, report, stop, err := e.Turn(ctx, append(head[:len(head):len(head)], model.Msg{Role: "user", Content: ask + goalHow + recap}))
+		conv, report, stop, err := e.Turn(ctx, append(head[:len(head):len(head)], model.Msg{Role: "user", Content: ask + goalHow + past}))
 		if err == nil && strings.TrimSpace(report) == "" && stop != "killed" {
 			_, report, stop, err = e.LastWord(ctx, conv, "write your report on the goal now: what is done and what shows it, what failed, what is left.")
 		}
@@ -100,7 +126,7 @@ func (e *Engine) Pursue(ctx context.Context, msgs []model.Msg, g *Goal) (out []m
 			g.Report = report
 			e.Gate(report, st.Task)
 		}
-		g.Proven = proven(st.Findings[start:])
+		g.Proven, g.Added = proven(earlier, st.Findings[start:]), st.Task[base:]
 		switch {
 		case ctx.Err() != nil || stop == "killed":
 			return end("stopped", nil)
@@ -109,15 +135,7 @@ func (e *Engine) Pursue(ctx context.Context, msgs []model.Msg, g *Goal) (out []m
 		case !e.Cfg.NoFlagCheck && len(g.Proven) > 0: // the flag itself: nothing left to judge
 			return end("met", nil)
 		}
-		added := false
-		if e.Cfg.Inbox != nil {
-			for _, text := range e.Cfg.Inbox() { // it came too late for this round
-				st.AddTask(text)
-				e.Audit.Write("user", map[string]any{"text": text})
-				e.emit(Event{Kind: "user", Text: text})
-				added = true
-			}
-		}
+		added := hear() // it came too late for this round
 		fresh := 0
 		for _, x := range st.Log()[from:] {
 			if !seen[x.SHA256] {
@@ -149,8 +167,7 @@ func (e *Engine) Pursue(ctx context.Context, msgs []model.Msg, g *Goal) (out []m
 		if g.Round >= g.Rounds {
 			return end("limit", nil)
 		}
-		recap = st.Task[base:] + fmt.Sprintf("\n\n[osm] Round %d. Earlier rounds are over; go on from here and don't repeat what failed.\nYour last report:\n%s\n\nA check found missing: %s\n\n%s",
-			g.Round+1, cutTo(g.Report, 3000), g.Missing, st.Summary(summaryChars))
+		past = recap()
 	}
 }
 
@@ -195,8 +212,11 @@ func (e *Engine) checkGoal(ctx context.Context, g *Goal) (met bool, missing stri
 	return false, cutTo(cmp.Or(rest, strings.TrimSpace(text[:v[0]]), "not said"), 500), nil
 }
 
-func proven(fs []evidence.Verdict) (out []string) {
-	had := map[string]bool{}
+func proven(earlier []string, fs []evidence.Verdict) []string {
+	out, had := earlier, map[string]bool{}
+	for _, c := range earlier {
+		had[c] = true
+	}
 	for _, v := range fs {
 		if v.OK && !had[v.Claim] {
 			had[v.Claim] = true
@@ -204,6 +224,15 @@ func proven(fs []evidence.Verdict) (out []string) {
 		}
 	}
 	return out
+}
+
+// LoadGoal: the goal worked on in a run folder; nil when there is none.
+func LoadGoal(run string) *Goal {
+	var g Goal
+	if b, err := os.ReadFile(filepath.Join(run, "goal.json")); err != nil || json.Unmarshal(b, &g) != nil || g.Goal == "" {
+		return nil
+	}
+	return &g
 }
 
 func cutTo(s string, n int) string {

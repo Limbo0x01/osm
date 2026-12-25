@@ -658,6 +658,9 @@ It ends when the goal is reached, when two rounds in a row bring nothing new, af
 Esc. What you type meanwhile guides it. A flag or a bug only counts as reached when osm proved it. For anything else the check is the
 model's own opinion, and osm says so.
 
+One that stopped short goes on with `/goal resume`, with a hint if you like: `/goal resume try the export page next`. It keeps what was
+found and starts after its last round. From an earlier session: `osm -resume ~/.osm/runs/ID/state.json`, with `-rounds` for how many more.
+
 In a terminal: `osm -goal "…" -rounds 5` works in the current folder with the chat's model, scope, rules and accounts, and keeps a copy of
 the folder in the run folder first. Nobody is there to ask, so requests that may change something on a target are refused.
 
@@ -679,6 +682,7 @@ Start a new Claude Code session and ask, for example: "use osm to find access bu
 | `start_goal` | start on a goal, in the folder Claude Code runs in |
 | `status` | wait for news, then a short summary; or one call's output, whole |
 | `guide` | a correction, which osm reads at its next step |
+| `resume` | go on with this folder's last goal if it ended without being reached, also one of an earlier session |
 | `stop` | end it |
 
 - The supervisor can't change the scope, the model or the rules. Set them in the osm chat first (`/scope`, `/models`, `/rules`).
@@ -732,7 +736,7 @@ typo.
 | `/new`, `/clear` | fresh conversation (`/clear` also empties the screen); `/resume` brings old ones back |
 | `/resume`, `/retry` | continue an earlier conversation; send your last message again |
 | `/scope [targets]`, `/mode [mode]`, `/plan <task>` | what it may touch, what runs without asking, plan first |
-| `/goal <text>`, `/goal max N` | [work in rounds until the goal is reached](#goals); the most rounds it may take |
+| `/goal <text>`, `/goal max N`, `/goal resume` | [work in rounds until the goal is reached](#goals); the most rounds it may take; go on with one that stopped |
 | `/think [level]`, `/steps [N]` | reasoning effort; tool steps per message |
 | `/recon [target]` | map what belongs to a domain, AS number or "company" from public sources; bare: the map so far |
 | `/graph [target]` | [see the map as a live graph](#the-graph); again: closes it |
