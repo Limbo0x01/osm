@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -174,11 +176,49 @@ func scopeList(s caido.Scope) (string, error) {
 	return sc.String(), err
 }
 
+const scopeHow = `
+to change it, name everything that is in scope, with spaces or commas between; it replaces the list:
+  /scope *.acme.com acme.com 10.10.11.0/24 !blog.acme.com
+      *.acme.com     every subdomain, but not acme.com itself
+      acme.com       only that host
+      10.10.11.0/24  a network, or one address
+      !blog.acme.com never this one
+  /scope file ~/acme/scope.txt     the same from a file: one or more on a line, # starts a comment`
+
+// scopeFrom sets the scope from what was typed, or from a file: "file PATH", or a path, which no target looks like.
+func (c *chat) scopeFrom(arg string) {
+	word, path, _ := strings.Cut(arg, " ")
+	if path = strings.TrimSpace(path); word != "file" {
+		if path = arg; !strings.HasPrefix(arg, "/") && !strings.HasPrefix(arg, "~/") && !strings.HasPrefix(arg, "./") && !strings.HasPrefix(arg, "../") {
+			c.setScope(arg)
+			return
+		}
+	}
+	if path == "" {
+		c.say(term.Red, "usage: /scope file PATH, e.g. /scope file ~/acme/scope.txt")
+		return
+	}
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		path = filepath.Join(c.o.Home, rest)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		c.say(term.Red, "the scope is unchanged: "+err.Error())
+		return
+	}
+	var list []string
+	for _, l := range strings.Split(strings.TrimPrefix(string(b), "\ufeff"), "\n") {
+		l, _, _ = strings.Cut(l, "#")
+		list = append(list, l)
+	}
+	c.setScope(strings.Join(list, " "))
+}
+
 // setScope checks, saves and applies a scope.
 func (c *chat) setScope(list string) {
 	sc, err := scope.Parse(strings.Join(strings.Fields(strings.ReplaceAll(list, ",", " ")), ",")) // people type spaces too
 	if err != nil {
-		c.say(term.Red, err.Error())
+		c.say(term.Red, "the scope is unchanged: "+err.Error()+". Write hosts and networks without http://, port or path, e.g. *.acme.com acme.com")
 		return
 	}
 	c.save(func(f *config.Config) { f.Scope = sc.String() })

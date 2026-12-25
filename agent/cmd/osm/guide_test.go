@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"osm/internal/config"
+	"osm/internal/tools"
 )
 
 func TestGuideKnowsEveryCommand(t *testing.T) {
@@ -42,6 +45,38 @@ func TestTheModelHearsOfAChangedScope(t *testing.T) {
 	ms := r.fake.bodies[0]["messages"].([]any)
 	if last := ms[len(ms)-1].(map[string]any)["content"].(string); strings.Count(last, "set osm's scope to 10.0.0.1,a.test,b.test") != 1 {
 		t.Errorf("sent %q", last)
+	}
+}
+
+func TestScopeFromAFile(t *testing.T) {
+	c, buf := uiChat(t)
+	c.o.CfgPath, c.extra, c.cfg = filepath.Join(c.o.Home, ".osm", "config.json"), &tools.Extra{}, config.Default()
+	file := func(text string) {
+		os.WriteFile(filepath.Join(c.o.Home, "my scope.txt"), []byte(text), 0o600)
+	}
+	file("\ufeff# Acme\r\n*.acme.test\r\nacme.test, 10.0.0.0/24  # the lab\r\n\r\n!blog.acme.test\r\n")
+	const want = "*.acme.test,acme.test,10.0.0.0/24,!blog.acme.test"
+	for _, how := range []string{"file ~/my scope.txt", "~/my scope.txt", "file " + filepath.Join(c.o.Home, "my scope.txt")} {
+		c.setScope("a.test")
+		if c.command("/scope " + how); c.cfg.Scope != want {
+			t.Errorf("%s: %s", how, c.cfg.Scope)
+		}
+	}
+	file("*.acme.test\nhttps://shop.test/x\n")
+	for _, bad := range []string{"file ~/my scope.txt", "file ~/none.txt", "file ~/", "file"} { // all of it or nothing
+		if c.command("/scope " + bad); c.cfg.Scope != want {
+			t.Errorf("%s changed the scope to %s", bad, c.cfg.Scope)
+		}
+	}
+	file("# nothing\n")
+	if c.command("/scope file ~/my scope.txt"); c.cfg.Scope != want {
+		t.Errorf("an empty file changed the scope to %s", c.cfg.Scope)
+	}
+	if c.command("/scope *.a.test *.b.test  *.c.test"); c.cfg.Scope != "*.a.test,*.b.test,*.c.test" {
+		t.Error(c.cfg.Scope)
+	}
+	if c.command("/scope"); !strings.Contains(buf.String(), "/scope file ~/acme/scope.txt") {
+		t.Error("no examples")
 	}
 }
 
