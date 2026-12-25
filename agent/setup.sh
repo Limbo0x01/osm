@@ -1,6 +1,6 @@
 #!/bin/sh
 # One-time setup on Linux: bubblewrap, prlimit, pasta and nftables for the command jail (plus, on Ubuntu 24.04 and later, the AppArmor
-# rule bwrap needs), then build osm and its graph and link osm as ~/.local/bin/osm. /update runs this too. Safe to run again; asks for sudo only when
+# rule bwrap needs), then build osm and its graph, link osm as ~/.local/bin/osm and add it to Claude Code if that is installed. /update runs this too. Safe to run again; asks for sudo only when
 # something system-wide is missing.
 set -e
 cd "$(dirname "$0")"
@@ -65,7 +65,20 @@ case ":$PATH:" in
 esac
 "$HOME/.local/bin/osm" -version
 
-# 4. the graph (/graph): its engine and, where there is a screen, its window. osm works without it, so nothing here ends the setup
+# 4. Claude Code, if it is here, can guide osm. Added once: who removes it doesn't get it back with the next update
+if command -v claude >/dev/null && [ ! -e "$HOME/.osm/claude-mcp-added" ]; then
+	if out=$(timeout 30 claude mcp add --scope user osm -- "$HOME/.local/bin/osm" -mcp </dev/null 2>&1); then
+		touch "$HOME/.osm/claude-mcp-added"
+		echo "Claude Code can now give osm goals and guide it, from its next session on (undo: claude mcp remove --scope user osm)"
+	else
+		case "$out" in
+		*"already exists"*) touch "$HOME/.osm/claude-mcp-added" ;; # added by hand: left as it is
+		*) echo "to let Claude Code guide osm: claude mcp add --scope user osm -- $HOME/.local/bin/osm -mcp" ;;
+		esac
+	fi
+fi
+
+# 5. the graph (/graph): its engine and, where there is a screen, its window. osm works without it, so nothing here ends the setup
 has() { for h; do echo "#include <$h>"; done | c++ -std=c++20 -E -x c++ - >/dev/null 2>&1; }
 screen=${DISPLAY:-$WAYLAND_DISPLAY}
 if ! command -v cmake >/dev/null || ! command -v make >/dev/null || ! has sqlite3.h || { [ -n "$screen" ] && ! has X11/Xlib.h EGL/egl.h GLES3/gl3.h; }; then
@@ -84,7 +97,7 @@ if ! ./dashbaord/build.sh; then
 	echo "osm is ready, but without /graph: run $PWD/setup.sh in a terminal to add it (it needs a C++20 compiler, cmake and SQLite)"
 fi
 
-# 5. the programs /recon works with: asked first, because building them takes a few minutes
+# 6. the programs /recon works with: asked first, because building them takes a few minutes
 missing=
 for t in subfinder bbot amass naabu nmap; do
 	PATH="$PATH:${GOBIN:-${GOPATH:-$HOME/go}/bin}:$HOME/.local/bin" command -v $t >/dev/null || missing="$missing $t"

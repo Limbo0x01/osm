@@ -63,7 +63,7 @@ Then, in osm:
 find access-control bugs on https://app.acme.test
 ```
 
-More in [Install](#install), [Pick a model](#pick-a-model) and [A hunt, start to finish](#a-hunt-start-to-finish).
+Have Claude Code? It can [guide osm](#let-claude-code-guide-osm) while your own model does the work. More in [Install](#install), [Pick a model](#pick-a-model) and [A hunt, start to finish](#a-hunt-start-to-finish).
 
 ## How a hunt goes
 
@@ -99,6 +99,8 @@ see [`agent/skills`](../agent/skills)). Those it reports as leads for you to con
 | **Recon that follows leads** | From one domain to the company's other domains, networks and hosts, asking [public sources](#recon). It remembers each target, so a new chat goes on where the last one stopped. |
 | **A sandbox for every command** | Your files are read-only and your home folder is hidden. The network is off until you name a target in scope, and then [reaches only the scope](#scope-and-network). |
 | **You decide what runs** | [Four modes](#modes): run everything (requests that may change something as your test account still ask), ask before changes, ask before every command, or plan only. |
+| **Goals** | [`/goal`](#goals) keeps it working in rounds until the goal is reached, with a check after each round. |
+| **Claude Code can guide it** | Your own model does the long work, and Claude [sets the goal, reads short summaries and corrects the course](#let-claude-code-guide-osm). `setup.sh` connects the two. |
 | **Helper agents** | It splits work between [up to 4 helpers](#agents) at once. Each has its own context, and can have its own model. |
 | **Your tools** | [Caido](#work-with-caido) and [nuclei](#scan-with-nuclei), and Burp, IDA or [REA](https://www.npmjs.com/package/rea-agents) through MCP. It uses what is installed: nmap, ffuf, sqlmap, … |
 | **It learns from its wins** | After a proven flag or a finished report it offers to save a lesson, with secrets and hosts masked first. |
@@ -197,6 +199,7 @@ cd osm/agent
 `setup.sh` installs bubblewrap, prlimit, passt and nftables if they're missing. On Ubuntu 24.04 and later it also adds the AppArmor
 rule bubblewrap needs there; this affects only bubblewrap. Then it builds osm and its [graph](#the-graph) (for which it installs a C++ compiler, cmake and SQLite if they're missing), links osm as `~/.local/bin/osm` and
 copies the bundled playbooks to `~/.osm/skills` and lessons to `~/.osm/lessons`, never over one you already have. It asks for sudo only for the system-wide parts, and it is safe to run again.
+If you have Claude Code, it also adds osm there as an MCP server, once, so that Claude can [guide osm](#let-claude-code-guide-osm). To undo that: `claude mcp remove --scope user osm`.
 At the end it offers to install the programs [recon](#recon) uses (subfinder, BBOT, Amass, naabu, nmap) if you miss some. `osm -install-tools` does that later.
 
 <details>
@@ -632,13 +635,15 @@ the folder in the run folder first. Nobody is there to ask, so requests that may
 ### Let Claude Code guide osm
 
 osm can be an MCP server. A strong model then sets the goal, reads about a page per round and corrects the course, while your
-own model does the reading and the work:
+own model does the reading and the work.
+
+`setup.sh` and `/update` add osm to Claude Code if it is installed. Installed Claude Code later? Run `./setup.sh` again, or:
 
 ```sh
-claude mcp add osm -- osm -mcp        # any other agent that speaks MCP: the command is "osm -mcp"
+claude mcp add --scope user osm -- ~/.local/bin/osm -mcp    # any other agent that speaks MCP: the command is "osm -mcp"
 ```
 
-Then ask Claude, for example: "use osm to find access bugs on http://127.0.0.1:8000, and guide it".
+Start a new Claude Code session and ask, for example: "use osm to find access bugs on http://127.0.0.1:8000, and guide it".
 
 | Tool | |
 |---|---|
