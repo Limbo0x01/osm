@@ -265,3 +265,27 @@ func TestAReviewSeesMoreOfAFile(t *testing.T) {
 		t.Fatal("Limit doesn't follow Max")
 	}
 }
+
+// A review may ask a language what it does with a value, and still can't change the folder it reads.
+func TestReviewRunsCommandsButWritesNothing(t *testing.T) {
+	tl := newTools(t, false)
+	sh := func(cmd string) string { return call(tl, "run_shell", map[string]string{"command": cmd}).Out }
+	tl.Plan = true
+	if out := sh(`python3 -c 'print(6*7)'`); !strings.Contains(out, "plan mode") {
+		t.Errorf("plan mode without a review ran it: %s", out)
+	}
+	tl.Box.Fixed = true
+	if out := sh(`cd /tmp && echo 'print(6*7)' > a.py; python3 a.py`); out != "42" {
+		t.Errorf("a review's command: %s", out)
+	}
+	if out := sh(`python3 -c 'open("new","w")'; echo x > new2`); !strings.Contains(out, "Read-only file system") {
+		t.Errorf("wrote into the folder: %s", out)
+	}
+	if m, _ := filepath.Glob(filepath.Join(tl.Box.Dir, "new*")); len(m) > 0 {
+		t.Errorf("wrote %v", m)
+	}
+	tl.Box.Net = true
+	if out := sh(`touch x`); !strings.Contains(out, "plan mode") {
+		t.Errorf("with a network it ran: %s", out)
+	}
+}
