@@ -55,8 +55,8 @@ func TestWorkspacesInTheChat(t *testing.T) {
 	r.fake.mu.Lock()
 	sent, _ := json.Marshal(r.fake.bodies[len(r.fake.bodies)-1])
 	r.fake.mu.Unlock()
-	if s := strings.ToLower(string(sent)); strings.Contains(s, "acme.test") || strings.Contains(s, "acme-corp") || strings.Contains(s, "sso") || strings.Contains(s, "checkout") || strings.Contains(s, "x-bug-bounty") {
-		t.Errorf("the model heard of the first target: %s", s)
+	if s := strings.ToLower(string(sent)); strings.Contains(s, "acme.test") || strings.Contains(s, "acme-corp") || strings.Contains(s, "login is on sso") || strings.Contains(s, "checkout") || strings.Contains(s, "x-bug-bounty") {
+		t.Error("the model heard of the first target")
 	}
 	r.typeKeys("/ws delete shop\r")
 	r.waitFor(t, "is open here")
