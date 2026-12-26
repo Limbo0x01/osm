@@ -96,7 +96,7 @@ func TestGraphAsksForATest(t *testing.T) {
 		{"", "test\turl\thttps://other.test/shop.acme.test", "is not in the scope"},
 		{"hello", "test\tsubdomain\tshop.acme.test", "the input line is in use"},
 	} {
-		ch := &chat{cfg: &config.Config{Scope: "*.acme.test"}}
+		ch := &chat{cfg: &config.Config{Target: config.Target{Scope: "*.acme.test"}}}
 		ch.line.Set(c.typed)
 		ch.wished(c.wish)
 		got := ch.notice
@@ -124,7 +124,7 @@ func TestGraphJobs(t *testing.T) {
 			t.Error(m[1], j)
 		}
 	}
-	ch := &chat{cfg: &config.Config{Scope: "*.acme.test"}}
+	ch := &chat{cfg: &config.Config{Target: config.Target{Scope: "*.acme.test"}}}
 	ch.wished("test\tsubdomain\tshop.acme.test")
 	ch.wished("ports\tsubdomain\tshop.acme.test")
 	if s := ch.line.Text(); s != "scan the ports of shop.acme.test with recon_ports" {

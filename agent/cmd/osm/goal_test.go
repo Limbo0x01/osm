@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"osm/internal/config"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -158,7 +159,14 @@ func TestMCPServerRunsAndGuidesAGoal(t *testing.T) {
 	if x, bad := r.tool("start_goal", `{"goal":"find bugs on http://evil.test/"}`); !bad || !strings.Contains(x, "outside the scope") {
 		t.Fatal(x)
 	}
-	if x, bad := r.tool("start_goal", `{"goal":"write a.txt"}`); bad || !strings.Contains(x, "started") {
+	if x, bad := r.tool("start_goal", `{"goal":"x","workspace":"nope"}`); !bad || !strings.Contains(x, "no workspace nope") {
+		t.Fatal(x)
+	}
+	t.Setenv(config.WorkspaceEnv, "")
+	if err := config.Create(filepath.Join(home, ".osm", "config.json"), "lab"); err != nil {
+		t.Fatal(err)
+	}
+	if x, bad := r.tool("start_goal", `{"goal":"write a.txt","workspace":"lab"}`); bad || !strings.Contains(x, "started") || !strings.Contains(x, "workspace: lab") {
 		t.Fatal(x)
 	}
 	if x, bad := r.tool("start_goal", `{"goal":"another"}`); !bad || !strings.Contains(x, "still running") {

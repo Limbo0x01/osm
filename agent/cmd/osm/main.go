@@ -128,7 +128,7 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 			}
 		}
 	}()
-	return runChat(os.Stdin, os.Stdout, chatOpts{Home: home, Cwd: cwd, Clone: cloneDir(), CfgPath: filepath.Join(home, ".osm", "config.json"),
+	return runChat(os.Stdin, os.Stdout, chatOpts{Home: home, Cwd: cwd, Clone: cloneDir(), CfgPath: filepath.Join(home, ".osm", "config.json"), Choose: os.Getenv(config.WorkspaceEnv) == "",
 		Kill: kill, JailHome: jailHome, Timeout: timeout, Width: func() int { return term.Width(1) },
 		Color: os.Getenv("NO_COLOR") == "", Resize: resize})
 }
@@ -247,6 +247,7 @@ func run() int {
 	goal := flag.String("goal", "", "work in rounds until this goal is reached, in the current folder; model and scope come from the chat's settings unless given")
 	rounds := flag.Int("rounds", goalRounds, "with -goal: the most rounds")
 	serve := flag.Bool("mcp", false, "be an MCP server on stdin/stdout, so that another agent (Claude Code, Codex, ...) can give osm goals and guide it")
+	ws := flag.String("w", os.Getenv(config.WorkspaceEnv), "the workspace to work in (default: the chat asks, everything else takes the one opened last)")
 	agents := flag.Bool("agents", false, "let the model split the work between helper agents (up to 4 at a time)")
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
 	ver := flag.Bool("version", false, "print the version and exit")
@@ -324,6 +325,15 @@ func run() int {
 		}
 		return 0
 	}
+	if *ws == "" && *resume != "" { // a run goes on with the scope and the rules it began with
+		*ws = runWorkspace(filepath.Dir(*resume))
+	}
+	if *ws != "" {
+		if _, err := config.LoadIn(filepath.Join(home, ".osm", "config.json"), *ws); err != nil {
+			return fail("%v", err)
+		}
+		os.Setenv(config.WorkspaceEnv, *ws)
+	}
 	if *serve {
 		return mcpMain(home, *kill, *jailHome)
 	}
@@ -334,6 +344,7 @@ func run() int {
 	if err != nil {
 		return fail("%v", err)
 	}
+	os.Setenv(config.WorkspaceEnv, cfg.Open()) // it stays in this one, whatever the chat opens meanwhile
 	apiKey := os.Getenv("OSM_API_KEY")
 	g := &loop.Goal{} // the one that goes on, with -resume
 	if *resume != "" {
@@ -417,6 +428,7 @@ func run() int {
 				return fail("%v", err)
 			}
 			runDir = d
+			markRun(d, cfg.Open())
 		}
 		if *dir == "" {
 			*dir = filepath.Join(runDir, "work") // a web task has no folder: a scratch one
@@ -518,7 +530,7 @@ func run() int {
 	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: spill, Hide: hide, Show: append(shown(home, hide),
 		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: net, Timeout: *timeout},
 		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"), Knowledge: filepath.Join(home, ".osm", "knowledge"),
-			Memory: filepath.Join(home, ".osm", "memory", "notes.md"), MCP: map[string]mcp.Server{}, Accounts: accounts,
+			Memory: cfg.NotesFile(filepath.Join(home, ".osm", "config.json")), MCP: map[string]mcp.Server{}, Accounts: accounts,
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: cfg.Done,
 			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}
 	tl.Plan, tl.Extra.Look, tl.Extra.NoWrites = *look, *look, accounts != nil && !*allowChanges
@@ -543,9 +555,15 @@ func run() int {
 		}
 	}
 	ask := st.Task
-	if how := tl.Offer(context.Background(), st.Task); how != "" && !strings.Contains(st.Task, how) { // -resume has it already
-		if ask += "\n" + how; *goal == "" { // what a goal is checked against is the user's words alone
-			st.Task = ask
+	hows := []string{tl.Offer(context.Background(), st.Task)}
+	if net {
+		hows = append(hows, strings.TrimSpace(rulesNote(cfg.Target)))
+	}
+	for _, how := range hows {
+		if how != "" && !strings.Contains(st.Task, how) { // -resume has it already
+			if ask += "\n" + how; *goal == "" { // what a goal is checked against is the user's words alone
+				st.Task = ask
+			}
 		}
 	}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens,

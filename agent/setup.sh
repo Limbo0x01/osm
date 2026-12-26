@@ -1,32 +1,45 @@
 #!/bin/sh
-# One-time setup on Linux: bubblewrap, prlimit, pasta and nftables for the command jail (plus, on Ubuntu 24.04 and later, the AppArmor
-# rule bwrap needs), then build osm and its graph, link osm as ~/.local/bin/osm and add it to Claude Code if that is installed. /update runs this too. Safe to run again; asks for sudo only when
+# One-time setup on Linux: Go, bubblewrap, prlimit, pasta and nftables for the command jail (plus, on Ubuntu 24.04 and later, the AppArmor
+# rule bwrap needs), then build osm and its graph, put osm on your PATH and add it to Claude Code if that is installed. /update runs this too. Safe to run again; asks for sudo only when
 # something system-wide is missing.
 set -e
 cd "$(dirname "$0")"
 # root on a small server often has no sudo, and needs none
 [ "$(id -u)" != 0 ] || command -v sudo >/dev/null || sudo() { [ "$1" != -n ] || shift; "$@"; }
 [ "$(uname -s)" = Linux ] || { echo "osm needs Linux: the agent's commands run in a bubblewrap jail"; exit 1; }
-command -v go >/dev/null || { echo "install Go 1.22 or newer first (https://go.dev/dl/), then run this again"; exit 1; }
+trap '[ $? = 0 ] || echo "osm is NOT installed yet: see the message above, then run ./setup.sh again"' EXIT
+
+# pkg NAMES...: install packages. A fresh or old system's package list is often stale: update it and try once more
+pkg() {
+	if command -v apt-get >/dev/null; then sudo apt-get install -y "$@" || { sudo apt-get update && sudo apt-get install -y "$@"; }
+	elif command -v dnf >/dev/null; then sudo dnf install -y "$@"
+	elif command -v pacman >/dev/null; then sudo pacman -S --needed --noconfirm "$@"
+	else false
+	fi || { echo "couldn't install $*: install it with your package manager, then run this again"; exit 1; }
+}
+
+# Go builds osm. Kali and most others come without it, and go.dev's own lands off the PATH
+PATH="$PATH:/usr/local/go/bin"
+if ! command -v go >/dev/null; then
+	echo "installing Go"
+	if command -v apt-get >/dev/null; then pkg golang-go
+	elif command -v dnf >/dev/null; then pkg golang
+	else pkg go
+	fi
+fi
+v=$(go env GOVERSION) v=${v#go1.} v=${v%%[!0-9]*}
+[ "${v:-0}" -ge 22 ] || { echo "Go here is too old ($(go version)): install 1.22 or newer from https://go.dev/dl/, then run this again"; exit 1; }
 
 # 1. bubblewrap (the jail) and prlimit (its memory and file-size limits)
 if ! command -v bwrap >/dev/null || ! command -v prlimit >/dev/null; then
 	echo "installing bubblewrap and util-linux (prlimit)"
-	if command -v apt-get >/dev/null; then sudo apt-get install -y bubblewrap util-linux
-	elif command -v dnf >/dev/null; then sudo dnf install -y bubblewrap util-linux
-	elif command -v pacman >/dev/null; then sudo pacman -S --needed --noconfirm bubblewrap util-linux
-	else echo "install bubblewrap and prlimit (util-linux) with your package manager, then run this again"; exit 1
-	fi
+	pkg bubblewrap util-linux
 fi
 
 # pasta (passt) and nftables: the jail's own network, which reaches only the scope. nft lives in sbin, off a user's PATH
 if ! command -v pasta >/dev/null || ! PATH="$PATH:/usr/sbin:/sbin" command -v nft >/dev/null; then
 	echo "installing passt (pasta) and nftables"
-	if command -v apt-get >/dev/null; then sudo apt-get install -y passt nftables
-	elif command -v dnf >/dev/null; then sudo dnf install -y passt nftables
-	elif command -v pacman >/dev/null; then sudo pacman -S --needed --noconfirm passt nftables
-	else echo "install passt and nftables with your package manager, then run this again"; exit 1
-	fi
+	pkg passt nftables
 fi
 
 # 2. Ubuntu 24.04+ blocks unprivileged user namespaces through AppArmor: allow them for bwrap alone
@@ -59,10 +72,22 @@ for k in skills lessons; do
 	done
 done
 echo "playbooks: $(ls "$HOME"/.osm/skills/*/SKILL.md | wc -l | tr -d ' ') in ~/.osm/skills, lessons: $(ls "$HOME"/.osm/lessons/*/SKILL.md | wc -l | tr -d ' ') in ~/.osm/lessons"
-case ":$PATH:" in
-*":$HOME/.local/bin:"*) ;;
-*) echo "~/.local/bin is not on your PATH: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc (or ~/.zshrc)" ;;
-esac
+# "osm" must start it in this very terminal: Kali, for one, has no ~/.local/bin on its PATH
+ours() { [ "$(readlink -f "$(command -v osm)")" = "$(readlink -f osm)" ]; }
+if ! ours; then
+	if { [ -t 0 ] || sudo -n true 2>/dev/null; } && [ ! -e /usr/local/bin/osm ]; then
+		echo "~/.local/bin is not on your PATH: linking osm into /usr/local/bin, which is"
+		sudo mkdir -p /usr/local/bin && sudo ln -sf "$HOME/.local/bin/osm" /usr/local/bin/osm || true
+	fi
+	if ! ours; then # no sudo, or another osm comes first: the shell's own PATH, from the next terminal on
+		rc=$HOME/.profile
+		case "$SHELL" in */zsh) rc=$HOME/.zshrc ;; */bash) rc=$HOME/.bashrc ;; esac
+		grep -qs '# osm$' "$rc" || echo 'export PATH="$HOME/.local/bin:$PATH" # osm' >>"$rc"
+		echo "added ~/.local/bin to your PATH in $rc: open a new terminal, or run this in the current one:"
+		echo '  export PATH="$HOME/.local/bin:$PATH"'
+	fi
+fi
+trap - EXIT
 "$HOME/.local/bin/osm" -version
 
 # 4. Claude Code, if it is here, can guide osm. Added once: who removes it doesn't get it back with the next update
