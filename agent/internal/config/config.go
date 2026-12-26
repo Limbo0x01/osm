@@ -1,6 +1,6 @@
 // Package config is the chat's settings file (~/.osm/config.json): model providers in opencode's shape, so a
-// provider block from opencode.json pastes in, the picked model and the target scope. It also asks each provider's
-// server which models it serves (GET {baseURL}/models), which costs no tokens.
+// provider block from opencode.json pastes in, the picked model, and what belongs to the target
+// (workspace.go). It also asks each provider's server which models it serves (GET {baseURL}/models), which costs no tokens.
 package config
 
 import (
@@ -15,7 +15,6 @@ import (
 	"osm/internal/caido"
 	"osm/internal/hooks"
 	"osm/internal/mcp"
-	"osm/internal/tools"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -44,20 +43,17 @@ type Provider struct {
 }
 
 type Config struct {
-	Model         string                   `json:"model,omitempty"` // "provider/model-id"
-	Scope         string                   `json:"scope,omitempty"`
-	Provider      map[string]Provider      `json:"provider,omitempty"`
-	Hooks         hooks.Hooks              `json:"hooks,omitempty"`         // the user's scripts around tool calls
-	MCP           map[string]mcp.Server    `json:"mcp,omitempty"`           // MCP servers, started when a job loads their tools
-	Accounts      map[string]tools.Account `json:"accounts,omitempty"`      // test accounts on the target (/accounts)
-	Headers       map[string]string        `json:"headers,omitempty"`       // sent with every request, as the program asks (/rules)
-	Rate          int                      `json:"rate,omitempty"`          // requests a second the program allows; 0 = no limit (/rules)
-	OneBug        bool                     `json:"oneBug,omitempty"`        // stop testing an application at its first bug (/rules onebug)
-	Done          map[string]string        `json:"done,omitempty"`          // host -> the bug that ended testing there
-	Callback      tools.Callback           `json:"callback,omitempty"`      // where a target's server can reach osm (/rules callback)
-	Caido         *caido.Config            `json:"caido,omitempty"`         // the user's Caido (/caido)
-	NoUpdateCheck bool                     `json:"noUpdateCheck,omitempty"` // don't ask the git origin for a newer osm when the chat opens
-	AtOnce        int                      `json:"agentsAtOnce,omitempty"`  // helper agents working at the same time (/agents max N); 0 = 4
+	Model         string                `json:"model,omitempty"` // "provider/model-id"
+	Provider      map[string]Provider   `json:"provider,omitempty"`
+	Hooks         hooks.Hooks           `json:"hooks,omitempty"`         // the user's scripts around tool calls
+	MCP           map[string]mcp.Server `json:"mcp,omitempty"`           // MCP servers, started when a job loads their tools
+	Caido         *caido.Config         `json:"caido,omitempty"`         // the user's Caido (/caido)
+	NoUpdateCheck bool                  `json:"noUpdateCheck,omitempty"` // don't ask the git origin for a newer osm when the chat opens
+	Workspace     string                `json:"workspace,omitempty"`     // the one opened last
+	AtOnce        int                   `json:"agentsAtOnce,omitempty"`  // helper agents working at the same time (/agents max N); 0 = 4
+
+	Target        // of the open workspace; without one, config.json itself holds it
+	open   string // that workspace
 }
 
 const (
@@ -67,23 +63,29 @@ const (
 
 // Default: one local llama-server on the port the one-shot CLI uses.
 func Default() *Config {
-	return &Config{Scope: defaultScope, Provider: map[string]Provider{
+	return &Config{Target: Target{Scope: defaultScope}, Provider: map[string]Provider{
 		"local": {Name: "local llama-server", Options: Options{BaseURL: "http://127.0.0.1:8090/v1"}}}}
 }
 
-// Load reads path; a missing file gives Default() and writes nothing. A file that doesn't parse is an error, so the
-// caller never saves over the user's providers.
-func Load(path string) (*Config, error) {
+// Load reads path and the workspace this process works in: $OSM_WORKSPACE, else the one opened last.
+func Load(path string) (*Config, error) { return LoadIn(path, os.Getenv(WorkspaceEnv)) }
+
+// LoadIn reads path and a workspace ("" = the one opened last). A missing file gives Default() and writes nothing. A
+// file that doesn't parse is an error, so the caller never saves over the user's providers.
+func LoadIn(path, workspace string) (*Config, error) {
+	c := &Config{}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Default(), nil
-	}
-	if err != nil {
+		c = Default()
+	} else if err != nil {
 		return nil, err
-	}
-	c := &Config{}
-	if err := json.Unmarshal(b, c); err != nil {
+	} else if err := json.Unmarshal(b, c); err != nil {
 		return nil, fmt.Errorf("%s: %v (plain JSON only: no comments or trailing commas)", path, err)
+	}
+	if name := cmp.Or(workspace, c.Workspace); name != "" {
+		if err := c.loadTarget(path, name, workspace != ""); err != nil {
+			return nil, err
+		}
 	}
 	if len(c.Provider) == 0 {
 		c.Provider = Default().Provider
@@ -94,13 +96,25 @@ func Load(path string) (*Config, error) {
 	return c, nil
 }
 
-// Save writes atomically (temp file + rename), owner-only: the file can hold API keys.
+// Save writes the settings, and those of the open workspace to its own file.
 func (c *Config) Save(path string) error {
+	out := *c
+	if c.open != "" {
+		if err := write(targetFile(path, c.open), c.Target); err != nil {
+			return err
+		}
+		out.Target = Target{}
+	}
+	return write(path, out)
+}
+
+// write is atomic (temp file + rename) and owner-only: the files can hold API keys and logins.
+func write(path string, v any) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(c, "", "  ")
+	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}

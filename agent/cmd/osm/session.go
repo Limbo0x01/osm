@@ -21,7 +21,7 @@ import (
 var aliases = map[string]string{"/model": "/models", "/reset": "/clear", "/usage": "/cost", "/todos": "/tasks",
 	"/config": "/status", "/permissions": "/mode", "/rewind": "/undo", "/bashes": "/jobs", "/sessions": "/resume",
 	"/quit": "/exit", "/q": "/exit", "/target": "/scope", "/effort": "/think", "/stats": "/cost", "/version": "/status",
-	"/flags": "/findings", "/helpers": "/agents"}
+	"/flags": "/findings", "/helpers": "/agents", "/ws": "/workspace", "/workspaces": "/workspace"}
 
 // alsoNamed: the aliases of a command, for /help.
 func alsoNamed(name string) []string {
@@ -37,12 +37,16 @@ func alsoNamed(name string) []string {
 
 // clear starts a new conversation on an empty screen; the last one stays saved for /resume.
 func (c *chat) clear() {
+	c.fresh()
+	c.say(term.Dim, "cleared: a new conversation (/resume brings back an earlier one)")
+}
+
+func (c *chat) fresh() {
 	c.endConversation()
 	c.vmu.Lock()
 	c.views, c.sel, c.turns = nil, -1, nil
 	c.vmu.Unlock()
 	c.scr.Clear()
-	c.say(term.Dim, "cleared: a new conversation (/resume brings back an earlier one)")
 }
 
 // showStatus: the session at a glance: version, model, how it runs, what it may touch, where things are.
@@ -77,6 +81,7 @@ func (c *chat) showStatus() {
 		{"osm", versionString()},
 		{"model", model},
 		{"mode", fmt.Sprintf("%s · think %s · %d steps a message", c.mode, c.effort, c.steps)},
+		{"target", "workspace " + shownWorkspace(c.cfg)},
 		{"scope", cmp.Or(c.cfg.Scope, "none (/scope)")},
 		{"context", ctx},
 		{"folder", c.o.Cwd},

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -46,6 +45,7 @@ type chatOpts struct {
 	Width                              func() int
 	Color                              bool
 	Resize                             <-chan struct{} // the window changed size (SIGWINCH)
+	Choose                             bool            // ask first which workspace to work in
 }
 
 var commands = []term.Item{
@@ -63,8 +63,9 @@ var commands = []term.Item{
 	{Label: "/graph", Detail: "[TARGET]  see a recon map as a live graph; a space after it lists what you worked on; again: closes it"},
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
-	{Label: "/scope", Detail: "[TARGETS | file PATH]  hosts and networks the agent may touch (replaces the list; *.acme.com for subdomains, !HOST leaves one out)"},
-	{Label: "/accounts", Detail: "[add NAME | from ID NAME | private NAME VALUE | renew NAME COMMAND | forget NAME]  your test accounts on the target, to prove access bugs; from: the login in request ID of your Caido history"},
+	{Label: "/scope", Detail: "[TARGETS | file PATH]  hosts and networks the agent may touch (replaces the list; !HOST leaves one out)"},
+	{Label: "/workspace", Detail: "[NAME | new NAME | show | delete NAME]  each target's scope, rules, chats"},
+	{Label: "/accounts", Detail: "[add NAME | from ID NAME | private NAME VALUE | renew NAME COMMAND | forget NAME]  your test accounts on the target, to prove access bugs; from: a login in your Caido history"},
 	{Label: "/mode", Detail: "[yolo|auto|ask|plan]  run every command, ask for those that may change something, ask for all, or only look"},
 	{Label: "/plan", Detail: "<task>  look only: the agent reads and plans, changes nothing until you say yes"},
 	{Label: "/tasks", Detail: "the agent's step list for this conversation"},
@@ -78,7 +79,7 @@ var commands = []term.Item{
 	{Label: "/copy", Detail: "copy the last answer"},
 	{Label: "/skills", Detail: "human-written playbooks the agent can load (~/.osm/skills)"},
 	{Label: "/lessons", Detail: "[forget NAME]  learned lessons (~/.osm/lessons), the agent's own writes"},
-	{Label: "/memory", Detail: "[add text | forget N]  notes kept across sessions (~/.osm/memory)"},
+	{Label: "/memory", Detail: "[add text | forget N]  notes kept across sessions"},
 	{Label: "/report", Detail: "[FILE]  the proven bugs as reports to send, straight from the evidence: .md, .json or .sarif"},
 	{Label: "/writeup", Detail: "[FILE]  write a bug report or CTF writeup from the evidence"},
 	{Label: "/export", Detail: "[FILE]  save the conversation as markdown, tool output whole"},
@@ -87,8 +88,8 @@ var commands = []term.Item{
 	{Label: "/checkpoint", Detail: "save a copy of the work folder"},
 	{Label: "/undo", Detail: "[list | N]  put the work folder back as at a checkpoint"},
 	{Label: "/hooks", Detail: "your scripts that check or log tool calls (config.json)"},
-	{Label: "/rules", Detail: "[header NAME: VALUE | rate N | onebug | done HOST BUG | callback ADDRESS | clear]  what the program asks: a header on every request, requests a second, where targets can call osm back"},
-	{Label: "/caido", Detail: "[connect | scope | off]  your Caido proxy: the agent reads your history there, its requests and proofs show up in it"},
+	{Label: "/rules", Detail: "[header NAME: VALUE | rate N | note TEXT | onebug | done HOST BUG | callback ADDRESS | clear]  what the program asks: header, requests a second, rule in words, where targets can call back"},
+	{Label: "/caido", Detail: "[connect | scope | off]  your Caido proxy: the agent reads your history there, its requests show up in it"},
 	{Label: "/mcp", Detail: "[add rea | add NAME URL|COMMAND]  MCP servers (REA, Burp, IDA, ...)"},
 	{Label: "/tools", Detail: "the programs and tools the agent can use: installed, missing, version"},
 	{Label: "/install-tools", Detail: "[all | NAME...]  install what recon needs and you don't have (all: every program in /tools; in a terminal: osm -install-tools)"},
@@ -104,7 +105,7 @@ var examples = map[string]string{
 	"/recon":         "e.g. a new program: /recon acme.test, then /scope for what it allows",
 	"/models":        "e.g. a hard target needs a bigger model: /models, pick it, Enter",
 	"/connect":       "e.g. /connect openrouter, paste the key, then pick a model",
-	"/new":           "e.g. done with one program, starting the next: /new",
+	"/new":           "e.g. the same target, another bug: /new (another target: /workspace)",
 	"/clear":         "e.g. the screen is full of old scans: /clear (/resume brings it back)",
 	"/retry":         "e.g. the model server dropped mid-scan: start it again, then /retry",
 	"/findings":      "e.g. before writing the report: /findings, then /writeup",
@@ -124,6 +125,7 @@ var examples = map[string]string{
 	"/think":         "e.g. a quick question that needs no reasoning: /think off",
 	"/steps":         "e.g. a long recon that stops too early: /steps 30",
 	"/scope":         "e.g. /scope *.acme.com acme.com !blog.acme.com, or /scope file ~/scope.txt",
+	"/workspace":     "e.g. a second program: /workspace new shop, then /scope; back: /workspace acme",
 	"/accounts":      "e.g. /accounts add alice, then bob: the agent tests what alice sees of bob's",
 	"/rules":         "e.g. /rules header X-Bug-Bounty: yourname, then /rules rate 5",
 	"/caido":         "e.g. /caido connect, browse the app as alice, then /accounts from ID alice",
@@ -276,8 +278,8 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	c := &chat{o: o, cfg: cfg, scr: term.NewScreen(out, o.Color), keys: make(chan term.Key, 64),
 		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10, goalMax: goalRounds, asked: map[string]bool{},
 		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"), Lessons: filepath.Join(o.Home, ".osm", "lessons"), Knowledge: filepath.Join(o.Home, ".osm", "knowledge"),
-			Memory: filepath.Join(o.Home, ".osm", "memory", "notes.md"), MCP: cfg.MCP, Accounts: cfg.Accounts,
-			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: maps.Clone(cfg.Done), ReconDir: reconDir(o.Home), ReconBase: os.Getenv("OSM_RECON_BASE"), Caido: openCaido(cfg, o.CfgPath)}}
+			MCP: cfg.MCP, ReconDir: reconDir(o.Home), ReconBase: os.Getenv("OSM_RECON_BASE"), Caido: openCaido(cfg, o.CfgPath)}}
+	c.useTarget()
 	c.extra.OnDone, c.extra.OnAbout = saveDone(o.CfgPath), saveAbout(o.CfgPath)
 	defer c.extra.Close() // the MCP servers osm started
 	c.extra.OnCall = c.tellGraph
@@ -314,6 +316,10 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	}
 	defer c.endConversation()
 	c.line.History = loadHistory(c.histPath())
+	if o.Choose && !c.chooseWorkspace() {
+		c.scr.Bottom(nil, 0)
+		return 0
+	}
 	c.scr.Print(c.scr.Style(term.Bold, "OSM "+versionString()) + c.scr.Style(term.Dim, " · "+c.modelName()+" · "+c.dirName()+" · /help for commands"))
 	if c.o.Clone != "" && !c.cfg.NoUpdateCheck {
 		go c.checkUpdate()
@@ -678,6 +684,9 @@ func (c *chat) drawPrompt() {
 	if tps > 0 {
 		ps = append(ps, piece{term.Dim, fmt.Sprintf("%.0f t/s", tps)})
 	}
+	if n := c.cfg.Open(); n != "" {
+		ps = append(ps, piece{term.Cyan, n})
+	}
 	if sc := strings.Fields(strings.ReplaceAll(c.cfg.Scope, ",", " ")); len(sc) > 0 {
 		ps = append(ps, piece{term.Dim, "scope " + sc[0] + map[bool]string{true: fmt.Sprintf(" +%d", len(sc)-1), false: ""}[len(sc) > 1]})
 	}
@@ -978,6 +987,8 @@ func (c *chat) command(text string) bool {
 			break
 		}
 		c.say(term.Dim, "scope: "+c.cfg.Scope+"\n"+scopeHow)
+	case "/workspace":
+		c.workspace(arg)
 	case "/accounts":
 		c.accounts(arg)
 	case "/caido":
@@ -1393,7 +1404,7 @@ func (c *chat) ask(question string, mask bool) (answer string, ok bool) {
 // instructions for the project. Not AGENTS.md or CLAUDE.md: OSM works inside target folders, where a file with
 // those common names is the target's text (prompt injection).
 func (c *chat) system() model.Msg {
-	content := identity + "\n" + guide(c.o.Home, c.cfg.Scope, c.modelName()) + rulesNote(c.cfg.Headers)
+	content := identity + "\n" + guide(c.o.Home, c.cfg.Scope, c.modelName()) + rulesNote(c.cfg.Target)
 	if c.workDir(filepath.Join(c.o.Home, ".osm", "runs", "x")) == c.o.Cwd {
 		if b, err := os.ReadFile(filepath.Join(c.o.Cwd, "OSM.md")); err == nil && len(b) > 0 {
 			notes := strings.ToValidUTF8(string(b[:min(len(b), 4096)]), "")
@@ -1480,6 +1491,7 @@ func (c *chat) begin(task string) error {
 		return err
 	}
 	c.run = runDir
+	markRun(runDir, c.cfg.Open())
 	if cfg, err := config.Load(c.o.CfgPath); err == nil { // hooks added since osm started apply from the next conversation
 		c.cfg.Hooks = cfg.Hooks
 	}
@@ -1863,7 +1875,7 @@ func (c *chat) resume() {
 	}
 	var items []term.Item
 	for _, f := range runs {
-		if continued[f] || len(items) == 30 {
+		if continued[f] || len(items) == 30 || runWorkspace(filepath.Dir(f)) != c.cfg.Open() {
 			continue
 		}
 		b, err := os.ReadFile(f)

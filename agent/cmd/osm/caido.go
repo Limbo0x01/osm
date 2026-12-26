@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -259,17 +258,21 @@ func (c *chat) accountFrom(id, name string) {
 	c.setAccount(name, addPrivate(a, priv))
 }
 
-// rulesNote tells the agent what osm can't add by itself: tools other than curl.
-func rulesNote(headers map[string]string) string {
-	if len(headers) == 0 {
-		return ""
+// rulesNote tells the agent the rules osm can't keep by itself: those in words, and the headers for tools other than curl.
+func rulesNote(t config.Target) string {
+	note := ""
+	if len(t.Notes) > 0 {
+		note = "\n\nThe program's rules for this target. Keep to them, and say so if a task would break one:\n- " + strings.Join(t.Notes, "\n- ")
+	}
+	if len(t.Headers) == 0 {
+		return note
 	}
 	var l []string
-	for k, v := range headers {
+	for k, v := range t.Headers {
 		l = append(l, k+": "+v)
 	}
 	slices.Sort(l)
-	return "\n\nThe program requires these headers on every request. curl and osm's own requests carry them; pass them to any other tool (such as -H): " + strings.Join(l, " | ")
+	return note + "\n\nThe program requires these headers on every request. curl and osm's own requests carry them; pass them to any other tool (such as -H): " + strings.Join(l, " | ")
 }
 
 // saveDone: an application stays finished in every later session.
@@ -315,6 +318,14 @@ func (c *chat) rules(arg string) {
 			}
 			f.Headers[k] = v
 		})
+	case "note":
+		if rest == "" {
+			c.say(term.Red, "usage: /rules note TEXT, e.g. /rules note no automated scanning of the checkout")
+			return
+		}
+		rest = strings.Join(strings.Fields(rest), " ")
+		c.save(func(f *config.Config) { f.Notes = append(f.Notes, rest) })
+		c.tell("The user added a rule of the program: " + rest)
 	case "rate":
 		n, err := strconv.Atoi(rest)
 		if err != nil || n < 0 || n > 1000 {
@@ -345,19 +356,22 @@ func (c *chat) rules(arg string) {
 		saveDone(c.o.CfgPath)(strings.ToLower(host), cmp.Or(bug, "found by hand"))
 	case "clear":
 		c.save(func(f *config.Config) {
-			f.Headers, f.Rate, f.Callback, f.OneBug, f.Done = nil, 0, tools.Callback{}, false, nil
+			f.Headers, f.Rate, f.Callback, f.OneBug, f.Done, f.Notes = nil, 0, tools.Callback{}, false, nil, nil
 		})
 	default:
-		c.say(term.Red, "usage: /rules [header NAME: VALUE | rate N | onebug | done HOST BUG | callback IP:PORT [URL] | clear]")
+		c.say(term.Red, "usage: /rules [header NAME: VALUE | rate N | note TEXT | onebug | done HOST BUG | callback IP:PORT [URL] | clear]")
 		return
 	}
 	if f, err := config.Load(c.o.CfgPath); err == nil { // a hunt saves what it found there
 		c.cfg.Done = f.Done
 	}
-	c.extra.Headers, c.extra.Rate, c.extra.Callback, c.extra.OneBug, c.extra.Done = c.cfg.Headers, c.cfg.Rate, c.cfg.Callback, c.cfg.OneBug, maps.Clone(c.cfg.Done)
-	if len(c.cfg.Headers) == 0 && c.cfg.Rate == 0 && !c.cfg.OneBug && c.cfg.Callback == (tools.Callback{}) {
+	c.useTarget()
+	if len(c.cfg.Headers) == 0 && c.cfg.Rate == 0 && !c.cfg.OneBug && len(c.cfg.Notes) == 0 && c.cfg.Callback == (tools.Callback{}) {
 		c.say(term.Dim, "no program rules. Many programs ask for them: /rules header X-Bug-Bounty: your-name, /rules rate 5")
 		return
+	}
+	for _, n := range c.cfg.Notes {
+		c.say(term.Plain, "  the agent is told: "+n)
 	}
 	for k, v := range c.cfg.Headers {
 		c.say(term.Plain, "  every request carries "+k+": "+v)

@@ -46,7 +46,7 @@ keeps going, inside a sandbox that reaches only your scope.
 
 ## Quick start
 
-On Linux, with Go 1.22 or newer:
+On Linux (Kali, Ubuntu, Debian, Fedora, Arch):
 
 ```sh
 git clone https://github.com/Limbo0x01/osm.git
@@ -57,6 +57,7 @@ mkdir -p ~/hunts/acme && cd ~/hunts/acme && osm
 Then, in osm:
 
 ```
+acme                                    osm asks for a name first: a workspace for this target
 /connect                                pick a model provider and paste its key (openrouter has free models)
 /scope app.acme.test                    what it may touch
 /mode auto                              ask me before anything that changes something
@@ -193,7 +194,7 @@ small task, so take the numbers as a hint.
 ## Requirements
 
 - **Linux.** The sandbox is [bubblewrap](https://github.com/containers/bubblewrap), which is Linux-only.
-- **Go 1.22 or newer** to build it ([go.dev/dl](https://go.dev/dl/)).
+- **Go 1.22 or newer** to build it. `setup.sh` installs your distribution's if there is none; if that one is older, get it from [go.dev/dl](https://go.dev/dl/).
 - **A model that can call tools**: an API key for a hosted model, or a model server on your machine (see below).
 - The tools you want the agent to use (curl, nmap, ffuf, sqlmap, nuclei, python3, …). It uses whatever is
   installed on your machine.
@@ -207,8 +208,8 @@ cd osm/agent
 ./setup.sh
 ```
 
-`setup.sh` installs bubblewrap, prlimit, passt and nftables if they're missing. On Ubuntu 24.04 and later it also adds the AppArmor
-rule bubblewrap needs there; this affects only bubblewrap. Then it builds osm and its [graph](#the-graph) (for which it installs a C++ compiler, cmake and SQLite if they're missing), links osm as `~/.local/bin/osm` and
+`setup.sh` installs Go, bubblewrap, prlimit, passt and nftables if they're missing. On Ubuntu 24.04 and later it also adds the AppArmor
+rule bubblewrap needs there; this affects only bubblewrap. Then it builds osm and its [graph](#the-graph) (for which it installs a C++ compiler, cmake and SQLite if they're missing), links osm as `~/.local/bin/osm` (and, if that folder is not on your `PATH`, as on Kali, in `/usr/local/bin` too, so that `osm` works at once) and
 copies the bundled playbooks to `~/.osm/skills` and lessons to `~/.osm/lessons`, never over one you already have. It asks for sudo only for the system-wide parts, and it is safe to run again.
 If you have Claude Code, it also adds osm there as an MCP server, once, so that Claude can [guide osm](#let-claude-code-guide-osm). To undo that: `claude mcp remove --scope user osm`.
 At the end it offers to install the programs [recon](#recon) uses (subfinder, BBOT, Amass, naabu, nmap) if you miss some. `osm -install-tools` does that later.
@@ -282,6 +283,8 @@ mkdir -p ~/hunts/acme && cd ~/hunts/acme
 osm
 ```
 
+The first time, osm asks you to name a [workspace](#workspaces). After that it shows your workspaces: pick one, or start a new one.
+
 ```
 /scope app.acme.test,api.acme.test      what it may touch (default: this machine only)
 /mode auto                              ask me before anything that changes something
@@ -303,11 +306,29 @@ command yourself; its output joins the conversation. (`!cmd` runs in your own sh
 6. **Check what it proved**: `/findings`. Read the evidence yourself before you report anything.
 7. **Write it up**: `/report acme.md` writes the proven bugs straight from the evidence, or `/writeup idor-report.md` has the
    model write it. After a `/writeup` osm offers to save a lesson for next time: y or n.
-8. **Next target**: `/new`, and set the scope again. `/resume` brings an old conversation back.
+8. **Next target**: `/workspace new shop`, then its scope. `/workspace` goes back to the first one.
+
+### Workspaces
+
+One for each target or program. It keeps the scope with what is out of it (`!host`), the `/rules`, the test accounts, the notes (`/memory`)
+and the chats (`/resume`). Models, keys, playbooks, lessons, MCP servers and Caido are the same in all of them.
+
+| | |
+|---|---|
+| `/workspace` or `/ws` | pick another one |
+| `/ws new shop` | make one and go there. It may touch only this machine until you set its `/scope` |
+| `/ws show` | everything it holds |
+| `/ws delete shop` | delete its scope, rules, accounts and notes, after asking. Chats and evidence stay in `~/.osm/runs` |
+| `osm -w shop` | in a terminal: open it without asking. Goes with `-goal` and the other flags too; without it they use the one opened last |
+
+- Switching starts a new conversation, so nothing of the last target reaches the model. Two terminals can work in two workspaces.
+- osm enforces the scope, the header and the rate. A rule in words, such as "no testing of the checkout", goes in with
+  `/rules note no testing of the checkout`: the agent is told it in every conversation, but nothing blocks it from breaking it.
+- Already used osm before? The first workspace takes over your scope, rules, accounts, notes and chats.
 
 ### Scope and network
 
-`/scope` alone shows the scope and how to write one. `/scope <targets>` **replaces** it, and it stays set the next time you start osm.
+`/scope` alone shows the scope and how to write one. `/scope <targets>` **replaces** it, and it stays set in this [workspace](#workspaces).
 `/scope file ~/acme/scope.txt` reads it from a file: one or more targets on a line, `#` starts a comment. osm reads the file once, so run it again
 after a change. One entry it can't read, and the old scope stays.
 
@@ -329,6 +350,7 @@ What programs ask for goes on every request, also those of tools the agent runs 
 
 ```
 /rules header X-Bug-Bounty: your-handle     a header the program wants to see
+/rules note no testing of the checkout       a rule in words: the agent is told, nothing enforces it
 /rules rate 5                                at most 5 new connections a second, for everything the agent runs
 ```
 
@@ -556,7 +578,7 @@ When a login expires during a hunt, osm can get a new one: `/accounts renew alic
 machine, as you, and prints the header (`Cookie: sid=…`). osm runs it when an answer is a 401 or sends her to a login page,
 at most every 5 minutes.
 
-Logins stay in `~/.osm/config.json`, are hidden from the model and the logs, and are never sent outside the scope they
+Logins stay in the workspace's file under `~/.osm/workspaces`, are hidden from the model and the logs, and are never sent outside the scope they
 were added under.
 
 **Changing another user's data** is proven too, on one harmless text field (a nickname, a note). osm sends the attacker's
@@ -705,7 +727,7 @@ Start a new Claude Code session and ask, for example: "use osm to find access bu
 | `resume` | go on with this folder's last goal if it ended without being reached, also one of an earlier session |
 | `stop` | end it |
 
-- The supervisor can't change the scope, the model or the rules. Set them in the osm chat first (`/scope`, `/models`, `/rules`).
+- The supervisor can't change the scope, the model or the rules. Set them in the osm chat first (`/scope`, `/models`, `/rules`). It works in the workspace you opened last, unless you name another.
 - It works like `osm -goal`: it changes files in that folder, and the same requests to a target are refused. The same gap applies, too: scripts in the shell.
 - The summaries go to the supervisor's provider, with your API keys masked. They can hold details of the target and of
   bugs you haven't reported.
@@ -753,6 +775,7 @@ typo.
 | Command | |
 |---|---|
 | `/models`, `/connect [provider]` | pick the model, add a provider |
+| `/workspace`, `/ws` | [one for each target](#workspaces): pick, `new NAME`, `show`, `delete NAME` |
 | `/new`, `/clear` | fresh conversation (`/clear` also empties the screen); `/resume` brings old ones back |
 | `/resume`, `/retry` | continue an earlier conversation; send your last message again |
 | `/scope [targets]`, `/scope file PATH`, `/mode [mode]`, `/plan <task>` | what it may touch, what runs without asking, plan first |
@@ -852,13 +875,13 @@ Caido you connected in the chat. `osm -h` lists every flag. An accounts file: `{
 
 | Path | |
 |---|---|
-| `~/.osm/config.json` | providers, keys (or `{env:NAME}` references), model, scope, test accounts, MCP servers, hooks (mode 0600) |
+| `~/.osm/config.json` | providers, keys (or `{env:NAME}` references), model, MCP servers, hooks (mode 0600) |
+| `~/.osm/workspaces/<name>/` | `target.json`: scope, rules and test accounts (mode 0600); `notes.md`: its notes (`/memory`) |
 | `~/.osm/runs/` | one folder per conversation: audit log, state, conversation (for `/resume`) |
 | `~/.osm/knowledge/` | your own references for the agent to search: notes, writeups, an exported index; nothing to build |
 | `~/.osm/skills/<name>/SKILL.md` | playbooks: the bundled ones plus yours; the agent loads one when the bug fits (how to write one: `agent/skills/README.md`) |
 | `~/.osm/recon/` | one map per `/recon` target, as JSON and as markdown to read, and a folder with its tables, lists and reports |
 | `~/.osm/lessons/` | lessons the agent wrote after proven wins; `/lessons` lists them, `/lessons forget <name>` deletes a wrong one |
-| `~/.osm/memory/notes.md` | notes kept across sessions (`/memory`) |
 | `~/.osm/clipboard.txt` | your last copy |
 
 ## Troubleshooting
@@ -867,6 +890,7 @@ Run `/doctor` first. It checks the model server, the key, the sandbox, the kill 
 
 | Problem | Fix |
 |---|---|
+| `osm: command not found` | run `./setup.sh` in `osm/agent` again and read its last lines: it says if something stopped it, and puts osm on your `PATH` |
 | `the bubblewrap jail is not usable` | run `agent/setup.sh`. On Debian with `kernel.unprivileged_userns_clone=0`: `sudo sysctl kernel.unprivileged_userns_clone=1` |
 | `network sandbox: …` | run `agent/setup.sh` again: jobs with a target need `passt` and `nftables`, and a network connection |
 | `blocked by scope: … is not an allowed target` | if you may test that host, add it with `/scope` (list the old ones too: it replaces the list) |
