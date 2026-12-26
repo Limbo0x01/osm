@@ -684,9 +684,7 @@ func (c *chat) drawPrompt() {
 	if tps > 0 {
 		ps = append(ps, piece{term.Dim, fmt.Sprintf("%.0f t/s", tps)})
 	}
-	if n := c.cfg.Open(); n != "" {
-		ps = append(ps, piece{term.Cyan, n})
-	}
+	ps = append(ps, c.workspacePiece()...)
 	if sc := strings.Fields(strings.ReplaceAll(c.cfg.Scope, ",", " ")); len(sc) > 0 {
 		ps = append(ps, piece{term.Dim, "scope " + sc[0] + map[bool]string{true: fmt.Sprintf(" +%d", len(sc)-1), false: ""}[len(sc) > 1]})
 	}
@@ -730,6 +728,14 @@ func (c *chat) pieces(w int, ps ...piece) string {
 		b.WriteString(c.scr.Style(p.st, term.Cut(p.s, w)))
 	}
 	return b.String()
+}
+
+// workspacePiece: the open workspace, nothing without one.
+func (c *chat) workspacePiece() []piece {
+	if c.cfg.Open() == "" {
+		return nil
+	}
+	return []piece{{term.Cyan, "workspace " + c.cfg.Open()}}
 }
 
 // modeBadge: the /mode, loud when commands run without asking.
@@ -1586,7 +1592,7 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 		rows, _, _ := c.typed(w - 10)
 		lines = append(lines, rows...)
 		lines[len(lines)-1] += c.scr.Style(term.Dim, map[bool]string{true: "  (queued)", false: ""}[c.queued])
-		lines = append(lines, c.pieces(w, c.modeBadge(), piece{term.Dim, c.modelName()}))
+		lines = append(lines, c.pieces(w, append([]piece{c.modeBadge(), {term.Dim, c.modelName()}}, c.workspacePiece()...)...))
 		c.scr.Bottom(lines, 0)
 	}
 	draw()

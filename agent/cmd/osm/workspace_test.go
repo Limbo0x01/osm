@@ -34,6 +34,8 @@ func TestWorkspacesInTheChat(t *testing.T) {
 	r.waitFor(t, "saved")
 	r.typeKeys("hi acme\r")
 	r.waitFor(t, "hello from acme")
+	r.waitFor(t, " t/s · workspace Acme-Corp")             // the line under the input
+	r.waitFor(t, "(server's model) · workspace Acme-Corp") // and while it works
 	r.fake.mu.Lock()
 	first, _ := json.Marshal(r.fake.bodies[0])
 	r.fake.mu.Unlock()
