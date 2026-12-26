@@ -338,6 +338,11 @@ func run() int {
 		return mcpMain(home, *kill, *jailHome)
 	}
 	if *dir == "" && *url == "" && *task == "" && *resume == "" && *goal == "" {
+		if *ws != "" { // the one opened last, from now on
+			if err := config.Use(filepath.Join(home, ".osm", "config.json"), *ws); err != nil {
+				return fail("%v", err)
+			}
+		}
 		return chatMain(home, *kill, *jailHome, *timeout)
 	}
 	cfg, err := config.Load(filepath.Join(home, ".osm", "config.json")) // the program's rules hold here too
