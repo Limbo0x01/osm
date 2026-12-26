@@ -64,7 +64,7 @@ var commands = []term.Item{
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
 	{Label: "/scope", Detail: "[TARGETS | file PATH]  hosts and networks the agent may touch (replaces the list; !HOST leaves one out)"},
-	{Label: "/workspace", Detail: "[NAME | new NAME | show | delete NAME]  keeps each target's scope, rules, chats"},
+	{Label: "/workspace", Detail: "[NAME | new NAME | show | delete NAME]  each target's scope, rules, chats"},
 	{Label: "/accounts", Detail: "[add NAME | from ID NAME | private NAME VALUE | renew NAME COMMAND | forget NAME]  your test accounts on the target, to prove access bugs; from: a login in your Caido history"},
 	{Label: "/mode", Detail: "[yolo|auto|ask|plan]  run every command, ask for those that may change something, ask for all, or only look"},
 	{Label: "/plan", Detail: "<task>  look only: the agent reads and plans, changes nothing until you say yes"},
