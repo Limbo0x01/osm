@@ -72,6 +72,7 @@ for k in skills lessons; do
 	done
 done
 echo "playbooks: $(ls "$HOME"/.osm/skills/*/SKILL.md | wc -l | tr -d ' ') in ~/.osm/skills, lessons: $(ls "$HOME"/.osm/lessons/*/SKILL.md | wc -l | tr -d ' ') in ~/.osm/lessons"
+new=
 # "osm" must start it in this very terminal: Kali, for one, has no ~/.local/bin on its PATH
 ours() { [ "$(readlink -f "$(command -v osm)")" = "$(readlink -f osm)" ]; }
 if ! ours; then
@@ -83,8 +84,7 @@ if ! ours; then
 		rc=$HOME/.profile
 		case "$SHELL" in */zsh) rc=$HOME/.zshrc ;; */bash) rc=$HOME/.bashrc ;; esac
 		grep -qs '# osm$' "$rc" || echo 'export PATH="$HOME/.local/bin:$PATH" # osm' >>"$rc"
-		echo "added ~/.local/bin to your PATH in $rc: open a new terminal, or run this in the current one:"
-		echo '  export PATH="$HOME/.local/bin:$PATH"'
+		new=1
 	fi
 fi
 trap - EXIT
@@ -135,4 +135,9 @@ if [ -n "$missing" ]; then
 	*) "$HOME/.local/bin/osm" -install-tools || echo "osm itself is ready. osm -install-tools tries the rest again" ;;
 	esac
 fi
-echo "ready: cd into a work folder and run osm"
+if [ -n "$new" ]; then
+	echo "ready, from your next terminal on: $rc now puts ~/.local/bin on your PATH. To use osm in this one, first run:"
+	echo '  export PATH="$HOME/.local/bin:$PATH"'
+else
+	echo "ready: cd into a work folder and run osm"
+fi
