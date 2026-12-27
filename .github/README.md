@@ -736,6 +736,22 @@ Start a new Claude Code session and ask, for example: "use osm to find access bu
   bugs you haven't reported.
 - The goal ends when the supervisor's session does.
 
+### Let Claude Code do the job itself
+
+No model of your own and no API key? With a job on its command line, `osm -mcp` gives Claude Code (or any agent that speaks MCP) that
+job's tools instead, and it takes the model's place. Scope, sandbox, call limits, log and proof checks stay osm's.
+
+```sh
+cat > job.json <<'EOF'
+{"mcpServers": {"osm": {"command": "osm", "args": ["-mcp", "-url", "http://127.0.0.1:8000", "-scope", "127.0.0.1", "-accounts", "accounts.json"]}}}
+EOF
+claude "Do the job osm gives you: call its job tool first, and end with its answer tool." --strict-mcp-config --mcp-config job.json --tools "" --allowedTools mcp__osm
+```
+
+- `--tools ""` takes Claude Code's own shell and file tools away. Leave it out and Claude can also work past osm's scope and sandbox.
+- It works with `-url`, `-dir`, `-task`, `-accounts`, `-look`, `-review`, `-recon` and `-goal`. The findings are in the run folder, as always.
+- What osm sees of the target goes to Claude's provider, with your API keys masked. Claude may refuse some security work.
+
 ### Agents
 
 The model can split work between helper agents, and you can ask for it: "use 3 agents to map these endpoints". Each
