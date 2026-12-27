@@ -239,13 +239,13 @@ func OnlyHost(input string) (host string) {
 // Scripts is the tool of a step that holds what a script names: its input is the script's or page's address, its output the addresses, a line each.
 const Scripts = "scripts"
 
-// weighty: an endpoint worth a look before others.
-var weighty = regexp.MustCompile(`(?i)admin|internal|debug|graphql|auth|login|token|session|passw|secret|key|user|account|role|permission|invite|payment|billing|order|refund|upload|import|export|download|file|webhook|callback|proxy|redirect`)
+// Weighty: a name that sounds like accounts, rights, money or files.
+var Weighty = regexp.MustCompile(`(?i)admin|internal|debug|graphql|auth|login|token|session|passw|secret|key|user|account|role|permission|invite|payment|billing|order|refund|upload|import|export|download|file|webhook|callback|proxy|redirect`)
 
 // slotRE: a place in an address that the script fills in: "/notes/${e.id}", "/notes/{id}", "/notes/<id>". It becomes "/notes/:id".
 var slotRE = regexp.MustCompile(`\$?\{(?:\w+\.)*(\w+)\}|<(\w+)>`)
 
-// Endpoints gives those that scripts name, on the hosts of the map, the weighty ones first, at most `most` on a host.
+// Endpoints gives those that scripts name, on the hosts of the map, the Weighty ones first, at most `most` on a host.
 func (m *Map) Endpoints(most int) (out []Endpoint) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -277,7 +277,7 @@ func (m *Map) Endpoints(most int) (out []Endpoint) {
 		}
 	}
 	slices.SortStableFunc(all, func(x, y Endpoint) int {
-		return map[bool]int{false: 1}[weighty.MatchString(x.path())] - map[bool]int{false: 1}[weighty.MatchString(y.path())]
+		return map[bool]int{false: 1}[Weighty.MatchString(x.path())] - map[bool]int{false: 1}[Weighty.MatchString(y.path())]
 	})
 	on := map[string]int{}
 	for _, e := range all {

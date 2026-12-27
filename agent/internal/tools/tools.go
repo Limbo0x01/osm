@@ -465,13 +465,18 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 		if t.Extra != nil && t.Extra.NoWrites && writes(strings.ToUpper(m), str("url"), str("body")) {
 			return noWrite(in)
 		}
-		b, start := t.box(), time.Now()
+		b, start, whole := t.box(), time.Now(), ""
 		b.Whole = func(out string) {
+			whole = out
 			t.record(ctx, Account{}, m, str("url"), str("body"), out, time.Since(start))
 			t.observe(ctx, Account{}, m, str("url"), str("body"), out)
 		}
 		argv = append(argv, "-g") // one approved address is one request: no [1-20] or {a,b} ranges of curl's own
-		return t.runIn(ctx, b, name, in, append(argv, t.programHeaders()...)...)
+		r := t.runIn(ctx, b, name, in, append(argv, t.programHeaders()...)...)
+		if m == "GET" && r.Exit == 0 && t.Extra != nil {
+			r.Out += t.scripts(ctx, str("url"), whole)
+		}
+		return r
 	}
 	avail := "run_shell, http_request"
 	if t.Extra != nil {

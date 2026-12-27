@@ -24,7 +24,8 @@ const (
 	maxSweep  = 30    // ids in one range
 	atOnce    = 4     // requests at a time
 	maxProofs = 6     // replayed per call
-	maxPieces = 60    // scripts read because another names them, per page
+	maxPieces = 60    // scripts read because another names them, per script tag
+	maxTags   = 24    // script tags read per page
 	sample    = 1200  // chars shown of each different answer
 )
 
@@ -34,7 +35,6 @@ const SameForAll = "the same answer for each of these ids"
 var (
 	rangeRE  = regexp.MustCompile(`\{(\d{1,15})-(\d{1,15})\}`)
 	scriptRE = regexp.MustCompile("(?i)<script[^>]+src=[\"']?([^\"' >]+)|<link[^>]+href=[\"']?([^\"' >]+\\.m?js)[\"' >]|import\\([\"'`]([^\"'`]+\\.m?js)[\"'`]\\)")
-	importRE = regexp.MustCompile("[\"'`](\\.{0,2}/?[\\w./@-]+\\.m?js)[\"'`]") // a script naming another: the pieces an app is split into
 	prefixRE = regexp.MustCompile("[\"'`](/?[A-Za-z][\\w-]{2,}/)[\"'`]")
 	paramRE  = regexp.MustCompile("[?&]([A-Za-z][\\w-]{1,30})=[\"'`$]") // "?report_id=" + id
 	inlineRE = regexp.MustCompile(`base64,[A-Za-z0-9+/=]+`)             // pictures: random text full of slashes
@@ -435,10 +435,15 @@ func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
 	}
 	var b, code strings.Builder // code: the page and its scripts
 	code.WriteString(out)
-	n := 0
+	files, bad, n := []script{}, []string{}, 0
+	type read struct { // a script tag's code and the addresses in it
+		name, js string
+		paths    []string
+	}
+	var tags []read
 	for _, m := range scriptRE.FindAllStringSubmatch(out, -1) {
 		src, err := page.Parse(m[1] + m[2] + m[3])
-		if err != nil || src.Host != page.Host || n == 6 {
+		if err != nil || n == maxTags {
 			continue
 		}
 		u := src.String()
@@ -461,10 +466,17 @@ func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
 			continue
 		}
 		n++
-		js := t.pieces(ctx, src)
+		got, unread := t.pieces(ctx, src)
+		files, bad = append(files, got...), append(bad, unread...)
+		var all strings.Builder
+		for _, f := range got {
+			all.WriteString(f.code + "\n")
+		}
+		js := all.String()
 		if paths := APIPaths(js); len(paths) > 0 {
 			text = scriptText(src.Path, js, paths)
 			t.keepPaths(u, paths)
+			tags = append(tags, read{src.Path, js, paths})
 		}
 		code.WriteString(js)
 		s.sentMu.Lock()
@@ -473,7 +485,10 @@ func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
 		}
 		s.read[u] = text
 		s.sentMu.Unlock()
-		b.WriteString(text)
+	}
+	found := readAll(files)
+	for _, x := range tags { // what the list of requests says isn't said twice
+		b.WriteString(scriptText(x.name, x.js, slices.DeleteFunc(x.paths, listed(found["call"]))))
 	}
 	places := ""
 	if t.Loaded("prove_xss") {
@@ -481,7 +496,7 @@ func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
 			places = "\n\n[osm] Try these with the proofs:" + places
 		}
 	}
-	if b.Len() == 0 {
+	if places += t.readJS(ctx, page.Host, files, found, bad); b.Len() == 0 {
 		return places
 	}
 	return places + "\n\n[osm] API addresses in this page's scripts, so there is no need to search them:" + b.String()
@@ -529,12 +544,11 @@ func spots(code string) string {
 }
 
 // pieces is a script and those it names, and so on: bundlers split an app into dozens, and the pages' addresses are in
-// the last ones. Same host only, each once per agent.
-func (t *Tools) pieces(ctx context.Context, first *url.URL) string {
-	var all strings.Builder
+// the last ones. Only what the scope allows, each once per agent.
+func (t *Tools) pieces(ctx context.Context, first *url.URL) (all []script, bad []string) {
 	seen := map[string]bool{first.String(): true}
 	for batch := []*url.URL{first}; len(batch) > 0; {
-		got := make([]string, len(batch))
+		got, own, miss := make([]string, len(batch)), make([][]script, len(batch)), make([]string, len(batch))
 		slots := make(chan struct{}, atOnce)
 		var wg sync.WaitGroup
 		for i, u := range batch {
@@ -544,6 +558,7 @@ func (t *Tools) pieces(ctx context.Context, first *url.URL) string {
 				defer func() { <-slots; wg.Done() }()
 				out, _ := t.fetch(ctx, Account{}, "GET", u.String(), "")
 				if strings.HasPrefix(status(out), "2") {
+					own[i], miss[i] = t.originals(ctx, u, out)
 					got[i] = inlineRE.ReplaceAllString(bodyOf(out), "")
 				}
 			}()
@@ -551,10 +566,12 @@ func (t *Tools) pieces(ctx context.Context, first *url.URL) string {
 		wg.Wait()
 		var next []*url.URL
 		for i, js := range got {
-			all.WriteString(js + "\n")
-			for _, m := range importRE.FindAllStringSubmatch(js, -1) {
-				u, err := batch[i].Parse(m[1])
-				if err != nil || u.Host != first.Host || seen[u.String()] || t.told[u.String()] || len(seen) > maxPieces {
+			if all = append(all, script{name: batch[i].Path, code: js, built: len(own[i]) > 0}); miss[i] != "" {
+				bad = append(bad, miss[i])
+			}
+			all = append(all, own[i]...)
+			for _, u := range late(batch[i], js) {
+				if seen[u.String()] || t.told[u.String()] || len(seen) > maxPieces {
 					continue
 				}
 				if _, err := t.login(anonymous, u.String()); err != nil {
@@ -566,14 +583,18 @@ func (t *Tools) pieces(ctx context.Context, first *url.URL) string {
 		}
 		batch = next
 	}
-	return all.String()
+	return all, bad
 }
 
 func scriptText(name, js string, paths []string) string {
 	if len(paths) > 80 {
 		paths = append(paths[:80], "…")
 	}
-	text := "\n" + name + ":\n" + strings.Join(paths, "  ")
+	head := "\n" + name + ":"
+	text := head
+	if len(paths) > 0 {
+		text += "\n" + strings.Join(paths, "  ")
+	}
 	few := func(re *regexp.Regexp, label string) {
 		var l []string
 		for _, m := range re.FindAllStringSubmatch(js, -1) {
@@ -586,6 +607,8 @@ func scriptText(name, js string, paths []string) string {
 		}
 	}
 	few(prefixRE, "if an address gives 404, put one of these in front of it")
-	few(paramRE, "query parameters there")
+	if few(paramRE, "query parameters there"); text == head {
+		return ""
+	}
 	return text
 }

@@ -46,7 +46,7 @@ func TestScriptsInPiecesAreFollowed(t *testing.T) {
 	}
 	tl.Extra.Recon = m
 	out := call(tl, "request_as", map[string]string{"account": "bob", "method": "GET", "url": srv.URL + "/"}).Out
-	if !strings.Contains(out, "/api/v2/notes/${id}") || !strings.Contains(out, "/api/v2/users/all") || strings.Contains(out, "not-there") {
+	if !strings.Contains(out, "/api/v2/notes/{id}  GET") || !strings.Contains(out, "/api/v2/users/all") || strings.Contains(out, "not-there") {
 		t.Errorf("%s", out)
 	}
 	if n := len(m.Steps); n != 3 || m.Steps[0].Tool != recon.Scripts || !strings.Contains(m.Steps[0].Out, "/api/v2/users/all") {
