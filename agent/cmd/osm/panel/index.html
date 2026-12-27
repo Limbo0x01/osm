@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>osm</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="panel.css">
+<header>
+  <b id="version">osm</b>
+  <button id="all" title="Ctrl+K">Commands</button>
+  <button data-run="/models" id="model" title="pick another model"></button>
+  <label>mode <select id="mode"></select></label>
+  <label>think <select id="think"></select></label>
+  <label id="spaces">workspace <select id="workspace"></select></label>
+  <span id="busy" role="status"></span>
+  <button id="stop" class="bad" hidden>Stop</button>
+  <span id="usage"></span>
+</header>
+<p id="lost" role="alert" hidden>osm doesn't answer here. If it was closed, /graph in the terminal opens a new panel, at a new address.</p>
+<p id="note" role="status" hidden></p>
+<main>
+  <section id="question" role="alertdialog" aria-label="osm asks" hidden></section>
+  <div id="map" hidden><iframe id="graph" title="the graph of the map"></iframe></div>
+  <div id="console">
+    <div id="hist" role="log" aria-label="what osm printed"></div>
+    <div id="block"></div>
+    <textarea id="keys" rows="1" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="osm's input line. Every key goes to osm, also Tab and the arrows; Shift+Tab leaves it"></textarea>
+  </div>
+</main>
+<aside>
+  <section id="next"></section>
+  <section id="findings"></section>
+  <section id="work"></section>
+  <section id="tasks"></section>
+  <section id="targets"></section>
+  <section id="limits"></section>
+  <section id="files"></section>
+</aside>
+<dialog id="palette" aria-label="All commands">
+  <form method="dialog"><input id="search" type="search" placeholder="find a command" aria-label="find a command"><button>Close</button></form>
+  <p class="dim">A click puts the command on osm's input line. Enter runs it.</p>
+  <div id="list"></div>
+</dialog>
+<dialog id="proof" aria-label="Evidence"><form method="dialog"><b id="tool"></b><button>Close</button></form><pre id="input"></pre><pre id="output"></pre></dialog>
+<script src="panel.js"></script>
+</html>
