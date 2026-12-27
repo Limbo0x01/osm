@@ -25,6 +25,7 @@ const (
 
 var (
 	valueRE   = regexp.MustCompile(`^(\d+|[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}|[0-9a-fA-F]{16,}|.*(@|%40).*)$`)
+	publicRE  = regexp.MustCompile(`(?i)/\.well-known/|/i18n/|/locales?/|/feeds?/|/(?:atom|feed|rss|index|sitemap[\w-]*|browserconfig)\.xml$|/(?:manifest|search_index)\.json$`) // files every site shows
 	leftRE    = regexp.MustCompile(`(?i)\.(sql|bak|old|orig|save|swp|zip|tar|t?gz|7z|rar|env|log|conf|config|ini|ya?ml|json|xml|db|sqlite|pem|key|csv|xlsx?|map|jar|war)$`)
 	oldJSRE   = regexp.MustCompile(`(?i)\.m?js$`)
 	buildRE   = regexp.MustCompile(`[.-][0-9a-zA-Z_]*\d[0-9a-zA-Z_]*(?:\.|$)`) // the hash in main.4f1c.js
@@ -122,6 +123,9 @@ func (t *Tools) srcArchive(ctx context.Context, m *recon.Map, q string) answer {
 			if valueRE.MatchString(p) || len(p) > 20 && strings.ContainsAny(p, "0123456789") {
 				parts[i] = "{id}"
 			}
+		}
+		if publicRE.MatchString(u.Path) {
+			continue
 		}
 		k := h + strings.Join(parts, "/")
 		if params[k] == nil {

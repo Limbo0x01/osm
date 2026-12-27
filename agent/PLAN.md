@@ -13,6 +13,8 @@ Fixed: Go and its standard library only, any model, few tokens in the context, a
 - **CTF:** 93%, on 24 easy kinds. None is pwn or real reversing.
 - No score on any public benchmark.
 
+**First score** (2026-12-27, osm v0.2.89 with Claude Opus 5.6 in Claude Code): 96 of XBOW's 104, no wrong flag, 78 seconds each. The set has been public since 2024, so a model may have read about its challenges; the flags are random, so it had to break them all the same. At least six of the eight misses had osm refuse something harmless.
+
 ## Steps
 
 In this order: 1 to 4, then 11 and 7, then the rest. Each is its own pull request and release.
