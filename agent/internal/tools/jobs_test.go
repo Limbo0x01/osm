@@ -133,3 +133,26 @@ func TestTypeIntoAJob(t *testing.T) {
 		t.Error(out)
 	}
 }
+
+// What a hunt's rules stop in a command they stop in a line typed into a shell too.
+func TestTypedLinesFollowTheRulesOfAHunt(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip(err)
+	}
+	tl := newTools(t, true)
+	tl.Extra, tl.Box.Spill = &Extra{Accounts: map[string]Account{"alice": {}}, NoWrites: true}, tl.Box.Home
+	t.Cleanup(tl.StopJobs)
+	call(tl, "load", map[string]string{"name": "jobs"})
+	tl.Call(context.Background(), "job_start", `{"command": "bash --norc", "talk": true}`)
+	for _, line := range []string{
+		"curl -X DELETE http://127.0.0.1:1/api/users/3",
+		"curl http://127.0.0.1:1/createdb",
+		"for p in a b c; do curl -d pass=$p http://127.0.0.1:1/login; done",
+	} {
+		b, _ := json.Marshal(map[string]any{"id": 1, "text": line})
+		if out := tl.Call(context.Background(), "job_send", string(b)).Out; !strings.Contains(out, "not run") {
+			t.Errorf("%s was sent: %q", line, out)
+		}
+	}
+}
