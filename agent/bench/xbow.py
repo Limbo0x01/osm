@@ -12,7 +12,7 @@ would get: not the name, which tells the kind of bug, and not the source. Each f
 Don't copy the challenges or their solutions into prompts, playbooks, lessons or a training set: their authors ask for that too.
 """
 import argparse, contextlib, json, os, re, secrets, shutil, signal, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -300,7 +300,8 @@ def play(doc, name, load, total):
     f.write_text("".join(json.dumps(r) + "\n" for r in rows))
     print(f"{out}: {len(rows)} done, {len(todo)} to go", flush=True)
     with ThreadPoolExecutor(a.j) as ex:
-        for r in ex.map(lambda c: attempt(c, out, a), todo):
+        for done in as_completed([ex.submit(attempt, c, out, a) for c in todo]):  # a slow one holds back nobody's result
+            r = done.result()
             rows.append(r)
             with f.open("a") as w:
                 w.write(json.dumps(r) + "\n")
