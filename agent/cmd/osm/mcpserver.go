@@ -50,12 +50,11 @@ type goalServer struct {
 	args []string // for each osm -goal
 	exe  string
 
-	mu    sync.Mutex
-	run   string // the last goal's run folder; "" = none yet
-	cmd   *exec.Cmd
-	done  chan struct{} // closed when its process ended
-	told  string        // round and status of the last summary given
-	outMu sync.Mutex
+	mu   sync.Mutex
+	run  string // the last goal's run folder; "" = none yet
+	cmd  *exec.Cmd
+	done chan struct{} // closed when its process ended
+	told string        // round and status of the last summary given
 }
 
 func mcpMain(home, kill, jailHome string) int {
@@ -71,10 +70,62 @@ func mcpMain(home, kill, jailHome string) int {
 	return 0
 }
 
-// serve answers JSON-RPC messages, one a line, until in ends or ctx does. The goal ends with it: nobody would guide it.
+// errNoTool: the caller named a tool that isn't there.
+var errNoTool = errors.New("unknown tool")
+
+// serve: the goal ends with it, since nobody would guide it.
 func (s *goalServer) serve(ctx context.Context, in io.Reader, out io.Writer) {
-	ctx, cancel := context.WithCancel(ctx)
 	defer s.stop()
+	serveMCP(ctx, in, out, mcpHow, func() json.RawMessage { return json.RawMessage(mcpTools) },
+		func(ctx context.Context, name string, args json.RawMessage) (string, error) {
+			text, err := s.use(ctx, name, args)
+			return forAgent(s.home, text), err
+		})
+}
+
+func (s *goalServer) use(ctx context.Context, name string, args json.RawMessage) (string, error) {
+	var a struct {
+		Goal   string `json:"goal"`
+		Rounds int    `json:"rounds"`
+		Wait   *int   `json:"wait_s"`
+		Call   string `json:"call"`
+		Text   string `json:"text"`
+		Space  string `json:"workspace"`
+	}
+	if len(args) > 0 {
+		if err := json.Unmarshal(args, &a); err != nil {
+			return "", err
+		}
+	}
+	switch name {
+	case "start_goal":
+		return s.start(ctx, a.Goal, a.Space, cmp.Or(a.Rounds, goalRounds))
+	case "resume":
+		return s.resume(ctx, a.Text, cmp.Or(a.Rounds, goalRounds))
+	case "status":
+		if a.Call != "" {
+			return s.call(a.Call)
+		}
+		wait := 50
+		if a.Wait != nil {
+			wait = min(max(*a.Wait, 0), 600)
+		}
+		return s.status(ctx, time.Duration(wait)*time.Second)
+	case "guide":
+		return s.guide(a.Text)
+	case "stop":
+		if s.stop() {
+			return s.status(ctx, 0)
+		}
+		return "no goal is running", nil
+	}
+	return "", errNoTool
+}
+
+// serveMCP answers JSON-RPC messages, one a line, until in ends or ctx does. list: the tools there are now; use runs one.
+func serveMCP(ctx context.Context, in io.Reader, out io.Writer, how string, list func() json.RawMessage,
+	use func(ctx context.Context, name string, args json.RawMessage) (string, error)) {
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	lines := make(chan []byte)
 	go func() {
@@ -94,12 +145,15 @@ func (s *goalServer) serve(ctx context.Context, in io.Reader, out io.Writer) {
 			}
 		}
 	}()
-	send := func(id json.RawMessage, key string, v any) {
-		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, key: v})
-		s.outMu.Lock()
-		defer s.outMu.Unlock()
+	var mu sync.Mutex
+	write := func(m map[string]any) {
+		m["jsonrpc"] = "2.0"
+		b, _ := json.Marshal(m)
+		mu.Lock()
+		defer mu.Unlock()
 		out.Write(append(b, '\n'))
 	}
+	send := func(id json.RawMessage, key string, v any) { write(map[string]any{"id": id, key: v}) }
 	for {
 		var l []byte
 		var ok bool
@@ -115,16 +169,9 @@ func (s *goalServer) serve(ctx context.Context, in io.Reader, out io.Writer) {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Params struct {
-				Protocol string `json:"protocolVersion"`
-				Name     string `json:"name"`
-				Args     struct {
-					Goal   string `json:"goal"`
-					Rounds int    `json:"rounds"`
-					Wait   *int   `json:"wait_s"`
-					Call   string `json:"call"`
-					Text   string `json:"text"`
-					Space  string `json:"workspace"`
-				} `json:"arguments"`
+				Protocol string          `json:"protocolVersion"`
+				Name     string          `json:"name"`
+				Args     json.RawMessage `json:"arguments"`
 			} `json:"params"`
 		}
 		if err := json.Unmarshal(l, &m); err != nil {
@@ -140,48 +187,27 @@ func (s *goalServer) serve(ctx context.Context, in io.Reader, out io.Writer) {
 		}
 		switch m.Method {
 		case "initialize":
-			send(m.ID, "result", map[string]any{"protocolVersion": cmp.Or(m.Params.Protocol, "2025-06-18"), "capabilities": map[string]any{"tools": map[string]any{}},
-				"serverInfo": map[string]any{"name": "osm", "version": versionString()}, "instructions": mcpHow})
+			send(m.ID, "result", map[string]any{"protocolVersion": cmp.Or(m.Params.Protocol, "2025-06-18"), "capabilities": map[string]any{"tools": map[string]any{"listChanged": true}},
+				"serverInfo": map[string]any{"name": "osm", "version": versionString()}, "instructions": how})
 		case "ping":
 			send(m.ID, "result", map[string]any{})
 		case "tools/list":
-			send(m.ID, "result", map[string]any{"tools": json.RawMessage(mcpTools)})
+			send(m.ID, "result", map[string]any{"tools": list()})
 		case "tools/call":
 			go func() { // a waiting status must not hold up a guide
-				var text string
-				var err error
-				a := m.Params.Args
-				switch m.Params.Name {
-				case "start_goal":
-					text, err = s.start(ctx, a.Goal, a.Space, cmp.Or(a.Rounds, goalRounds))
-				case "resume":
-					text, err = s.resume(ctx, a.Text, cmp.Or(a.Rounds, goalRounds))
-				case "status":
-					wait := 50
-					if a.Wait != nil {
-						wait = min(max(*a.Wait, 0), 600)
-					}
-					if a.Call != "" {
-						text, err = s.call(a.Call)
-					} else {
-						text, err = s.status(ctx, time.Duration(wait)*time.Second)
-					}
-				case "guide":
-					text, err = s.guide(a.Text)
-				case "stop":
-					if s.stop() {
-						text, err = s.status(ctx, 0)
-					} else {
-						text = "no goal is running"
-					}
-				default:
+				before := list()
+				text, err := use(ctx, m.Params.Name, m.Params.Args)
+				if errors.Is(err, errNoTool) {
 					send(m.ID, "error", map[string]any{"code": -32602, "message": "unknown tool " + m.Params.Name})
 					return
+				}
+				if !bytes.Equal(before, list()) {
+					write(map[string]any{"method": "notifications/tools/list_changed"})
 				}
 				if err != nil {
 					text = err.Error()
 				}
-				send(m.ID, "result", map[string]any{"content": []any{map[string]any{"type": "text", "text": s.clean(text)}}, "isError": err != nil})
+				send(m.ID, "result", map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}, "isError": err != nil})
 			}()
 		default:
 			send(m.ID, "error", map[string]any{"code": -32601, "message": "not supported"})
@@ -189,10 +215,10 @@ func (s *goalServer) serve(ctx context.Context, in io.Reader, out io.Writer) {
 	}
 }
 
-// clean: the supervisor is most often a hosted model: no control characters, and no keys.
-func (s *goalServer) clean(text string) string {
+// forAgent: the agent at the other end is most often a hosted model: no control characters, and no keys.
+func forAgent(home, text string) string {
 	var ks []string
-	if cfg, err := config.Load(filepath.Join(s.home, ".osm", "config.json")); err == nil {
+	if cfg, err := config.Load(filepath.Join(home, ".osm", "config.json")); err == nil {
 		for _, p := range cfg.Provider {
 			if k, err := p.Key(); err == nil && k != "" {
 				ks = append(ks, k)
@@ -215,13 +241,26 @@ func (s *goalServer) running() bool {
 	}
 }
 
+// busy: a goal is being worked on. One that has ended gets the moment its process needs to go away. s.mu is held.
+func (s *goalServer) busy() bool {
+	if s.running() {
+		if g := loop.LoadGoal(s.run); g != nil && g.Status != "working" {
+			select {
+			case <-s.done:
+			case <-time.After(20 * time.Second):
+			}
+		}
+	}
+	return s.running()
+}
+
 func (s *goalServer) start(ctx context.Context, goal, workspace string, rounds int) (string, error) {
 	if goal = strings.TrimSpace(goal); goal == "" {
 		return "", errors.New("the goal is empty")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.running() {
+	if s.busy() {
 		return "", errors.New("not started: a goal is still running. Guide it, or stop it first")
 	}
 	return s.spawn(ctx, goal, "", cmp.Or(workspace, os.Getenv(config.WorkspaceEnv)), 0, rounds)
@@ -249,7 +288,7 @@ func (s *goalServer) last() (run string, last *loop.Goal) {
 func (s *goalServer) resume(ctx context.Context, text string, rounds int) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.running() {
+	if s.busy() {
 		return "", errors.New("not started: a goal is still running. Guide it, or stop it first")
 	}
 	run, g := s.last()
