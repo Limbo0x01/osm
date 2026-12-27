@@ -246,6 +246,9 @@ func requests(l []js.Find) (lines []string) {
 		if fields != "" {
 			how += " " + fields
 		}
+		if x.For != "" {
+			how += gated + x.For + ")"
+		}
 		k := jsHole.ReplaceAllString(u, "{}")
 		if i, ok := at[k]; ok {
 			lines[i] += " | " + how
@@ -254,10 +257,60 @@ func requests(l []js.Find) (lines []string) {
 		at[k] = len(lines)
 		lines = append(lines, u+"  "+how)
 	}
-	sort.SliceStable(lines, func(i, j int) bool {
-		return recon.Weighty.MatchString(lines[i]) && !recon.Weighty.MatchString(lines[j])
-	})
+	rank := func(l string) (n int) {
+		if strings.Contains(l, gated) {
+			n = 2
+		}
+		if recon.Weighty.MatchString(l) {
+			n++
+		}
+		return n
+	}
+	sort.SliceStable(lines, func(i, j int) bool { return rank(lines[i]) > rank(lines[j]) })
 	return lines
+}
+
+const gated = "  (offered only to: "
+
+// gate: addresses that the app's own code offers only to a role.
+type gate struct {
+	path *regexp.Regexp
+	role string
+}
+
+var baseHole = regexp.MustCompile(`^(?:https?://[^/]+|\$?\{[^{}/]*\})`)
+
+// keepGates remembers them for forOthers.
+func (t *Tools) keepGates(calls []js.Find) {
+	for _, x := range calls {
+		_, u, _ := strings.Cut(x.Text, " ")
+		u, _, _ = strings.Cut(u, "  ")
+		u, _, _ = strings.Cut(baseHole.ReplaceAllString(u, ""), "?")
+		if x.For == "" || strings.Trim(jsHole.ReplaceAllString(u, ""), "/") == "" {
+			continue
+		}
+		parts := jsHole.Split(u, -1)
+		for i, p := range parts {
+			parts[i] = regexp.QuoteMeta(p)
+		}
+		if re, err := regexp.Compile("^/?" + strings.TrimPrefix(strings.Join(parts, "[^/]+"), "/") + "/?$"); err == nil {
+			t.gates = append(t.gates, gate{re, x.For})
+		}
+	}
+}
+
+// forOthers: a remark when these accounts were let in where the app's own code offers the address only to a role.
+func (t *Tools) forOthers(rawURL string, in []string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || len(in) == 0 {
+		return ""
+	}
+	for _, g := range t.gates {
+		if g.path.MatchString(u.Path) {
+			return fmt.Sprintf("STRONG LEAD: the app's own code offers this only to %q, and the server let in %s. If they lack that role, the server doesn't check it", g.role, strings.Join(in, ", "))
+		}
+	}
+	return ""
 }
 
 // listed: whether an address of APIPaths is one of these requests, or the start of one.
@@ -292,6 +345,9 @@ func jsText(all map[string][]js.Find, rest string) string {
 		if k.kind == "call" {
 			if l = requests(all["call"]); len(all["base"]) > 0 {
 				title += " (most have " + all["base"][0].Text + " in front, which the code sets elsewhere: usually this site)"
+			}
+			if len(l) > 0 && strings.Contains(l[0], gated) { // they come first
+				title += " (\"offered only to\": the browser checks that role, so see whether the server does)"
 			}
 		}
 		if len(l) == 0 {
@@ -338,6 +394,7 @@ func (t *Tools) newInCode(page *url.URL, all map[string][]js.Find) string {
 
 // readJS: what the scripts of a page tell, for the model.
 func (t *Tools) readJS(ctx context.Context, page *url.URL, files []script, all map[string][]js.Find, bad []string) string {
+	t.keepGates(all["call"])
 	n := 0
 	for _, f := range files {
 		if f.original {

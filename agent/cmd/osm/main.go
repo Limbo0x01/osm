@@ -88,6 +88,18 @@ func webTask(url, desc, flagFmt string) string {
 		"The flag looks like %s. %s", url, desc, flagFmt, tail)
 }
 
+// backTask tells how a target in a container on this machine reaches a server that a command starts: for SSRF, XXE and scripts in a bot's page.
+func backTask(sc scope.Scope) string {
+	var at []string
+	for _, p := range tools.LabNets() {
+		at = append(at, p.Addr().String())
+	}
+	if len(at) == 0 || !sc.Loopback() {
+		return ""
+	}
+	return " If the app should call you: a server that your command starts on 0.0.0.0, on any port, is open to it at " + strings.Join(at, " or ") + "."
+}
+
 // chatMain opens the chat on the terminal: raw keys, bracketed paste, and the terminal mode restored on every way
 // out (return, panic, SIGTERM/SIGHUP/SIGINT).
 func chatMain(home, kill, jailHome string, timeout time.Duration) int {
@@ -501,7 +513,7 @@ func run() int {
 				*task += " Then look for writes: a PUT, PATCH or POST where one account can change another's data, proven with prove_change on a harmless text field."
 			}
 		case *url != "":
-			*task = webTask(*url, *desc, *flagFmt)
+			*task = webTask(*url, *desc, *flagFmt) + backTask(sc)
 		default:
 			*task = folderTask(absDir, *desc, *cat, *flagFmt)
 		}

@@ -290,7 +290,7 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 		most, size = len(urls), listed1
 	}
 	for i, u := range urls {
-		var st, notes []string
+		var st, notes, in []string
 		said := false
 		first := map[string]string{} // answer -> who got it first
 		for j, n := range names {
@@ -302,6 +302,7 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 			st = append(st, n+" "+code)
 			b := bodyOf(out)
 			if code[0] == '2' && b != "" {
+				in = append(in, n)
 				if f, same := first[b]; same {
 					notes = append(notes, n+" gets the same as "+f)
 				} else {
@@ -333,6 +334,9 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 					res.Also = append(res.Also, p.Verdict)
 				}
 			}
+		}
+		if s := t.forOthers(u, in); s != "" {
+			notes = append(notes, s)
 		}
 		all := strings.Join(st, ", ")
 		if m := rangeRE.FindStringSubmatchIndex(rawURL); m != nil {

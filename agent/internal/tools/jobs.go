@@ -60,7 +60,7 @@ func (j *job) status() string {
 }
 
 func (t *Tools) jobStart(ctx context.Context, command string) Result {
-	if err := t.Scope.CheckCommand(command); err != nil {
+	if err := t.checkCommand(command); err != nil {
 		return t.scopeBlocked(command, err)
 	}
 	if r, ok := t.allowed(ctx, "job_start", command); !ok {
