@@ -191,3 +191,27 @@ func TestChatRolesAreNoPermissions(t *testing.T) {
 		t.Error(n)
 	}
 }
+
+func TestRequestsBehindARole(t *testing.T) {
+	for file, want := range map[string]string{"src/pages/admin/Refunds.tsx": "admin", "static/admin.4f1c.js": "admin", "src/AdminPanel.tsx": "admin", "src/administrator-less.js": "", "src/staffing/x.js": "", "src/badmin.js": "", "src/api/refunds.ts": ""} {
+		if got := Read(file, `fetch("/api/ledger")`); len(got) != 1 || got[0].For != want {
+			t.Errorf("%s: %+v, want %q", file, got, want)
+		}
+	}
+	far := strings.Repeat("x();", near/4)
+	for code, want := range map[string]string{
+		`if(user.role==="Auditor"){fetch("/api/ledger")}`:                                   "auditor",
+		`const {isAdmin}=useUser();return isAdmin&&<b onClick={()=>fetch("/api/ledger")}/>`: "admin",
+		`fetch("/api/ledger");m=[{role:"user"},{role:"assistant"}];if(r.role==="user")x()`:  "",
+		`if(e.isAdmin)x();` + far + `fetch("/api/ledger")`:                                  "",
+		`12:(e,t,n)=>{if(e.isStaff)x()},13:(e,t,n)=>{fetch("/api/ledger")}`:                 "",
+		`if(e.is_staff)x();if(can("refund:create"))fetch("/api/ledger")`:                    "refund:create",
+		`<div role="button" onClick={()=>fetch("/api/ledger")}/>;if(el.role==="button")y()`: "",
+	} {
+		for _, x := range Read("a.js", code) {
+			if x.Kind == "call" && x.For != want {
+				t.Errorf("%.90s: %q, want %q", code, x.For, want)
+			}
+		}
+	}
+}
