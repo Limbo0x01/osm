@@ -560,7 +560,7 @@ func run() int {
 			tl.Box.Net, tl.Extra = false, &tools.Extra{Review: true}
 		}
 		if tl.Plan = !tl.Box.Net; *url != "" {
-			live.Preload("proofs")
+			live.Preload("prove_injection", "prove_callback", "prove_xss")
 		}
 	}
 	if *look && tl.Extra.Rate == 0 { // a live site's bot protection shuts out a faster stranger; /rules rate N changes it
