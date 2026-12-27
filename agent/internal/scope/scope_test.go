@@ -217,3 +217,15 @@ func TestPHPWrappersNameNoHost(t *testing.T) {
 		}
 	}
 }
+
+func TestLoopback(t *testing.T) {
+	for list, want := range map[string]bool{"127.0.0.1": true, "127.0.0.0/8,::1,localhost": true, "127.0.0.1,10.0.0.5": false, "0.0.0.0/0": false, "localhost,shop.test": false, "*.shop.test": false, "::/0": false, "192.168.1.4": false} {
+		sc, err := Parse(list)
+		if err != nil || sc.Loopback() != want {
+			t.Errorf("%s: %v %v", list, sc.Loopback(), err)
+		}
+	}
+	if (Scope{}).Loopback() {
+		t.Error("an empty scope")
+	}
+}

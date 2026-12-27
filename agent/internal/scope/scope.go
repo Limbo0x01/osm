@@ -33,6 +33,21 @@ type Scope struct {
 	list  string
 }
 
+// Loopback: nothing but this machine is allowed.
+func (s Scope) Loopback() bool {
+	for n := range s.names {
+		if n != "localhost" {
+			return false
+		}
+	}
+	for _, n := range s.nets {
+		if !n.Addr().IsLoopback() || n.Addr().Is4() && n.Bits() < 8 || n.Addr().Is6() && n.Bits() < 128 {
+			return false
+		}
+	}
+	return len(s.wild) == 0 && len(s.names)+len(s.nets) > 0
+}
+
 var nameRE = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_-]*)(\.[a-z0-9_-]+)*$`)
 
 // Parse reads a comma-separated allowlist of CIDRs, IPs, hostnames and *.domains, e.g. "127.0.0.0/8,::1,localhost".

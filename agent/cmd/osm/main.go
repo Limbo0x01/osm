@@ -543,6 +543,7 @@ func run() int {
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: cfg.Done,
 			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}
 	tl.Plan, tl.Extra.Look, tl.Extra.NoWrites = *look, *look, accounts != nil && !*allowChanges
+	tl.Extra.Lab = accounts == nil && !*look && *goal == "" && sc.Loopback()
 	if *review != "" {
 		tl.Plan, tl.Extra.Review, tl.Box.Fixed, tl.Box.Max = true, true, true, max(tools.MaxOut, min(*ctxSize/5, 24000))
 		tl.Preload("read", "grep", "glob")

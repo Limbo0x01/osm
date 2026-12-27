@@ -114,6 +114,18 @@ func TestStopsLoginsBeforeALockout(t *testing.T) {
 	}
 }
 
+// On the user's own machine, in a task without accounts, there is nobody to lock out.
+func TestALabMayTryLogins(t *testing.T) {
+	t.Parallel()
+	tl, u, n := guarded(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(401) })
+	tl.Extra.Lab = true
+	call(tl, "run_shell", map[string]string{"command": "for p in a b c d e f; do curl -s -d \"username=admin&password=$p\" " + u + "/login; done"})
+	call(tl, "http_request", map[string]string{"method": "POST", "url": u + "/login", "body": "username=admin&password=g"})
+	if n.Load() != 7 {
+		t.Errorf("%d logins, want 7", n.Load())
+	}
+}
+
 // A program may want testing of an application to end at its first bug: also after the user wrote again, and next time.
 func TestOneBugEndsTheApplication(t *testing.T) {
 	t.Parallel()
