@@ -13,6 +13,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -231,7 +232,7 @@ func run() int {
 	attempts := flag.Int("attempts", 3, "fresh attempts when one ends without an accepted flag")
 	maxCalls := flag.Int("max-calls", 60, "tool calls per task (hard cap)")
 	maxTokens := flag.Int("max-tokens", 100000, "generated tokens per task (hard cap)")
-	ctxSize := flag.Int("ctx", 16384, "the model's context window (llama-server's -c)")
+	ctxSize := flag.Int("ctx", 16384, "the model's context window; without it, what a llama-server says")
 	timeout := flag.Duration("timeout", 60*time.Second, "per command")
 	noThink := flag.Bool("no-think", false, "thinking off (default: high)")
 	blockRepeats := flag.Bool("block-repeats", false, "don't run a shell call that nearly repeats an earlier one")
@@ -256,6 +257,8 @@ func run() int {
 	updTools := flag.Bool("update-tools", false, "update the programs osm can install and exit")
 	upd := flag.Bool("update", false, "install the newest version of osm and exit")
 	flag.Parse()
+	given := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	if *ver {
 		fmt.Println("osm " + versionString())
 		return 0
@@ -278,8 +281,6 @@ func run() int {
 		if *url != "" || *resume != "" || *task != "" || *accountsFile != "" || *look {
 			return fail("-recon goes with -desc and -scope only; the investigation goes on by itself when you run it again")
 		}
-		given := map[string]bool{}
-		flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
 		net = given["scope"]
 		if !given["max-steps"] {
 			*maxSteps = reconSteps
@@ -296,8 +297,6 @@ func run() int {
 		if st, err := os.Stat(*review); err != nil || !st.IsDir() {
 			return fail("-review: %s is not a folder", *review)
 		}
-		given := map[string]bool{}
-		flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
 		if !given["max-steps"] {
 			*maxSteps = reviewSteps
 		}
@@ -364,8 +363,6 @@ func run() int {
 		if net || *resume != "" && g.Round == 0 || *task != "" || *accountsFile != "" || *look || *rounds < 1 {
 			return fail("-goal goes with -dir, -scope, -rounds and the model's flags only: name the target in the goal")
 		}
-		given := map[string]bool{}
-		flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
 		if !*serve && !given["endpoint"] && os.Getenv("OSM_ENDPOINT") == "" {
 			_, id, p, n, err := cfg.Current()
 			if err == nil {
@@ -527,6 +524,9 @@ func run() int {
 	if net && config.HostTools(ctx, config.Provider{Options: config.Options{BaseURL: *endpoint, APIKey: apiKey}}, nil) {
 		return fail("the model server %s was started with llama-server's --tools: anything on this machine can run commands through it, so a web job could escape the sandbox. Restart it without --tools", *endpoint)
 	}
+	if !*serve && *goal == "" && *review == "" && !given["ctx"] {
+		*ctxSize = cmp.Or(config.ServerWindow(ctx, config.Provider{Options: config.Options{BaseURL: *endpoint, APIKey: apiKey}}, nil), *ctxSize)
+	}
 	hide, outs := hidden(home), filepath.Join(*jailHome, "out")
 	if err := os.MkdirAll(outs, 0o700); err != nil {
 		return fail("%v", err)
@@ -543,6 +543,7 @@ func run() int {
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: cfg.Done,
 			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}
 	tl.Plan, tl.Extra.Look, tl.Extra.NoWrites = *look, *look, accounts != nil && !*allowChanges
+	tl.Extra.Lab = accounts == nil && !*look && *goal == "" && sc.Loopback()
 	if *review != "" {
 		tl.Plan, tl.Extra.Review, tl.Box.Fixed, tl.Box.Max = true, true, true, max(tools.MaxOut, min(*ctxSize/5, 24000))
 		tl.Preload("read", "grep", "glob")
@@ -602,7 +603,7 @@ func run() int {
 			eng.Cfg.NoFlagCheck, eng.Cfg.Reply, eng.Hooks = !flagTalk.MatchString(*goal), min(8192, *ctxSize/4), cfg.Hooks
 			eng.Cfg.Inbox = guideReader(filepath.Join(absRun, guideFile), st.Task)
 		}
-		by := *endpoint + " " + *modelName
+		by := fmt.Sprintf("%s %s, context %d tokens", *endpoint, *modelName, *ctxSize)
 		if *serve {
 			by = "the agent that started osm -mcp"
 		}

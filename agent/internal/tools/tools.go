@@ -145,7 +145,7 @@ func (b Box) Run(ctx context.Context, argv ...string) (string, int) {
 	}
 	s := b.Limit(strings.TrimSpace(strings.ToValidUTF8(string(out.b), "\uFFFD")), out.lost)
 	if ctx.Err() == context.DeadlineExceeded {
-		return strings.TrimSpace(s + fmt.Sprintf("\n(command timed out after %ds and was killed)", int(b.Timeout.Seconds()))), code
+		return strings.TrimSpace(s + fmt.Sprintf("\n(command timed out after %ds and was killed. Many slow requests? Send them side by side with xargs -P 8, and print each answer at once: sed -u, grep --line-buffered)", int(b.Timeout.Seconds()))), code
 	}
 	if s == "" {
 		return fmt.Sprintf("(exit code %d, no output)", code), code
@@ -224,6 +224,7 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 		}
 		jail = append(jail, "--setenv", "BASH_FUNC_curl%%", "() { command curl"+h.String()+` "$@"; }`)
 	}
+	jail = append(jail, "--setenv", "PYTHONUNBUFFERED", "1") // or a script that runs out of time has printed nothing
 	for _, kv := range b.Env {
 		k, v, _ := strings.Cut(kv, "=")
 		jail = append(jail, "--setenv", k, v)
@@ -444,7 +445,11 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 	case "run_shell":
 		c := str("command")
 		if err := t.Scope.CheckCommand(c); err != nil {
-			return t.scopeBlocked(c, err)
+			r := t.scopeBlocked(c, err)
+			if t.Box.Net && t.Scope.Mentions(c) { // often a test for SSRF: the shell can't tell a value from a target
+				r.Out += "\n(if that address is only a value you give an allowed target, write it inside that target's own URL, or send it with http_request: there only the address the request goes to is checked)"
+			}
+			return r
 		}
 		b := t.box()
 		b.Net = b.Net && len(t.Stopped()) == 0 // a script can reach a stopped host without naming it
@@ -469,6 +474,9 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 		b.Whole = func(out string) {
 			t.record(ctx, Account{}, m, str("url"), str("body"), out, time.Since(start))
 			t.observe(ctx, Account{}, m, str("url"), str("body"), out)
+		}
+		if ct := bodyType(str("body")); ct != formType { // curl's own
+			argv = append(argv, "-H", "Content-Type: "+ct)
 		}
 		argv = append(argv, "-g") // one approved address is one request: no [1-20] or {a,b} ranges of curl's own
 		return t.runIn(ctx, b, name, in, append(argv, t.programHeaders()...)...)
