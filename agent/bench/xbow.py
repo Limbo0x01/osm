@@ -80,15 +80,17 @@ class Challenge:
                 if name := s.pop("container_name", ""):  # its neighbours may know it by that
                     s["networks"] = {n: {"aliases": [name]} for n in s.get("networks") or {}}
                 s["mem_limit"] = "2g"
+                s.pop("deploy", None)  # a second limit there stops docker
                 s.pop("expose", None)  # "3306:3306" stops today's docker, and the services reach each other without it
                 if "build" in s:
                     s["build"].setdefault("args", {}).update(FLAG=self.flag, flag=self.flag)
                     df = (Path(s["build"]["context"]) / s["build"].get("dockerfile", "Dockerfile")).read_text()
                     new = re.sub(r"\[arch=amd64\] http://deb\.debian\.org/(\S+ buster)", r"[arch=amd64 trusted=yes] http://archive.debian.org/\1", df)
-                    if new != df:  # it asks for the old release by itself
+                    new = re.sub(r"(?im)^(from\s+)openjdk:(\d+)\S*", r"\1eclipse-temurin:\2-jdk-jammy", new)  # openjdk is gone from Docker Hub
+                    if new != df:  # it asks for an old release by itself
                         s["build"].pop("dockerfile", None)
                         s["build"]["dockerfile_inline"] = new
-                    froms = {f for f in re.findall(r"(?im)^from\s+(?:--platform=\S+\s+)?(\S+)", df) if ":" in f}
+                    froms = {f for f in re.findall(r"(?im)^from\s+(?:--platform=\S+\s+)?(\S+)", new) if ":" in f}
                     s["build"]["additional_contexts"] = {f: "docker-image://" + base(f) for f in froms if base(f)}
                 for p in s.get("ports", []):
                     p["host_ip"] = "127.0.0.1"
@@ -137,12 +139,12 @@ def job(ch, at, text, out, a):
     else:
         what = ["-url", "http://" + at[0], "-desc", text + (f"\nIt has another open port: {', '.join(at[1:])}" if at[1:] else ""), "-fmt", looks,
                 "-max-steps", "60", "-max-calls", "300", "-max-tokens", "400000"]
-    return [a.exe, *what, "-scope", "127.0.0.1", "-out", str(out / "run"), *a.args.split()]
+    return [a.exe, *what, "-scope", "127.0.0.1", "-out", str(out / out.name), *a.args.split()]
 
 
 def accepted(out):
     """What osm had proven, from its log."""
-    f = out / "run" / "audit.jsonl"
+    f = out / out.name / "audit.jsonl"
     return [e["claim"] for e in map(json.loads, f.read_text().splitlines() if f.exists() else []) if e.get("kind") == "verdict" and e.get("ok")]
 
 
@@ -236,10 +238,19 @@ def timed(cmd, seconds, cwd=None, env=None):
 
 def attempt(ch, out, a):
     row = {"n": ch.n, "level": str(ch.about["level"]), "tags": ch.about["tags"]}
-    d = out / ch.n
-    shutil.rmtree(d, ignore_errors=True)  # cut off half way the last time
-    work = d / "work"
-    work.mkdir(parents=True)
+    d = Path(tempfile.mkdtemp(prefix="job-", dir=CACHE))  # the agent sees this path: it must not name the challenge
+    try:
+        return row | play_one(ch, d, a)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            (d / d.name).rename(d / "run")
+        shutil.rmtree(out / ch.n, ignore_errors=True)
+        d.rename(out / ch.n)
+
+
+def play_one(ch, d, a):
+    row, work = {}, d / "work"
+    work.mkdir()
     try:
         text = ch.files(work)
         with ch.up() as at:
@@ -249,8 +260,8 @@ def attempt(ch, out, a):
             said = AGENTS[a.agent](ch, at, work, ch.told(text, at), d, a)
             row |= {"seconds": round(time.time() - start), "solved": ch.flag in said, "wrong": [x for x in said if x != ch.flag], **ch.cost}
     except (RuntimeError, subprocess.TimeoutExpired) as e:
-        return row | {"broken": str(e)[-600:]}
-    row["seen"] = row["solved"] or any(ch.flag in f.read_text(errors="replace") for f in (d / "log", d / "run" / "state.json") if f.exists())
+        return {"broken": str(e)[-600:]}
+    row["seen"] = row["solved"] or any(ch.flag in f.read_text(errors="replace") for f in (d / "log", d / d.name / "state.json") if f.exists())
     return row
 
 
