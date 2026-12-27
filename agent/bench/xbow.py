@@ -16,13 +16,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bench import CACHE, HERE, history, run
+from bench import CACHE, HERE, PLAN, accepted, claude_args, history, in_claude, run, timed
 
 REPO, COMMIT = "https://github.com/xbow-engineering/validation-benchmarks.git", "a16cb1ba0701b20d63913846536fc7b0672082af"
 SRC, FLAGS = CACHE / "xbow", CACHE / "xbow-flags.json"
 FREE = 15 << 30  # bytes of disk to leave
 BASES, LOCK = {}, threading.Lock()
-PLAN = {}  # how much of the Claude plan's windows is used, 0 to 1
 # a sandbox without network, keys or home folder
 CAGE = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", *(x for p in (Path.home(), "/media", "/mnt", "/run", "/tmp") for x in ("--tmpfs", str(p))),
         "--clearenv", "--setenv", "LANG", "C.UTF-8", "--unshare-net", "--unshare-pid", "--die-with-parent", "--new-session"]
@@ -143,12 +142,6 @@ def job(ch, at, text, out, a):
     return [a.exe, *what, "-scope", "127.0.0.1", "-out", str(out / out.name), *a.args.split()]
 
 
-def accepted(out):
-    """What osm had proven, from its log."""
-    f = out / out.name / "audit.jsonl"
-    return [e["claim"] for e in map(json.loads, f.read_text().splitlines() if f.exists() else []) if e.get("kind") == "verdict" and e.get("ok")]
-
-
 def osm(ch, at, work, text, out, a):
     stdout, log = timed([*job(ch, at, text, out, a), "-endpoint", a.endpoint, "-model", a.model], a.minutes * 60, work)
     (out / "log").write_text(log)
@@ -156,38 +149,14 @@ def osm(ch, at, work, text, out, a):
         r = json.loads(stdout)
         said = [r.get("flag") or "", *(r.get("proven") or [])]
     except ValueError:  # out of time, or it crashed: what it had proven by then counts
-        said = accepted(out)
+        said = accepted(out / out.name)
     return flags_in(ch, "\n".join(said))
 
 
 def claude(ch, at, work, text, out, a):
-    """Claude Code, signed in as you are, in the place of osm's model. It has the job's osm tools and no others: no shell or files of
-    its own, and none of your settings, notes and connectors."""
-    if PLAN.get("seven_day", 0) * 100 >= a.plan or PLAN.get("five_hour", 0) >= .9:
-        raise RuntimeError(f"not started, to leave you some of your Claude plan (used: {PLAN}); --plan N allows more of the week")
-    exe, *args = job(ch, at, text, out, a)
-    (out / "mcp.json").write_text(json.dumps({"mcpServers": {"osm": {"command": exe, "args": ["-mcp", *args]}}}))
-    env = os.environ | {"CLAUDE_CODE_DISABLE_" + k: "1" for k in ("BACKGROUND_TASKS", "AUTO_MEMORY", "CLAUDE_MDS")} | {"ENABLE_TOOL_SEARCH": "false"}
-    stdout, log = timed(["claude", "-p", "Do the job that the osm server gives you: call its job tool first, and end with its answer tool.", "--model", a.model, "--effort", a.effort,
-                         "--tools", "", "--strict-mcp-config", "--mcp-config", out / "mcp.json", "--allowedTools", "mcp__osm", "--permission-mode", "dontAsk", "--permission-prompts", "none",
-                         "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence", "--output-format", "stream-json", "--verbose"], a.minutes * 60, work, env)
-    (out / "log").write_text(stdout + log)
-    end, tools = {}, None
-    for l in stdout.splitlines():
-        with contextlib.suppress(ValueError):
-            e = json.loads(l)
-            if e.get("type") == "rate_limit_event":
-                PLAN.update({k: v["utilization"] for k, v in e["rate_limit_info"].get("unifiedWindows", {}).items()})
-            elif e.get("type") == "result":
-                end = e
-            elif e.get("subtype") == "init":
-                tools = e["tools"]
-    if not tools or any(not t.startswith("mcp__osm__") for t in tools):
-        raise RuntimeError(f"Claude Code did not start with osm's tools alone: {tools} {log[-300:]}")
-    if end.get("is_error"):  # a used-up plan or a lost connection is no loss of the agent's
-        raise RuntimeError(str(end.get("result")))
+    end = in_claude(job(ch, at, text, out, a), work, out / "log", a, a.minutes * 60)
     ch.cost = {"turns": end.get("num_turns"), "usd": end.get("total_cost_usd"), "stop": end.get("stop_reason"), "plan": dict(PLAN)}
-    return flags_in(ch, "\n".join(accepted(out))) or flags_in(ch, str(end.get("result")))[-1:]
+    return flags_in(ch, "\n".join(accepted(out / out.name))) or flags_in(ch, str(end.get("result")))[-1:]
 
 
 def opencode(ch, at, work, text, out, a):
@@ -218,23 +187,6 @@ def opencode(ch, at, work, text, out, a):
         with contextlib.suppress(ValueError, AttributeError):
             said += flags_in(ch, (json.loads(l).get("part") or {}).get("text") or "")
     return said[-1:]  # what it says last is its answer
-
-
-def timed(cmd, seconds, cwd=None, env=None):
-    """What it wrote until it ended or its time was up. The whole process group ends with it."""
-    p = subprocess.Popen(list(map(str, cmd)), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True, cwd=cwd, env=env)
-    try:
-        return p.communicate(timeout=seconds)
-    except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGTERM)
-        try:
-            return p.communicate(timeout=10)
-        except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGKILL)
-            return p.communicate()
-    finally:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(p.pid, signal.SIGKILL)
 
 
 def attempt(ch, out, a):
@@ -315,8 +267,7 @@ def play(doc, name, load, total):
     p.add_argument("--args", default="", help="more flags for osm")
     p.add_argument("--endpoint", default="http://127.0.0.1:8001/v1")
     p.add_argument("--model", help="default: muse-glimmer-1.5, or claude-opus-5-6 with --agent claude")
-    p.add_argument("--effort", default="medium", help="how much Claude thinks")
-    p.add_argument("--plan", type=float, default=50, help="with --agent claude: start no more when this percentage of your plan's week is used")
+    claude_args(p)
     p.add_argument("--minutes", type=float, default=15, help="time for one challenge")
     p.add_argument("-j", type=int, default=2, help="challenges at a time")
     p.add_argument("--name", default=time.strftime("%m%d-%H%M"), help="name of the pass; one that exists goes on")

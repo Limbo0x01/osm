@@ -8,7 +8,7 @@
 Needs docker (not for "safe") and a model server. Run nothing else meanwhile, or the times mean little.
 restaurant, nodegoat, vulnbank and dvws are the exam: never tune osm on them. safe has no leaks: everything found there is a false report.
 """
-import argparse, contextlib, http.cookiejar, json, quopri, random, re, signal, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+import argparse, contextlib, http.cookiejar, json, os, quopri, random, re, signal, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -460,6 +460,66 @@ def leads(log, a):
     return sorted({m[0] for l in text.splitlines() if (m := re.search(r"/[^\s`*'\"]+", re.sub(r"https?://[^/\s]+", "", l)))})
 
 
+PLAN = {}  # how much of the Claude plan's windows is used, 0 to 1
+
+
+def claude_args(p):
+    p.add_argument("--effort", default="medium", help="with --agent claude: how much it thinks")
+    p.add_argument("--plan", type=float, default=50, help="with --agent claude: start no more when this percentage of your plan's week is used")
+
+
+def timed(cmd, seconds, cwd=None, env=None):
+    """What it wrote until it ended or its time was up. The whole process group ends with it."""
+    p = subprocess.Popen(list(map(str, cmd)), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True, cwd=cwd, env=env)
+    try:
+        return p.communicate(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGTERM)
+        try:
+            return p.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            return p.communicate()
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(p.pid, signal.SIGKILL)
+
+
+def accepted(run):
+    """What osm had proven, from the log of its run folder."""
+    f = run / "audit.jsonl"
+    return [e["claim"] for e in map(json.loads, f.read_text().splitlines() if f.exists() else []) if e.get("kind") == "verdict" and e.get("ok")]
+
+
+def in_claude(cmd, work, log, a, seconds):
+    """The job of an osm command line, done by Claude Code, signed in as you are, in the place of osm's model. It has the job's osm tools and
+    no others: no shell or files of its own, and none of your settings, notes and connectors. Returns its last message."""
+    if PLAN.get("seven_day", 0) * 100 >= a.plan or PLAN.get("five_hour", 0) >= .9:
+        raise RuntimeError(f"not started, to leave you some of your Claude plan (used: {PLAN}); --plan N allows more of the week")
+    exe, *args = map(str, cmd)
+    mcp = json.dumps({"mcpServers": {"osm": {"command": exe, "args": ["-mcp", *args]}}})
+    env = os.environ | {"CLAUDE_CODE_DISABLE_" + k: "1" for k in ("BACKGROUND_TASKS", "AUTO_MEMORY", "CLAUDE_MDS")} | {"ENABLE_TOOL_SEARCH": "false"}
+    stdout, err = timed(["claude", "-p", "Do the job that the osm server gives you: call its job tool first, and end with its answer tool.", "--model", a.model, "--effort", a.effort,
+                         "--tools", "", "--strict-mcp-config", "--mcp-config", mcp, "--allowedTools", "mcp__osm", "--permission-mode", "dontAsk", "--permission-prompts", "none",
+                         "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence", "--output-format", "stream-json", "--verbose"], seconds, work, env)
+    log.write_text(stdout + err)
+    end, tools = {}, None
+    for l in stdout.splitlines():
+        with contextlib.suppress(ValueError):
+            e = json.loads(l)
+            if e.get("type") == "rate_limit_event":
+                PLAN.update({k: v["utilization"] for k, v in e["rate_limit_info"].get("unifiedWindows", {}).items()})
+            elif e.get("type") == "result":
+                end = e
+            elif e.get("subtype") == "init":
+                tools = e["tools"]
+    if not tools or any(not t.startswith("mcp__osm__") for t in tools):
+        raise RuntimeError(f"Claude Code did not start with osm's tools alone: {tools} {err[-300:]}")
+    if end.get("is_error"):  # a used-up plan or a lost connection is no loss of the agent's
+        raise RuntimeError(str(end.get("result")))
+    return end
+
+
 def score(result, log, leaks, also):
     """One hunt: the leaks found, claims that match none (false reports), and what it cost."""
     claims = [f["claim"] for f in result.get("findings") or [] if f["ok"]]
@@ -477,6 +537,12 @@ def hunt(exe, app, us, leaks, out, a):
     accounts.write_text(json.dumps({n: {"headers": login(u["token"]), "private": u["private"]} for n, u in us.items() if u}))
     cmd = [exe, "-url", app.base, "-accounts", accounts, "-scope", "127.0.0.1", "-endpoint", a.endpoint, "-model", a.model, "-out", out,
            "-max-steps", "40", "-max-calls", "120", "-ctx", "32768", *([] if a.think else ["-no-think"]), *(["-agents"] if a.agents else []), *(["-desc", app.desc] if app.desc else [])]
+    if a.agent == "claude":
+        out.mkdir()
+        end = in_claude(cmd, out, out.with_suffix(".log"), a, 600)
+        row = score({"findings": [{"claim": c, "ok": True} for c in accepted(out)]}, "", leaks, app.also)
+        return row | {"seconds": round(end.get("duration_ms", 600000) / 1000), "steps": end.get("num_turns", 1), "usd": end.get("total_cost_usd", 0),
+                      "read": sum(v for k, v in end.get("usage", {}).items() if k.endswith("input_tokens"))}
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
         stdout, log = r.stdout, r.stderr
@@ -530,14 +596,19 @@ def main():
     p.add_argument("--base", help="an older osm to compare with")
     p.add_argument("--endpoint", default="http://127.0.0.1:8001/v1")
     p.add_argument("--model", default="")
+    p.add_argument("--agent", choices=("osm", "claude"), default="osm", help="claude: Claude Code with osm's tools, on your own Claude plan, instead of a model server")
+    claude_args(p)
     p.add_argument("--agents", action="store_true", help="let osm split the work")
     p.add_argument("--save", action="store_true", help="add the scores to bench/history.md, one line per app: for a release")
     p.add_argument("--think", action="store_true", help="with thinking (slower)")
     a = p.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # stop the apps then too
     apps = [APPS.get(x) or sys.exit(f"no app {x!r}; there are {','.join(APPS)}") for x in a.apps.split(",")]
+    if a.agent == "claude":
+        a.model = a.model or "claude-opus-5-6"
     try:
-        urllib.request.urlopen(a.endpoint + "/models", timeout=10).close()
+        if a.agent != "claude":
+            urllib.request.urlopen(a.endpoint + "/models", timeout=10).close()
     except urllib.error.HTTPError:
         pass  # it answers, that is enough
     except OSError as e:
@@ -570,7 +641,7 @@ def main():
             app.stop()
         table({k: v for k, v in rows.items() if v}, total)
         if a.save:
-            history(rows, total, run(a.exe, "-version"), a)
+            history(rows, total, run(a.exe, "-version") + "-in-Claude-Code" * (a.agent == "claude"), a)
         print(f"\nlogs: {out}")
 
 
