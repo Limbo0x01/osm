@@ -21,6 +21,8 @@ func TestWebArchives(t *testing.T) {
 				["https://acme.test/reset/bob@mail.test","20200101000000"],
 				["https://old.acme.test:443/backup/site.sql","20180101000000"],
 				["https://acme.test/logo.png","20180101000000"],
+				["https://acme.test/.well-known/gpc.json","20180101000000"],
+				["https://acme.test/sitemap-2.xml","20180101000000"],
 				["https://acme.test/static/main.4f1c22.js","20190505000000"],
 				["https://acme.test/static/main.9ab077.js","20210505000000"],
 				["https://acme.test/static/jquery.min.js","20210505000000"],
