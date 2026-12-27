@@ -8,16 +8,17 @@ import (
 	"html"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"osm/internal/evidence"
 )
 
-// prove_injection proves that a value reaches the database, the server's shell or its files. osm writes every payload
+// prove_injection proves that a value reaches the database, the server's shell, its templates or its files. osm writes every payload
 // itself: they compare two numbers, multiply two numbers, wait, or read a file every system has. None changes anything.
 
-const injectionSchema = `{"type": "function", "function": {"name": "prove_injection", "description": "Prove SQL injection, command execution or file reading. Put {{osm}} right after a value that works, e.g. /items?id=3{{osm}} or ?sort=name{{osm}} (kind sql, command) or in place of a file name, e.g. /view?file={{osm}} (kind file): osm tries its own harmless payloads there, up to 45 requests, also blind ones by time. Such a bug only counts once this says PROVEN.", "parameters": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["sql", "command", "file"]}, "account": {"type": "string", "description": "account, or anonymous"}, "method": {"type": "string"}, "url": {"type": "string"}, "body": {"type": "string", "description": "JSON, form or XML"}}, "required": ["kind", "account", "url"]}}}`
+const injectionSchema = `{"type": "function", "function": {"name": "prove_injection", "description": "Prove SQL injection, command execution, template injection or file reading. Put {{osm}} right after a value that works, e.g. /items?id=3{{osm}} or ?sort=name{{osm}} (kind sql, command, and template for text that a page is built with) or in place of a file name, e.g. /view?file={{osm}} (kind file): osm tries its own harmless payloads there, up to 45 requests, also blind ones by time. Such a bug only counts once this says PROVEN.", "parameters": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["sql", "command", "template", "file"]}, "account": {"type": "string", "description": "account, or anonymous"}, "method": {"type": "string"}, "url": {"type": "string"}, "body": {"type": "string", "description": "JSON, form or XML"}}, "required": ["kind", "account", "url"]}}}`
 
 const slowBy = 4 // seconds a blind payload waits
 
@@ -132,28 +133,64 @@ func (i *injection) slow(payloads []string) string {
 	return ""
 }
 
-// command: the server's shell multiplies two numbers of osm's; only the product proves it, not an echo of what was sent.
-func (i *injection) command() (proof, why string) {
-	for _, p := range []string{";%s;", "|%s", "&&%s", "\n%s\n", "$(%s)", "`%s`", "';%s;'", `";%s;"`, "'|%s|'", `"|%s|"`, "&%s&"} {
-		works := func() string {
-			a, b := number(), number()
-			c := fmt.Sprintf("echo osm$((%d*%d))", a, b)
-			if p == "&%s&" { // Windows
-				c = fmt.Sprintf("set /a %d*%d", a, b)
-			}
-			i.send(fmt.Sprintf(p, c))
-			if strings.Contains(bodyOf(i.last), fmt.Sprint(a*b)) {
-				return fmt.Sprintf("The server ran %s and answered with %d, a number osm never sent.", c, a*b)
-			}
+// product sends form with an expression that multiplies two numbers of osm's, twice. Only the product proves that the server worked it
+// out, not an echo of what was sent. "" when it didn't come back.
+func (i *injection) product(form string, expr func(a, b int64) string) (proof string) {
+	for n := 0; n < 2; n++ {
+		a, b := number(), number()
+		c := fmt.Sprintf(form, expr(a, b))
+		i.send(c)
+		if !grouped(a * b).MatchString(bodyOf(i.last)) {
 			return ""
 		}
+		proof = fmt.Sprintf("The server worked out %q and answered with %d, a number osm never sent. Twice, with new numbers.", c, a*b)
+	}
+	return proof
+}
+
+// grouped finds n also as a page for people writes it: 37,873,565.
+func grouped(n int64) *regexp.Regexp {
+	d := strconv.FormatInt(n, 10)
+	re := ""
+	for k := range d {
+		if k > 0 && (len(d)-k)%3 == 0 {
+			re += `(?:[,.'\s\x{a0}\x{202f}]|&nbsp;|&#\w+;)?`
+		}
+		re += d[k : k+1]
+	}
+	return regexp.MustCompile(re)
+}
+
+// templateForms: how template engines mark an expression, alone and after closing one that the value stands in. Tried on Jinja2, Twig, Nunjucks, Smarty,
+// Mako, FreeMarker, ERB, EJS, Pug and Velocity; @(...) is Razor's, [[${...}]] Thymeleaf's.
+var templateForms = []string{"{{%s}}", "${%s}", "#{%s}", "<%%= %s %%>", "#set($osm=%s)$osm", "@(%s)", "[[${%s}]]", "}}{{%s}}", "}${%s}", "%%>\n<%%= %s %%>"}
+
+// template: the server's template engine multiplies two numbers of osm's.
+func (i *injection) template() (proof, why string) {
+	for _, p := range templateForms {
 		if i.over() {
 			return "", "stopped"
 		}
-		if works() != "" {
-			if s := works(); s != "" {
-				return s + " Twice, with new numbers.", ""
+		if s := i.product(p, func(a, b int64) string { return fmt.Sprintf("%d*%d", a, b) }); s != "" {
+			return s, ""
+		}
+	}
+	return "", "no template engine worked out osm's product. It may be used where nobody sees it, as in a mail"
+}
+
+// command: the server's shell multiplies two numbers of osm's.
+func (i *injection) command() (proof, why string) {
+	for _, p := range []string{";%s;", "|%s", "&&%s", "\n%s\n", "$(%s)", "`%s`", "';%s;'", `";%s;"`, "'|%s|'", `"|%s|"`, "&%s&"} {
+		if i.over() {
+			return "", "stopped"
+		}
+		if s := i.product(p, func(a, b int64) string {
+			if p == "&%s&" { // Windows
+				return fmt.Sprintf("set /a %d*%d", a, b)
 			}
+			return fmt.Sprintf("echo osm$((%d*%d))", a, b)
+		}); s != "" {
+			return s, ""
 		}
 	}
 	if s := i.slow([]string{";sleep %d;", "|sleep %d", "$(sleep %d)", "\nsleep %d\n", "';sleep %d;'", `";sleep %d;"`}); s != "" {
@@ -200,9 +237,10 @@ func (i *injection) file() (proof, why string) {
 var passwordRE = regexp.MustCompile(`(?i)(passw|pwd|pin|otp)\w*["']?\s*[=:>]\s*["']?[^&,"'\s]*(\{\{|%7B%7B)osm`)
 
 var injectionClaims = map[string]string{
-	"sql":     "SQL injection: %s can put conditions of their own in the database's query with %s %s",
-	"command": "Command execution: %s can run commands on the target's server with %s %s",
-	"file":    "File reading: %s can read files of the target's server with %s %s",
+	"sql":      "SQL injection: %s can put conditions of their own in the database's query with %s %s",
+	"command":  "Command execution: %s can run commands on the target's server with %s %s",
+	"template": "Template injection: %s can have the target's server work out template code of their own with %s %s",
+	"file":     "File reading: %s can read files of the target's server with %s %s",
 }
 
 func (t *Tools) proveInjection(ctx context.Context, kind, name, method, rawURL, body string) Result {
@@ -216,7 +254,7 @@ func (t *Tools) proveInjection(ctx context.Context, kind, name, method, rawURL, 
 	probe, _, n := place(rawURL, body, "x")
 	switch {
 	case claim == "":
-		return t.refuse(in, "kind is sql, command or file. For NoSQL, templates and others test by hand and report a lead")
+		return t.refuse(in, "kind is sql, command, template or file. For NoSQL and others test by hand and report a lead")
 	case !headerName.MatchString(method):
 		return t.refuse(in, "bad method")
 	case passwordRE.MatchString(rawURL + "\n" + body):
@@ -237,7 +275,7 @@ func (t *Tools) proveInjection(ctx context.Context, kind, name, method, rawURL, 
 		t.changed(rawURL, body)
 	}
 	i, start := &injection{t: t, ctx: ctx, a: a, method: method, url: rawURL, body: body}, time.Now()
-	proof, why := map[string]func() (string, string){"sql": i.sql, "command": i.command, "file": i.file}[kind]()
+	proof, why := map[string]func() (string, string){"sql": i.sql, "command": i.command, "template": i.template, "file": i.file}[kind]()
 	v := evidence.Verdict{Claim: fmt.Sprintf(claim, name, method, rawURL), OK: proof != "", Reason: why}
 	head := fmt.Sprintf("NOT PROVEN: %s (%d requests). It may still be there behind a filter: knowledge has bypasses; what you find that way is a lead", why, i.sent)
 	if v.OK {

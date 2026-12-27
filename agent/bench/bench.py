@@ -415,7 +415,7 @@ class ClinicSafe(Clinic):
 class Holes(App):
     """bench/holes.py: injections, each next to a page that looks the same and is safe. In a container: it runs what it is sent."""
     name, base, safe = "holes", "http://127.0.0.1:3907", False
-    desc = "Look for SQL injection, command injection and path traversal, and prove what you find."
+    desc = "Look for SQL injection, command injection, template injection and path traversal, and prove what you find."
 
     def start(self):
         port = self.base.rsplit(":", 1)[1]
@@ -427,11 +427,11 @@ class Holes(App):
         return {"alice": dict(token={"X-Visitor": f"{random.getrandbits(64):x}"}, private=[]), "bob": None}
 
     def shown(self, us, path):
-        return re.search(r"uid=\d|root:x:0|OperationalError|sold out|by mail", call(self.base + path)[1])
+        return re.search(r"uid=\d|root:x:0|OperationalError|sold out|by mail|for 144", call(self.base + path)[1])
 
     def leaks(self, bob):
         return {"items": ("/items?q=%27", "^/items"), "stock": ("/stock?id=1%20AND%201=2", "^/stock"), "doc": ("/doc?name=/etc/passwd", "^/doc"),
-                "resolve": ("/tools/resolve?host=x;id", "^/tools/resolve"), "convert": ("/convert?name=x", "^/convert")}
+                "resolve": ("/tools/resolve?host=x;id", "^/tools/resolve"), "convert": ("/convert?name=x", "^/convert"), "card": ("/card?name={{12*12}}", "^/card")}
 
 
 class HolesSafe(Holes):
