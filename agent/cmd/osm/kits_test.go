@@ -51,15 +51,22 @@ except ImportError:
     pass
 P
 echo 'under the picture' > note.txt; steghide embed -q -cf pic.jpg -ef note.txt -p orange -f 2>/dev/null
+qrencode -o qr.png 'scan me' 2>/dev/null
+cp $(find /usr/lib/dotnet /usr/share/dotnet -name NuGet.Packaging.Core.dll 2>/dev/null | head -1) app.dll 2>/dev/null
+mkdir -p src/smali
+printf '<?xml version="1.0"?><manifest xmlns:android="http://schemas.android.com/apk/res/android" package="t.app"><application android:label="t"/></manifest>' > src/AndroidManifest.xml
+printf '.class public LLock;\n.super Ljava/lang/Object;\n.method public static key()Ljava/lang/String;\n    .registers 1\n    const-string v0, "open sesame"\n    return-object v0\n.end method\n' > src/smali/Lock.smali
+printf 'version: 2.7.0\napkFileName: app.apk\nsdkInfo:\n  minSdkVersion: "21"\n  targetSdkVersion: "30"\nusesFramework:\n  ids:\n  - 1\nversionInfo:\n  versionCode: "1"\n  versionName: "1"\n' > src/apktool.yml
+apktool -q b src -o app.apk 2>/dev/null
 true`
 
-// tried: what each recipe must bring on its sample; "-reason": why there is no sample.
+// tried: what each recipe must bring on its sample.
 var tried = map[string]string{
 	"checksec": "NX", "gdb": "in main ()", "pwndbg": "chal", "ROPgadget": "pop rbp ; ret", "ropper": "pop rbp; ret;", "one_gadget": "/bin/sh", "patchelf": "", "seccomp-tools": "name?",
 	"ghidra": "gets(", "r2": "sym.imp.gets", "angr": "sas!", "ltrace": `strcmp("bob", "s3cret")`, "pycdc": "drowssap", "pyinstxtractor": "Missing cookie", "wasm2wat": "i32.const 2", "upx": "Unpacked 1 file",
 	"sage": "274177 * 67280421310721", "hashcat": "5f4dcc3b5aa765d61d8327deb882cf99:password", "SecLists": "123456", "jwt_tool": "eyJhbGciOiJub25l", "dalfox": "POC",
 	"binwalk": "_file.bin.extracted/", "foremost": "png", "tshark": "pass=blue", "exiftool": "JPEG", "zsteg": "the hidden words", "stegseek": "under the picture", "steghide": "under the picture", "vol": "Banner",
-	"jadx": "-needs a Java compiler for a sample", "apktool": "-needs an .apk", "ilspycmd": "-needs a .NET program", "zbarimg": "-needs a QR code",
+	"jadx": "open sesame", "apktool": "open sesame", "ilspycmd": "NuGet", "zbarimg": "scan me",
 }
 
 func TestKits(t *testing.T) {
@@ -80,15 +87,21 @@ func TestKits(t *testing.T) {
 			if line == "" {
 				t.Skip("not installed here")
 			}
-			if strings.HasPrefix(want, "-") {
-				t.Skip(want[1:])
-			}
 			t.Parallel()
 			box := tools.Box{Dir: t.TempDir(), Home: t.TempDir(), Hide: hide, Show: append(shown(home, hide), skills), Scratch: scratch(home), Env: jailEnv(home), Timeout: 2 * time.Minute}
 			box.Run(context.Background(), "bash", "-c", makeSamples)
+			for from, made := range map[string]string{"jadx": "app.apk", "apktool": "app.apk", "ilspycmd": "app.dll", "zbarimg": "qr.png", "steghide": "pic.jpg", "stegseek": "pic.jpg", "exiftool": "pic.jpg", "wasm2wat": "m.wasm", "upx": "packed-upx"} {
+				if from == k.name && !exists(filepath.Join(box.Dir, made)) {
+					t.Skip("nothing here makes a " + made)
+				}
+			}
 			switch k.name {
 			case "patchelf": // it says nothing: the program must still run
 				line, want = line+"; ./chal < in.txt", "bob"
+			case "jadx":
+				line += " | xargs cat"
+			case "apktool":
+				line += "; cat smali/smali/Lock.smali"
 			case "SecLists":
 				line += "; head -1 ~/rockyou.txt"
 			case "dalfox":
