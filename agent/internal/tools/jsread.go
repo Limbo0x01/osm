@@ -27,9 +27,25 @@ type script struct {
 }
 
 const (
-	maxJS   = 64 << 20 // bytes of code kept per page
+	maxJS   = 64 << 20 // bytes of code kept per page, and of one source map
 	newMost = 40       // changes told
 )
+
+// bigKey: this request may fetch that many bytes.
+type bigKey struct{}
+
+// whole gets a script, or a source map, which is often 10 to 30 MB. From this machine the sandbox's network (pasta) loses the
+// end of about one in ten answers over 2 MB, so it asks again.
+func (t *Tools) whole(ctx context.Context, u string, most int) (out string) {
+	ctx = context.WithValue(ctx, bigKey{}, most)
+	for range 3 {
+		var code int
+		if out, code = t.fetch(ctx, Account{}, "GET", u, ""); code != 28 || ctx.Err() != nil { // curl's "timed out"
+			break
+		}
+	}
+	return out
+}
 
 var mapHead = regexp.MustCompile(`(?im)^(?:x-)?sourcemap:[ \t]*(\S+)`)
 
@@ -52,7 +68,7 @@ func (t *Tools) originals(ctx context.Context, u *url.URL, out string) (files []
 		if _, err := t.login(anonymous, m.String()); err != nil {
 			return nil, m.String() + " (outside the scope)"
 		}
-		got, _ := t.fetch(ctx, Account{}, "GET", m.String(), "")
+		got := t.whole(ctx, m.String(), maxJS)
 		if at = m.String(); !strings.HasPrefix(status(got), "2") {
 			return nil, "" // most sites build their maps and don't publish them
 		}
@@ -107,7 +123,8 @@ func (t *Tools) keepJS(ctx context.Context, host string, files []script) string 
 	defer cancel()
 	box := t.Box
 	box.Net = false
-	cmd := box.command(ctx, "sh", "-c", `mkdir -p "$1" && tar -xf - -C "$1"`, "sh", dir)
+	// true: a site may give a file and a folder one name, and the rest is still worth having
+	cmd := box.command(ctx, "sh", "-c", `mkdir -p "$1" && { tar -xf - -C "$1"; true; }`, "sh", dir)
 	cmd.Stdin = &b
 	if cmd.Run() != nil {
 		return ""

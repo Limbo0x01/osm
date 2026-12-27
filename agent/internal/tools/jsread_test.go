@@ -20,11 +20,11 @@ import (
 func TestReadsAnAppsScripts(t *testing.T) {
 	t.Parallel()
 	needNet(t)
-	src, _ := json.Marshal(map[string]any{"version": 3, "sources": []string{"webpack://shop/./src/Search.tsx", "webpack://shop/./src/Safe.tsx", "webpack://shop/./node_modules/x/i.js", "../../../../../escape.ts"},
+	src, _ := json.Marshal(map[string]any{"version": 3, "sources": []string{"webpack://shop/./src/Search.tsx", "webpack://shop/./src/Safe.tsx", "webpack://shop/./node_modules/x/i.js", "../../../../../escape.ts", "webpack://shop/./node_modules/big/i.js", "webpack://shop/./src/both", "webpack://shop/./src/both/x.ts"},
 		"sourcesContent": []string{
 			"const q = new URLSearchParams(location.search).get('term');\nresults.innerHTML = 'You searched ' + q;\napi.delete(`/api/coupons/${coupon.id}`);",
 			"const q = new URLSearchParams(location.search).get('safe');\nresults.innerHTML = DOMPurify.sanitize(q);",
-			"window.addEventListener('message', e => eval(e.data))", "export {}"}})
+			"window.addEventListener('message', e => eval(e.data))", "export {}", strings.Repeat("// long\n", 1300000), "a", "b"}})
 	files := map[string]string{
 		"/":                          `<script src="/static/js/main.js"></script><script src="/static/js/lost.js"></script><script src="http://cdn.test/other.js"></script>`,
 		"/static/js/main.js":         `r.u=e=>"static/js/"+e+"."+{7:"ab12"}[e]+".chunk.js";n.innerHTML=new URLSearchParams(location.search).get("term")` + "\n//# sourceMappingURL=main.js.map",

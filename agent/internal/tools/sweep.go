@@ -609,6 +609,7 @@ func spots(code string) string {
 // the last ones. Only what the scope allows, each once per agent.
 func (t *Tools) pieces(ctx context.Context, first *url.URL) (all []script, bad []string) {
 	seen := map[string]bool{first.String(): true}
+	var size atomic.Int64
 	for batch := []*url.URL{first}; len(batch) > 0; {
 		got, own, miss := make([]string, len(batch)), make([][]script, len(batch)), make([]string, len(batch))
 		slots := make(chan struct{}, atOnce)
@@ -618,10 +619,18 @@ func (t *Tools) pieces(ctx context.Context, first *url.URL) (all []script, bad [
 			slots <- struct{}{}
 			go func() {
 				defer func() { <-slots; wg.Done() }()
-				out, _ := t.fetch(ctx, Account{}, "GET", u.String(), "")
+				if size.Load() > maxJS {
+					miss[i] = fmt.Sprintf("%s (left out: over %d MB of code)", u, maxJS>>20)
+					return
+				}
+				out := t.whole(ctx, u.String(), 8<<20)
 				if strings.HasPrefix(status(out), "2") {
 					own[i], miss[i] = t.originals(ctx, u, out)
 					got[i] = inlineRE.ReplaceAllString(bodyOf(out), "")
+				}
+				size.Add(int64(len(got[i])))
+				for _, f := range own[i] {
+					size.Add(int64(len(f.code)))
 				}
 			}()
 		}

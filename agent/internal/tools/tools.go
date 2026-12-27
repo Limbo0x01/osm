@@ -91,14 +91,15 @@ func JailWorks() bool {
 	return exec.Command("bwrap", "--ro-bind", "/", "/", "--unshare-net", "true").Run() == nil
 }
 
-// Capped keeps the first 8 MiB of output and counts the rest, so a runaway command can't fill memory.
+// Capped keeps the first 8 MiB of output, or most, and counts the rest, so a runaway command can't fill memory.
 type Capped struct {
 	b    []byte
 	lost int
+	most int
 }
 
 func (c *Capped) Write(p []byte) (int, error) {
-	room := 8<<20 - len(c.b)
+	room := cmp.Or(c.most, 8<<20) - len(c.b)
 	if room >= len(p) {
 		c.b = append(c.b, p...)
 	} else {

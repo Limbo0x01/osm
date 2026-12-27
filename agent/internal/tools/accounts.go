@@ -160,6 +160,10 @@ func (t *Tools) sendOnce(ctx context.Context, a Account, method, rawURL, body st
 func (t *Tools) request(ctx context.Context, a Account, method, rawURL, body string) (string, int) {
 	t.pace(ctx)
 	argv := append([]string{"curl", "-q", "-sS", "-g", "-i", "-m", "20"}, t.programHeaders()...)
+	most, _ := ctx.Value(bigKey{}).(int)
+	if most > 0 { // the last -m counts; and give up after 5 silent seconds
+		argv = append(argv, "-m", "90", "-Y", "1", "-y", "5")
+	}
 	argv = append(argv, "-X", method)
 	if method == "HEAD" {
 		argv = append(argv[:len(argv)-2], "-I")
@@ -177,7 +181,7 @@ func (t *Tools) request(ctx context.Context, a Account, method, rawURL, body str
 	ctx, cancel := context.WithTimeout(ctx, box.Timeout)
 	defer cancel()
 	cmd := box.command(ctx, append(argv, "--url", rawURL)...)
-	var out Capped
+	out := Capped{most: most}
 	cmd.Stdout, cmd.Stderr = &out, &out
 	start := time.Now()
 	if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
