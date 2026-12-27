@@ -90,6 +90,9 @@ func filesKit(home, dir string, serves bool) string {
 		}
 		return nil
 	})
+	if found["ctf-web"] { // it hashes passwords
+		delete(found, "ctf-crypto")
+	}
 	var ls, books []string
 	for _, b := range []string{"ctf-pwn", "ctf-reverse", "ctf-crypto", "ctf-forensics"} {
 		if !found[b] {
@@ -136,7 +139,9 @@ func fileBook(path string, serves bool) string {
 		return "ctf-reverse"
 	case slices.Contains([]string{".raw", ".img", ".mem", ".vmem", ".dmp", ".dd"}, ext):
 		return "ctf-forensics"
-	case ext == ".sage" || slices.Contains([]string{".py", ".txt"}, ext) && cryptoRE.MatchString(head) && !webRE.MatchString(head):
+	case ext == ".py" && webRE.MatchString(head):
+		return "ctf-web"
+	case ext == ".sage" || slices.Contains([]string{".py", ".txt"}, ext) && cryptoRE.MatchString(head):
 		return "ctf-crypto"
 	}
 	for _, m := range magics {

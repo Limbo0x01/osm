@@ -141,11 +141,17 @@ func TestATasksFilesBringTheirPrograms(t *testing.T) {
 	}{
 		{"chal", "\x7fELF\x02", true, "ctf-pwn"}, {"chal", "\x7fELF\x02", false, "ctf-reverse"}, {"a.apk", "PK\x03\x04", false, "ctf-reverse"},
 		{"cap", "\xd4\xc3\xb2\xa1\x02", false, "ctf-forensics"}, {"x.png", "\x89PNG\r\n", false, "ctf-forensics"}, {"logo.png", "\x89PNG\r\n", true, ""}, {"chal.py", "from Crypto.Util.number import getPrime", false, "ctf-crypto"},
-		{"app.py", "import flask", true, ""}, {"notes.txt", "hello", false, ""},
+		{"app.py", "import flask", true, "ctf-web"}, {"notes.txt", "hello", false, ""},
 	} {
 		if got := fileBook(put(x.name, x.text), x.serves); got != x.want {
 			t.Errorf("%s: %q, want %q", x.name, got, x.want)
 		}
+	}
+	web := t.TempDir()
+	os.WriteFile(filepath.Join(web, "app.py"), []byte("from flask import Flask"), 0o644)
+	os.WriteFile(filepath.Join(web, "users.py"), []byte("import hashlib"), 0o644)
+	if got := filesKit("/home/u", web, true); got != "" {
+		t.Error("a web app that hashes passwords is no crypto task: " + got)
 	}
 	if got := filesKit("/home/u", t.TempDir(), false); got != "" {
 		t.Error(got)
