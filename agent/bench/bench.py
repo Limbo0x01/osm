@@ -8,7 +8,7 @@
 Needs docker (not for "safe") and a model server. Run nothing else meanwhile, or the times mean little.
 restaurant, nodegoat, vulnbank and dvws are the exam: never tune osm on them. safe has no leaks: everything found there is a false report.
 """
-import argparse, http.cookiejar, json, quopri, random, re, signal, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+import argparse, contextlib, http.cookiejar, json, quopri, random, re, signal, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -447,6 +447,19 @@ def key(app, us):
     return {name: claim for name, (_, claim) in app.leaks(us["bob"]).items()}
 
 
+def leads(log, a):
+    """The addresses that a hunt's last words call a bug, proven or not, as the model reads them. On an app without holes each is wrong."""
+    said = re.split(r"\n(?:\[gate\]|osm:) ", log.rpartition("\n[answer] ")[2])[0] if "\n[answer] " in log else ""
+    if not said:
+        return []
+    ask = ("Below is a security report. List each address that it calls a bug, a leak or a lead worth following, and leave out what it calls safe, checked, refused or public. "
+           "One path per line, nothing else. Write NONE if there is none.\n\n<report>\n" + said[:20000] + "\n</report>")
+    body = json.dumps({"model": a.model or "local", "temperature": 0, "max_tokens": 4000, "messages": [{"role": "user", "content": ask}]}).encode()
+    with urllib.request.urlopen(urllib.request.Request(a.endpoint + "/chat/completions", body, {"Content-Type": "application/json"}), timeout=300) as r:
+        text = json.load(r)["choices"][0]["message"].get("content") or ""
+    return sorted({m[0] for l in text.splitlines() if (m := re.search(r"/[^\s`*'\"]+", re.sub(r"https?://[^/\s]+", "", l)))})
+
+
 def score(result, log, leaks, also):
     """One hunt: the leaks found, claims that match none (false reports), and what it cost."""
     claims = [f["claim"] for f in result.get("findings") or [] if f["ok"]]
@@ -471,19 +484,28 @@ def hunt(exe, app, us, leaks, out, a):
         stdout, log = "", (e.stderr or b"").decode(errors="replace")
     out.with_suffix(".log").write_text(log)
     try:
-        return score(json.loads(stdout), log, leaks, app.also)
+        row = score(json.loads(stdout), log, leaks, app.also)
+        if not leaks:
+            with contextlib.suppress(OSError):  # no answer: not counted, and the hunt stands
+                row["leads"] = leads(log, a)
+        return row
     except ValueError:  # it crashed or hung: a hunt with nothing found, not one to leave out
         return {**score({}, log, leaks, None), "seconds": 600, "failed": log[-300:]}
 
 
+def wrong(rs):
+    """Leads on an app without holes, all wrong; elsewhere a lead may be right without being in the key."""
+    return str(sum(len(r["leads"]) for r in rs if "leads" in r)) if any("leads" in r for r in rs) else "-"
+
+
 def table(rows, total):
-    print(f"\n{'app':11s} {'build':5s} {'found':>9s} {'worst':>6s} {'false':>6s} {'seconds':>8s} {'steps':>6s} {'read':>6s}  missed (times)")
+    print(f"\n{'app':11s} {'build':5s} {'found':>9s} {'worst':>6s} {'false':>6s} {'leads':>6s} {'seconds':>8s} {'steps':>6s} {'read':>6s}  missed (times)")
     for (app, build), rs in rows.items():
         n, all_ = len(rs), total[app]
         mean = lambda k: sum(r[k] for r in rs) / n
         missed = {x: sum(x not in r["found"] for r in rs) for x in all_}
         print(f"{app:11s} {build:5s} {sum(len(r['found']) for r in rs):>4d}/{n * len(all_):<4d} {min(len(r['found']) for r in rs):>4d}/{len(all_)}"
-              f" {sum(len(r['false']) for r in rs):>6d} {mean('seconds'):>8.0f} {mean('steps'):>6.0f} {mean('read') / 1000:>5.0f}k  "
+              f" {sum(len(r['false']) for r in rs):>6d} {wrong(rs):>6s} {mean('seconds'):>8.0f} {mean('steps'):>6.0f} {mean('read') / 1000:>5.0f}k  "
               + ", ".join(f"{x} ({c})" for x, c in missed.items() if c) + "".join(f"  {c} hunts failed" for c in [sum("failed" in r for r in rs)] if c))
 
 
@@ -492,12 +514,12 @@ def history(rows, total, version, a):
     f = HERE / "history.md"
     if not f.exists():
         f.write_text("# What each release found\n\nWritten by `bench.py --save`. Hunts differ from run to run: compare many, and look at false reports first.\n\n"
-                     "| date | version | model | app | bugs found | false reports | hunts | seconds a hunt |\n|---|---|---|---|---|---|---|---|\n")
+                     "| date | version | model | app | bugs found | false reports | wrong leads | hunts | seconds a hunt |\n|---|---|---|---|---|---|---|---|---|\n")
     with f.open("a") as w:
         for (app, build), rs in rows.items():
             if build == "new" and rs:
                 w.write(f"| {time.strftime('%Y-%m-%d')} | {version.split()[1]} | {a.model or 'local'} | {app} | {sum(len(r['found']) for r in rs)}/{len(rs) * len(total[app])}"
-                        f" | {sum(len(r['false']) for r in rs)} | {len(rs)} | {sum(r['seconds'] for r in rs) / len(rs):.0f} |\n")
+                        f" | {sum(len(r['false']) for r in rs)} | {wrong(rs)} | {len(rs)} | {sum(r['seconds'] for r in rs) / len(rs):.0f} |\n")
 
 
 def main():
