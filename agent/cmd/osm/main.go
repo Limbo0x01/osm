@@ -252,7 +252,7 @@ func run() int {
 	accountsFile := flag.String("accounts", "", "JSON file of test accounts, as config.json's \"accounts\": hunt for access bugs at -url instead of a flag")
 	useCaido := flag.Bool("caido", false, "let the run read and record in the Caido connected with /caido connect")
 	look := flag.Bool("look", false, "hunt at -url without changing anything: only GET requests; needs no -accounts, and what it finds are leads")
-	review := flag.String("review", "", "read the source code in this folder for security bugs, changing nothing; -desc says what to look at or what the program excludes")
+	review := flag.String("review", "", "read the source code in this folder for security bugs, changing nothing; -desc says what to look at or what the program excludes; with -url (and -accounts) osm then tries each claim on that lab copy of the same code")
 	graphOf := flag.String("graph", "", "show the recon map of this target as a graph, in a window or the browser, while it grows, until Ctrl-C")
 	reconFor := flag.String("recon", "", "do recon on a domain, AS number or company name: public sources, and the target itself only as far as an explicit -scope allows")
 	allowChanges := flag.Bool("allow-changes", false, "with -accounts: let osm prove write bugs by changing one harmless text field of a test account and putting it back")
