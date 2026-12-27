@@ -171,6 +171,19 @@ func TestProveCallback(t *testing.T) {
 			t.Errorf("%s: %s", x.path, r.Out)
 		}
 	}
+	start := time.Now()
+	list := srv.URL + "/safe?u={{osm}} /safe?u=%27{{osm}} " + srv.URL + "/safe?u=%3B{{osm}}"
+	r := call(tl, "prove_callback", map[string]string{"account": anonymous, "url": list})
+	if r.Verdict.OK || strings.Count(r.Out, " got 200\nyou gave ") != 3 || time.Since(start) > callbackWait*3/2 {
+		t.Errorf("a list without a call, %s: %s", time.Since(start), r.Out)
+	}
+	r = call(tl, "prove_callback", map[string]string{"account": anonymous, "url": list + " /fetch?u={{osm}}&b"})
+	if want := "with GET " + srv.URL + "/fetch?u={{osm}}&b"; !r.Verdict.OK || !strings.HasSuffix(r.Verdict.Claim, want) {
+		t.Errorf("the one that called isn't named: %+v", r.Verdict)
+	}
+	if r := call(tl, "prove_callback", map[string]string{"account": anonymous, "url": srv.URL + "/fetch?x=a; cat /etc/x&u={{osm}}"}); !strings.Contains(r.Input, ";%20cat%20/etc/x&u=") {
+		t.Errorf("one address with spaces: %s", r.Input)
+	}
 	if r := call(tl, "prove_callback", map[string]string{"account": anonymous, "url": srv.URL + "/fetch?u=http://x"}); r.Ran {
 		t.Error("ran without a marker")
 	}

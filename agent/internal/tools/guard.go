@@ -419,7 +419,7 @@ func (t *Tools) Call(ctx context.Context, name, args string) (r Result) {
 	}
 	var a struct{ Method, URL, Body, Command string }
 	json.Unmarshal([]byte(args), &a)
-	if name == "request_as" && len(strings.Fields(a.URL)) > 1 { // before the checks below, which look for whole addresses
+	if name == "request_as" && len(strings.Fields(a.URL)) > 1 || name == "prove_callback" && len(variants(a.URL)) > 1 { // before the checks below, which look for whole addresses
 		a.URL = wholeList(a.URL)
 		var all map[string]any
 		json.Unmarshal([]byte(args), &all)
