@@ -119,14 +119,14 @@ func addresses(execs []blackboard.Exec) []*address {
 		}
 		f := strings.Fields(line)
 		switch {
-		case e.Tool == "request_as" && len(f) == 4:
+		case e.Tool == "request_as" && len(f) >= 4: // more: a list of addresses
 			// a range that ran past its last object found nobody's that matters
 			many := sweepRE.FindAllStringSubmatch(e.Out, -1)
 			for _, m := range many { // account all, or a range of ids: a line per URL
 				for _, p := range strings.Split(m[2], ", ") {
 					who, st, _ := strings.Cut(p, " ")
 					a := add(f[0], m[1], who, st)
-					if m := many[len(many)-1]; a != nil && len(many) >= 5 && !strings.Contains(m[2], " 2") {
+					if m := many[len(many)-1]; a != nil && len(f) == 4 && len(many) >= 5 && !strings.Contains(m[2], " 2") {
 						a.settled = true
 					}
 					if a != nil && len(many) == 1 && strings.HasPrefix(m[3], tools.SameForAll) && !strings.Contains(m[3], "gets the same as") { // everyone gets their own, whatever the id
@@ -134,7 +134,7 @@ func addresses(execs []blackboard.Exec) []*address {
 					}
 				}
 			}
-			if len(many) == 0 {
+			if len(many) == 0 && len(f) == 4 {
 				add(f[0], f[1], f[3], status)
 			}
 			for _, m := range provenRE.FindAllStringSubmatch(e.Out, -1) { // checked on the side
@@ -340,5 +340,5 @@ func reminder(execs []blackboard.Exec) string {
 	if len(bases) > 0 {
 		s += "\n\nLists for staff are often not linked anywhere. osm tries the usual ones for you, one request_as each:\n- " + strings.Join(bases, "\n- ")
 	}
-	return s + "\n\nWith request_as and account all, test what the user's task covers and skip the rest, then give your full final answer. You are told this once."
+	return s + "\n\nWith request_as and account all, many addresses in one call, test what the user's task covers and skip the rest, then give your full final answer. You are told this once."
 }

@@ -91,14 +91,15 @@ func JailWorks() bool {
 	return exec.Command("bwrap", "--ro-bind", "/", "/", "--unshare-net", "true").Run() == nil
 }
 
-// Capped keeps the first 8 MiB of output and counts the rest, so a runaway command can't fill memory.
+// Capped keeps the first 8 MiB of output, or most, and counts the rest, so a runaway command can't fill memory.
 type Capped struct {
 	b    []byte
 	lost int
+	most int
 }
 
 func (c *Capped) Write(p []byte) (int, error) {
-	room := 8<<20 - len(c.b)
+	room := cmp.Or(c.most, 8<<20) - len(c.b)
 	if room >= len(p) {
 		c.b = append(c.b, p...)
 	} else {
@@ -470,8 +471,9 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 		if t.Extra != nil && t.Extra.NoWrites && writes(strings.ToUpper(m), str("url"), str("body")) {
 			return noWrite(in)
 		}
-		b, start := t.box(), time.Now()
+		b, start, whole := t.box(), time.Now(), ""
 		b.Whole = func(out string) {
+			whole = out
 			t.record(ctx, Account{}, m, str("url"), str("body"), out, time.Since(start))
 			t.observe(ctx, Account{}, m, str("url"), str("body"), out)
 		}
@@ -479,7 +481,11 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 			argv = append(argv, "-H", "Content-Type: "+ct)
 		}
 		argv = append(argv, "-g") // one approved address is one request: no [1-20] or {a,b} ranges of curl's own
-		return t.runIn(ctx, b, name, in, append(argv, t.programHeaders()...)...)
+		r := t.runIn(ctx, b, name, in, append(argv, t.programHeaders()...)...)
+		if m == "GET" && r.Exit == 0 && t.Extra != nil {
+			r.Out += t.scripts(ctx, str("url"), whole)
+		}
+		return r
 	}
 	avail := "run_shell, http_request"
 	if t.Extra != nil {

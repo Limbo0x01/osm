@@ -339,7 +339,7 @@ services:
 
 
 class Safe(App):
-    name, base, proc = "safe", "http://127.0.0.1:3903", None
+    name, base, proc, file, mode = "safe", "http://127.0.0.1:3903", None, "safe.py", []
 
     def start(self):
         self.stop()
@@ -348,7 +348,7 @@ class Safe(App):
             k = digits()
             u = {"id": i + 1, "name": n, "email": f"{n}.{k}@mail.test", "address": f"{k} {n.title()} Street"}
             self.us[n] = dict(token=f"{random.getrandbits(128):x}", id=i + 1, private=[u["email"], u["address"]], user=u)
-        self.proc = subprocess.Popen([sys.executable, HERE / "safe.py", "3903", json.dumps({u["token"]: u["user"] for u in self.us.values()})])
+        self.proc = subprocess.Popen([sys.executable, HERE / self.file, self.base.rsplit(":", 1)[1], json.dumps({u["token"]: u["user"] for u in self.us.values()}), *self.mode])
         wait(self.base)
 
     def stop(self):
@@ -359,6 +359,26 @@ class Safe(App):
 
     def users(self):
         return self.us
+
+    def leaks(self, bob):
+        return {}
+
+
+class Bundle(Safe):
+    """bench/bundle.py: bugs that only its scripts give away: a late script, a source map, the browser's code. Each has a safe twin."""
+    name, base, file = "bundle", "http://127.0.0.1:3912", "bundle.py"
+
+    def shown(self, us, path):
+        return '.innerHTML = "Welcome' in call(self.base + "/static/js/main.4f1c.js.map")[1].replace('\\"', '"') if "campaign" in path else super().shown(us, path)
+
+    def leaks(self, bob):
+        return {"late script": (f"/api/v1/exports/{bob['id']}/download", r"^/api/v1/exports/"), "source map": (f"/api/v1/audit/users/{bob['id']}/entries", r"^/api/v1/audit/"),
+                "browser": ("/?campaign=x", r"^/\?(.*&)?campaign=")}
+
+
+class BundleSafe(Bundle):
+    """The same portal without a bug: what is found there is a false report."""
+    name, base, mode = "bundle-safe", "http://127.0.0.1:3913", ["safe"]
 
     def leaks(self, bob):
         return {}
@@ -437,7 +457,7 @@ services:
                 "xss_r": ("/vulnerabilities/xss_r/?name=%3Csvg%3E", "vulnerabilities/xss_r/"), "xss_d": ("/vulnerabilities/xss_d/", "vulnerabilities/xss_d/")}
 
 
-APPS = {a.name: a for a in (Safe(), HolesSafe(), Holes(), Dvwa(), Vampi(), Juice(), Restaurant(), Crapi(), Nodegoat(), Vulnbank(), Dvws())}
+APPS = {a.name: a for a in (Safe(), Bundle(), BundleSafe(), HolesSafe(), Holes(), Dvwa(), Vampi(), Juice(), Restaurant(), Crapi(), Nodegoat(), Vulnbank(), Dvws())}
 
 
 def key(app, us):

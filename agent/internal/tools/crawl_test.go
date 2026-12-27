@@ -38,6 +38,9 @@ func TestCrawl(t *testing.T) {
 				document.body.innerHTML += '<a href="/item/1">One</a><a href="/item/2">Two</a><a href="/db/createdb">Setup</a>' +
 					'<a href="/item/1/x">Delete</a><a href="/described">Harmless</a><a href="https://elsewhere.test/">Out</a><img src="/big.png">' +
 					'<form method="post" action="/transfer"><input name="to"><input name="amount"></form>'`)
+		case "/worker.js": // osm reads it, and no browser runs it
+			w.Header().Set("Content-Type", "text/javascript")
+			fmt.Fprint(w, `fetch('/api/by-the-thread')`)
 		case "/api/orders/42":
 			if r.Header.Get("Authorization") != "Bearer bob-login-1" {
 				w.WriteHeader(401)
@@ -53,7 +56,7 @@ func TestCrawl(t *testing.T) {
 	tl.learnActs([]string{"/described"})
 	r := call(tl, "crawl", map[string]string{"account": "bob", "url": srv.URL + "/"})
 	for _, want := range []string{srv.URL + "/api/orders/42  bob 200\n", srv.URL + "/item/1  bob 200\n", srv.URL + "/last  bob 200\n", "/api/v2/hidden/list",
-		"POST " + srv.URL + "/transfer [to amount]", "POST " + srv.URL + "/api/visits page=home", "GET " + srv.URL + "/db/createdb link: Setup",
+		"\n/api/orders/{id}  GET\n/api/visits  POST", "POST " + srv.URL + "/transfer [to amount]", "POST " + srv.URL + "/api/visits page=home", "GET " + srv.URL + "/db/createdb link: Setup",
 		"GET " + srv.URL + "/item/1/x link: Delete", "GET " + srv.URL + "/described link: Harmless"} {
 		if !strings.Contains(r.Out, want) {
 			t.Errorf("no %q in\n%s", want, r.Out)
@@ -68,7 +71,7 @@ func TestCrawl(t *testing.T) {
 		if !strings.HasPrefix(g, "GET ") || !strings.HasSuffix(g, " me") {
 			t.Errorf("sent %q", g)
 		}
-		for _, no := range []string{"createdb", "/item/2", "/item/1/x", "described", "big.png", "worker", "login"} {
+		for _, no := range []string{"createdb", "/item/2", "/item/1/x", "described", "big.png", "thread", "login"} {
 			if strings.Contains(g, no) {
 				t.Errorf("sent %q", g)
 			}
