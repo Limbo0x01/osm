@@ -408,7 +408,9 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 		case "recon_lookup", "recon_probe", "recon_ports", "recon_map", "recon_note":
 			return t.recon(ctx, name, str, num("id"))
 		case "job_start":
-			return t.jobStart(ctx, str("command"))
+			return t.jobStart(ctx, str("command"), str("talk") == "true")
+		case "job_send":
+			return t.jobSend(ctx, num("id"), str("text"), num("wait"))
 		case "job_check":
 			return t.jobCheck(ctx, num("id"), num("wait"))
 		case "job_stop":
