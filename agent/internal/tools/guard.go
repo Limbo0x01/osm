@@ -417,6 +417,14 @@ func (t *Tools) Call(ctx context.Context, name, args string) (r Result) {
 	}
 	var a struct{ Method, URL, Body, Command string }
 	json.Unmarshal([]byte(args), &a)
+	if name == "request_as" && len(strings.Fields(a.URL)) > 1 { // before the checks below, which look for whole addresses
+		a.URL = wholeList(a.URL)
+		var all map[string]any
+		json.Unmarshal([]byte(args), &all)
+		all["url"] = a.URL
+		b, _ := json.Marshal(all)
+		args = string(b)
+	}
 	sends := slices.Contains([]string{"http_request", "request_as", "prove_access", "prove_change", "prove_xss", "prove_callback", "prove_injection", "nuclei", "crawl"}, name) || strings.HasPrefix(name, "mcp__")
 	shell := name == "run_shell" || name == "job_start"
 	before := t.Stopped()
