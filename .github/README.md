@@ -100,8 +100,8 @@ see [`agent/skills`](../agent/skills)). Those it reports as leads for you to con
 (a database error, a GraphQL endpoint, a parameter that names a file), osm tells the model which playbook that is.
 
 **It knows your tools for CTFs.** With a CTF playbook, or when the files of a challenge call for it (a program, a capture, a picture, an `.apk`,
-crypto code), the model gets commands for the programs you have, and only for those: gdb with pwndbg, checksec, ROPgadget, ropper, one_gadget, patchelf,
-seccomp-tools, Ghidra (C code, without its window), radare2, angr with z3, jadx, apktool, ILSpy, SageMath, hashcat, binwalk, foremost, tshark, exiftool, zsteg, stegseek,
+crypto code), the model gets commands for the programs you have, and only for those: gdb with pwndbg, pwntools, checksec, ROPgadget, ropper, one_gadget, patchelf,
+seccomp-tools, Ghidra (C code, without its window), radare2, angr with z3, frida, qemu for other processors, jadx, apktool, ILSpy, SageMath, hashcat, john, binwalk, foremost, tshark, exiftool, zsteg, stegseek,
 Volatility 3, jwt_tool, dalfox and more. A test runs every one of these commands on a sample inside the sandbox, as far as the program is installed. `/tools` shows which you have, `/install-tools ctf` gets most of the
 others and says where the rest is. The model can also type into a program while it runs: `gdb`, `nc HOST PORT`, a shell, a game.
 
