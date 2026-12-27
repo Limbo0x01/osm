@@ -474,6 +474,9 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 			t.record(ctx, Account{}, m, str("url"), str("body"), out, time.Since(start))
 			t.observe(ctx, Account{}, m, str("url"), str("body"), out)
 		}
+		if ct := bodyType(str("body")); ct != formType { // curl's own
+			argv = append(argv, "-H", "Content-Type: "+ct)
+		}
 		argv = append(argv, "-g") // one approved address is one request: no [1-20] or {a,b} ranges of curl's own
 		return t.runIn(ctx, b, name, in, append(argv, t.programHeaders()...)...)
 	}

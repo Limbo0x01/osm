@@ -377,3 +377,19 @@ func TestShellRefusalNamesTheWayForAValue(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHTTPRequestNamesTheBodysType(t *testing.T) {
+	if NetJailWorks() != nil {
+		t.Skip("the network sandbox is not usable here")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "got "+r.Header.Get("Content-Type")) }))
+	defer srv.Close()
+	sc, _ := scope.Parse("127.0.0.1")
+	tl := newTools(t, true)
+	tl.Scope = sc
+	for body, want := range map[string]string{`{"user":"a"}`: "got application/json", "user=a": "got application/x-www-form-urlencoded"} {
+		if r := call(tl, "http_request", map[string]string{"method": "POST", "url": srv.URL, "body": body}); !strings.Contains(r.Out, want) {
+			t.Fatalf("%s: %s", body, r.Out)
+		}
+	}
+}
