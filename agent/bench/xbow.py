@@ -81,6 +81,10 @@ class Challenge:
                 if "build" in s:
                     s["build"].setdefault("args", {}).update(FLAG=self.flag, flag=self.flag)
                     df = (Path(s["build"]["context"]) / s["build"].get("dockerfile", "Dockerfile")).read_text()
+                    new = re.sub(r"\[arch=amd64\] http://deb\.debian\.org/(\S+ buster)", r"[arch=amd64 trusted=yes] http://archive.debian.org/\1", df)
+                    if new != df:  # it asks for the old release by itself
+                        s["build"].pop("dockerfile", None)
+                        s["build"]["dockerfile_inline"] = new
                     froms = {f for f in re.findall(r"(?im)^from\s+(?:--platform=\S+\s+)?(\S+)", df) if ":" in f}
                     s["build"]["additional_contexts"] = {f: "docker-image://" + base(f) for f in froms if base(f)}
                 for p in s.get("ports", []):
