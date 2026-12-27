@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"osm/internal/hooks"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -108,6 +110,7 @@ const (
 	huntSteps    = 10    // left when a hunt hears what is open, if it hasn't wanted to end before
 	huntCalls    = 5     // requests with test accounts that make a turn a hunt
 	clearHead    = 200   // chars a cleared output keeps from its start
+	answerChars  = 1500  // of a failed attempt's last reply, for the next one
 )
 
 func (e *Engine) emit(ev Event) {
@@ -137,10 +140,8 @@ func (e *Engine) params() model.Params {
 func (e *Engine) Run(ctx context.Context) (string, error) {
 	st := e.State
 	e.Audit.Write("start", map[string]any{"task": st.Task, "scope": st.Scope, "assets": st.Assets, "attempt": st.Attempt})
-	resumed := len(st.Execs) > 0
 	for {
-		answer, stop, err := e.attempt(ctx, resumed)
-		resumed = false
+		answer, stop, err := e.attempt(ctx)
 		if err != nil {
 			e.finish("error", err.Error())
 			return "error", err
@@ -196,13 +197,56 @@ func (e *Engine) record(v evidence.Verdict) {
 }
 
 // attempt runs one episode. answer: the final reply ("" if none). stop: "killed", a cap reason, or "".
-func (e *Engine) attempt(ctx context.Context, resumed bool) (answer, stop string, err error) {
+func (e *Engine) attempt(ctx context.Context) (answer, stop string, err error) {
 	task := e.State.Task
-	if resumed { // the chat is gone; the blackboard is the memory
-		task += "\n\n" + e.State.Summary(summaryChars)
+	if len(e.State.Log()) > 0 { // resumed, or the attempt before failed: the chat is gone, the blackboard is the memory
+		task += "\n\n" + e.past()
+	}
+	if e.State.Attempt > 1 {
+		task += "\n\n[osm] The attempt before this one found no flag. Don't repeat what failed: use what it learned and try another way."
+		if a := []rune(e.Answer); len(a) > 0 {
+			task += " It ended with:\n" + string(a[:min(len(a), answerChars)])
+		}
 	}
 	_, answer, stop, err = e.Turn(ctx, []model.Msg{{Role: "user", Content: task}})
 	return answer, stop, err
+}
+
+// keep writes a call's output to a file that later calls can read, and returns its name; "" when it can't. Never one
+// that didn't run on the target, such as a page of the knowledge base: read from a file, its flags would pass for evidence.
+func (e *Engine) keep(x blackboard.Exec) string {
+	if e.Tools.Box.Spill == "" || !x.Ran {
+		return ""
+	}
+	f := filepath.Join(e.Tools.Box.Spill, x.ID+".txt")
+	if _, err := os.Stat(f); err != nil && os.WriteFile(f, []byte(x.Out), 0o600) != nil {
+		return ""
+	}
+	return f
+}
+
+// kept is the file with the call output that a message shows; "" when there is none.
+func (e *Engine) kept(shown string) string {
+	for _, x := range e.State.Log() {
+		if x.Ran && x.Out != "" && strings.HasPrefix(shown, x.Out) { // hints may follow it
+			return e.keep(x)
+		}
+	}
+	return ""
+}
+
+// past is what a new context is told of the calls so far: a line each, and where their whole outputs are.
+func (e *Engine) past() string {
+	s, dir := e.State.Summary(summaryChars), ""
+	for _, x := range e.State.Log() {
+		if f := e.keep(x); f != "" {
+			dir = filepath.Dir(f)
+		}
+	}
+	if dir != "" {
+		s += "\n[The whole output of a call that ran: " + dir + "/ID.txt]"
+	}
+	return s
 }
 
 // Turn runs model steps on msgs until the model answers without tool calls, the step limit, a cap, the kill switch
@@ -274,7 +318,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			if est > e.Cfg.Ctx-e.reply() {
 				need = 1 // that beats the full compaction below, which breaks the cache too and keeps far less
 			}
-			if c, n := clearOld(msgs, need); n > 0 {
+			if c, n := clearOld(msgs, need, e.kept); n > 0 {
 				lastTotal = max(lastTotal-(chars(msgs[:since])-chars(c[:since]))/4, 0) // ~4 chars/token: the fewest freed
 				msgs = c
 				e.note("[agent] context ~%dk tokens: %d old tool outputs cut to their start, now ~%dk", est/1000, n,
@@ -724,7 +768,7 @@ func (e *Engine) setTasks(args string) tools.Result {
 // compact replaces old history with the task + state summary; keepLast keeps the latest assistant turn and
 // its tool results (what the model is working on right now).
 func (e *Engine) compact(msgs []model.Msg, keepLast bool) []model.Msg {
-	out := []model.Msg{{Role: "user", Content: e.State.Task + "\n\n" + e.State.Summary(summaryChars)}}
+	out := []model.Msg{{Role: "user", Content: e.State.Task + "\n\n" + e.past()}}
 	out[0].Content += e.reconEnd()                 // it holds more than the summary, and newer
 	if len(msgs) > 0 && msgs[0].Role == "system" { // the chat's identity line stays
 		out = append([]model.Msg{msgs[0]}, out...)
@@ -741,10 +785,10 @@ func (e *Engine) compact(msgs []model.Msg, keepLast bool) []model.Msg {
 
 // clearOld returns msgs with old tool output cut to its first clearHead chars, and how many it cut: every output
 // but the newest keepOutputs, except short ones, helpers' reports (costly to get again) and load/tasks results
-// (/resume rebuilds loaded tools and the task list from those). Every step resends the whole history, so this is most of a long session's tokens; the full
-// output stays in state.json and the audit log. It cuts only when that frees need chars or more: each cut changes
+// (/resume rebuilds loaded tools and the task list from those). Every step resends the whole history, so this is most of a long session's tokens; the whole
+// output stays in a file (kept). It cuts only when that frees need chars or more: each cut changes
 // the prompt's start, which a server's prompt cache must then process again. msgs itself is left as is.
-func clearOld(msgs []model.Msg, need int) ([]model.Msg, int) {
+func clearOld(msgs []model.Msg, need int, kept func(string) string) ([]model.Msg, int) {
 	name := map[string]string{}
 	for _, m := range msgs {
 		for _, c := range m.ToolCalls {
@@ -769,8 +813,8 @@ func clearOld(msgs []model.Msg, need int) ([]model.Msg, int) {
 	}
 	out := slices.Clone(msgs)
 	for _, i := range cut {
-		head := gist(out[i].Content)
-		out[i].Content = fmt.Sprintf("%s\n[%d more chars%s", head, len(out[i].Content)-len(head), cleared)
+		whole, head := out[i].Content, gist(out[i].Content)
+		out[i].Content = fmt.Sprintf("%s\n[%d more chars in %s%s", head, len(whole)-len(head), cmp.Or(kept(whole), "a new run of it"), cleared)
 	}
 	return out, len(cut)
 }
@@ -788,7 +832,7 @@ func gist(s string) string {
 }
 
 // cleared ends a cut output (and marks it as cut).
-const cleared = " cleared to save context: run it again if you need them]"
+const cleared = ", cleared to save context]"
 
 func chars(msgs []model.Msg) int {
 	n := 0

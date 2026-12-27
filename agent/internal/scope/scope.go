@@ -33,6 +33,21 @@ type Scope struct {
 	list  string
 }
 
+// Loopback: nothing but this machine is allowed.
+func (s Scope) Loopback() bool {
+	for n := range s.names {
+		if n != "localhost" {
+			return false
+		}
+	}
+	for _, n := range s.nets {
+		if !n.Addr().IsLoopback() || n.Addr().Is4() && n.Bits() < 8 || n.Addr().Is6() && n.Bits() < 128 {
+			return false
+		}
+	}
+	return len(s.wild) == 0 && len(s.names)+len(s.nets) > 0
+}
+
 var nameRE = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_-]*)(\.[a-z0-9_-]+)*$`)
 
 // Parse reads a comma-separated allowlist of CIDRs, IPs, hostnames and *.domains, e.g. "127.0.0.0/8,::1,localhost".
@@ -79,7 +94,8 @@ func (s Scope) Wild() bool { return len(s.wild) > 0 }
 
 // hasName: h (lower case) is an allowed name, or under an allowed domain.
 func (s Scope) hasName(h string) bool {
-	return (s.names[h] || s.under(h)) && (s.not == nil || !s.not.hasName(h))
+	local := h == "localhost" && s.hasAddr(netip.AddrFrom4([4]byte{127, 0, 0, 1})) // the same machine
+	return (s.names[h] || s.under(h) || local) && (s.not == nil || !s.not.hasName(h))
 }
 
 func (s Scope) under(h string) bool {
@@ -369,6 +385,7 @@ var recordRE = regexp.MustCompile(`(?i)^(a|aaaa|any|axfr|caa|cname|dnskey|ds|hin
 var shells = map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true, "ash": true}
 
 var (
+	phpRE    = regexp.MustCompile(`(?i)\b(?:php|phar|zip|glob|expect|compress\.(?:zlib|bzip2)|data)://`) // PHP's wrappers: no host follows, and nothing here connects with them
 	urlRE    = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s'"<>()|;&` + "`" + `]+`)
 	substRE  = regexp.MustCompile(`\$\(([^()]*)\)|` + "`([^`]*)`")
 	assignRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
@@ -379,7 +396,7 @@ func (s Scope) CheckCommand(cmd string) error {
 	if strings.TrimSpace(cmd) == "" {
 		return errors.New("empty command")
 	}
-	for _, m := range urlRE.FindAllString(cmd, -1) {
+	for _, m := range urlRE.FindAllString(phpRE.ReplaceAllString(cmd, " "), -1) {
 		h, err := hostOf(m)
 		if err != nil {
 			return err
