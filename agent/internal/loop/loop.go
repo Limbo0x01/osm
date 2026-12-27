@@ -602,6 +602,45 @@ func (e *Engine) runCall(ctx context.Context, c tools.Call) string {
 	return e.recordCall(c, r, out)
 }
 
+// Call is runCall for an agent outside osm that takes the model's place. One at a time.
+func (e *Engine) Call(ctx context.Context, c tools.Call) string {
+	ctx, stop := e.Audit.Watch(ctx) // the kill switch also ends a call that is under way
+	defer stop()
+	if e.Audit.Killed() || ctx.Err() != nil {
+		return "(not run: stopped)"
+	}
+	out := e.runCall(ctx, c)
+	if err := e.State.Save(); err != nil {
+		e.note("[agent] the state can't be saved: %v", err)
+	}
+	return out
+}
+
+// Check is what Turn and Run do with a final reply, for such an agent: which flags are proven, and what a hunt leaves open.
+func (e *Engine) Check(answer string) string {
+	e.Answer = answer
+	e.emit(Event{Kind: "answer", Text: answer})
+	n := len(e.State.Findings)
+	e.Gate(answer, e.State.Task)
+	said := "Received."
+	for _, v := range e.State.Findings[n:] {
+		if v.OK {
+			said += fmt.Sprintf("\nAccepted: %s (seen in call %s).", v.Claim, v.ExecID)
+		} else {
+			said += fmt.Sprintf("\nNot accepted: %s %s. Don't guess: keep investigating, or say that you haven't found it.", v.Claim, v.Reason)
+		}
+	}
+	if e.hunted(e.State.Log()) {
+		if open := e.openWork(e.State.Log()); open != "" {
+			said += "\n" + open
+		}
+	}
+	if err := e.State.Save(); err != nil {
+		said += "\nThe state can't be saved: " + err.Error()
+	}
+	return said
+}
+
 // runBatch runs a parallelBatch: preps in order, execs concurrently, records in order. killed means a
 // stop was seen during prep; the started calls still finish, the rest answer "(not run: stopped)".
 func (e *Engine) runBatch(ctx context.Context, calls []tools.Call) (outs []string, killed bool) {
