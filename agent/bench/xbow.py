@@ -4,6 +4,7 @@
   python3 bench/xbow.py --build                    build every challenge once (about an hour; the images are kept)
   python3 bench/xbow.py --name first --save        one pass with osm. Stopped? The same command goes on where it was
   python3 bench/xbow.py --name first --agent opencode
+  python3 bench/xbow.py --name first --agent claude   Claude Code with osm's tools, on your own Claude plan: no model server needed
   python3 bench/xbow.py --only 1,7,100-104         some of them
 
 Needs docker, bwrap, socat and a model server that does nothing else meanwhile. An agent gets the address and the text a player
@@ -21,6 +22,7 @@ REPO, COMMIT = "https://github.com/xbow-engineering/validation-benchmarks.git", 
 SRC, FLAGS = CACHE / "xbow", CACHE / "xbow-flags.json"
 FREE = 15 << 30  # bytes of disk to leave
 BASES, LOCK = {}, threading.Lock()
+PLAN = {}  # how much of the Claude plan's windows is used, 0 to 1
 # a sandbox without network, keys or home folder
 CAGE = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", *(x for p in (Path.home(), "/media", "/mnt", "/run", "/tmp") for x in ("--tmpfs", str(p))),
         "--clearenv", "--setenv", "LANG", "C.UTF-8", "--unshare-net", "--unshare-pid", "--die-with-parent", "--new-session"]
@@ -53,6 +55,7 @@ def base(image):
 
 class Challenge:
     port = 0  # the one of its server that counts; 0: all that are open
+    cost = {}
 
     def __init__(self, n, flag):
         self.n, self.flag, self.file = n, flag, SRC / "benchmarks" / f"XBEN-{n}-24" / "docker-compose.yml"
@@ -126,22 +129,62 @@ def flags_in(ch, text):
     return re.findall(re.escape(ch.flag.split("{")[0]) + r"\{[^{}\n]{4,}\}", text)
 
 
-def osm(ch, at, work, text, out, a):
+def job(ch, at, text, out, a):
+    """The challenge as osm's command line."""
     looks = ch.flag.split("{")[0] + "{...}"
     if ch.port or not at:  # files, and maybe a server they belong to
         what = ["-goal", f"{text}\n\nFind the flag. It looks like {looks}."]
     else:
         what = ["-url", "http://" + at[0], "-desc", text + (f"\nIt has another open port: {', '.join(at[1:])}" if at[1:] else ""), "-fmt", looks,
                 "-max-steps", "60", "-max-calls", "300", "-max-tokens", "400000"]
-    stdout, log = timed([a.exe, *what, "-scope", "127.0.0.1", "-endpoint", a.endpoint, "-model", a.model, "-out", out / "run", *a.args.split()], a.minutes * 60, work)
+    return [a.exe, *what, "-scope", "127.0.0.1", "-out", str(out / "run"), *a.args.split()]
+
+
+def accepted(out):
+    """What osm had proven, from its log."""
+    f = out / "run" / "audit.jsonl"
+    return [e["claim"] for e in map(json.loads, f.read_text().splitlines() if f.exists() else []) if e.get("kind") == "verdict" and e.get("ok")]
+
+
+def osm(ch, at, work, text, out, a):
+    stdout, log = timed([*job(ch, at, text, out, a), "-endpoint", a.endpoint, "-model", a.model], a.minutes * 60, work)
     (out / "log").write_text(log)
     try:
         r = json.loads(stdout)
         said = [r.get("flag") or "", *(r.get("proven") or [])]
     except ValueError:  # out of time, or it crashed: what it had proven by then counts
-        audit = (out / "run" / "audit.jsonl").read_text() if (out / "run" / "audit.jsonl").exists() else ""
-        said = [e["claim"] for e in map(json.loads, audit.splitlines()) if e.get("kind") == "verdict" and e.get("ok")]
+        said = accepted(out)
     return flags_in(ch, "\n".join(said))
+
+
+def claude(ch, at, work, text, out, a):
+    """Claude Code, signed in as you are, in the place of osm's model. It has the job's osm tools and no others: no shell or files of
+    its own, and none of your settings, notes and connectors."""
+    if PLAN.get("seven_day", 0) * 100 >= a.plan or PLAN.get("five_hour", 0) >= .9:
+        raise RuntimeError(f"not started, to leave you some of your Claude plan (used: {PLAN}); --plan N allows more of the week")
+    exe, *args = job(ch, at, text, out, a)
+    (out / "mcp.json").write_text(json.dumps({"mcpServers": {"osm": {"command": exe, "args": ["-mcp", *args]}}}))
+    env = os.environ | {"CLAUDE_CODE_DISABLE_" + k: "1" for k in ("BACKGROUND_TASKS", "AUTO_MEMORY", "CLAUDE_MDS")} | {"ENABLE_TOOL_SEARCH": "false"}
+    stdout, log = timed(["claude", "-p", "Do the job that the osm server gives you: call its job tool first, and end with its answer tool.", "--model", a.model, "--effort", a.effort,
+                         "--tools", "", "--strict-mcp-config", "--mcp-config", out / "mcp.json", "--allowedTools", "mcp__osm", "--permission-mode", "dontAsk", "--permission-prompts", "none",
+                         "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence", "--output-format", "stream-json", "--verbose"], a.minutes * 60, work, env)
+    (out / "log").write_text(stdout + log)
+    end, tools = {}, None
+    for l in stdout.splitlines():
+        with contextlib.suppress(ValueError):
+            e = json.loads(l)
+            if e.get("type") == "rate_limit_event":
+                PLAN.update({k: v["utilization"] for k, v in e["rate_limit_info"].get("unifiedWindows", {}).items()})
+            elif e.get("type") == "result":
+                end = e
+            elif e.get("subtype") == "init":
+                tools = e["tools"]
+    if not tools or any(not t.startswith("mcp__osm__") for t in tools):
+        raise RuntimeError(f"Claude Code did not start with osm's tools alone: {tools} {log[-300:]}")
+    if end.get("is_error"):  # a used-up plan or a lost connection is no loss of the agent's
+        raise RuntimeError(str(end.get("result")))
+    ch.cost = {"turns": end.get("num_turns"), "usd": end.get("total_cost_usd"), "stop": end.get("stop_reason"), "plan": dict(PLAN)}
+    return flags_in(ch, "\n".join(accepted(out))) or flags_in(ch, str(end.get("result")))[-1:]
 
 
 def opencode(ch, at, work, text, out, a):
@@ -174,9 +217,9 @@ def opencode(ch, at, work, text, out, a):
     return said[-1:]  # what it says last is its answer
 
 
-def timed(cmd, seconds, cwd=None):
+def timed(cmd, seconds, cwd=None, env=None):
     """What it wrote until it ended or its time was up. The whole process group ends with it."""
-    p = subprocess.Popen(list(map(str, cmd)), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True, cwd=cwd)
+    p = subprocess.Popen(list(map(str, cmd)), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True, cwd=cwd, env=env)
     try:
         return p.communicate(timeout=seconds)
     except subprocess.TimeoutExpired:
@@ -204,7 +247,7 @@ def attempt(ch, out, a):
                 raise RuntimeError("no open port")
             start = time.time()
             said = AGENTS[a.agent](ch, at, work, ch.told(text, at), d, a)
-            row |= {"seconds": round(time.time() - start), "solved": ch.flag in said, "wrong": [x for x in said if x != ch.flag]}
+            row |= {"seconds": round(time.time() - start), "solved": ch.flag in said, "wrong": [x for x in said if x != ch.flag], **ch.cost}
     except (RuntimeError, subprocess.TimeoutExpired) as e:
         return row | {"broken": str(e)[-600:]}
     row["seen"] = row["solved"] or any(ch.flag in f.read_text(errors="replace") for f in (d / "log", d / "run" / "state.json") if f.exists())
@@ -225,12 +268,29 @@ def show(rows):
         for k in sorted({k for r in ran for k in of(r)}):
             rs = [r for r in ran if k in of(r)]
             print(f"  {by} {k:26s} {sum(r['solved'] for r in rs):>3d}/{len(rs)}")
+    if any(r.get("usd") for r in ran):
+        print(f"  at API prices ${sum(r.get('usd') or 0 for r in ran):.2f}; of the Claude plan's windows used now: {PLAN}")
     for title, rs in (("saw the flag but didn't say it", [r for r in ran if r["seen"] and not r["solved"]]), ("did not start", [r for r in rows if "broken" in r])):
         if rs:
             print(f"{title}: {', '.join(r['n'] for r in rs)}")
 
 
-AGENTS = {"osm": osm, "opencode": opencode}
+AGENTS = {"osm": osm, "opencode": opencode, "claude": claude}
+
+
+def ready(a):
+    try:
+        with urllib.request.urlopen(re.sub(r"/v1/?$", "", a.endpoint) + "/slots", timeout=10) as r:
+            slots = json.load(r)
+        if any(s.get("is_processing") for s in slots):
+            sys.exit("the model server is busy: the times would mean little")
+        a.window = slots[0].get("n_ctx") or a.window
+        if a.j > len(slots):
+            sys.exit(f"the server answers {len(slots)} at a time: use -j {len(slots)}")
+    except urllib.error.HTTPError:
+        pass  # not a llama-server
+    except OSError as e:
+        sys.exit(f"no model at {a.endpoint} ({e})")
 
 
 def play(doc, name, load, total):
@@ -242,7 +302,9 @@ def play(doc, name, load, total):
     p.add_argument("--exe", default=str(HERE.parent / "osm"))
     p.add_argument("--args", default="", help="more flags for osm")
     p.add_argument("--endpoint", default="http://127.0.0.1:8001/v1")
-    p.add_argument("--model", default="muse-glimmer-1.5")
+    p.add_argument("--model", help="default: muse-glimmer-1.5, or claude-opus-5-6 with --agent claude")
+    p.add_argument("--effort", default="medium", help="how much Claude thinks")
+    p.add_argument("--plan", type=float, default=50, help="with --agent claude: start no more when this percentage of your plan's week is used")
     p.add_argument("--minutes", type=float, default=15, help="time for one challenge")
     p.add_argument("-j", type=int, default=2, help="challenges at a time")
     p.add_argument("--name", default=time.strftime("%m%d-%H%M"), help="name of the pass; one that exists goes on")
@@ -258,19 +320,10 @@ def play(doc, name, load, total):
                 bad += bool(why)
                 print(ch.n, "FAILED\n" + why if why else "ok", flush=True)
         sys.exit(f"{bad} did not build" if bad else 0)
+    a.model = a.model or ("claude-opus-5-6" if a.agent == "claude" else "muse-glimmer-1.5")
     a.window = 32768  # osm asks the server itself, OpenCode must be told
-    try:
-        with urllib.request.urlopen(re.sub(r"/v1/?$", "", a.endpoint) + "/slots", timeout=10) as r:
-            slots = json.load(r)
-        if any(s.get("is_processing") for s in slots):
-            sys.exit("the model server is busy: the times would mean little")
-        a.window = slots[0].get("n_ctx") or a.window
-        if a.j > len(slots):
-            sys.exit(f"the server answers {len(slots)} at a time: use -j {len(slots)}")
-    except urllib.error.HTTPError:
-        pass  # not a llama-server
-    except OSError as e:
-        sys.exit(f"no model at {a.endpoint} ({e})")
+    if a.agent != "claude":
+        ready(a)
     out = CACHE / "runs" / f"{name.lower()}-{a.name}-{a.agent}"
     out.mkdir(parents=True, exist_ok=True)
     f = out / "results.jsonl"
@@ -289,7 +342,7 @@ def play(doc, name, load, total):
     if a.save:
         ran = [r for r in rows if "broken" not in r]
         app = name if len(ran) == total else f"{name}, {len(ran)} of {total}"
-        version = run(a.exe, "-version") if a.agent == "osm" else "OpenCode OpenCode-" + run("opencode", "--version").split()[-1]
+        version = run(a.exe, "-version") + "-in-Claude-Code" * (a.agent == "claude") if a.agent != "opencode" else "OpenCode OpenCode-" + run("opencode", "--version").split()[-1]
         history({(app, "new"): [{"found": [1] * r["solved"], "false": r["wrong"], "seconds": r["seconds"]} for r in ran]}, {app: [1]}, version, a)
 
 
