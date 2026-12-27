@@ -292,7 +292,9 @@ func (e *Engine) Coverage(from int) string {
 	list("Never requested, but named in the site's pages, scripts or answers", unseen)
 	list("Only gave errors (400, 422, 500), so maybe a parameter was missing", broken)
 	list("Not tried, because by their name they change something", acts)
-	if len(unsure)+len(unseen)+len(broken)+len(acts) == 0 {
+	code := unproven(log)
+	list("Browser code that trusts the address, never tried with prove_xss", code)
+	if len(unsure)+len(unseen)+len(broken)+len(acts)+len(code) == 0 {
 		s.WriteString("  Nothing osm saw was left open. Pages it never saw are not in this.\n")
 	}
 	s.WriteString("  Other kinds of bugs are not counted here.")
@@ -316,14 +318,36 @@ func unguessed(execs []blackboard.Exec) (out []string) {
 	return out
 }
 
+// fromAddress: how osm words browser code that trusts the address (js.sinks). A target can print such a line too, so nothing
+// in it may hold a sentence.
+var fromAddress = regexp.MustCompile(`(?m)^- ((?:the address parameter "([\w.\[\]-]{1,60})"|the part after # in the address) (?:is put into the page as HTML|runs as code)  \[\S{1,160}\])$`)
+
+// unproven: such code that no prove_xss was aimed at.
+func unproven(execs []blackboard.Exec) (out []string) {
+	for _, e := range execs {
+		for _, m := range fromAddress.FindAllStringSubmatch(e.Out, maxShown) {
+			at := "#"
+			if m[2] != "" {
+				at = m[2] + "="
+			}
+			if !slices.Contains(out, m[1]) && !slices.ContainsFunc(execs, func(x blackboard.Exec) bool {
+				return x.Tool == "prove_xss" && x.Ran && strings.Contains(x.Input, at)
+			}) {
+				out = append(out, m[1])
+			}
+		}
+	}
+	return out[:min(len(out), maxShown)]
+}
+
 // reminder is what a hunt is told once, when it wants to end; "" when nothing is open.
 func reminder(execs []blackboard.Exec) string {
 	unsure, unseen, broken, _ := untested(execs)
 	for _, l := range []*[]string{&unsure, &unseen, &broken} {
 		*l = (*l)[:min(len(*l), maxListed)]
 	}
-	bases := unguessed(execs)
-	if len(unsure)+len(unseen)+len(broken)+len(bases) == 0 {
+	bases, code := unguessed(execs), unproven(execs)
+	if len(unsure)+len(unseen)+len(broken)+len(bases)+len(code) == 0 {
 		return ""
 	}
 	s := "[osm] Before you finish, this is still open in the log of your requests."
@@ -339,6 +363,9 @@ func reminder(execs []blackboard.Exec) string {
 	}
 	if len(bases) > 0 {
 		s += "\n\nLists for staff are often not linked anywhere. osm tries the usual ones for you, one request_as each:\n- " + strings.Join(bases, "\n- ")
+	}
+	if len(code) > 0 {
+		s += "\n\nThis browser code trusts the address, and no prove_xss was aimed at it. One call each settles it, and what it proves is a finding of this hunt too, unless the user's task rules it out:\n- " + strings.Join(code, "\n- ")
 	}
 	return s + "\n\nWith request_as and account all, many addresses in one call, test what the user's task covers and skip the rest, then give your full final answer. You are told this once."
 }
