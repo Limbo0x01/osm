@@ -444,7 +444,11 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 	case "run_shell":
 		c := str("command")
 		if err := t.Scope.CheckCommand(c); err != nil {
-			return t.scopeBlocked(c, err)
+			r := t.scopeBlocked(c, err)
+			if t.Box.Net && t.Scope.Mentions(c) { // often a test for SSRF: the shell can't tell a value from a target
+				r.Out += "\n(if that address is only a value you give an allowed target, write it inside that target's own URL, or send it with http_request: there only the address the request goes to is checked)"
+			}
+			return r
 		}
 		b := t.box()
 		b.Net = b.Net && len(t.Stopped()) == 0 // a script can reach a stopped host without naming it

@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -350,5 +351,29 @@ func TestPlaceFollowsNoLink(t *testing.T) {
 	}
 	if now, _ := os.ReadFile(filepath.Join(b.Home, "words.txt")); string(now) != "new" {
 		t.Errorf("not placed: %s", now)
+	}
+}
+
+func TestShellRefusalNamesTheWayForAValue(t *testing.T) {
+	sc, _ := scope.Parse("127.0.0.1")
+	tl := &Tools{Box: Box{Dir: t.TempDir(), Net: true}, Scope: sc}
+	ask := func(cmd string) string {
+		b, _ := json.Marshal(map[string]string{"command": cmd})
+		r := tl.Call(context.Background(), "run_shell", string(b))
+		if r.Ran || r.Blocked == "" {
+			t.Fatalf("%s ran", cmd)
+		}
+		return r.Out
+	}
+	if out := ask("curl -G http://127.0.0.1:8000/fetch --data-urlencode url=http://internal/"); !strings.Contains(out, "http_request") {
+		t.Fatal(out)
+	}
+	if out := ask("curl http://internal/"); strings.Contains(out, "http_request") {
+		t.Fatal("the address is the target itself: " + out)
+	}
+	// and both ways are open
+	u := "http://127.0.0.1:8000/fetch?url=http://internal/"
+	if err := errors.Join(sc.CheckURL(u), sc.CheckCommand("curl '"+u+"'")); err != nil {
+		t.Fatal(err)
 	}
 }
