@@ -20,6 +20,7 @@ type Find struct {
 	Text string
 	At   string // file:line, and the column in a minified line
 	Code string // the code around it
+	For  string // call: the role that the code around it checks, as in isAdmin && <Refunds/>
 	pos  int
 }
 
@@ -49,6 +50,7 @@ func Read(file, code string) []Find {
 	r.keys()
 	r.calls()
 	r.follow()
+	r.gates()
 	r.sinks()
 	sort.SliceStable(r.finds, func(i, j int) bool { return r.finds[i].pos < r.finds[j].pos })
 	return r.finds
@@ -71,7 +73,7 @@ func (r *reader) add(kind string, pos int, text string) {
 	if to-from > 300 {
 		from, to = max(from, pos-100), min(to, pos+200)
 	}
-	r.finds = append(r.finds, Find{kind, text, at, strings.TrimSpace(strings.ToValidUTF8(r.code[from:to], "")), pos})
+	r.finds = append(r.finds, Find{Kind: kind, Text: text, At: at, Code: strings.TrimSpace(strings.ToValidUTF8(r.code[from:to], "")), pos: pos})
 }
 
 // ---- brackets and strings
@@ -220,6 +222,47 @@ func (r *reader) each(kind string, res ...*regexp.Regexp) {
 		for _, m := range re.FindAllStringSubmatchIndex(r.code, -1) {
 			if v := r.code[m[2]:m[3]]; kind != "role" || !aria[v] && !(talks && chat[v]) {
 				r.add(kind, m[2], v)
+			}
+		}
+	}
+}
+
+const near = 700 // bytes between a check and the request it stands for
+
+var (
+	gateRE   = regexp.MustCompile(`(?i)\bis_?((?:super)?_?admin|staff|superuser|moderator|manager|support|employee)\b`)
+	staffRE  = regexp.MustCompile(`(?i)(?:^|[/._-])(admin|staff|back-?office|moderat(?:or|ion)|superuser)(?:[/._-]|s\b|istration|panel|page|$)`) // in a file's name
+	moduleRE = regexp.MustCompile(`\},["']?[\w./@-]+["']?:\s*(?:function\b|\()`)                                                                 // a bundle's next file starts
+)
+
+// gates finds the requests that stand near a check of the user's role, or in a file named after one. The browser's check protects nothing: does the server repeat it?
+func (r *reader) gates() {
+	type gate struct {
+		pos  int
+		role string
+	}
+	var all []gate
+	talks := chatRE.MatchString(r.code)
+	for _, re := range append([]*regexp.Regexp{gateRE}, roleREs...) {
+		for _, m := range re.FindAllStringSubmatchIndex(r.code, -1) {
+			if v := strings.ToLower(r.code[m[2]:m[3]]); !aria[v] && !(talks && chat[v]) && v != "user" {
+				all = append(all, gate{m[2], v})
+			}
+		}
+	}
+	file := ""
+	if m := staffRE.FindStringSubmatch(r.file); m != nil {
+		file = strings.ToLower(m[1])
+	}
+	for i, f := range r.finds {
+		best := near
+		if f.Kind == "call" {
+			r.finds[i].For = file
+		}
+		for _, g := range all {
+			a, b := min(g.pos, f.pos), max(g.pos, f.pos)
+			if f.Kind == "call" && b-a < best && !moduleRE.MatchString(r.code[a:b]) {
+				best, r.finds[i].For = b-a, g.role
 			}
 		}
 	}

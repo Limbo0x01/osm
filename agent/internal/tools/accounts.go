@@ -283,6 +283,9 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 			r.Verdict = p.Verdict
 		}
 	}
+	if s := t.forOthers(rawURL, []string{name}); s != "" && strings.HasPrefix(status(out), "2") {
+		r.Out += "\n\n[osm] " + s
+	}
 	if method == "GET" && code == 0 {
 		r.Out += t.scripts(ctx, rawURL, out)
 	}

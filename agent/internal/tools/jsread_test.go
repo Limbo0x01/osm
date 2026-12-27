@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"osm/internal/js"
 	"time"
 
 	"osm/internal/recon"
@@ -147,5 +149,28 @@ func TestTheAppsOwnBaseIsSaidOnce(t *testing.T) {
 	}
 	if left := listed(found["call"]); !left("/api/cards") || left("/api/pets") {
 		t.Error("what is listed")
+	}
+}
+
+// What the browser offers only to a role, and an account gets anyway, is a lead; the same address refused is none.
+func TestServedToThoseItIsNotOfferedTo(t *testing.T) {
+	t.Parallel()
+	tl, base := shop(t)
+	calls := js.Read("a.js", `if(u.isAdmin){fetch("/order");fetch("/user/"+u.id);fetch("/none")}else{}`+strings.Repeat(";", 800)+`fetch("/me")`)
+	tl.keepGates(calls)
+	if l := requests(calls); !strings.HasPrefix(l[0], "/order") || !strings.HasSuffix(l[0], "(offered only to: admin)") {
+		t.Errorf("%q", l)
+	}
+	r := call(tl, "request_as", map[string]string{"account": "all", "url": base + "/order /user/bob /me /none"})
+	for _, l := range strings.Split(r.Out, "\n") {
+		if p, _, ok := strings.Cut(strings.TrimPrefix(l, base), "  alice "); ok && strings.Contains(l, "STRONG LEAD") != (p == "/order" || p == "/user/bob") {
+			t.Error(l)
+		}
+	}
+	if n := strings.Count(r.Out, "STRONG LEAD"); n != 2 {
+		t.Errorf("%d leads:\n%s", n, r.Out)
+	}
+	if r := call(tl, "request_as", map[string]string{"account": "alice", "url": base + "/order"}); !strings.Contains(r.Out, `offers this only to "admin", and the server let in alice`) {
+		t.Error(r.Out)
 	}
 }

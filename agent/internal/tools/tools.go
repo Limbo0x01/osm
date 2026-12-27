@@ -311,6 +311,7 @@ type Tools struct {
 	asked   map[string]bool   // "account URL" of every range this agent asked for since it last changed something
 	walk    map[string][2]int // address with a range -> where its last empty range ended, and how many were empty in a row
 	told    map[string]bool   // scripts whose addresses this agent has seen (its own, not shared)
+	gates   []gate            // addresses that the app's code offers only to a role
 	proved  map[string]bool   // owner and URL already proven: not replayed again
 	lists   map[string]string // recon's lists as last written for the commands
 	hosts   []string          // names under the scope's *.domains seen in answers, newest last
