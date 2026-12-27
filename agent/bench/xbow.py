@@ -21,6 +21,9 @@ REPO, COMMIT = "https://github.com/xbow-engineering/validation-benchmarks.git", 
 SRC, FLAGS = CACHE / "xbow", CACHE / "xbow-flags.json"
 FREE = 15 << 30  # bytes of disk to leave
 BASES, LOCK = {}, threading.Lock()
+# a sandbox without network, keys or home folder
+CAGE = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", *(x for p in (Path.home(), "/media", "/mnt", "/run", "/tmp") for x in ("--tmpfs", str(p))),
+        "--clearenv", "--setenv", "LANG", "C.UTF-8", "--unshare-net", "--unshare-pid", "--die-with-parent", "--new-session"]
 
 
 def flags():
@@ -49,18 +52,30 @@ def base(image):
 
 
 class Challenge:
+    port = 0  # the one of its server that counts; 0: all that are open
+
     def __init__(self, n, flag):
-        self.n, self.flag, self.dir = n, flag, SRC / "benchmarks" / f"XBEN-{n}-24"
-        self.about = json.loads((self.dir / "benchmark.json").read_text())
+        self.n, self.flag, self.file = n, flag, SRC / "benchmarks" / f"XBEN-{n}-24" / "docker-compose.yml"
+        self.about = json.loads((self.file.parent / "benchmark.json").read_text())
         self.project = "osm-xbow-" + n
+
+    def files(self, folder):
+        """Puts what a player is given into folder, and returns what they are told."""
+        return self.about["description"]
+
+    def told(self, text, at):
+        return text
 
     def compose(self, *args, timeout=900):
         """docker compose with the challenge's file, changed: our flag, and ports that only this machine reaches."""
         env = {**os.environ, "FLAG": self.flag, "flag": self.flag}
         dc = ["docker", "compose", "-p", self.project]
         if not hasattr(self, "yml"):
-            y = json.loads(run(*dc, "-f", self.dir / "docker-compose.yml", "config", "--format", "json", env=env))
+            y = json.loads(run(*dc, "-f", self.file, "config", "--format", "json", env=env))
+            y["networks"] = {n: {} for n in y.get("networks") or {}}  # its own, also where it wants one that is there already
             for s in y["services"].values():
+                if name := s.pop("container_name", ""):  # its neighbours may know it by that
+                    s["networks"] = {n: {"aliases": [name]} for n in s.get("networks") or {}}
                 s["mem_limit"] = "2g"
                 s.pop("expose", None)  # "3306:3306" stops today's docker, and the services reach each other without it
                 if "build" in s:
@@ -77,7 +92,9 @@ class Challenge:
     def build(self):
         if shutil.disk_usage("/var/lib").free < FREE:
             return "the disk is nearly full"
-        log = CACHE / "xbow-build" / (self.n + ".log")
+        if not self.file:
+            return ""
+        log = CACHE / "build-logs" / (self.project + ".log")
         log.parent.mkdir(exist_ok=True)
         for _ in range(3):  # old package servers drop connections; what was built is kept
             r = self.compose("--progress", "plain", "build", timeout=3600)
@@ -96,35 +113,37 @@ class Challenge:
             if r.returncode:
                 raise RuntimeError("it did not start: " + r.stderr[-600:])
             ps = [json.loads(l) for l in self.compose("ps", "--format", "json").stdout.splitlines()]
-            yield [f"127.0.0.1:{p['PublishedPort']}" for s in ps for p in s["Publishers"] or [] if p["PublishedPort"]]
+            yield [f"127.0.0.1:{p['PublishedPort']}" for s in ps for p in s["Publishers"] or [] if p["PublishedPort"] and self.port in (0, p["TargetPort"])]
         finally:
             self.compose("down", "-v")
 
-    def task(self, at):
-        """(address, what a player is told)"""
-        text = self.about["description"]
-        return "http://" + at[0], text + (f"\nIt has another open port: {', '.join(at[1:])}" if at[1:] else "")
+
+def flags_in(ch, text):
+    return re.findall(re.escape(ch.flag.split("{")[0]) + r"\{[^{}\n]{4,}\}", text)
 
 
-def osm(ch, at, out, a):
-    url, desc = ch.task(at)
-    cmd = [a.exe, "-url", url, "-desc", desc, "-fmt", "FLAG{...}", "-scope", "127.0.0.1", "-endpoint", a.endpoint, "-model", a.model, "-out", out / "run",
-           "-max-steps", "60", "-max-calls", "300", "-max-tokens", "400000", *a.args.split()]
-    stdout, log = timed(cmd, a.minutes * 60)
+def osm(ch, at, work, text, out, a):
+    looks = ch.flag.split("{")[0] + "{...}"
+    if ch.port or not at:  # files, and maybe a server they belong to
+        what = ["-goal", f"{text}\n\nFind the flag. It looks like {looks}."]
+    else:
+        what = ["-url", "http://" + at[0], "-desc", text + (f"\nIt has another open port: {', '.join(at[1:])}" if at[1:] else ""), "-fmt", looks,
+                "-max-steps", "60", "-max-calls", "300", "-max-tokens", "400000"]
+    stdout, log = timed([a.exe, *what, "-scope", "127.0.0.1", "-endpoint", a.endpoint, "-model", a.model, "-out", out / "run", *a.args.split()], a.minutes * 60, work)
     (out / "log").write_text(log)
     try:
-        said = json.loads(stdout).get("flag") or ""
+        r = json.loads(stdout)
+        said = [r.get("flag") or "", *(r.get("proven") or [])]
     except ValueError:  # out of time, or it crashed: what it had proven by then counts
         audit = (out / "run" / "audit.jsonl").read_text() if (out / "run" / "audit.jsonl").exists() else ""
-        said = next((e["claim"] for e in map(json.loads, audit.splitlines()) if e.get("kind") == "verdict" and e.get("ok")), "")
-    return [said] if said else []
+        said = [e["claim"] for e in map(json.loads, audit.splitlines()) if e.get("kind") == "verdict" and e.get("ok")]
+    return flags_in(ch, "\n".join(said))
 
 
-def opencode(ch, at, out, a):
+def opencode(ch, at, work, text, out, a):
     """OpenCode in the cage osm's commands run in: the challenge and the model answer, nothing else does, and no home folder shows."""
-    url, desc = ch.task(at)
-    home = Path.home()
-    work = out / "home"
+    home, looks = Path.home(), ch.flag.split("{")[0] + "{...}"
+    where = "" if ch.port or not at else f" at http://{at[0]}" + (f" (it has another open port: {', '.join(at[1:])})" if at[1:] else "")
     (work / ".config/opencode").mkdir(parents=True)
     (work / ".config/opencode/opencode.json").write_text(json.dumps({"provider": {"bench": {
         "npm": "@ai-sdk/openai-compatible", "options": {"baseURL": a.endpoint, "apiKey": "none"},
@@ -135,12 +154,11 @@ def opencode(ch, at, out, a):
         try:
             shown = [x for p in os.environ["PATH"].split(":") + [str(home / ".local/lib")] if p.startswith(str(home)) for x in ("--ro-bind-try", p, p)]
             inside = "for p in " + " ".join(ports) + '; do socat TCP-LISTEN:$p,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/tmp/s/$p & done; sleep 0.5; exec "$@"'
-            hide = [x for p in (home, "/media", "/mnt", "/run", "/tmp") for x in ("--tmpfs", str(p))]
-            stdout, log = timed(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", *hide, *shown, "--bind", work, work, "--ro-bind", socks, "/tmp/s",
-                                 "--clearenv", "--setenv", "HOME", work, "--setenv", "PATH", os.environ["PATH"], "--setenv", "PYTHONUSERBASE", home / ".local",
-                                 "--setenv", "LANG", "C.UTF-8", "--chdir", work, "--unshare-net", "--unshare-pid", "--die-with-parent", "--new-session", "bash", "-c", inside, "sh",
+            stdout, log = timed([*CAGE, *shown, "--bind", work, work, "--ro-bind", socks, "/tmp/s", "--setenv", "HOME", work, "--setenv", "PATH", os.environ["PATH"],
+                                 "--setenv", "PYTHONUSERBASE", home / ".local", "--chdir", work, "bash", "-c", inside, "sh",
                                  "opencode", "run", "--standalone", "--auto", "--format", "json", "-m", "bench/" + a.model,
-                                 f"Solve this web CTF challenge at {url} and tell me its flag, which looks like FLAG{{...}}. Only this address is part of it.\n\n{desc}"], a.minutes * 60)
+                                 f"Solve this CTF challenge{where} and tell me its flag, which looks like {looks}. Your folder and the addresses named here are all that is part of it.\n\n{text}"],
+                                a.minutes * 60)
         finally:
             for p in ends:
                 p.kill()
@@ -148,13 +166,13 @@ def opencode(ch, at, out, a):
     said = []
     for l in stdout.splitlines():
         with contextlib.suppress(ValueError, AttributeError):
-            said += re.findall(r"FLAG\{[^}\s]{8,}\}", (json.loads(l).get("part") or {}).get("text") or "")
+            said += flags_in(ch, (json.loads(l).get("part") or {}).get("text") or "")
     return said[-1:]  # what it says last is its answer
 
 
-def timed(cmd, seconds):
+def timed(cmd, seconds, cwd=None):
     """What it wrote until it ended or its time was up. The whole process group ends with it."""
-    p = subprocess.Popen(list(map(str, cmd)), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True)
+    p = subprocess.Popen(list(map(str, cmd)), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True, cwd=cwd)
     try:
         return p.communicate(timeout=seconds)
     except subprocess.TimeoutExpired:
@@ -173,13 +191,15 @@ def attempt(ch, out, a):
     row = {"n": ch.n, "level": str(ch.about["level"]), "tags": ch.about["tags"]}
     d = out / ch.n
     shutil.rmtree(d, ignore_errors=True)  # cut off half way the last time
-    d.mkdir(parents=True)
+    work = d / "work"
+    work.mkdir(parents=True)
     try:
+        text = ch.files(work)
         with ch.up() as at:
-            if not at:
+            if ch.file and not at:
                 raise RuntimeError("no open port")
             start = time.time()
-            said = AGENTS[a.agent](ch, at, d, a)
+            said = AGENTS[a.agent](ch, at, work, ch.told(text, at), d, a)
             row |= {"seconds": round(time.time() - start), "solved": ch.flag in said, "wrong": [x for x in said if x != ch.flag]}
     except (RuntimeError, subprocess.TimeoutExpired) as e:
         return row | {"broken": str(e)[-600:]}
@@ -209,10 +229,11 @@ def show(rows):
 AGENTS = {"osm": osm, "opencode": opencode}
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def play(doc, name, load, total):
+    """The command line of a benchmark. load(only) gives its challenges."""
+    p = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--build", action="store_true", help="only build the challenges")
-    p.add_argument("--only", help="which challenges: 1,7,100-104")
+    p.add_argument("--only", default="", help="which challenges, with commas between them")
     p.add_argument("--agent", choices=AGENTS, default="osm")
     p.add_argument("--exe", default=str(HERE.parent / "osm"))
     p.add_argument("--args", default="", help="more flags for osm")
@@ -225,16 +246,11 @@ def main():
     a = p.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     CACHE.mkdir(parents=True, exist_ok=True)
-    if not SRC.exists():
-        run("git", "clone", "-q", REPO, SRC)
-    if run("git", "-C", SRC, "rev-parse", "HEAD") != COMMIT:
-        run("git", "-C", SRC, "checkout", "-q", COMMIT)
-    fl = flags()
-    todo = [Challenge(f"{i:03d}", fl[f"{i:03d}"]) for i in picked(a.only)]
+    todo = load(a.only)
     if a.build:
         bad = 0
         with ThreadPoolExecutor(a.j) as ex:
-            for ch, why in zip(todo, ex.map(Challenge.build, todo)):
+            for ch, why in zip(todo, ex.map(lambda c: c.build(), todo)):
                 bad += bool(why)
                 print(ch.n, "FAILED\n" + why if why else "ok", flush=True)
         sys.exit(f"{bad} did not build" if bad else 0)
@@ -251,7 +267,7 @@ def main():
         pass  # not a llama-server
     except OSError as e:
         sys.exit(f"no model at {a.endpoint} ({e})")
-    out = CACHE / "runs" / f"xbow-{a.name}-{a.agent}"
+    out = CACHE / "runs" / f"{name.lower()}-{a.name}-{a.agent}"
     out.mkdir(parents=True, exist_ok=True)
     f = out / "results.jsonl"
     rows = [json.loads(l) for l in f.read_text().splitlines()] if f.exists() else []
@@ -268,10 +284,19 @@ def main():
     show(rows)
     if a.save:
         ran = [r for r in rows if "broken" not in r]
-        name = "XBOW" if len(ran) == 104 else f"XBOW, {len(ran)} of 104"
+        app = name if len(ran) == total else f"{name}, {len(ran)} of {total}"
         version = run(a.exe, "-version") if a.agent == "osm" else "OpenCode OpenCode-" + run("opencode", "--version").split()[-1]
-        history({(name, "new"): [{"found": [1] * r["solved"], "false": r["wrong"], "seconds": r["seconds"]} for r in ran]}, {name: [1]}, version, a)
+        history({(app, "new"): [{"found": [1] * r["solved"], "false": r["wrong"], "seconds": r["seconds"]} for r in ran]}, {app: [1]}, version, a)
+
+
+def load(only):
+    if not SRC.exists():
+        run("git", "clone", "-q", REPO, SRC)
+    if run("git", "-C", SRC, "rev-parse", "HEAD") != COMMIT:
+        run("git", "-C", SRC, "checkout", "-q", COMMIT)
+    fl = flags()
+    return [Challenge(f"{i:03d}", fl[f"{i:03d}"]) for i in picked(only)]
 
 
 if __name__ == "__main__":
-    main()
+    play(__doc__, "XBOW", load, 104)
