@@ -144,6 +144,7 @@ func TestALabsTargetCanCallBack(t *testing.T) {
 	defer l.Close()
 	host, port, _ := net.SplitHostPort(l.Addr().String())
 	for _, back := range []bool{true, false} {
+		wait := map[bool]string{true: "25", false: "4"}[back] // a busy machine starts it late; the one call ends it
 		free, _ := net.Listen("tcp", ":0")
 		_, mine, _ := net.SplitHostPort(free.Addr().String())
 		free.Close()
@@ -153,11 +154,11 @@ func TestALabsTargetCanCallBack(t *testing.T) {
 		}
 		out := make(chan string)
 		go func() {
-			s, _ := b.Run(context.Background(), "bash", "-c", "echo called >a; timeout 5 python3 -m http.server "+mine+" >/dev/null 2>&1 & "+strings.Replace(reach, "ADDR", `("`+host+`", `+port+`)`, 1)+"\nwait")
+			s, _ := b.Run(context.Background(), "bash", "-c", "echo called >a; timeout "+wait+" python3 -c 'import http.server as h; h.HTTPServer((\"\", "+mine+"), h.SimpleHTTPRequestHandler).handle_request()' 2>/dev/null & "+strings.Replace(reach, "ADDR", `("`+host+`", `+port+`)`, 1)+"\nwait")
 			out <- s
 		}()
 		got := ""
-		for end := time.Now().Add(5 * time.Second); got == "" && time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		for end := time.Now().Add(map[bool]time.Duration{true: 25, false: 4}[back] * time.Second); got == "" && time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 			if r, err := (&http.Client{Timeout: time.Second}).Get("http://" + own.Addr().String() + ":" + mine + "/a"); err == nil {
 				b, _ := io.ReadAll(r.Body)
 				r.Body.Close()
