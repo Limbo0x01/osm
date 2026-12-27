@@ -94,7 +94,8 @@ func (s Scope) Wild() bool { return len(s.wild) > 0 }
 
 // hasName: h (lower case) is an allowed name, or under an allowed domain.
 func (s Scope) hasName(h string) bool {
-	return (s.names[h] || s.under(h)) && (s.not == nil || !s.not.hasName(h))
+	local := h == "localhost" && s.hasAddr(netip.AddrFrom4([4]byte{127, 0, 0, 1})) // the same machine
+	return (s.names[h] || s.under(h) || local) && (s.not == nil || !s.not.hasName(h))
 }
 
 func (s Scope) under(h string) bool {

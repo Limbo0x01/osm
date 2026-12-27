@@ -332,8 +332,10 @@ func (t *Tools) shutOut(ctx context.Context, key, page string, answered map[stri
 	st := ""
 	ask := func(a Account, u string) bool { // true: refused
 		a, _ = t.current(a)
-		out, _ := t.sendOnce(ctx, a, "GET", u, "")
-		st = status(out)
+		out, _ := t.request(ctx, a, "GET", u, "")
+		if st = status(out); known || st != "" { // no answer from what never answered: a port only the target can reach, say
+			t.observe(ctx, a, "GET", u, "", out)
+		}
 		return ctx.Err() == nil && blockLike(st)
 	}
 	refused := ask(as, good)

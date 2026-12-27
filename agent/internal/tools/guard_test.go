@@ -299,6 +299,24 @@ func TestEndsAScriptThatGetsBlocked(t *testing.T) {
 	}
 }
 
+// An address inside a request's data may be one that only the target can reach: osm's own knocking there proves nothing.
+func TestAnAddressThatNeverAnsweredIsNotABlock(t *testing.T) {
+	t.Parallel()
+	tl, u, _ := guarded(t, func(http.ResponseWriter, *http.Request) {})
+	answered := map[string]bool{}
+	for range refusals + 1 {
+		if why := tl.shutOut(context.Background(), "127.0.0.1:1", "http://127.0.0.1:1/", answered); why != "" {
+			t.Fatal(why)
+		}
+	}
+	if s := tl.Stopped(); len(s) > 0 {
+		t.Errorf("stopped: %v", s)
+	}
+	if get(tl, u+"/"); tl.stopped(u) {
+		t.Error("the app itself is stopped")
+	}
+}
+
 func TestDrasticAddressesDontRunUnasked(t *testing.T) {
 	t.Parallel()
 	tl, u, n := guarded(t, func(http.ResponseWriter, *http.Request) {})

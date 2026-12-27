@@ -218,6 +218,14 @@ func TestPHPWrappersNameNoHost(t *testing.T) {
 	}
 }
 
+func TestLocalhostIsThisMachine(t *testing.T) {
+	for list, want := range map[string]bool{"127.0.0.1": true, "127.0.0.0/8": true, "127.0.0.1,!localhost": false, "127.0.0.0/8,!127.0.0.1": false, "10.0.0.0/8": false, "::1": false} {
+		if sc, err := Parse(list); err != nil || (sc.CheckURL("http://localhost:4455/x") == nil) != want {
+			t.Errorf("%s: want %v (%v)", list, want, err)
+		}
+	}
+}
+
 func TestLoopback(t *testing.T) {
 	for list, want := range map[string]bool{"127.0.0.1": true, "127.0.0.0/8,::1,localhost": true, "127.0.0.1,10.0.0.5": false, "0.0.0.0/0": false, "localhost,shop.test": false, "*.shop.test": false, "::/0": false, "192.168.1.4": false} {
 		sc, err := Parse(list)
