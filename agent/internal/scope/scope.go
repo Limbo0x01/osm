@@ -369,6 +369,7 @@ var recordRE = regexp.MustCompile(`(?i)^(a|aaaa|any|axfr|caa|cname|dnskey|ds|hin
 var shells = map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true, "ash": true}
 
 var (
+	phpRE    = regexp.MustCompile(`(?i)\b(?:php|phar|zip|glob|expect|compress\.(?:zlib|bzip2)|data)://`) // PHP's wrappers: no host follows, and nothing here connects with them
 	urlRE    = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s'"<>()|;&` + "`" + `]+`)
 	substRE  = regexp.MustCompile(`\$\(([^()]*)\)|` + "`([^`]*)`")
 	assignRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
@@ -379,7 +380,7 @@ func (s Scope) CheckCommand(cmd string) error {
 	if strings.TrimSpace(cmd) == "" {
 		return errors.New("empty command")
 	}
-	for _, m := range urlRE.FindAllString(cmd, -1) {
+	for _, m := range urlRE.FindAllString(phpRE.ReplaceAllString(cmd, " "), -1) {
 		h, err := hostOf(m)
 		if err != nil {
 			return err

