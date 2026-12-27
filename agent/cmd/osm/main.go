@@ -39,7 +39,6 @@ import (
 	"osm/internal/loop"
 	"osm/internal/mcp"
 	"osm/internal/model"
-	"osm/internal/report"
 	"osm/internal/scope"
 	"osm/internal/supervisor"
 	"osm/internal/term"
@@ -291,8 +290,8 @@ func run() int {
 		*task = reconTask(*reconFor, *desc)
 	}
 	if *review != "" {
-		if net || *resume != "" || *task != "" || *accountsFile != "" || *look || *dir != "" {
-			return fail("-review goes with -desc only: it reads a folder and has no network")
+		if *resume != "" || *task != "" || *look || *dir != "" || *url == "" && *accountsFile != "" {
+			return fail("-review goes with -desc, and with -url and -accounts to try what it finds on a lab copy of the same code")
 		}
 		if st, err := os.Stat(*review); err != nil || !st.IsDir() {
 			return fail("-review: %s is not a folder", *review)
@@ -462,6 +461,14 @@ func run() int {
 			return fail("-accounts needs -url")
 		}
 	}
+	if *review != "" && *url != "" {
+		if sc.Loopback() { // a copy on this machine is there to be attacked
+			*allowChanges = true
+		}
+		if *serve { // one agent does both halves
+			*task += "\n\nThat was the first half, in which you only read. The second:\n" + labHow(*url, accounts)
+		}
+	}
 	if *look {
 		if *url == "" || *allowChanges {
 			return fail("-look needs -url, and doesn't go with -allow-changes")
@@ -544,9 +551,17 @@ func run() int {
 			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}
 	tl.Plan, tl.Extra.Look, tl.Extra.NoWrites = *look, *look, accounts != nil && !*allowChanges
 	tl.Extra.Lab = accounts == nil && !*look && *goal == "" && sc.Loopback()
+	live := tl // tries a review's claims on the lab copy
 	if *review != "" {
-		tl.Plan, tl.Extra.Review, tl.Box.Fixed, tl.Box.Max = true, true, true, max(tools.MaxOut, min(*ctxSize/5, 24000))
+		tl.Extra.Review, tl.Box.Fixed, tl.Box.Max = true, true, max(tools.MaxOut, min(*ctxSize/5, 24000))
 		tl.Preload("read", "grep", "glob")
+		if *url != "" && !*serve { // who reads gets no network and no accounts
+			tl = live.Helper()
+			tl.Box.Net, tl.Extra = false, &tools.Extra{Review: true}
+		}
+		if tl.Plan = !tl.Box.Net; *url != "" {
+			live.Preload("proofs")
+		}
 	}
 	if *look && tl.Extra.Rate == 0 { // a live site's bot protection shuts out a faster stranger; /rules rate N changes it
 		tl.Extra.Rate = 1
@@ -565,8 +580,11 @@ func run() int {
 		}
 	}
 	ask := st.Task
-	hows := []string{tl.Offer(context.Background(), st.Task)}
-	if net {
+	var hows []string
+	if *review == "" || *url == "" {
+		hows = append(hows, tl.Offer(context.Background(), st.Task))
+	}
+	if net && *review == "" {
 		hows = append(hows, strings.TrimSpace(rulesNote(cfg.Target)))
 	}
 	for _, how := range hows {
@@ -580,6 +598,7 @@ func run() int {
 		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons"))}
 	status, answer := st.Status, ""
 	draft, checked := "", false // a review's report before its check
+	tried, lab := st, ""        // the log of the run that proves something, and what a review's claims came to on the lab copy
 	wallSeconds := 0.0          // seconds in eng.Run; 0 when the run was already solved
 	if status != "solved" {
 		st.Status = "running"
@@ -649,6 +668,16 @@ func run() int {
 				draft, answer = answer, c.Answer
 			}
 		}
+		if live != tl && answer != "" && ctx.Err() == nil && !al.Killed() {
+			fmt.Fprintln(os.Stderr, "osm: trying the claims on the lab copy at "+*url)
+			tried = blackboard.New(filepath.Join(absRun, "lab.json"), labTask(*desc, *url, answer, accounts), st.Scope, st.Assets)
+			c := &loop.Engine{Model: mc, Tools: live, Audit: al, Cfg: eng.Cfg, State: tried,
+				Sup: &supervisor.Supervisor{Dir: absDir, MaxCalls: *maxCalls, MaxTokens: *maxTokens}}
+			if _, err := c.Run(ctx); err != nil {
+				fmt.Fprintf(os.Stderr, "osm: trying the claims failed: %v\n", err)
+			}
+			lab = c.Answer
+		}
 		wallSeconds = time.Since(t0).Seconds()
 		tl.Conclude(st.Task, answer)
 		fmt.Fprintf(os.Stderr, "osm: done in %.1fs (%d steps)\n", wallSeconds, st.Steps)
@@ -686,22 +715,21 @@ func run() int {
 		if checked {
 			res["draft"] = draft
 		}
+		if *url != "" {
+			if res["findings"] = proven(tried.Findings); lab != "" {
+				res["lab"] = lab
+			}
+			if p := writeReport(absRun, tried); p != "" {
+				res["proven"] = p
+			}
+		}
 	} else if accounts != nil {
 		res["findings"] = proven(st.Findings)
 		if *look {
 			res["leads"] = answer
 		}
-		if fs := report.From(st); len(fs) > 0 {
-			for _, name := range []string{"report.md", "report.sarif"} {
-				b, err := report.Write(name, fs, versionString())
-				if err == nil {
-					err = os.WriteFile(filepath.Join(absRun, name), b, 0o600)
-				}
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "osm: %s: %v\n", name, err)
-				}
-			}
-			res["report"] = filepath.Join(absRun, "report.md")
+		if p := writeReport(absRun, st); p != "" {
+			res["report"] = p
 		}
 	} else {
 		flagged, proof, rejected := pickFlag(st.Findings, *flagFmt)
