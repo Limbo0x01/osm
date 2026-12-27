@@ -592,8 +592,10 @@ request with a value only osm knows, looks at the owner's page, and puts the old
 - If the old value can't be put back, it says so first, in red, with the old value. An email or a log line the app sent
   can't be taken back, so use test accounts only.
 - Any other request as a test account that may change something (POST, PUT, PATCH, DELETE) asks as well, in every mode.
-  `[ always ]` allows those for this chat, until you change the mode. Shell commands still run freely in `yolo`, and a
-  one-shot run has nobody to ask: use `/mode auto` or `/mode ask` on a target where that matters.
+  `[ always ]` allows those for this chat, until you change the mode.
+- So does a shell command that visibly sends one (`curl -X DELETE …`, `requests.post(…)`), once the chat has test accounts.
+  A CTF has none, so there the shell stays free. **osm only reads the command's text**: a script in a file, or one that hides its
+  method, still runs in `yolo`. Use `/mode auto` or `/mode ask` on a target where that matters.
 
 ### Prove injections
 
@@ -708,7 +710,8 @@ found and starts after its last round. From an earlier session: `osm -resume ~/.
 In a terminal: `osm -goal "…" -rounds 5` works in the current folder with the chat's model, scope, rules and accounts, and keeps a copy of
 the folder in the run folder first. Nobody is there to ask, so as a test account osm sends
 no PUT, PATCH or DELETE, and no POST whose address or GraphQL mutation says that it changes something (`-allow-changes` lifts that). Other POSTs, such as a login, a
-search or a new order, are sent. **A script the model runs in the shell isn't checked this way**: on a live target use `/goal` in the chat with `/mode ask`.
+search or a new order, are sent. From the shell it sends none of the four if the command shows it; a login goes through osm's own request instead.
+**A script in a file, or one that hides its method, still gets through**: on a live target use `/goal` in the chat with `/mode ask`.
 
 ### Let Claude Code guide osm
 
@@ -732,10 +735,26 @@ Start a new Claude Code session and ask, for example: "use osm to find access bu
 | `stop` | end it |
 
 - The supervisor can't change the scope, the model or the rules. Set them in the osm chat first (`/scope`, `/models`, `/rules`). It works in the workspace you opened last, unless you name another.
-- It works like `osm -goal`: it changes files in that folder, and the same requests to a target are refused. The same gap applies, too: scripts in the shell.
+- It works like `osm -goal`: it changes files in that folder, and the same requests to a target are refused. The same gap applies, too: scripts that hide what they send.
 - The summaries go to the supervisor's provider, with your API keys masked. They can hold details of the target and of
   bugs you haven't reported.
 - The goal ends when the supervisor's session does.
+
+### Let Claude Code do the job itself
+
+No model of your own and no API key? With a job on its command line, `osm -mcp` gives Claude Code (or any agent that speaks MCP) that
+job's tools instead, and it takes the model's place. Scope, sandbox, call limits, log and proof checks stay osm's.
+
+```sh
+cat > job.json <<'EOF'
+{"mcpServers": {"osm": {"command": "osm", "args": ["-mcp", "-url", "http://127.0.0.1:8000", "-scope", "127.0.0.1", "-accounts", "accounts.json"]}}}
+EOF
+claude "Do the job osm gives you: call its job tool first, and end with its answer tool." --strict-mcp-config --mcp-config job.json --tools "" --allowedTools mcp__osm
+```
+
+- `--tools ""` takes Claude Code's own shell and file tools away. Leave it out and Claude can also work past osm's scope and sandbox.
+- It works with `-url`, `-dir`, `-task`, `-accounts`, `-look`, `-review`, `-recon` and `-goal`. The findings are in the run folder, as always.
+- What osm sees of the target goes to Claude's provider, with your API keys masked. Claude may refuse some security work.
 
 ### Agents
 

@@ -246,7 +246,7 @@ func run() int {
 	allowChanges := flag.Bool("allow-changes", false, "with -accounts: let osm prove write bugs by changing one harmless text field of a test account and putting it back")
 	goal := flag.String("goal", "", "work in rounds until this goal is reached, in the current folder; model and scope come from the chat's settings unless given")
 	rounds := flag.Int("rounds", goalRounds, "with -goal: the most rounds")
-	serve := flag.Bool("mcp", false, "be an MCP server on stdin/stdout, so that another agent (Claude Code, Codex, ...) can give osm goals and guide it")
+	serve := flag.Bool("mcp", false, "be an MCP server on stdin/stdout for another agent (Claude Code, Codex, ...): it gives osm goals and guides it; with a job (-url, -dir, -accounts, ...) it gets that job's tools and does it itself, without a model of yours")
 	ws := flag.String("w", os.Getenv(config.WorkspaceEnv), "the workspace to work in (default: the chat asks, everything else takes the one opened last)")
 	agents := flag.Bool("agents", false, "let the model split the work between helper agents (up to 4 at a time)")
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
@@ -334,10 +334,10 @@ func run() int {
 		}
 		os.Setenv(config.WorkspaceEnv, *ws)
 	}
-	if *serve {
-		return mcpMain(home, *kill, *jailHome)
-	}
 	if *dir == "" && *url == "" && *task == "" && *resume == "" && *goal == "" {
+		if *serve {
+			return mcpMain(home, *kill, *jailHome)
+		}
 		if *ws != "" { // the one opened last, from now on
 			if err := config.Use(filepath.Join(home, ".osm", "config.json"), *ws); err != nil {
 				return fail("%v", err)
@@ -366,7 +366,7 @@ func run() int {
 		}
 		given := map[string]bool{}
 		flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
-		if !given["endpoint"] && os.Getenv("OSM_ENDPOINT") == "" {
+		if !*serve && !given["endpoint"] && os.Getenv("OSM_ENDPOINT") == "" {
 			_, id, p, n, err := cfg.Current()
 			if err == nil {
 				apiKey, err = p.Key()
@@ -527,8 +527,12 @@ func run() int {
 	if net && config.HostTools(ctx, config.Provider{Options: config.Options{BaseURL: *endpoint, APIKey: apiKey}}, nil) {
 		return fail("the model server %s was started with llama-server's --tools: anything on this machine can run commands through it, so a web job could escape the sandbox. Restart it without --tools", *endpoint)
 	}
-	hide, spill := hidden(home), filepath.Join(*jailHome, "out", filepath.Base(absRun)) // the jail's own home, and long outputs, whole
-	if err := os.MkdirAll(spill, 0o700); err != nil {
+	hide, outs := hidden(home), filepath.Join(*jailHome, "out")
+	if err := os.MkdirAll(outs, 0o700); err != nil {
+		return fail("%v", err)
+	}
+	spill, err := os.MkdirTemp(outs, filepath.Base(absRun)+"-") // the jail's own home, and long outputs, whole. Not shared: two -out folders may have the same name
+	if err != nil {
 		return fail("%v", err)
 	}
 	defer os.RemoveAll(spill)
@@ -583,7 +587,7 @@ func run() int {
 			HTTP: &http.Client{Timeout: 10 * time.Minute}} // a hung server can't block forever
 		eng := &loop.Engine{Model: mc, Tools: tl, State: st, Audit: al, Sup: sup,
 			Cfg: loop.Config{Named: named, MaxSteps: *maxSteps, Attempts: *attempts, Ctx: *ctxSize, Effort: map[bool]string{true: "off", false: "high"}[*noThink], Log: loop.Text(os.Stderr)}}
-		if *agents {
+		if *agents && !*serve {
 			kinds := tools.Agents(filepath.Join(home, ".osm", "agents"))
 			eng.Cfg.Delegate, eng.Cfg.Agents, eng.Cfg.AtOnce = true, kinds, cfg.AtOnce
 			eng.Cfg.Models = agentModels(cfg, kinds, net, func(_, _ string, p config.Provider) int { return config.ServerWindow(ctx, p, nil) }, nil)
@@ -598,10 +602,22 @@ func run() int {
 			eng.Cfg.NoFlagCheck, eng.Cfg.Reply, eng.Hooks = !flagTalk.MatchString(*goal), min(8192, *ctxSize/4), cfg.Hooks
 			eng.Cfg.Inbox = guideReader(filepath.Join(absRun, guideFile), st.Task)
 		}
-		fmt.Fprintf(os.Stderr, "osm %s\nosm: %s\nosm: model %s %s\nosm: run folder %s\n",
-			versionString(), st.Task, *endpoint, *modelName, absRun)
+		by := *endpoint + " " + *modelName
+		if *serve {
+			by = "the agent that started osm -mcp"
+		}
+		fmt.Fprintf(os.Stderr, "osm %s\nosm: %s\nosm: model %s\nosm: run folder %s\n", versionString(), st.Task, by, absRun)
 		t0, before := time.Now(), len(st.Execs)
-		if *goal != "" {
+		if *serve { // the agent at the other end is the model
+			al.Write("start", map[string]any{"task": st.Task, "scope": st.Scope, "assets": st.Assets, "by": "mcp"})
+			(&jobServer{eng: eng, job: ask, home: home}).serve(ctx, os.Stdin, os.Stdout)
+			status = "unsolved"
+			if len(proven(st.Findings)) > 0 {
+				status = "solved"
+			}
+			st.Status, err = status, st.Save()
+			al.Write("end", map[string]any{"status": status})
+		} else if *goal != "" {
 			g.Rounds, g.Prove = *rounds, needsProof(*goal)
 			al.Write("start", map[string]any{"task": st.Task, "scope": st.Scope, "assets": st.Assets, "rounds": *rounds})
 			_, eng.Answer, err = eng.Pursue(ctx, []model.Msg{{Role: "user", Content: ask}}, g)
@@ -620,7 +636,7 @@ func run() int {
 			fmt.Fprintf(os.Stderr, "osm: %v\n", err)
 		}
 		answer = eng.Answer
-		if *review != "" && answer != "" && ctx.Err() == nil && !al.Killed() { // whoever wrote a report believes it: a fresh conversation checks it
+		if *review != "" && !*serve && answer != "" && ctx.Err() == nil && !al.Killed() { // whoever wrote a report believes it: a fresh conversation checks it
 			fmt.Fprintln(os.Stderr, "osm: checking the reports' claims")
 			c := &loop.Engine{Model: mc, Tools: tl, Audit: al, Cfg: eng.Cfg,
 				State: blackboard.New(filepath.Join(absRun, "check.json"), checkTask(*desc, answer), st.Scope, st.Assets),
@@ -639,7 +655,7 @@ func run() int {
 			fmt.Fprintln(os.Stderr, term.Clean(left))
 		}
 		lessons.RecordUse(filepath.Join(home, ".osm", "lessons"), st.Execs[before:], status == "solved")
-		if *saveLesson && status == "solved" {
+		if *saveLesson && !*serve && status == "solved" {
 			lessonsDir := filepath.Join(home, ".osm", "lessons")
 			if text, unchanged, err := lessons.Generate(context.Background(), mc, lessonsDir, lessons.FromState(st), nil); err == nil {
 				if unchanged {
@@ -694,7 +710,11 @@ func run() int {
 		res["rejected"] = rejected
 	}
 	b, _ := json.Marshal(res)
-	fmt.Println(string(b))
+	if *serve { // stdout is the other agent's
+		fmt.Fprintln(os.Stderr, string(b))
+	} else {
+		fmt.Println(string(b))
+	}
 	switch status {
 	case "solved", "done", "met":
 		return 0

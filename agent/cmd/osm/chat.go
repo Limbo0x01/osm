@@ -1681,13 +1681,17 @@ func (c *chat) allow(ctx context.Context, tool, input string) bool {
 	// for this conversation. prove_change writes to another account's data: always.
 	change := tool == "prove_change" || c.eng.Tools.Acts(tool, input) || tools.Guesses(tool, input) || tool == "request_as" && !c.eng.Tools.ReadOnly(tool, input) ||
 		tool == "prove_injection" && !strings.HasPrefix(input, "GET ")
+	sends := mode == "yolo" && !changes && c.eng.Tools.ShellWrites(tool, input) // the other modes ask before it anyway
 	switch {
 	case change && tool == "request_as" && changes,
-		!change && (mode == "yolo" || mode == "plan"), // plan: the tools let only reads through
+		!change && !sends && (mode == "yolo" || mode == "plan"), // plan: the tools let only reads through
 		mode == "auto" && c.eng.Tools.ReadOnly(tool, input):
 		return true
 	}
 	c.askTool = tool // before the question reaches the key loop, as askLine
+	if sends {
+		c.askTool = "request_as" // the same question, so the same answers
+	}
 	// whole, never cut: it's what the user approves. A command shows as "? $ command", colored like its view.
 	lines := []string{c.scr.Style(term.Cyan, "? "+tool)}
 	for _, l := range strings.Split(input, "\n") {
@@ -1716,6 +1720,9 @@ func (c *chat) allow(ctx context.Context, tool, input string) bool {
 	}
 	if tools.Guesses(tool, input) {
 		lines = append(lines, c.scr.Style(term.Dim, "  tries logins in a row: this could lock an account"))
+	}
+	if sends {
+		lines = append(lines, c.scr.Style(term.Dim, "  sends a request that may change something on the target"))
 	}
 	at := c.scr.Print(append(lines, c.buttons(""))...)
 	c.askLine = at + len(lines) // set before the question reaches the key loop (the channel orders it)

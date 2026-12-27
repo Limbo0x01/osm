@@ -48,6 +48,54 @@ func writes(method, rawURL, body string) bool {
 	return true
 }
 
+const (
+	curlFlags = `\s-[0-9#aBfgGiIjJlkLMnNOpqRsSvZ]*` // short flags without a value, before the one that counts: -sXPUT
+	changing  = `(?:post|put|patch|delete)`
+)
+
+var (
+	// one curl and the like in a shell command, up to where its part of the command ends
+	fetchRE   = regexp.MustCompile("\\b(curl|ffuf|wfuzz|wget|sqlmap)(\\s(?:[^|;&\\n)\"'`\\\\]|\"(?:[^\"\\\\]|\\\\(?s:.))*\"|'[^']*'|\\\\(?s:.))*)")
+	methodRE  = regexp.MustCompile(`(?:` + curlFlags + `X\s*|\s--(?:request|method)[=\s]\s*)["']?([^\s"']+)`)
+	bodyRE    = regexp.MustCompile(curlFlags + `[dFT]|\s--(?:data|form|json|upload-file|post-data|post-file|body-data|body-file)`)
+	asQueryRE = regexp.MustCompile(curlFlags + `G|\s--get\b`) // -G puts -d in the address
+	shortRE   = regexp.MustCompile(`\s-[a-zA-Z]\S*`)
+	// the same in a script's own words
+	scriptSendRE = regexp.MustCompile(`(?i)\.` + changing + `\(|\bmethod["']?\s*[=:]\s*["']` + changing + `\b|\brequest\(\s*["']` + changing +
+		`\b|\b(?:Request|urlopen)\([^\n]*\bdata\s*=`)
+	socketRE = regexp.MustCompile(`(?i)\b(?:nc|ncat|socat|telnet|openssl|socket)\b|/dev/tcp/`) // and what goes through one:
+	rawRE    = regexp.MustCompile(`(?i)\b` + changing + `\s+\S+\s+HTTP/`)
+)
+
+// shellWrites: a command that by its text sends anything but GET, HEAD or OPTIONS. A method in a variable counts as one.
+// shortcut: reads the command's text only, so a script in a file or an odd spelling gets through; only a proxy would see those.
+func shellWrites(command string) bool {
+	if clientRE.MatchString(command) && scriptSendRE.MatchString(command) || socketRE.MatchString(command) && rawRE.MatchString(command) {
+		return true
+	}
+	for _, m := range fetchRE.FindAllStringSubmatch(command, -1) {
+		flags := m[2]
+		if m[1] == "wget" || m[1] == "sqlmap" { // their -d, -T and -X mean something else
+			flags = shortRE.ReplaceAllString(flags, " ")
+		}
+		methods := methodRE.FindAllStringSubmatch(flags, -1)
+		for _, x := range methods {
+			if writes(strings.ToUpper(x[1]), "", "") || strings.EqualFold(x[1], "POST") {
+				return true
+			}
+		}
+		if len(methods) == 0 && bodyRE.MatchString(flags) && !asQueryRE.MatchString(flags) {
+			return true
+		}
+	}
+	return false
+}
+
+// ShellWrites: a shell command that visibly sends a change while there are test accounts, so on a hunt. A CTF has none.
+func (t *Tools) ShellWrites(tool, input string) bool {
+	return (tool == "run_shell" || tool == "job_start") && t.Extra != nil && len(t.Extra.Accounts) > 0 && shellWrites(input)
+}
+
 // canChange: a call may only change the target when the user is asked, or allowed it for a one-shot run.
 func (t *Tools) canChange() bool { return !t.Plan && (t.Ask != nil || t.AllowChanges) }
 
