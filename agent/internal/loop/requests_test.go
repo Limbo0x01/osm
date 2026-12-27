@@ -128,3 +128,18 @@ func TestCrawledAddressesCount(t *testing.T) {
 		t.Errorf("unsure %q, unseen %q", unsure, unseen)
 	}
 }
+
+// A list's addresses have nothing to do with each other: its last ones finding nothing settles none.
+func TestAListIsReadBackByAddress(t *testing.T) {
+	in, out := "GET", ""
+	for i, st := range []string{"alice 200, bob 200", "alice 200, bob 403", "alice 404, bob 404", "alice 404, bob 404", "alice 404, bob 404"} {
+		u := fmt.Sprintf("http://t.test/api/%c/7", 'a'+i)
+		in, out = in+" "+u, out+u+"  "+st+"\n"
+	}
+	all := addresses([]blackboard.Exec{{Tool: "request_as", Ran: true, Input: in + " as all", Out: out}, {Tool: "request_as", Ran: true, Input: in + " as all", Out: "(stopped)"}})
+	if len(all) != 5 || all[0].settled || !all[1].settled || all[2].settled || strings.Join(all[0].who, ", ") != "alice 200, bob 200" {
+		for _, a := range all {
+			t.Errorf("%+v", *a)
+		}
+	}
+}

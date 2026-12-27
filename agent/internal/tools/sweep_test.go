@@ -191,3 +191,39 @@ func TestEmptyRangesEndTheWalk(t *testing.T) {
 		t.Errorf("guesses under an object: %q", out)
 	}
 }
+
+func TestAListOfAddresses(t *testing.T) {
+	t.Parallel()
+	tl, base := shop(t)
+	get := func(tl *Tools, who, list string) Result {
+		return call(tl, "request_as", map[string]string{"account": who, "url": base + list})
+	}
+	r := get(tl, "all", "/order /safe\n/me  /user/bob /me")
+	for _, want := range []string{base + "/order  alice 200, bob 200, anonymous 302; alice sees bob's private data; bob gets the same as alice", base + "/safe  alice 403, bob 200, anonymous 302",
+		base + "/me  alice 200, bob 200", "--- as alice: " + base + "/user/bob\nBob, member since 2024", "PROVEN: "} {
+		if !strings.Contains(r.Out, want) {
+			t.Errorf("lacks %q", want)
+		}
+	}
+	table, _, _ := strings.Cut(r.Out, "[osm] checked")
+	if len(r.Also) != 1 || strings.Count(table, base+"/me  ") != 1 || strings.Contains(table, "HTTP/1.1") {
+		t.Errorf("%d proofs:\n%s", len(r.Also), r.Out)
+	}
+	for url, why := range map[string]string{"/me http://192.0.2.7/x": "not an allowed target", "/me /createdb": "changes or deletes", "/me /u/{1-3}": "without a range",
+		manyPaths(41): "up to 40"} {
+		if r := get(tl, "all", url); r.Ran || !strings.Contains(r.Out, why) {
+			t.Errorf("%.40s: %.300s", url, r.Out)
+		}
+	}
+	tl.Extra.Accounts, tl.Extra.Look = nil, true
+	if r := get(tl, "anonymous", "/user/1 /user/2"); r.Ran || !strings.Contains(r.Out, "never walks through ids") {
+		t.Errorf("a stranger walks through ids: %s", r.Out)
+	}
+}
+
+func manyPaths(n int) (s string) {
+	for i := range n {
+		s += fmt.Sprintf("/p%d ", i)
+	}
+	return s
+}

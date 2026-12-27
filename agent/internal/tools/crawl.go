@@ -77,10 +77,10 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 	cmd.Stdout, cmd.Stderr = &out, &out
 	runErr := cmd.Run()
 	var got struct {
-		Pages, Left, API []string
-		Calls            [][2]any
-		Unsent, Forms    [][3]any
-		Stop             string
+		Pages, Left, API, Scripts []string
+		Calls                     [][2]any
+		Unsent, Forms             [][3]any
+		Stop                      string
 	}
 	_, line, ok := strings.Cut(out.String(), "osm-crawl ")
 	line, _, _ = strings.Cut(line, "\n")
@@ -123,5 +123,9 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 	if u, err := url.QueryUnescape(text); err == nil && t.maskLogins(u) != u { // a login in an address, encoded
 		text = u
 	}
-	return Result{Out: t.Box.Limit(t.maskLogins(text), 0), Input: in, Ran: true, Took: time.Since(start)}
+	text = t.Box.Limit(t.maskLogins(text), 0)
+	if u, err := url.Parse(rawURL); err == nil && got.Stop == "" { // also those that no page and no script names
+		text += t.readScripts(ctx, u, got.Scripts, "")
+	}
+	return Result{Out: text, Input: in, Ran: true, Took: time.Since(start)}
 }

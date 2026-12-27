@@ -22,10 +22,13 @@ import (
 const (
 	everyone  = "all" // request_as: every account and anonymous
 	maxSweep  = 30    // ids in one range
+	maxList   = 40    // addresses in one list
 	atOnce    = 4     // requests at a time
 	maxProofs = 6     // replayed per call
-	maxPieces = 60    // scripts read because another names them, per page
+	maxPieces = 60    // scripts read because another names them, per script tag
+	maxTags   = 24    // script tags read per page
 	sample    = 1200  // chars shown of each different answer
+	listed1   = 250   // and of each address of a list
 )
 
 // SameForAll notes ids that all got one and the same answer: whatever the server does there, it isn't looking up that id.
@@ -34,7 +37,6 @@ const SameForAll = "the same answer for each of these ids"
 var (
 	rangeRE  = regexp.MustCompile(`\{(\d{1,15})-(\d{1,15})\}`)
 	scriptRE = regexp.MustCompile("(?i)<script[^>]+src=[\"']?([^\"' >]+)|<link[^>]+href=[\"']?([^\"' >]+\\.m?js)[\"' >]|import\\([\"'`]([^\"'`]+\\.m?js)[\"'`]\\)")
-	importRE = regexp.MustCompile("[\"'`](\\.{0,2}/?[\\w./@-]+\\.m?js)[\"'`]") // a script naming another: the pieces an app is split into
 	prefixRE = regexp.MustCompile("[\"'`](/?[A-Za-z][\\w-]{2,}/)[\"'`]")
 	paramRE  = regexp.MustCompile("[?&]([A-Za-z][\\w-]{1,30})=[\"'`$]") // "?report_id=" + id
 	inlineRE = regexp.MustCompile(`base64,[A-Za-z0-9+/=]+`)             // pictures: random text full of slashes
@@ -91,8 +93,33 @@ var commonPaths = strings.Fields(`users users/all users/list accounts accounts/a
 
 var underID = regexp.MustCompile(`/\d+/`)
 
-// expand: the URLs of one {1-20} range or of {common}; the URL itself without one.
+// wholeList: several addresses with spaces between them, of which all but the first may be paths on its host.
+func wholeList(list string) string {
+	fs := strings.Fields(list)
+	if u, err := url.Parse(fs[0]); err == nil && u.Host != "" {
+		for i, f := range fs {
+			if strings.HasPrefix(f, "/") && !strings.HasPrefix(f, "//") {
+				fs[i] = u.Scheme + "://" + u.Host + f
+			}
+		}
+	}
+	return strings.Join(fs, " ")
+}
+
+// expand: the URLs of one {1-20} range, of {common} or of a list; the URL itself without one.
 func expand(rawURL string) ([]string, error) {
+	if fs := strings.Fields(rawURL); len(fs) > 1 {
+		var us []string
+		for _, u := range fs {
+			if !slices.Contains(us, u) {
+				us = append(us, u)
+			}
+		}
+		if len(us) > maxList || rangeRE.MatchString(rawURL) || strings.Contains(rawURL, Common) {
+			return nil, fmt.Errorf("a list takes up to %d addresses, without a range or %s", maxList, Common)
+		}
+		return us, nil
+	}
 	if before, after, ok := strings.Cut(rawURL, Common); ok {
 		if rangeRE.MatchString(rawURL) || !strings.HasSuffix(before, "/") || after != "" || underID.MatchString(before) {
 			return nil, fmt.Errorf("%s goes at the end of an API's root, as /api/%s, not under one object or with a range", Common, Common)
@@ -119,10 +146,25 @@ func expand(rawURL string) ([]string, error) {
 	return us, nil
 }
 
+var numbersRE = regexp.MustCompile(`\d+`)
+
+// sameButNumbers: a list that walks through ids.
+func sameButNumbers(list string) bool {
+	seen := map[string]bool{}
+	for _, u := range strings.Fields(list) {
+		k := numbersRE.ReplaceAllString(u, "0")
+		if seen[k] {
+			return true
+		}
+		seen[k] = true
+	}
+	return false
+}
+
 // sweeps: this request_as call is one for sweep.
 func (t *Tools) sweeps(name, rawURL string) bool {
 	_, own := t.Extra.Accounts[everyone] // an account that has the name
-	return name == everyone && !own || rangeRE.MatchString(rawURL) || strings.Contains(rawURL, Common)
+	return name == everyone && !own || strings.Contains(rawURL, " ") || rangeRE.MatchString(rawURL) || strings.Contains(rawURL, Common)
 }
 
 // sweep GETs every URL of a range as every account asked for, says who got what and whose data it holds, and proves the
@@ -131,9 +173,10 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	in := method + " " + rawURL + " as " + name
 	refuse := func(why string) Result { return Result{Input: in, Out: "(not run: " + why + ")"} }
 	if method != "GET" || body != "" {
-		return refuse("account all and a {1-20} range are for GET without a body")
+		return refuse("account all, a list and a {1-20} range are for GET without a body")
 	}
-	if t.Extra.Look && len(t.accountNames()) == 0 && rangeRE.MatchString(rawURL) { // without own accounts every record found is a stranger's
+	list := strings.Contains(rawURL, " ")
+	if t.Extra.Look && len(t.accountNames()) == 0 && (rangeRE.MatchString(rawURL) || list && sameButNumbers(rawURL)) { // without own accounts every record found is a stranger's
 		return refuse("a read-only hunt never walks through ids: they are other people's records. Send one that can't exist, such as OSM-NOT-REAL-0")
 	}
 	urls, err := expand(rawURL)
@@ -242,9 +285,13 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	var lines, samples []string
 	last, from := "", 0 // ids in a row where nobody got anything, or all got the same: one line
 	var proofs strings.Builder
-	shown, proved := map[string]bool{}, 0
+	shown, proved, most, size := map[string]bool{}, 0, maxProofs, sample
+	if list { // each address may be another bug, and another kind of object
+		most, size = len(urls), listed1
+	}
 	for i, u := range urls {
 		var st, notes []string
+		said := false
 		first := map[string]string{} // answer -> who got it first
 		for j, n := range names {
 			out := outs[i][j]
@@ -266,17 +313,20 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 					notes = append(notes, n+" sees "+owner+"'s private data")
 				}
 			}
-			// every different answer for one URL; for a range one object is enough to know its fields
-			if !shown[b] && (len(urls) == 1 || len(shown) == 0 && code[0] == '2') {
-				shown[b] = true
+			// every different answer for one URL; for a range one object is enough to know its fields, for a list one each
+			if !shown[b] && (len(urls) == 1 || code[0] == '2' && (len(shown) == 0 || list && !said)) {
+				shown[b], said = true, true
 				s := []rune(brief(out))
-				text := string(s[:min(len(s), sample)])
-				if len(s) > sample {
-					text += fmt.Sprintf("… [%d more chars: request it as %s alone]", len(s)-sample, n)
+				if list {
+					s = []rune(strings.TrimSpace(b))
+				}
+				text := string(s[:min(len(s), size)])
+				if len(s) > size {
+					text += fmt.Sprintf("… [%d more chars: request it as %s alone]", len(s)-size, n)
 				}
 				samples = append(samples, "--- as "+n+": "+u+"\n"+text)
 			}
-			if p := (*Result)(nil); proved < maxProofs && !t.stopped(u) {
+			if p := (*Result)(nil); proved < most && !t.stopped(u) {
 				if p = t.spot(ctx, n, u, out); p != nil {
 					proved++
 					proofs.WriteString("\n\n[osm] checked:\n" + p.Out)
@@ -433,12 +483,26 @@ func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
 	if err != nil || !strings.Contains(strings.ToLower(out[:min(len(out), 4096)]), "text/html") {
 		return ""
 	}
+	var srcs []string
+	for _, m := range scriptRE.FindAllStringSubmatch(out, -1) {
+		srcs = append(srcs, m[1]+m[2]+m[3])
+	}
+	return t.readScripts(ctx, page, srcs, out)
+}
+
+// readScripts tells what stands in these scripts of a page and in those they load. out: the page itself.
+func (t *Tools) readScripts(ctx context.Context, page *url.URL, srcs []string, out string) string {
 	var b, code strings.Builder // code: the page and its scripts
 	code.WriteString(out)
-	n := 0
-	for _, m := range scriptRE.FindAllStringSubmatch(out, -1) {
-		src, err := page.Parse(m[1] + m[2] + m[3])
-		if err != nil || src.Host != page.Host || n == 6 {
+	files, bad, n := []script{}, []string{}, 0
+	type read struct { // a script tag's code and the addresses in it
+		name, js string
+		paths    []string
+	}
+	var tags []read
+	for _, s := range srcs {
+		src, err := page.Parse(s)
+		if err != nil || n == maxTags {
 			continue
 		}
 		u := src.String()
@@ -461,10 +525,17 @@ func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
 			continue
 		}
 		n++
-		js := t.pieces(ctx, src)
+		got, unread := t.pieces(ctx, src)
+		files, bad = append(files, got...), append(bad, unread...)
+		var all strings.Builder
+		for _, f := range got {
+			all.WriteString(f.code + "\n")
+		}
+		js := all.String()
 		if paths := APIPaths(js); len(paths) > 0 {
 			text = scriptText(src.Path, js, paths)
 			t.keepPaths(u, paths)
+			tags = append(tags, read{src.Path, js, paths})
 		}
 		code.WriteString(js)
 		s.sentMu.Lock()
@@ -473,7 +544,13 @@ func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
 		}
 		s.read[u] = text
 		s.sentMu.Unlock()
-		b.WriteString(text)
+	}
+	found := readAll(files)
+	if hs := hostsIn(files, page.Hostname()); len(hs) > 0 {
+		found["host"] = hs
+	}
+	for _, x := range tags { // what the list of requests says isn't said twice
+		b.WriteString(scriptText(x.name, x.js, slices.DeleteFunc(x.paths, listed(found["call"]))))
 	}
 	places := ""
 	if t.Loaded("prove_xss") {
@@ -481,7 +558,7 @@ func (t *Tools) scripts(ctx context.Context, pageURL, out string) string {
 			places = "\n\n[osm] Try these with the proofs:" + places
 		}
 	}
-	if b.Len() == 0 {
+	if places += t.readJS(ctx, page, files, found, bad); b.Len() == 0 {
 		return places
 	}
 	return places + "\n\n[osm] API addresses in this page's scripts, so there is no need to search them:" + b.String()
@@ -529,12 +606,12 @@ func spots(code string) string {
 }
 
 // pieces is a script and those it names, and so on: bundlers split an app into dozens, and the pages' addresses are in
-// the last ones. Same host only, each once per agent.
-func (t *Tools) pieces(ctx context.Context, first *url.URL) string {
-	var all strings.Builder
+// the last ones. Only what the scope allows, each once per agent.
+func (t *Tools) pieces(ctx context.Context, first *url.URL) (all []script, bad []string) {
 	seen := map[string]bool{first.String(): true}
+	var size atomic.Int64
 	for batch := []*url.URL{first}; len(batch) > 0; {
-		got := make([]string, len(batch))
+		got, own, miss := make([]string, len(batch)), make([][]script, len(batch)), make([]string, len(batch))
 		slots := make(chan struct{}, atOnce)
 		var wg sync.WaitGroup
 		for i, u := range batch {
@@ -542,19 +619,30 @@ func (t *Tools) pieces(ctx context.Context, first *url.URL) string {
 			slots <- struct{}{}
 			go func() {
 				defer func() { <-slots; wg.Done() }()
-				out, _ := t.fetch(ctx, Account{}, "GET", u.String(), "")
+				if size.Load() > maxJS {
+					miss[i] = fmt.Sprintf("%s (left out: over %d MB of code)", u, maxJS>>20)
+					return
+				}
+				out := t.whole(ctx, u.String(), 8<<20)
 				if strings.HasPrefix(status(out), "2") {
+					own[i], miss[i] = t.originals(ctx, u, out)
 					got[i] = inlineRE.ReplaceAllString(bodyOf(out), "")
+				}
+				size.Add(int64(len(got[i])))
+				for _, f := range own[i] {
+					size.Add(int64(len(f.code)))
 				}
 			}()
 		}
 		wg.Wait()
 		var next []*url.URL
 		for i, js := range got {
-			all.WriteString(js + "\n")
-			for _, m := range importRE.FindAllStringSubmatch(js, -1) {
-				u, err := batch[i].Parse(m[1])
-				if err != nil || u.Host != first.Host || seen[u.String()] || t.told[u.String()] || len(seen) > maxPieces {
+			if all = append(all, script{name: batch[i].Path, code: js, built: len(own[i]) > 0}); miss[i] != "" {
+				bad = append(bad, miss[i])
+			}
+			all = append(all, own[i]...)
+			for _, u := range late(batch[i], js) {
+				if seen[u.String()] || t.told[u.String()] || len(seen) > maxPieces {
 					continue
 				}
 				if _, err := t.login(anonymous, u.String()); err != nil {
@@ -566,14 +654,18 @@ func (t *Tools) pieces(ctx context.Context, first *url.URL) string {
 		}
 		batch = next
 	}
-	return all.String()
+	return all, bad
 }
 
 func scriptText(name, js string, paths []string) string {
 	if len(paths) > 80 {
 		paths = append(paths[:80], "…")
 	}
-	text := "\n" + name + ":\n" + strings.Join(paths, "  ")
+	head := "\n" + name + ":"
+	text := head
+	if len(paths) > 0 {
+		text += "\n" + strings.Join(paths, "  ")
+	}
 	few := func(re *regexp.Regexp, label string) {
 		var l []string
 		for _, m := range re.FindAllStringSubmatch(js, -1) {
@@ -586,6 +678,8 @@ func scriptText(name, js string, paths []string) string {
 		}
 	}
 	few(prefixRE, "if an address gives 404, put one of these in front of it")
-	few(paramRE, "query parameters there")
+	if few(paramRE, "query parameters there"); text == head {
+		return ""
+	}
 	return text
 }

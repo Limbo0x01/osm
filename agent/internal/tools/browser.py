@@ -31,6 +31,7 @@ if bearer:
 if crawl:  # Fetch doesn't see what these send
     HOOK += ";for (const k of ['Worker', 'SharedWorker', 'WebSocket']) delete self[k]; self.open = () => null"
 
+loaded = []
 held, sent, scripts, bodies = [], {}, {}, {}  # crawl: requests waiting for their turn; id -> what went out; script bodies asked for
 held_back = set()
 calls, api, unsent, refusals, stop = {}, [], [], 0, ""
@@ -99,6 +100,8 @@ def came(p, session):
         return
     if p.get("type") in ("Document", "XHR", "Fetch") and sent.get(p["requestId"]) == "GET":
         calls.setdefault(shape(u) + str(st), [u, st])
+    if p.get("type") == "Script":
+        note(loaded, u)
     if p.get("type") == "Script" and (u + "/").startswith(origin + "/"):
         scripts[p["requestId"]] = u
     refusals = refusals + 1 if st in (403, 406, 429, 503) else 0
@@ -155,7 +158,7 @@ def walk():
             elif shape(to) not in known:
                 known.add(shape(to))
                 queue.append(to)
-    print("osm-crawl " + json.dumps({"pages": pages, "left": queue[:40], "calls": list(calls.values()), "unsent": unsent, "forms": forms, "api": api, "stop": stop}))
+    print("osm-crawl " + json.dumps({"pages": pages, "left": queue[:40], "calls": list(calls.values()), "unsent": unsent, "forms": forms, "api": api, "scripts": loaded, "stop": stop}))
 
 
 def pump(until, done=lambda: False):

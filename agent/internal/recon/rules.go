@@ -35,6 +35,7 @@ func (m *Map) follow(a *Asset) {
 		add("dns", "all records: the mail server often sits in their own network, the site in a cloud", 70) // Jason: state.gov
 		add("tenant", "its Microsoft tenant: other domains with the same one are theirs", 55)               // Jason, as it works today
 		add("github", "names that stand only in somebody's code, and leaked files", 55)                     // Jason
+		add("archive", "old addresses, files and scripts that nothing links to any more", 58)
 		label, _, _ := strings.Cut(a.Name, ".")
 		m.lead(Lead{Do: "asn", About: label, Why: "networks registered under the name " + label, Score: 65 + other}) // Jason
 	case "asn":
