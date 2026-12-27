@@ -90,10 +90,11 @@ The model doesn't decide what counts as a bug. osm checks the evidence itself:
 | **SSRF, XXE** | the target's server calls a one-time address |
 | **SQL injection** | the page [follows conditions](#prove-injections) osm makes true and false, or answers as late as osm says |
 | **Command execution** | the server's shell multiplies two numbers of osm's, or waits as long as osm says |
+| **Template injection** | the server's template engine multiplies two numbers of osm's |
 | **File reading** | `/etc/passwd` or `win.ini` comes back, and a name that doesn't exist brings nothing like it |
 | **CTF flags** | the flag stands in a command's real output |
 
-It looks for other bugs too, with **94 playbooks** (SSTI, JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
+It looks for other bugs too, with **94 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
 see [`agent/skills`](../agent/skills)). Those it reports as leads for you to confirm.
 
 **It picks the playbook itself.** Ask for "sqli in the search" and the steps come with your question. When an answer shows something
@@ -577,6 +578,8 @@ the API addresses in them, with the scripts that load later and the original cod
 agent gets what matters out of them: requests with their fields, GraphQL operations, roles, flags, keys left in the code, and
 browser code that trusts the address or a message. An OpenAPI description is read the same way. `{common}` at the end of an API's root
 (`/api/{common}`) tries 28 usual staff lists that apps often don't link, such as `admin/users`. All of these are GET requests inside your scope, at most 4 at a time.
+osm also remembers which links each account gets. Add a staff account of your own (for its links osm needs no private values), and it names the pages
+that only staff get linked, and tells you when one of them opens for a customer with the same content: a strong lead, which you confirm.
 Before a hunt ends, osm goes through its log once and tells the agent what is still open: addresses it saw but never
 requested, and ones where it only got strangers' objects.
 
@@ -601,12 +604,13 @@ request with a value only osm knows, looks at the owner's page, and puts the old
 
 ### Prove injections
 
-Ask "find SQL injection on http://127.0.0.1:8000". The model says where a value may reach the database, a shell or a file; osm writes
+Ask "find SQL injection on http://127.0.0.1:8000". The model says where a value may reach the database, a shell, a template or a file; osm writes
 every payload itself, so none of them reads data, changes anything or runs more than a multiplication or a wait. One proof takes up to 45
 requests at your `/rules rate`.
 - **SQL**: six conditions in a row, true and false in turn and with new numbers each time, must decide what the page shows. Blind ones
   are timed: 4 seconds, 0, 6, 0 and 4 again. In a sort order (`?sort=name`) a false condition makes the query fail. Checked on MariaDB, MySQL,
   PostgreSQL and SQLite.
+- **Templates**: ten ways to write an expression. Checked on Jinja2, Twig, Nunjucks, Smarty, Mako, FreeMarker, Velocity, ERB, EJS and Pug.
 - "Not proven" doesn't mean safe: a filter may stand in the way, or the value may go into a part of the query osm doesn't try, such as a
   table's name. What the model finds by hand there is a lead.
 
