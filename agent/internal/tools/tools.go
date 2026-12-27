@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,6 +78,7 @@ type Box struct {
 	Names     []string          // names under the scope's *.domains to make reachable
 	Headers   map[string]string // the program's: every request carries them
 	Rate      int               // new connections a second at most; 0 = no limit
+	Back      []netip.Prefix    // hosts there get answers from a server in the jail, which can't connect to them itself
 	Deny      int               // a port on this machine the jail never reaches: a proxy there would lead out of the scope
 	Max       int               // chars of an output the model sees; 0 = MaxOut
 	Whole     func(string)      // gets a command's output before it is cut
@@ -444,7 +446,7 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 		}
 	case "run_shell":
 		c := str("command")
-		if err := t.Scope.CheckCommand(c); err != nil {
+		if err := t.checkCommand(c); err != nil {
 			r := t.scopeBlocked(c, err)
 			if t.Box.Net && t.Scope.Mentions(c) { // often a test for SSRF: the shell can't tell a value from a target
 				r.Out += "\n(if that address is only a value you give an allowed target, write it inside that target's own URL, or send it with http_request: there only the address the request goes to is checked)"
@@ -516,6 +518,9 @@ func (t *Tools) box() Box {
 	t.shared().sentMu.Unlock()
 	if t.Extra != nil {
 		b.Headers, b.Rate = t.Extra.Headers, t.Extra.Rate
+		if t.Extra.Lab {
+			b.Back = LabNets()
+		}
 	}
 	if n := int(time.Second / max(slow, 1)); slow > 0 && (b.Rate == 0 || n < b.Rate) {
 		b.Rate = max(n, 1)

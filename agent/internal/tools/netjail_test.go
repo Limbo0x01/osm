@@ -2,9 +2,11 @@ package tools
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"strings"
 	"testing"
@@ -118,5 +120,73 @@ func TestNoPastaMeansNoNetworkNotTheHosts(t *testing.T) {
 	out, code := Box{Dir: t.TempDir(), Home: t.TempDir(), Net: true, Timeout: 5 * time.Second}.Run(context.Background(), "echo", "RAN")
 	if code != 125 || strings.Contains(out, "RAN") || !strings.Contains(out, "setup.sh") {
 		t.Fatalf("got %d %q", code, out)
+	}
+}
+
+// In a lab a server in the jail answers a target that calls it. The jail still can't call anybody there.
+func TestALabsTargetCanCallBack(t *testing.T) {
+	t.Parallel()
+	needNet(t)
+	var own netip.Prefix
+	as, _ := net.InterfaceAddrs()
+	for _, a := range as {
+		if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().Is4() && !p.Addr().IsLoopback() {
+			own = p
+		}
+	}
+	if !own.IsValid() {
+		t.Skip("no network")
+	}
+	l, err := net.Listen("tcp", own.Addr().String()+":0") // a service there that the jail must not reach
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	host, port, _ := net.SplitHostPort(l.Addr().String())
+	for _, back := range []bool{true, false} {
+		free, _ := net.Listen("tcp", ":0")
+		_, mine, _ := net.SplitHostPort(free.Addr().String())
+		free.Close()
+		b := newTools(t, true).box()
+		if b.Scope, _ = scope.Parse("127.0.0.1"); back {
+			b.Back = []netip.Prefix{own}
+		}
+		out := make(chan string)
+		go func() {
+			s, _ := b.Run(context.Background(), "bash", "-c", "echo called >a; timeout 5 python3 -m http.server "+mine+" >/dev/null 2>&1 & "+strings.Replace(reach, "ADDR", `("`+host+`", `+port+`)`, 1)+"\nwait")
+			out <- s
+		}()
+		got := ""
+		for end := time.Now().Add(5 * time.Second); got == "" && time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+			if r, err := (&http.Client{Timeout: time.Second}).Get("http://" + own.Addr().String() + ":" + mine + "/a"); err == nil {
+				b, _ := io.ReadAll(r.Body)
+				r.Body.Close()
+				got = string(b)
+			}
+		}
+		if (got == "called\n") != back {
+			t.Errorf("lab %v: got %q", back, got)
+		}
+		if s := <-out; strings.Contains(s, "REACHED") || !strings.Contains(s, "cut") {
+			t.Errorf("lab %v: the jail went out: %s", back, s)
+		}
+	}
+}
+
+func TestALabsOwnAddressInACommand(t *testing.T) {
+	nets := LabNets()
+	if len(nets) == 0 {
+		t.Skip("no container network is up")
+	}
+	tl := newFiles(t)
+	tl.Scope, _ = scope.Parse("127.0.0.1")
+	mine := nets[0].Addr().String()
+	for _, lab := range []bool{true, false} {
+		tl.Extra = &Extra{Lab: lab}
+		for cmd, ok := range map[string]bool{"curl http://127.0.0.1/ -d 'u=http://" + mine + ":4455/x'": lab, "curl http://" + mine + "9/": false, "curl http://evil.test/" + mine: false} {
+			if err := tl.checkCommand(cmd); (err == nil) != ok {
+				t.Errorf("lab %v, %s: %v", lab, cmd, err)
+			}
+		}
 	}
 }
