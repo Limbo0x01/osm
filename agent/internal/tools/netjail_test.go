@@ -127,12 +127,15 @@ func TestNoPastaMeansNoNetworkNotTheHosts(t *testing.T) {
 func TestALabsTargetCanCallBack(t *testing.T) {
 	t.Parallel()
 	needNet(t)
-	var own netip.Prefix
-	as, _ := net.InterfaceAddrs()
-	for _, a := range as {
-		if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().Is4() && !p.Addr().IsLoopback() {
-			own = p
+	var own netip.Prefix // the main address: Docker rewrites who calls when this machine calls itself in a container network
+	if c, err := net.Dial("udp4", "192.0.2.1:9"); err == nil { // sends nothing
+		as, _ := net.InterfaceAddrs()
+		for _, a := range as {
+			if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr() == c.LocalAddr().(*net.UDPAddr).AddrPort().Addr() {
+				own = p
+			}
 		}
+		c.Close()
 	}
 	if !own.IsValid() {
 		t.Skip("no network")
