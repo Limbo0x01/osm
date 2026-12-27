@@ -128,6 +128,10 @@ LOOK = """(() => { const text = e => (e.innerText || e.title || e.getAttribute('
             [...f.elements].map(e => e.name).filter(Boolean).slice(0, 20)]) }) })()"""
 
 
+def upset(i):  # the sandbox's network was still being set up when the browser started
+    return "ERR_NETWORK_CHANGED" in answers.get(i, {}).get("result", {}).get("errorText", "")
+
+
 def walk():
     global last
     end = time.time() + crawl["seconds"]
@@ -135,9 +139,12 @@ def walk():
     while queue and len(pages) < crawl["pages"] and time.time() < end and not stop:
         u = queue.pop(0)
         last = time.time()
-        i = send("Page.navigate", {"url": u}, page)
         until = min(end, time.time() + max(12, 25 * crawl["every"]))  # a slow rate loads slowly
-        pump(until, lambda: stop or i in answers and not held and time.time() > last + 1)
+        for _ in range(3):
+            i = send("Page.navigate", {"url": u}, page)
+            pump(until, lambda: stop or upset(i) or i in answers and not held and time.time() > last + 1)
+            if not upset(i):
+                break
         if crawl.get("shot"):
             if "errorText" not in answers.get(i, {}).get("result", {"errorText": ""}):
                 print("osm-shot " + call("Page.captureScreenshot", {"format": "png"}, page)["data"])
@@ -229,6 +236,9 @@ try:
     done, where = False, ""
     while time.time() < end and not seen:
         pump(min(end, time.time() + 0.4))
+        if upset(i):
+            i = send("Page.navigate", {"url": url}, page)
+            continue
         if "errorText" in answers.get(i, {}).get("result", {}):
             sys.exit("(the page didn't load: %s)" % answers[i]["result"]["errorText"])
         r = call("Runtime.evaluate", {"expression": "location.origin + ' ' + document.readyState", "returnByValue": True}, page)
