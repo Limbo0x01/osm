@@ -316,5 +316,53 @@ func (m *Map) merge(o *Map) {
 			m.Memory = append(m.Memory, n)
 		}
 	}
+	for page, says := range o.Code {
+		for what, at := range says {
+			m.codeSaid(page, what, at)
+		}
+	}
 	m.trim()
+}
+
+const codeMost = 2000 // things remembered of one page
+
+func (m *Map) codeSaid(page, what string, at time.Time) {
+	if m.Code == nil {
+		m.Code = map[string]map[string]time.Time{}
+	}
+	if m.Code[page] == nil {
+		m.Code[page] = map[string]time.Time{}
+	}
+	if old, ok := m.Code[page][what]; ok && at.Before(old) || !ok && len(m.Code[page]) < codeMost {
+		m.Code[page][what] = at
+	}
+}
+
+// Changed notes what the browser code of a page says and gives what no earlier session saw on that host, and when the
+// page last had something new. Nothing on a page that no earlier session opened.
+func (m *Map) Changed(page string, says []string) (news []string, since time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	host, _, _ := strings.Cut(page, "/")
+	known := map[string]bool{}
+	for p, l := range m.Code {
+		if h, _, _ := strings.Cut(p, "/"); h != host {
+			continue
+		}
+		for what, at := range l {
+			if at.Before(m.Opened) {
+				if known[what] = true; p == page && at.After(since) {
+					since = at
+				}
+			}
+		}
+	}
+	now := time.Now().UTC()
+	for _, s := range says {
+		if s = short(s, 200); !since.IsZero() && !known[s] && !slices.Contains(news, s) {
+			news = append(news, s)
+		}
+		m.codeSaid(page, s, now)
+	}
+	return news, since
 }

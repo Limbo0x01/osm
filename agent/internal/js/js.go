@@ -209,10 +209,16 @@ var (
 
 // ---- names
 
+var (
+	chatRE = regexp.MustCompile(`\brole["']?\s*[:=]{1,3}\s*["'\x60]assistant["'\x60]`)
+	chat   = map[string]bool{"user": true, "assistant": true, "system": true, "tool": true} // who speaks in a chat, not who may do what
+)
+
 func (r *reader) each(kind string, res ...*regexp.Regexp) {
+	talks := kind == "role" && chatRE.MatchString(r.code)
 	for _, re := range res {
 		for _, m := range re.FindAllStringSubmatchIndex(r.code, -1) {
-			if v := r.code[m[2]:m[3]]; kind != "role" || !aria[v] {
+			if v := r.code[m[2]:m[3]]; kind != "role" || !aria[v] && !(talks && chat[v]) {
 				r.add(kind, m[2], v)
 			}
 		}

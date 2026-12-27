@@ -177,3 +177,17 @@ func TestLateScripts(t *testing.T) {
 		}
 	}
 }
+
+func TestChatRolesAreNoPermissions(t *testing.T) {
+	n := 0
+	for _, x := range Read("a.js", `m=[{role:"user",text:a},{role:"assistant",text:b}];if(u.role==="auditor")x()`) {
+		if x.Kind == "role" {
+			if n++; x.Text != "auditor" {
+				t.Error(x.Text)
+			}
+		}
+	}
+	if n != 1 {
+		t.Error(n)
+	}
+}

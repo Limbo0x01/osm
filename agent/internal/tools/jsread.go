@@ -26,7 +26,10 @@ type script struct {
 	built      bool // its originals are known: no need to read this too
 }
 
-const maxJS = 64 << 20 // bytes of code kept per page
+const (
+	maxJS   = 64 << 20 // bytes of code kept per page
+	newMost = 40       // changes told
+)
 
 var mapHead = regexp.MustCompile(`(?im)^(?:x-)?sourcemap:[ \t]*(\S+)`)
 
@@ -122,6 +125,7 @@ var jsKinds = []struct {
 	{"graphql", "GraphQL operations", 30},
 	{"role", "Roles and permissions it knows", 20},
 	{"flag", "Feature flags", 20},
+	{"host", "Hosts in the code: theirs, and cloud services that may be theirs (test only what the scope allows)", 30},
 	{"route", "Its pages, also those nothing links to", 50},
 }
 
@@ -142,16 +146,72 @@ func readAll(files []script) map[string][]js.Find {
 		}()
 	}
 	wg.Wait()
+	base := baseOf(got)
 	all, seen := map[string][]js.Find{}, map[string]bool{}
 	for _, l := range got {
 		for _, x := range l {
+			if x.Kind == "call" && base != "" {
+				x.Text = strings.Replace(x.Text, " "+base+"/", " /", 1)
+			}
 			if k := x.Kind + x.Text; x.Kind == "sink" || !seen[k] { // the same words at another place are another sink
 				seen[k] = true
 				all[x.Kind] = append(all[x.Kind], x)
 			}
 		}
 	}
+	if base != "" {
+		all["base"] = []js.Find{{Text: base}}
+	}
 	return all
+}
+
+var baseRE = regexp.MustCompile(`^[A-Z]+ (\{[^{}/]*\})/`)
+
+// baseOf: what stands before most addresses, as in {apiUrl}/orders: the app's own server, so it says nothing.
+func baseOf(got [][]js.Find) string {
+	n, calls := map[string]int{}, 0
+	for _, l := range got {
+		for _, x := range l {
+			if x.Kind == "call" {
+				calls++
+				if m := baseRE.FindStringSubmatch(x.Text); m != nil {
+					n[m[1]]++
+				}
+			}
+		}
+	}
+	for b, k := range n {
+		if 2*k > calls {
+			return b
+		}
+	}
+	return ""
+}
+
+var (
+	inCodeRE = regexp.MustCompile(`(?i)(?:https?:|wss?:)?//([a-z0-9][a-z0-9.-]{2,100}\.[a-z]{2,20})(/[a-z0-9._-]{3,63})?`)
+	bucketRE = regexp.MustCompile(`(?i)^(?:s3[a-z0-9.-]*\.amazonaws\.com|storage\.googleapis\.com|firebasestorage\.googleapis\.com)$`) // the bucket is the path's first part
+	cloudRE  = regexp.MustCompile(`(?i)\.(?:s3[a-z0-9.-]*\.amazonaws\.com|(?:execute-api|elb|cognito-idp)[a-z0-9.-]*\.amazonaws\.com|storage\.googleapis\.com|blob\.core\.windows\.net|azurewebsites\.net|firebaseio\.com|firebasedatabase\.app|cloudfunctions\.net|run\.app|appspot\.com|digitaloceanspaces\.com|r2\.dev|workers\.dev|supabase\.co|herokuapp\.com|vercel\.app|netlify\.app|ngrok\.io|ngrok-free\.app)$`)
+)
+
+// hostsIn: other hosts of the page's domain, and cloud services, that its code names.
+func hostsIn(files []script, page string) (l []js.Find) {
+	seen := map[string]bool{strings.ToLower(page): true}
+	for _, f := range files {
+		for _, m := range inCodeRE.FindAllStringSubmatch(f.code, -1) {
+			h := strings.ToLower(m[1])
+			if bucketRE.MatchString(h) && m[2] != "" {
+				h += m[2]
+			} else if !cloudRE.MatchString(h) && recon.Apex(h) != recon.Apex(page) {
+				continue
+			}
+			if !seen[h] {
+				seen[h] = true
+				l = append(l, js.Find{Kind: "host", Text: h, At: f.name})
+			}
+		}
+	}
+	return l
 }
 
 var jsHole = regexp.MustCompile(`\$?\{[^{}/]*\}`)
@@ -211,8 +271,11 @@ func jsText(all map[string][]js.Find, rest string) string {
 				l[len(l)-1] = fmt.Sprintf("- %s  [%s]\n  %s", x.Text, x.At, strings.Join(strings.Fields(x.Code), " "))
 			}
 		}
+		title := k.title
 		if k.kind == "call" {
-			l = requests(all["call"])
+			if l = requests(all["call"]); len(all["base"]) > 0 {
+				title += " (most have " + all["base"][0].Text + " in front, which the code sets elsewhere: usually this site)"
+			}
 		}
 		if len(l) == 0 {
 			continue
@@ -222,18 +285,42 @@ func jsText(all map[string][]js.Find, rest string) string {
 			l = l[:min(n, k.most)]
 		}
 		sep := "\n"
-		if k.kind == "role" || k.kind == "flag" || k.kind == "route" {
+		if k.kind == "role" || k.kind == "flag" || k.kind == "host" || k.kind == "route" {
 			sep = "  "
 		}
-		if b.WriteString("\n" + k.title + ":\n" + strings.Join(l, sep)); len(l) < n {
+		if b.WriteString("\n" + title + ":\n" + strings.Join(l, sep)); len(l) < n {
 			fmt.Fprintf(&b, "\n… %d more in %s", n-len(l), rest)
 		}
 	}
 	return b.String()
 }
 
+// newInCode: what a page's scripts say that they didn't when osm last worked on this target: nobody has tested it yet.
+func (t *Tools) newInCode(page *url.URL, all map[string][]js.Find) string {
+	m := t.Extra.Recon
+	if m == nil || !m.Ours(page.Hostname()) {
+		return ""
+	}
+	var says []string
+	for _, k := range jsKinds {
+		for _, x := range all[k.kind] {
+			says = append(says, k.kind+" "+x.Text)
+		}
+	}
+	news, since := m.Changed(page.Host+page.Path, says)
+	if len(news) == 0 {
+		return ""
+	}
+	n := len(news)
+	text := fmt.Sprintf("\nNew since %s, so nobody has tested it yet, start here:\n%s", since.Format("2006-01-02"), strings.Join(news[:min(n, newMost)], "\n"))
+	if n > newMost {
+		text += fmt.Sprintf("\n… %d more", n-newMost)
+	}
+	return text
+}
+
 // readJS: what the scripts of a page tell, for the model.
-func (t *Tools) readJS(ctx context.Context, host string, files []script, all map[string][]js.Find, bad []string) string {
+func (t *Tools) readJS(ctx context.Context, page *url.URL, files []script, all map[string][]js.Find, bad []string) string {
 	n := 0
 	for _, f := range files {
 		if f.original {
@@ -244,8 +331,8 @@ func (t *Tools) readJS(ctx context.Context, host string, files []script, all map
 		return ""
 	}
 	const found = "osm-found.txt" // last, so no file of the site stands in its place
-	dir := t.keepJS(ctx, host, append(slices.Clip(files), script{name: found, code: jsText(all, "")}))
-	text := "\n\n[osm] Read from this page's scripts (leads, nothing is proven):" + jsText(all, cmp.Or(dir, "the scripts")+"/"+found)
+	dir := t.keepJS(ctx, page.Host, append(slices.Clip(files), script{name: found, code: jsText(all, "")}))
+	text := "\n\n[osm] Read from this page's scripts (leads, nothing is proven):" + t.newInCode(page, all) + jsText(all, cmp.Or(dir, "the scripts")+"/"+found)
 	if dir != "" {
 		text += fmt.Sprintf("\nThe code is in %s: grep there, don't fetch it again.", dir)
 	}

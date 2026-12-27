@@ -80,6 +80,8 @@ type Map struct {
 	Steps  []Step    `json:"steps"`
 	Leads  []*Lead   `json:"leads"`
 	Memory []Note    `json:"memory,omitempty"`
+	// what the browser code of a page said, and when first: "app.acme.com/shop" -> "call GET /api/orders/{id}" -> time
+	Code map[string]map[string]time.Time `json:"code,omitempty"`
 
 	InScope func(target string) bool `json:"-"` // the user's scope as it is now; nil = nothing is
 

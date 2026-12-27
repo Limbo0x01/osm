@@ -546,6 +546,9 @@ func (t *Tools) readScripts(ctx context.Context, page *url.URL, srcs []string, o
 		s.sentMu.Unlock()
 	}
 	found := readAll(files)
+	if hs := hostsIn(files, page.Hostname()); len(hs) > 0 {
+		found["host"] = hs
+	}
 	for _, x := range tags { // what the list of requests says isn't said twice
 		b.WriteString(scriptText(x.name, x.js, slices.DeleteFunc(x.paths, listed(found["call"]))))
 	}
@@ -555,7 +558,7 @@ func (t *Tools) readScripts(ctx context.Context, page *url.URL, srcs []string, o
 			places = "\n\n[osm] Try these with the proofs:" + places
 		}
 	}
-	if places += t.readJS(ctx, page.Host, files, found, bad); b.Len() == 0 {
+	if places += t.readJS(ctx, page, files, found, bad); b.Len() == 0 {
 		return places
 	}
 	return places + "\n\n[osm] API addresses in this page's scripts, so there is no need to search them:" + b.String()

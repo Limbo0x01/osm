@@ -5,10 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"osm/internal/recon"
 )
 
 // An app as bundlers make it: holes stand in a script that loads later and in the original code of a source map, each
@@ -93,5 +97,55 @@ func TestRequestsOfABigApp(t *testing.T) {
 	}
 	if strings.Count(all, "\n/api/") != 301 {
 		t.Error("the file lacks some")
+	}
+}
+
+func TestSaysWhatIsNewInTheCode(t *testing.T) {
+	dir := t.TempDir()
+	page, _ := url.Parse("https://app.acme.test/shop?ref=1")
+	look := func(code string) string {
+		tl := &Tools{Extra: &Extra{ReconDir: dir}}
+		if err := tl.Extra.OpenRecon("acme.test"); err != nil {
+			t.Fatal(err)
+		}
+		tl.Extra.Recon.Record("certs", "acme.test", "certs", "ok", "app.acme.test", []recon.Fact{{From: "acme.test", Rel: "certificate names", To: "app.acme.test", Kind: "host"}})
+		out := tl.newInCode(page, readAll([]script{{name: "a.js", code: code}}))
+		if err := tl.Extra.Recon.Save(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+		return out
+	}
+	old := `fetch("/api/orders/"+id);`
+	if out := look(old); out != "" {
+		t.Errorf("the first look: %s", out)
+	}
+	if out := look(old + `fetch("/api/refunds/"+id,{method:"POST",body:JSON.stringify({amount:a})})`); !strings.HasSuffix(out, "start here:\ncall POST /api/refunds/{id} body: amount") {
+		t.Errorf("%q", out)
+	}
+	if out := look(old); out != "" {
+		t.Errorf("nothing is new: %s", out)
+	}
+}
+
+func TestHostsInTheCode(t *testing.T) {
+	code := `a="https://api-staging.acme.test/v1";b="//App.acme.test/x";c="wss://live.acme.test";d="https://acme-exports.s3.eu-west-1.amazonaws.com/a.csv";
+		e="https://s3.amazonaws.com/acme-backups/x";f="https://acme-dev.firebaseio.com";g="https://cdn.jsdelivr.net/npm/x";h="http://www.w3.org/2000/svg";i="https://notacme.test/";j="https://s3.amazonaws.com"`
+	var got []string
+	for _, x := range hostsIn([]script{{name: "a.js", code: code}}, "app.acme.test") {
+		got = append(got, x.Text)
+	}
+	if want := "api-staging.acme.test live.acme.test acme-exports.s3.eu-west-1.amazonaws.com s3.amazonaws.com/acme-backups acme-dev.firebaseio.com"; strings.Join(got, " ") != want {
+		t.Error(got)
+	}
+}
+
+func TestTheAppsOwnBaseIsSaidOnce(t *testing.T) {
+	found := readAll([]script{{name: "a.js", code: "get(){return this.http.get(this.hostServer+'/api/cards/'+id)}all(){return this.http.get(`${this.hostServer}/api/cards`)}x=()=>fetch('/other/list');"}})
+	if out := jsText(found, "f"); !strings.HasSuffix(out, "Requests, with their fields (most have {hostServer} in front, which the code sets elsewhere: usually this site):\n/api/cards/{id}  GET\n/api/cards  GET\n/other/list  GET") {
+		t.Error(out)
+	}
+	if left := listed(found["call"]); !left("/api/cards") || left("/api/pets") {
+		t.Error("what is listed")
 	}
 }
