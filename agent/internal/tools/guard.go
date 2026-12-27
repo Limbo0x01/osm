@@ -436,6 +436,9 @@ func (t *Tools) Call(ctx context.Context, name, args string) (r Result) {
 	if t.Ask == nil && Guesses(name, a.Command) {
 		return Result{Input: a.Command, Out: "(not run: it tries logins in a row, which could lock an account, and there is nobody to ask. Log in with single http_request calls: osm counts the failed ones. Name what you left out in your report)"}
 	}
+	if t.Extra.NoWrites && t.ShellWrites(name, a.Command) {
+		return Result{Input: a.Command, Blocked: "changes are not allowed", Out: "(not run: it sends POST, PUT, PATCH or DELETE from the shell, where osm can't check it, and nobody watches this run. Send a login or a search with http_request, or with request_as, which is logged in already. Name a change you would have tried in your report as a lead)"}
+	}
 	signin, user := "", ""
 	if shell {
 		if signin, user = scriptLogin(a.Command); signin != "" {

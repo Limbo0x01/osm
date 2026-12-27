@@ -195,3 +195,43 @@ func TestUnwatchedHuntWritesNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestShellWritesShow(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"curl -X DELETE http://h/orders/7": true, "curl -sXPUT http://h/a": true, "curl -s http://h/a -X 'patch'": true, "curl --request=POST http://h/a": true,
+		"curl -s http://h/a -d x=1": true, "curl -sSd @b.json http://h/a": true, "curl http://h/a --json '{}'": true, "curl -F f=@x http://h/up": true,
+		"T=$(curl -s \"$B/login\" \\\n -H 'A: b' --data-raw 'u=a&p=b' | jq -r .token)": true, "for m in GET PUT; do curl -X $m http://h/a; done": true,
+		"curl -s http://h/a; curl -s -X DELETE http://h/b": true, "wget --post-data=a=b http://h/a": true, "wget --method=DELETE http://h/a": true,
+		"ffuf -w w -u http://h/a -X POST -d 'q=FUZZ'":                         true,
+		"python3 - <<'E'\nimport requests\nrequests.delete(B+'/orders/7')\nE": true, "python3 -c 'import requests as r; r.request(\"PUT\", u)'": true,
+		"python3 -c 'import urllib.request as u; u.urlopen(u.Request(B, data=b\"x\"))'": true, "node -e 'fetch(u, {method: \"DELETE\"})'": true,
+		"printf 'POST /a HTTP/1.1\\r\\n' | nc h 80": true,
+		"curl -s http://h/orders/7":                 false, "curl -s http://h/a | cut -d' ' -f1": false, "curl -G -d q=1 http://h/search": false, "curl -X GET -d '{}' http://h/a": false,
+		"curl -s 'http://h/a?x=1' -H 'X-Method: DELETE' -o out.d": false, "curl -I http://h/a": false, "wget -T 5 -qO- http://h/a": false,
+		"python3 -c 'import requests; print(requests.get(u).text)'": false, "python3 -c 'd.delete(1)'": false, "grep -d skip DELETE notes": false,
+		"grep 'POST /a HTTP/1.1' access.log": false, "ls; cat curl.txt -d": false,
+	} {
+		if shellWrites(cmd) != want {
+			t.Errorf("%q: want %v", cmd, want)
+		}
+	}
+}
+
+// With nobody to ask, a hunt sends no change from the shell either; a CTF job, which has no test accounts, does.
+func TestUnwatchedShellWritesNothing(t *testing.T) {
+	tl, u, n := guarded(t, func(http.ResponseWriter, *http.Request) {})
+	tl.loaded, tl.Extra.Accounts = append(tl.loaded, "job_start"), nil
+	cmd := map[string]string{"command": "curl -s -X DELETE " + u + "/orders/7"}
+	if call(tl, "run_shell", cmd); n.Load() != 1 {
+		t.Fatal("a CTF job's request didn't go out")
+	}
+	tl.Extra.Accounts, tl.Extra.NoWrites = map[string]Account{"alice": {}}, true
+	for _, tool := range []string{"run_shell", "job_start"} {
+		if r := call(tl, tool, cmd); r.Ran || n.Load() != 1 || !strings.Contains(r.Out, "request_as") {
+			t.Errorf("%s: %d requests, %+v", tool, n.Load(), r)
+		}
+	}
+	if call(tl, "run_shell", map[string]string{"command": "curl -s " + u + "/orders/7"}); n.Load() != 2 {
+		t.Error("a read didn't go out")
+	}
+}
