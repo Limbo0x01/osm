@@ -117,6 +117,26 @@ func (r *rpc) tool(name, args string) (text string, isErr bool) {
 	return m.Result.Content[0].Text, m.Result.IsError
 }
 
+// A one-shot run uses the window the server has, unless -ctx says otherwise.
+func TestOneShotAsksForTheWindow(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	exe := filepath.Join(t.TempDir(), "osm")
+	if out, err := exec.Command("go", "build", "-o", exe, ".").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	srv := httptest.NewServer(&fakeLLM{replies: []string{reply("no idea", ""), reply("no idea", "")}}) // its window: 100000
+	defer srv.Close()
+	t.Setenv("HOME", t.TempDir())
+	for want, args := range map[string][]string{"context 100000 tokens": nil, "context 9000 tokens": {"-ctx", "9000"}} {
+		out, _ := exec.Command(exe, append(args, "-dir", t.TempDir(), "-task", "decode it", "-attempts", "1", "-endpoint", srv.URL+"/v1")...).CombinedOutput()
+		if !strings.Contains(string(out), want) {
+			t.Errorf("no %q in: %s", want, out)
+		}
+	}
+}
+
 // The whole way: a supervisor speaks MCP to osm, which runs the built program on a goal against a scripted model.
 func TestMCPServerRunsAndGuidesAGoal(t *testing.T) {
 	if !tools.JailWorks() {
