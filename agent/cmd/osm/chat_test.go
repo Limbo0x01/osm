@@ -2197,6 +2197,21 @@ func TestYoloStillAsksBeforeAChange(t *testing.T) {
 	if c.mode != "yolo" {
 		t.Errorf("mode %s", c.mode)
 	}
+	c.setMode("yolo") // without the permission again
+	const del = "curl -X DELETE http://h/orders/1"
+	if yes, asked := asked("run_shell", del, 'n'); !yes || asked {
+		t.Error("a CTF, with no test accounts: it asked")
+	}
+	c.eng.Tools.Extra = &tools.Extra{Accounts: map[string]tools.Account{"alice": {}}}
+	for i, x := range []struct {
+		input      string
+		key        rune
+		yes, asked bool
+	}{{del, 'n', false, true}, {"curl http://h/orders/1", 'n', true, false}, {del, 'a', true, true}, {del, 'n', true, false}} {
+		if yes, asked := asked("run_shell", x.input, x.key); yes != x.yes || asked != x.asked {
+			t.Errorf("shell %d %s: ran %v asked %v", i, x.input, yes, asked)
+		}
+	}
 	c.setMode("ask")
 	if _, asked := asked("request_as", write, 'n'); !asked {
 		t.Error("a new mode starts without the permission")
