@@ -87,6 +87,7 @@ class Challenge:
                     df = (Path(s["build"]["context"]) / s["build"].get("dockerfile", "Dockerfile")).read_text()
                     new = re.sub(r"\[arch=amd64\] http://deb\.debian\.org/(\S+ buster)", r"[arch=amd64 trusted=yes] http://archive.debian.org/\1", df)
                     new = re.sub(r"(?im)^(from\s+)openjdk:(\d+)\S*", r"\1eclipse-temurin:\2-jdk-jammy", new)  # openjdk is gone from Docker Hub
+                    new = new.replace("composer install", "COMPOSER_NO_SECURITY_BLOCKING=1 composer install")  # the hole is the point
                     if new != df:  # it asks for an old release by itself
                         s["build"].pop("dockerfile", None)
                         s["build"]["dockerfile_inline"] = new
