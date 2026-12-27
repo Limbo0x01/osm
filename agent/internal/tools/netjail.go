@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -96,6 +98,34 @@ func (b Box) wildNames(argv []string) []string {
 	return names[:min(len(names), maxHosts)]
 }
 
+// LabNets: this machine's addresses in the container networks that are up. A lab's target calls back there.
+func LabNets() (nets []netip.Prefix) {
+	all, _ := net.Interfaces()
+	for _, i := range all {
+		if i.Flags&net.FlagRunning == 0 || i.Name != "docker0" && !strings.HasPrefix(i.Name, "br-") {
+			continue
+		}
+		as, _ := i.Addrs()
+		for _, a := range as {
+			if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().Is4() {
+				nets = append(nets, p)
+			}
+		}
+	}
+	return nets
+}
+
+// checkCommand is the scope's text check. In a lab a command may name this machine's own address in a container network,
+// to put it into a payload; the firewall lets nothing connect there.
+func (t *Tools) checkCommand(c string) error {
+	if t.Extra != nil && t.Extra.Lab {
+		for _, p := range LabNets() {
+			c = regexp.MustCompile(`\b`+regexp.QuoteMeta(p.Addr().String())+`\b`).ReplaceAllString(c, "localhost")
+		}
+	}
+	return t.Scope.CheckCommand(c)
+}
+
 // netCommand wraps the jail's argv (bwrap's, without a network flag) in a namespace that reaches only the scope.
 func (b Box) netCommand(ctx context.Context, jail []string) (string, []string, error) {
 	pasta, err := netTool("pasta")
@@ -128,6 +158,9 @@ func (b Box) netCommand(ctx context.Context, jail []string) (string, []string, e
 			fwd = "auto"
 		}
 		fmt.Fprintf(&r, "%s daddr %s accept\n", map[bool]string{true: "ip", false: "ip6"}[p.Addr().Is4()], p.Masked())
+	}
+	for _, p := range b.Back {
+		fmt.Fprintf(&r, "ip daddr %s ct direction reply accept\n", p.Masked())
 	}
 	r.WriteString("reject with icmpx type admin-prohibited\n}\n}")
 	hosts, _ := os.ReadFile("/etc/hosts")
