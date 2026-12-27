@@ -412,3 +412,27 @@ func TestSidePanel(t *testing.T) {
 		t.Error("no room: the panel should be gone")
 	}
 }
+
+// A click on a link finds the whole URL, even wrapped over rows or followed by punctuation.
+func TestLinkAt(t *testing.T) {
+	var buf bytes.Buffer
+	s := sized(&buf, 20, 10)
+	s.Print("see https://app.example.test/family.php?id=36, then (https://x.test/a_(b)) end")
+	s.Bottom([]string{"> "}, 2)
+	if got := s.LinkAt(5, 1); got != "https://app.example.test/family.php?id=36" {
+		t.Errorf("first row: %q", got)
+	}
+	if got := s.LinkAt(3, 3); got != "https://app.example.test/family.php?id=36" { // wrapped part
+		t.Errorf("wrapped row: %q", got)
+	}
+	if got := s.LinkAt(1, 1); got != "" {
+		t.Errorf("off the link: %q", got)
+	}
+	// second link, on its own line so the cell is easy to name
+	s2 := sized(&buf, 40, 10)
+	s2.Print("go (https://x.test/a_(b)) now")
+	s2.Bottom([]string{"> "}, 2)
+	if got := s2.LinkAt(6, 1); got != "https://x.test/a_(b)" {
+		t.Errorf("parenthesized: %q", got)
+	}
+}

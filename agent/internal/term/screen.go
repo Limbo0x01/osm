@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -437,6 +438,11 @@ func plain(l string) []rune { return []rune(stripANSI([]string{l})[0]) }
 func (s *Screen) At(x, y int) (Pos, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.at(x, y)
+}
+
+// at is At with s.mu held.
+func (s *Screen) at(x, y int) (Pos, bool) {
 	if y < 1 || y > len(s.rows) || x > s.size[0] { // off the history's rows, or on the side panel
 		return Pos{}, false
 	}
@@ -454,6 +460,32 @@ func (s *Screen) At(x, y int) (Pos, bool) {
 		col += rw
 	}
 	return Pos{ref.line, min(ref.end, len(rs))}, true
+}
+
+var linkRE = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `]+`)
+
+// LinkAt: the http(s) link under a 1-based terminal cell, "" when the cell is not on one. A link that
+// wraps over display rows still counts: the whole history line is searched, not the row.
+func (s *Screen) LinkAt(x, y int) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.at(x, y)
+	if !ok {
+		return ""
+	}
+	line := string(plain(s.hist[p.Line]))
+	for _, m := range linkRE.FindAllStringIndex(line, -1) {
+		url := strings.TrimRight(line[m[0]:m[1]], ".,;:!?")
+		for len(url) > 0 && strings.ContainsRune(")]}", rune(url[len(url)-1])) &&
+			strings.Count(url, string(url[len(url)-1])) > strings.Count(url, map[byte]string{')': "(", ']': "[", '}': "{"}[url[len(url)-1]]) {
+			url = url[:len(url)-1]
+		}
+		start := utf8.RuneCountInString(line[:m[0]])
+		if p.Col >= start && p.Col < start+utf8.RuneCountInString(url) {
+			return url
+		}
+	}
+	return ""
 }
 
 // ContentRows is how many window rows show history now (rows 1..n; the block starts under them).

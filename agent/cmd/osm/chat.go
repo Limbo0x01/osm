@@ -1217,7 +1217,7 @@ func (c *chat) help(name string) {
 			"  the agent can hand a sub-task to a helper with its own context, e.g. \"have a helper enumerate the subdomains\"\n"+
 			"  Alt+Enter or \\ then Enter: new line · Esc or Ctrl-C stops a job · Up/Down: history\n"+
 			"  Ctrl+F: search the conversation · Alt+Up/Down: your previous/next message\n"+
-			"  click ● to open a tool's output, right click ● copies all of it · drag to select, right click copies; else it pastes")
+			"  click a link to open it in your browser · click ● to open a tool's output, right click ● copies all of it · drag to select, right click copies; else it pastes")
 	}
 }
 
@@ -2421,13 +2421,32 @@ func (c *chat) navView(dir int) {
 	c.redrawView(c.sel)
 }
 
-// clickView: a click on a view's button (● on its header, ▴ on its last line when open) toggles it; anywhere
-// else the left button starts a selection (dragging highlights, the right button copies).
+// openBrowser opens a link in the user's default browser; a variable so tests can stand in for it.
+var openBrowser = func(url string) error {
+	for _, cmd := range [][]string{{"xdg-open", url}, {"gio", "open", url}, {"sensible-browser", url}} {
+		if path, err := exec.LookPath(cmd[0]); err == nil {
+			return exec.Command(path, cmd[1:]...).Start()
+		}
+	}
+	return errors.New("no xdg-open found")
+}
+
+// clickView: a click on a link opens it in the browser; a click on a view's button (● on its header,
+// ▴ on its last line when open) toggles it; anywhere else the left button starts a selection
+// (dragging highlights, the right button copies).
 func (c *chat) clickView(x, y int) {
 	p, ok := c.scr.At(x, y)
 	c.scr.ClearSelection()
 	c.dragging = false
 	if !ok {
+		return
+	}
+	if url := c.scr.LinkAt(x, y); url != "" {
+		if err := openBrowser(url); err != nil {
+			c.notice = "could not open the link: " + err.Error()
+		} else {
+			c.notice = "opened in your browser: " + url
+		}
 		return
 	}
 	if hit := c.arrowAt(p); hit >= 0 {

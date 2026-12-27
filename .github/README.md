@@ -840,6 +840,7 @@ Names from other agents work too: `/reset` `/model` `/config` `/usage` `/todos` 
 | ↑ ↓ | your earlier messages |
 | Alt+↑ ↓ | jump between your messages in the conversation |
 | Ctrl+F | search everything, including hidden output |
+| click a link | open it in your browser |
 | click ▸ · Ctrl+O | open or close a command's output |
 | Ctrl+B · Ctrl+N | previous · next output |
 | drag · right-click | select · copy (right-click ▸ copies the whole output) |
