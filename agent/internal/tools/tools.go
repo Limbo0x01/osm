@@ -145,7 +145,7 @@ func (b Box) Run(ctx context.Context, argv ...string) (string, int) {
 	}
 	s := b.Limit(strings.TrimSpace(strings.ToValidUTF8(string(out.b), "\uFFFD")), out.lost)
 	if ctx.Err() == context.DeadlineExceeded {
-		return strings.TrimSpace(s + fmt.Sprintf("\n(command timed out after %ds and was killed)", int(b.Timeout.Seconds()))), code
+		return strings.TrimSpace(s + fmt.Sprintf("\n(command timed out after %ds and was killed. Many slow requests? Send them side by side with xargs -P 8, and print each answer at once: sed -u, grep --line-buffered)", int(b.Timeout.Seconds()))), code
 	}
 	if s == "" {
 		return fmt.Sprintf("(exit code %d, no output)", code), code
@@ -224,6 +224,7 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 		}
 		jail = append(jail, "--setenv", "BASH_FUNC_curl%%", "() { command curl"+h.String()+` "$@"; }`)
 	}
+	jail = append(jail, "--setenv", "PYTHONUNBUFFERED", "1") // or a script that runs out of time has printed nothing
 	for _, kv := range b.Env {
 		k, v, _ := strings.Cut(kv, "=")
 		jail = append(jail, "--setenv", k, v)

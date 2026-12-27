@@ -378,6 +378,16 @@ func TestShellRefusalNamesTheWayForAValue(t *testing.T) {
 	}
 }
 
+// A script that runs out of time has printed something by then, and the model should see it.
+func TestTimeoutKeepsWhatAScriptPrinted(t *testing.T) {
+	tl := newTools(t, false)
+	tl.Box.Timeout = 3 * time.Second
+	r := call(tl, "run_shell", map[string]string{"command": `python3 -c 'import time; print("the first answer"); time.sleep(30)' | cat`})
+	if !strings.HasPrefix(r.Out, "the first answer") || !strings.Contains(r.Out, "xargs -P") {
+		t.Fatal(r.Out)
+	}
+}
+
 func TestHTTPRequestNamesTheBodysType(t *testing.T) {
 	if NetJailWorks() != nil {
 		t.Skip("the network sandbox is not usable here")
