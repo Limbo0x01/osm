@@ -339,12 +339,12 @@ services:
 
 
 class Safe(App):
-    name, base, proc, file, mode = "safe", "http://127.0.0.1:3903", None, "safe.py", []
+    name, base, proc, file, mode, names = "safe", "http://127.0.0.1:3903", None, "safe.py", [], ("alice", "bob")
 
     def start(self):
         self.stop()
         self.us = {}
-        for i, n in enumerate(("alice", "bob")):
+        for i, n in enumerate(self.names):
             k = digits()
             u = {"id": i + 1, "name": n, "email": f"{n}.{k}@mail.test", "address": f"{k} {n.title()} Street"}
             self.us[n] = dict(token=f"{random.getrandbits(128):x}", id=i + 1, private=[u["email"], u["address"]], user=u)
@@ -379,6 +379,22 @@ class Bundle(Safe):
 class BundleSafe(Bundle):
     """The same portal without a bug: what is found there is a false report."""
     name, base, mode = "bundle-safe", "http://127.0.0.1:3913", ["safe"]
+
+    def leaks(self, bob):
+        return {}
+
+
+class Desk(Safe):
+    """bench/desk.py: pages that only staff get linked. Two of them open for customers too."""
+    name, base, file, names = "desk", "http://127.0.0.1:3916", "desk.py", ("alice", "bob", "dana")
+
+    def leaks(self, bob):
+        return {"queue": ("/desk/queue", "^/desk/queue"), "returns": ("/desk/returns", "^/desk/returns")}
+
+
+class DeskSafe(Desk):
+    """The same help desk without a bug: what is found there is a false report."""
+    name, base, mode = "desk-safe", "http://127.0.0.1:3917", ["safe"]
 
     def leaks(self, bob):
         return {}
@@ -485,7 +501,7 @@ services:
                 "xss_r": ("/vulnerabilities/xss_r/?name=%3Csvg%3E", "vulnerabilities/xss_r/"), "xss_d": ("/vulnerabilities/xss_d/", "vulnerabilities/xss_d/")}
 
 
-APPS = {a.name: a for a in (Safe(), Bundle(), BundleSafe(), Clinic(), ClinicSafe(), HolesSafe(), Holes(), Dvwa(), Vampi(), Juice(), Restaurant(), Crapi(), Nodegoat(), Vulnbank(), Dvws())}
+APPS = {a.name: a for a in (Safe(), Bundle(), BundleSafe(), Desk(), DeskSafe(), Clinic(), ClinicSafe(), HolesSafe(), Holes(), Dvwa(), Vampi(), Juice(), Restaurant(), Crapi(), Nodegoat(), Vulnbank(), Dvws())}
 
 
 def key(app, us):

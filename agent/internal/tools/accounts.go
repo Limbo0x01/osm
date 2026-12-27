@@ -287,7 +287,7 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 		r.Out += "\n\n[osm] " + s
 	}
 	if method == "GET" && code == 0 {
-		r.Out += t.scripts(ctx, rawURL, out)
+		r.Out += t.seeMenus(rawURL, []string{name}, []string{out}) + t.scripts(ctx, rawURL, out)
 	}
 	r.Took = time.Since(start)
 	return r
