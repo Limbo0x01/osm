@@ -179,6 +179,7 @@ func TestLookAsksForNoWholeList(t *testing.T) {
 		fmt.Fprint(w, `[{"email":"stranger@private.test"}]`)
 	})
 	tl.Plan, tl.Extra = true, &Extra{Look: true}
+	tl.Extra.Guess = true
 	out := call(tl, "request_as", map[string]string{"account": "anonymous", "method": "GET", "url": u + "/api/{common}"}).Out
 	if gets.Load() != 0 || !strings.Contains(out, "/api/users/all  anonymous 200") || !strings.Contains(out, "only headers") || strings.Contains(out, "stranger@") {
 		t.Errorf("%d GETs\n%s", gets.Load(), out)

@@ -173,7 +173,7 @@ func (c *chat) deleteWorkspace(name string) {
 // useTarget hands the open workspace's settings to the tools.
 func (c *chat) useTarget() {
 	e, t := c.extra, c.cfg.Target
-	e.Accounts, e.Headers, e.Rate, e.Callback, e.OneBug, e.Done = t.Accounts, t.Headers, t.Rate, t.Callback, t.OneBug, maps.Clone(t.Done)
+	e.Accounts, e.Headers, e.Rate, e.Callback, e.OneBug, e.Guess, e.Done = t.Accounts, t.Headers, t.Rate, t.Callback, t.OneBug, t.Guess, maps.Clone(t.Done)
 	e.Memory = c.cfg.NotesFile(c.o.CfgPath)
 }
 

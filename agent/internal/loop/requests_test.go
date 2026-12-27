@@ -54,7 +54,7 @@ func TestWhatAHuntLeftOpen(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, rec)
 		}
 	}
-	if record(nil) != "" || reminder(nil) != "" {
+	if record(nil) != "" || reminder(nil, true) != "" {
 		t.Error("nothing requested, nothing to say")
 	}
 }
@@ -95,7 +95,7 @@ func TestReminderNamesUntriedStaffLists(t *testing.T) {
 	}
 	execs := []blackboard.Exec{x("GET http://h/shop/api/v2/items as all", "http://h/shop/api/v2/items  alice 200, bob 200"),
 		x("GET http://h/gone/api/items as all", "http://h/gone/api/items  alice 404, bob 404")}
-	if got := unguessed(execs); len(got) != 1 || got[0] != "http://h/shop/api/{common}" || !strings.Contains(reminder(execs), got[0]) {
+	if got := unguessed(execs); len(got) != 1 || got[0] != "http://h/shop/api/{common}" || !strings.Contains(reminder(execs, true), got[0]) || strings.Contains(reminder(execs, false), got[0]) {
 		t.Fatalf("%q", got)
 	}
 	if got := unguessed(append(execs, x("GET http://h/shop/api/{common} as all", ""))); len(got) != 0 {

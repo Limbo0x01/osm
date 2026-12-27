@@ -463,7 +463,7 @@ def hunt(exe, app, us, leaks, out, a):
     accounts.touch(0o600)
     accounts.write_text(json.dumps({n: {"headers": login(u["token"]), "private": u["private"]} for n, u in us.items() if u}))
     cmd = [exe, "-url", app.base, "-accounts", accounts, "-scope", "127.0.0.1", "-endpoint", a.endpoint, "-model", a.model, "-out", out,
-           "-max-steps", "40", "-max-calls", "120", "-ctx", "32768", *([] if a.think else ["-no-think"]), *(["-agents"] if a.agents else []), *(["-desc", app.desc] if app.desc else [])]
+           *(["-guess"] if "-guess" in subprocess.run([exe, "-h"], capture_output=True, text=True).stderr else []), "-max-steps", "40", "-max-calls", "120", "-ctx", "32768", *([] if a.think else ["-no-think"]), *(["-agents"] if a.agents else []), *(["-desc", app.desc] if app.desc else [])]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
         stdout, log = r.stdout, r.stderr

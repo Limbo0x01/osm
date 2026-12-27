@@ -146,6 +146,12 @@ const accessHow = "Look for access-control bugs: an account that can read anothe
 	"account all, which shows who can read what and proves each leak; for plain numbers use a range such as {1-20}, and " +
 	"for other ids those seen in earlier answers. "
 
+// groundDone: the same for a hunt in which osm makes the first requests itself (loop.Config.Start).
+const groundDone = "Look for access-control bugs: an account that can read another account's private data. osm made the first requests " +
+	"itself: the first result holds what each account got. Go on from there: addresses that take an id or a parameter, and what the answers " +
+	"name. As account all, request_as shows who can read what and proves each leak; for plain numbers use a range such as {1-20}, and " +
+	"for other ids those seen in earlier answers. "
+
 func huntTask(url, desc string, as map[string]tools.Account) string {
 	names := make([]string, 0, len(as))
 	for n := range as {
@@ -155,9 +161,9 @@ func huntTask(url, desc string, as map[string]tools.Account) string {
 	if desc = strings.TrimSpace(desc); desc != "" {
 		desc += "\n"
 	}
-	access := accessHow
+	access := groundDone
 	if tools.ProofTalk.MatchString(desc) && !accessTalk.MatchString(desc) { // both don't fit in one run
-		access = "Start with request_as on the start page: osm lists the API addresses in its scripts. "
+		access = "osm made the first requests itself: the first result holds the pages, API addresses and forms it saw. "
 	}
 	return fmt.Sprintf("Bug hunt on the web app at %s. You have test accounts on it: %s.\n%s"+access+
 		"Several calls fit in one reply. Only what osm proves is a finding. Send every logged-in request with request_as, and use only these "+

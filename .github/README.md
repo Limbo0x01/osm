@@ -640,6 +640,14 @@ the app's API description says so (`/setup`: "Creates the database") or its link
 application, in later sessions too, and it reads a range of ids one by one up to the first leak. Found one by hand?
 `/rules done shop.test IDOR in orders`. `/rules` lists the finished ones, and `/rules clear` forgets them.
 
+**The first requests are osm's own.** A hunt from the command line (`-url` with `-accounts`) doesn't wait for the model to go through a list:
+before its first step osm opens the start page as every account, crawls the app as one, and asks as every account for each read-only
+address it saw, up to 40. An address that takes an id gets one from that account's own answers. Leaks found that way are proven like any
+other. The model starts from the result, and before it ends osm asks for what came up since. Addresses that change something by their name are left alone.
+
+**Guessing is off.** `/rules guess` (or `-guess` for one run) lets osm ask for usual addresses that nothing links to: the API's
+description (`/openapi.json` and the like) and lists for staff (`/api/admin/users`). Many programs don't want that, so allow it per target.
+
 **Apps built from many small scripts:** `crawl` opens the app in your Chrome or Chromium, logged in as a test account, follows
 up to 15 links and lists every address the app asks for, its forms, and what its scripts name. It only reads: anything but a
 GET is held back and listed, it clicks nothing, and it keeps to your rate and headers. An app that keeps its login in

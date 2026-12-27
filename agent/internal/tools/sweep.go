@@ -42,9 +42,14 @@ var (
 	pathRE  = regexp.MustCompile(`(?:https?://[\w.:-]+)?/?[A-Za-z_][\w-]*(?:/(?:[\w.-]|\$?\{[\w.]+\}|<\w+>|:\w+)+)+`)
 	apiRE   = regexp.MustCompile(`(^|/)(api|rest|graphql|v\d+)(/|$)`)
 	assetRE = regexp.MustCompile(`(?i)\.(js|css|map|png|jpe?g|svg|gif|ico|woff2?|html?|py|txt|md)$`)
+	// "/api/orders/" + id
+	takesRE = regexp.MustCompile("[\"'`]((?:https?://[\\w.:-]+)?/?(?:[\\w.-]+/)*(?:api|rest|v\\d+)/[\\w./-]*\\w)/[\"'`]\\s*(?:\\+|\\.concat|,)")
 	// headers that say nothing about the app
 	dullRE = regexp.MustCompile(`(?i)^(date|connection|keep-alive|transfer-encoding|content-length|vary|etag|age|expires|pragma|cache-control|accept-ranges|last-modified|strict-transport-security|referrer-policy|permissions-policy|x-frame-options|x-content-type-options|x-xss-protection|x-dns-prefetch-control|x-download-options|x-permitted-cross-domain-policies|cross-origin-\S+|origin-agent-cluster|feature-policy|x-recruiting):`)
 )
+
+// TakesID names, in what osm says about a page's scripts, the addresses that end with an id.
+const TakesID = "an id goes behind these"
 
 // APIPaths: the API-like addresses in s, as written, each once.
 func APIPaths(s string) []string {
@@ -135,6 +140,9 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	}
 	if t.Extra.Look && len(t.accountNames()) == 0 && rangeRE.MatchString(rawURL) { // without own accounts every record found is a stranger's
 		return refuse("a read-only hunt never walks through ids: they are other people's records. Send one that can't exist, such as OSM-NOT-REAL-0")
+	}
+	if strings.Contains(rawURL, Common) && !t.Extra.Guess {
+		return refuse("guessing addresses that nothing links to is off. Only the user can allow it for this target, with /rules guess")
 	}
 	urls, err := expand(rawURL)
 	if err != nil {
@@ -362,6 +370,9 @@ func foldCommon(urls []string, outs [][]string, lines []string) []string {
 	return out
 }
 
+// Described starts what osm says of an OpenAPI or Swagger description.
+const Described = "Every address in this API description"
+
 // changesRE: a description or an operation's name that starts with such a word: "Creates and populates the database".
 var changesRE = regexp.MustCompile(`(?i:^\W*` + drasticWord + `)(?:(?:s|es)?\b|_|[A-Z])`)
 
@@ -412,7 +423,7 @@ func spec(out string) (text string, acts []string) {
 		}
 		return strings.Join(l, "\n")
 	}
-	return "\n\n[osm] Every address in this API description, so there is no need to parse it.\nGET:\n" + list(gets) + "\nThese change something:\n" + list(others), acts
+	return "\n\n[osm] " + Described + ", so there is no need to parse it.\nGET:\n" + list(gets) + "\nThese change something:\n" + list(others), acts
 }
 
 // scripts lists the API addresses in an API description or in a page's scripts, each once per agent and fetched once per
@@ -587,5 +598,6 @@ func scriptText(name, js string, paths []string) string {
 	}
 	few(prefixRE, "if an address gives 404, put one of these in front of it")
 	few(paramRE, "query parameters there")
+	few(takesRE, TakesID)
 	return text
 }

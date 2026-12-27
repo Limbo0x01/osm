@@ -346,6 +346,12 @@ func (c *chat) rules(arg string) {
 		c.save(func(f *config.Config) { f.Callback = cb })
 	case "onebug":
 		c.save(func(f *config.Config) { f.OneBug = true })
+	case "guess":
+		if rest != "" && rest != "off" {
+			c.say(term.Red, "usage: /rules guess [off]")
+			return
+		}
+		c.save(func(f *config.Config) { f.Guess = rest == "" })
 	case "done": // found by hand
 		host, bug, _ := strings.Cut(rest, " ")
 		if host == "" || strings.Contains(host, "/") {
@@ -356,17 +362,17 @@ func (c *chat) rules(arg string) {
 		saveDone(c.o.CfgPath)(strings.ToLower(host), cmp.Or(bug, "found by hand"))
 	case "clear":
 		c.save(func(f *config.Config) {
-			f.Headers, f.Rate, f.Callback, f.OneBug, f.Done, f.Notes = nil, 0, tools.Callback{}, false, nil, nil
+			f.Headers, f.Rate, f.Callback, f.OneBug, f.Guess, f.Done, f.Notes = nil, 0, tools.Callback{}, false, false, nil, nil
 		})
 	default:
-		c.say(term.Red, "usage: /rules [header NAME: VALUE | rate N | note TEXT | onebug | done HOST BUG | callback IP:PORT [URL] | clear]")
+		c.say(term.Red, "usage: /rules [header NAME: VALUE | rate N | note TEXT | onebug | guess [off] | done HOST BUG | callback IP:PORT [URL] | clear]")
 		return
 	}
 	if f, err := config.Load(c.o.CfgPath); err == nil { // a hunt saves what it found there
 		c.cfg.Done = f.Done
 	}
 	c.useTarget()
-	if len(c.cfg.Headers) == 0 && c.cfg.Rate == 0 && !c.cfg.OneBug && len(c.cfg.Notes) == 0 && c.cfg.Callback == (tools.Callback{}) {
+	if len(c.cfg.Headers) == 0 && c.cfg.Rate == 0 && !c.cfg.OneBug && !c.cfg.Guess && len(c.cfg.Notes) == 0 && c.cfg.Callback == (tools.Callback{}) {
 		c.say(term.Dim, "no program rules. Many programs ask for them: /rules header X-Bug-Bounty: your-name, /rules rate 5")
 		return
 	}
@@ -381,6 +387,9 @@ func (c *chat) rules(arg string) {
 	}
 	if c.cfg.OneBug {
 		c.say(term.Plain, "  testing of an application stops at its first proven bug")
+	}
+	if c.cfg.Guess {
+		c.say(term.Plain, "  osm may ask for usual addresses that nothing links to")
 	}
 	var done []string
 	for h, bug := range c.cfg.Done {

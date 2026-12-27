@@ -39,6 +39,7 @@ type Config struct {
 	AtOnce      int                               // helpers working at the same time; 0 = 4
 	Inbox       func() []string                   // what the user typed since the last step, for the model to see now; nil = none
 	Helper      bool                              // a helper: told when its limits are near, so that it reports in time
+	Start       string                            // a hunt's start page: osm makes the first requests itself; "" = the model does
 	NoFlagCheck bool                              // not a flag job (a chat message about something else): no push-back, only found flags reported
 }
 
@@ -201,7 +202,11 @@ func (e *Engine) attempt(ctx context.Context, resumed bool) (answer, stop string
 	if resumed { // the chat is gone; the blackboard is the memory
 		task += "\n\n" + e.State.Summary(summaryChars)
 	}
-	_, answer, stop, err = e.Turn(ctx, []model.Msg{{Role: "user", Content: task}})
+	msgs := []model.Msg{{Role: "user", Content: task}}
+	if e.Cfg.Start != "" && !resumed {
+		msgs = append(msgs, e.groundwork(ctx)...)
+	}
+	_, answer, stop, err = e.Turn(ctx, msgs)
 	return answer, stop, err
 }
 
@@ -261,7 +266,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 		}
 		if left := e.Cfg.MaxSteps - step; !e.Cfg.Helper && !look && !told && (left <= huntSteps || e.Sup.CallsLeft() <= reconNear && investigated(st.Log()[from:]) >= reconCalls) && len(e.Tools.Stopped()) == 0 && e.hunted(st.Log()[from:]) {
 			told = true
-			if r := e.openWork(st.Log()[from:]); r != "" { // while there are steps left to act on it
+			if r := e.openWork(ctx, st.Log()[from:]); r != "" { // while there are steps left to act on it
 				msgs = append(msgs, model.Msg{Role: "user", Content: fmt.Sprintf("About %d replies and %d tool calls are left. ", left, e.Sup.CallsLeft()) + r})
 			}
 		}
@@ -373,7 +378,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 			}
 			if log := st.Log(); !e.Cfg.Helper && !told && len(e.Tools.Stopped()) == 0 && e.hunted(log[from:]) {
 				told = true
-				if r := e.openWork(log[from:]); r != "" {
+				if r := e.openWork(ctx, log[from:]); r != "" {
 					e.Gate(m.Content, st.Task)
 					e.note("[agent] not finished: something worth a look is still open")
 					msgs = append(msgs, model.Msg{Role: "user", Content: r})
@@ -445,9 +450,19 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 }
 
 // openWork: what a hunt, or an investigation, would leave open if it ended now; "" for nothing.
-func (e *Engine) openWork(execs []blackboard.Exec) string {
+func (e *Engine) openWork(ctx context.Context, execs []blackboard.Exec) string {
 	if investigated(execs) < reconCalls {
-		return reminder(e.State.Log())
+		done := ""
+		if from := len(e.State.Log()); e.Cfg.Start != "" && e.askDue(ctx, groundCalls/2) > 0 {
+			if d := digest(e.State.Log(), from, false); d != "" {
+				done = "[osm] osm asked for what was left, as every account.\n" + d + "\n"
+			}
+		}
+		r := reminder(e.State.Log(), e.Tools.Extra != nil && e.Tools.Extra.Guess)
+		if done != "" && r == "" {
+			r = "Look at what is new there, then give your full final answer."
+		}
+		return done + r
 	}
 	ls, more := e.Tools.ReconOpen(reconWorth, 6)
 	if len(ls) == 0 {
@@ -486,7 +501,7 @@ func investigated(execs []blackboard.Exec) (n int) {
 
 // hunted: these calls were a hunt with the test accounts or an investigation, not one quick check.
 func (e *Engine) hunted(execs []blackboard.Exec) bool {
-	if investigated(execs) >= reconCalls {
+	if investigated(execs) >= reconCalls || e.Cfg.Start != "" {
 		return true
 	}
 	n := 0

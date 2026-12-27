@@ -243,6 +243,7 @@ func run() int {
 	review := flag.String("review", "", "read the source code in this folder for security bugs, changing nothing; -desc says what to look at or what the program excludes")
 	graphOf := flag.String("graph", "", "show the recon map of this target as a graph, in a window or the browser, while it grows, until Ctrl-C")
 	reconFor := flag.String("recon", "", "do recon on a domain, AS number or company name: public sources, and the target itself only as far as an explicit -scope allows")
+	guess := flag.Bool("guess", false, "ask for usual addresses that nothing links to, such as API descriptions and staff lists (/rules guess in the chat)")
 	allowChanges := flag.Bool("allow-changes", false, "with -accounts: let osm prove write bugs by changing one harmless text field of a test account and putting it back")
 	goal := flag.String("goal", "", "work in rounds until this goal is reached, in the current folder; model and scope come from the chat's settings unless given")
 	rounds := flag.Int("rounds", goalRounds, "with -goal: the most rounds")
@@ -536,7 +537,7 @@ func run() int {
 		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: net, Timeout: *timeout},
 		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"), Knowledge: filepath.Join(home, ".osm", "knowledge"),
 			Memory: cfg.NotesFile(filepath.Join(home, ".osm", "config.json")), MCP: map[string]mcp.Server{}, Accounts: accounts,
-			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: cfg.Done,
+			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Guess: cfg.Guess || *guess, Done: cfg.Done,
 			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}
 	tl.Plan, tl.Extra.Look, tl.Extra.NoWrites = *look, *look, accounts != nil && !*allowChanges
 	if *review != "" {
@@ -590,6 +591,9 @@ func run() int {
 		}
 		if accounts != nil || *reconFor != "" || *review != "" { // a hunt: no flag to push for, and a clean app has nothing to retry for
 			eng.Cfg.NoFlagCheck, eng.Cfg.Attempts = true, 1
+		}
+		if accounts != nil {
+			eng.Cfg.Start = *url
 		}
 		if *review != "" { // the report is one reply
 			eng.Cfg.Reply = min(8192, *ctxSize/4)

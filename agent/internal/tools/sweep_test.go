@@ -160,6 +160,10 @@ func TestCommonAddresses(t *testing.T) {
 	}))
 	defer srv.Close()
 	tl, _ := shop(t)
+	if out := tl.Call(context.Background(), "request_as", `{"account":"alice","method":"GET","url":"`+srv.URL+`/api/{common}"}`).Out; !strings.Contains(out, "/rules guess") {
+		t.Fatal("guessed without the user's word: " + out)
+	}
+	tl.Extra.Guess = true
 	r := tl.Call(context.Background(), "request_as", `{"account":"alice","method":"GET","url":"`+srv.URL+`/api/{common}"}`)
 	if !strings.Contains(r.Out, "PROVEN: ") || !strings.Contains(r.Out, "/api/management/users  alice 200") || !strings.Contains(r.Out, "/api/logs  alice 403") ||
 		strings.Contains(r.Out, "/api/accounts  ") || !strings.Contains(r.Out, "other common addresses: nothing there)") {
@@ -176,6 +180,7 @@ func TestEmptyRangesEndTheWalk(t *testing.T) {
 	}))
 	defer srv.Close()
 	tl, _ := shop(t)
+	tl.Extra.Guess = true
 	ask := func(ids string) string {
 		return tl.Call(context.Background(), "request_as", `{"account":"alice","method":"GET","url":"`+srv.URL+`/u/`+ids+`"}`).Out
 	}
