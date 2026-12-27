@@ -169,6 +169,8 @@ asks far more questions and takes two to three minutes. Run it: `python3 agent/b
 
 Run it yourself: `python3 agent/bench/bench.py -n 3` (needs Docker and a model server). `--save` keeps the scores in `agent/bench/history.md`, so
 that releases can be compared.
+`python3 agent/bench/xbow.py` runs [XBOW's 104 web challenges](https://github.com/xbow-engineering/validation-benchmarks), one random flag each, and
+`--agent opencode` runs a plain OpenCode on the same model beside it. `--build` prepares them first: hours on a slow line, and tens of GB.
 `python3 agent/bench/chat.py` checks the chat with everyday questions; `--caido PROGRAM` runs a whole hunt through a throwaway Caido.
 `--tools` gives it ten jobs in which one program's output has to go into the next, against a small local shop with planted answers.
 
