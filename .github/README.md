@@ -745,7 +745,7 @@ job's tools instead, and it takes the model's place. Scope, sandbox, call limits
 cat > job.json <<'EOF'
 {"mcpServers": {"osm": {"command": "osm", "args": ["-mcp", "-url", "http://127.0.0.1:8000", "-scope", "127.0.0.1", "-accounts", "accounts.json"]}}}
 EOF
-claude --strict-mcp-config --mcp-config job.json --tools "" --allowedTools mcp__osm "Do the job osm gives you: call its job tool first, and end with its answer tool."
+claude "Do the job osm gives you: call its job tool first, and end with its answer tool." --strict-mcp-config --mcp-config job.json --tools "" --allowedTools mcp__osm
 ```
 
 - `--tools ""` takes Claude Code's own shell and file tools away. Leave it out and Claude can also work past osm's scope and sandbox.
