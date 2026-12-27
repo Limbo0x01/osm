@@ -605,9 +605,10 @@ Ask "find SQL injection on http://127.0.0.1:8000". The model says where a value 
 every payload itself, so none of them reads data, changes anything or runs more than a multiplication or a wait. One proof takes up to 45
 requests at your `/rules rate`.
 - **SQL**: six conditions in a row, true and false in turn and with new numbers each time, must decide what the page shows. Blind ones
-  are timed: 4 seconds, 0, 6, 0 and 4 again. Checked on MariaDB, PostgreSQL and SQLite.
+  are timed: 4 seconds, 0, 6, 0 and 4 again. In a sort order (`?sort=name`) a false condition makes the query fail. Checked on MariaDB, MySQL,
+  PostgreSQL and SQLite.
 - "Not proven" doesn't mean safe: a filter may stand in the way, or the value may go into a part of the query osm doesn't try, such as a
-  sort order. What the model finds by hand there is a lead.
+  table's name. What the model finds by hand there is a lead.
 
 ### Prove XSS and SSRF
 
