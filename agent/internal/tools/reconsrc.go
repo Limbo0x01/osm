@@ -55,7 +55,7 @@ func (a *answer) name(m *recon.Map, from, rel, n, note string) {
 var reconSources = map[string]func(*Tools, context.Context, *recon.Map, string) answer{
 	"asn": (*Tools).srcASN, "related": (*Tools).srcRelated, "ranges": (*Tools).srcRanges, "dns": (*Tools).srcDNS,
 	"certs": (*Tools).srcCerts, "subdomains": (*Tools).srcSubdomains, "ports": (*Tools).srcPorts,
-	"tenant": (*Tools).srcTenant, "github": (*Tools).srcGitHub,
+	"tenant": (*Tools).srcTenant, "github": (*Tools).srcGitHub, "archive": (*Tools).srcArchive,
 }
 
 const (
@@ -187,8 +187,12 @@ func reconOne(m *recon.Map, source, about string) (q, why string) {
 		if kind != "domain" && kind != "host" {
 			return "", "github takes a domain, a host name, or a repo from the map"
 		}
+	case "archive":
+		if kind != "domain" && kind != "host" {
+			return "", "archive takes a domain or a host name"
+		}
 	}
-	if source == "github" {
+	if source == "github" || source == "archive" {
 		if _, ok := m.Get(one); !ok && !m.Ours(one) && !m.Known(recon.Apex(one)) {
 			return "", one + " is not in the map and not under a domain in it: look up certs of " + recon.Apex(one) + " first, which tells whether it exists"
 		}
