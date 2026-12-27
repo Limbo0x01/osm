@@ -99,6 +99,12 @@ see [`agent/skills`](../agent/skills)). Those it reports as leads for you to con
 **It picks the playbook itself.** Ask for "sqli in the search" and the steps come with your question. When an answer shows something
 (a database error, a GraphQL endpoint, a parameter that names a file), osm tells the model which playbook that is.
 
+**It knows your tools for CTFs.** With a CTF playbook, or when the files of a challenge call for it (a program, a capture, a picture, an `.apk`,
+crypto code), the model gets commands for the programs you have, and only for those: gdb with pwndbg, checksec, ROPgadget, ropper, one_gadget, patchelf,
+seccomp-tools, Ghidra (C code, without its window), radare2, angr with z3, jadx, apktool, ILSpy, SageMath, hashcat, binwalk, foremost, tshark, exiftool, zsteg, stegseek,
+Volatility 3, jwt_tool, dalfox and more. A test runs every one of these commands on a sample inside the sandbox, as far as the program is installed. `/tools` shows which you have, `/install-tools ctf` gets most of the
+others and says where the rest is. The model can also type into a program while it runs: `gdb`, `nc HOST PORT`, a shell, a game.
+
 **A knowledge base, searched offline.** The model looks things up instead of trusting its memory: every file of the playbooks, the
 CVEs nuclei has templates for, and whatever you put in `~/.osm/knowledge` (`.md`, `.txt`, or `.jsonl` with a `text` per line; a link
 to a folder or file elsewhere works). A CVE id is also looked up at cve.org, which gets the id and nothing else.
@@ -216,7 +222,7 @@ cd osm/agent
 rule bubblewrap needs there; this affects only bubblewrap. Then it builds osm and its [graph](#the-graph) (for which it installs a C++ compiler, cmake and SQLite if they're missing), links osm as `~/.local/bin/osm` (and, if that folder is not on your `PATH`, as on Kali, in `/usr/local/bin` too, so that `osm` works at once) and
 copies the bundled playbooks to `~/.osm/skills` and lessons to `~/.osm/lessons`, never over one you already have. It asks for sudo only for the system-wide parts, and it is safe to run again.
 If you have Claude Code, it also adds osm there as an MCP server, once, so that Claude can [guide osm](#let-claude-code-guide-osm). To undo that: `claude mcp remove --scope user osm`.
-At the end it offers to install the programs [recon](#recon) uses (subfinder, BBOT, Amass, naabu, nmap) if you miss some. `osm -install-tools` does that later.
+At the end it offers to install the programs [recon](#recon) uses (subfinder, BBOT, Amass, naabu, nmap) if you miss some. `osm -install-tools` does that later, and `osm -install-tools ctf` gets those for CTFs.
 
 <details>
 <summary>Or by hand</summary>
@@ -813,7 +819,7 @@ typo.
 | `/caido` | connect to Caido, use one of its scopes |
 | `/update` | install the newest version of osm |
 | `/tasks`, `/findings` | the agent's task list; the flags it proved (✓) or couldn't (✗) and the files it wrote |
-| `/tools`, `/install-tools`, `/update-tools` | what the agent can use; install what is missing; update it |
+| `/tools`, `/install-tools [all, ctf, NAME]`, `/update-tools` | what the agent can use; install what is missing; update it |
 | `/status`, `/doctor` | where things stand; check the setup (model, key, sandbox, tools) |
 | `/context`, `/cost`, `/compact` | what fills the context, tokens used, shrink the history now (keeps only what was said) |
 | `/copy`, `/clip`, `/export [file]` | copy the last answer, show the last copy, save the session as markdown |
@@ -874,10 +880,10 @@ Caido you connected in the chat. `osm -h` lists every flag. An accounts file: `{
 ## Safety: what the agent can and can't touch
 
 - **Files.** Every command runs in bubblewrap: the whole filesystem is read-only, and your home folder, `/media`,
-  `/mnt` and `/run` are hidden (except the folders on your `PATH`, so your tools still work). The agent can write
+  `/mnt` and `/run` are hidden (except the folders on your `PATH` and those your tools there are installed in, so they still work; these stay read-only). The agent can write
   only to the work folder and its own scratch home, a fresh one per conversation (`~/.osm_ctf_home/out/<time>`). `/tmp` is private.
-- **Environment.** Commands start with a clean environment, so your API keys aren't in it. They have no terminal
-  to read your keys or write escape codes to, and they can't see your other processes.
+- **Environment.** Commands start with a clean environment, so your API keys aren't in it. They can't reach your
+  terminal, to read your keys or write escape codes to it (a program the model types into gets one of its own), and they can't see your other processes.
 - **Limits.** Each command gets 4 GB of memory, 2 GB per file, and a 60 s timeout (`-timeout`). Long scans go to
   background jobs instead.
 - **Network.** Off until the conversation names a URL, address or host inside your scope; then on for that
