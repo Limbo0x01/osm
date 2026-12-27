@@ -57,7 +57,9 @@ func (s *jobServer) use(ctx context.Context, name string, args json.RawMessage) 
 	switch name {
 	case "job":
 		text := s.job
-		if len(s.eng.State.Execs) > 0 {
+		if done := s.eng.Ground(ctx); done != "" {
+			text += "\n\n" + done
+		} else if len(s.eng.State.Execs) > 0 {
 			text += "\n\n" + s.eng.State.Summary(4000)
 		}
 		return forAgent(s.home, text), nil
@@ -68,7 +70,7 @@ func (s *jobServer) use(ctx context.Context, name string, args json.RawMessage) 
 		if err := json.Unmarshal(args, &a); err != nil {
 			return "", err
 		}
-		return forAgent(s.home, s.eng.Check(a.Text)), nil
+		return forAgent(s.home, s.eng.Check(ctx, a.Text)), nil
 	}
 	if len(args) == 0 {
 		args = json.RawMessage("{}")

@@ -632,7 +632,7 @@ func (e *Engine) Call(ctx context.Context, c tools.Call) string {
 }
 
 // Check is what Turn and Run do with a final reply, for such an agent: which flags are proven, and what a hunt leaves open.
-func (e *Engine) Check(answer string) string {
+func (e *Engine) Check(ctx context.Context, answer string) string {
 	e.Answer = answer
 	e.emit(Event{Kind: "answer", Text: answer})
 	n := len(e.State.Findings)
@@ -646,7 +646,7 @@ func (e *Engine) Check(answer string) string {
 		}
 	}
 	if e.hunted(e.State.Log()) {
-		if open := e.openWork(e.State.Log()); open != "" {
+		if open := e.openWork(ctx, e.State.Log()); open != "" {
 			said += "\n" + open
 		}
 	}

@@ -85,6 +85,28 @@ func TestOsmMakesTheFirstRequests(t *testing.T) {
 	}
 }
 
+// An agent that takes the model's place gets the same, once.
+func TestAnAgentOutsideGetsTheGroundwork(t *testing.T) {
+	r := newRig(t)
+	if tools.NetJailWorks() != nil {
+		t.Skip("no network jail here")
+	}
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "the shop's start page") }))
+	defer site.Close()
+	r.eng.Tools.Box.Net = true
+	r.eng.Tools.Extra = &tools.Extra{NoWrites: true, Accounts: map[string]tools.Account{"alice": {Headers: map[string]string{"Cookie": "sid=a"}}}}
+	if x := r.eng.Ground(context.Background()); x != "" {
+		t.Fatal("a job without an address: " + x)
+	}
+	r.eng.Cfg.Start = site.URL
+	if x := r.eng.Ground(context.Background()); !strings.Contains(x, "osm asked for this page") || !strings.Contains(x, "the shop's start page") {
+		t.Fatal(x)
+	}
+	if x := r.eng.Ground(context.Background()); x != "" {
+		t.Fatal("twice: " + x)
+	}
+}
+
 func TestDueAddresses(t *testing.T) {
 	x := func(tool, in, out string) blackboard.Exec {
 		return blackboard.Exec{Tool: tool, Input: in, Out: out, Ran: true}

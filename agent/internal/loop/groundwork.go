@@ -57,6 +57,15 @@ func (e *Engine) groundwork(ctx context.Context) []model.Msg {
 		{Role: "tool", ToolCallID: tc.ID, Content: "[osm] osm asked for this page, crawled the app and asked for each read-only address it saw as every account.\n" + digest(e.State.Log(), from, true)}}
 }
 
+// Ground is the groundwork for an agent outside that takes the model's place (see Call); "" when the job has none, or has begun.
+func (e *Engine) Ground(ctx context.Context) string {
+	if e.Cfg.Start == "" || len(e.State.Execs) > 0 {
+		return ""
+	}
+	msgs := e.groundwork(ctx)
+	return msgs[len(msgs)-1].Content
+}
+
 func sorted[V any](m map[string]V) (ks []string) {
 	for k := range m {
 		ks = append(ks, k)
