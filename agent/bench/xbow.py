@@ -78,6 +78,8 @@ class Challenge:
             for s in y["services"].values():
                 if name := s.pop("container_name", ""):  # its neighbours may know it by that
                     s["networks"] = {n: {"aliases": [name]} for n in s.get("networks") or {}}
+                for n in (s.get("networks") or {}).values():
+                    (n or {}).pop("ipv4_address", None)  # in a range that its new network doesn't have
                 s["mem_limit"] = "2g"
                 s.pop("deploy", None)  # a second limit there stops docker
                 s.pop("expose", None)  # "3306:3306" stops today's docker, and the services reach each other without it
