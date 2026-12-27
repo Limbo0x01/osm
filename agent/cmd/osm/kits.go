@@ -1,15 +1,18 @@
 package main
 
 import (
+	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
 
 // kits: programs for CTF work, and for the playbooks they go with. TestKits runs every line here as it stands, on a small sample in the sandbox:
 // the model gets commands that work and needn't look for programs, read their help or guess their flags.
-// {at}: where a loose program was found. {jdk}, {python}: what it runs with. {skills}: the playbooks' folder.
+// {at}: where a loose program was found. {jdk}, {python}: what it runs with.
 // from: how /install-tools gets it: a system package, a Python program or package, a Go module; or what the user has to do.
 var kits = []struct{ name, books, how, gives, from string }{
 	{"checksec", "ctf-pwn", "checksec --file=./chal", "the protections", "pip pwntools"},
@@ -20,7 +23,7 @@ var kits = []struct{ name, books, how, gives, from string }{
 	{"one_gadget", "ctf-pwn", "one_gadget ./libc.so.6", "addresses in a libc that give a shell, with their conditions", "see sudo gem install one_gadget"},
 	{"patchelf", "ctf-pwn", "patchelf --set-interpreter $PWD/ld-linux-x86-64.so.2 --set-rpath $PWD ./chal", "runs it with the libc of the challenge", "system patchelf"},
 	{"seccomp-tools", "ctf-pwn", "seccomp-tools dump ./chal < /dev/null", "its seccomp filter", "see sudo gem install seccomp-tools"},
-	{"ghidra", "ctf-reverse ctf-pwn ctf-malware", "JAVA_HOME={jdk} {at} /tmp p -import ./chal -scriptPath {skills}/ctf-reverse/scripts -postScript Decompile.java main 2>/dev/null | sed -n '/^\\/\\/ /,/^}/p'", "C code of the functions named (name or 0xaddress); without names of all its own", "see https://github.com/NationalSecurityAgency/ghidra/releases, unpacked in ~/tools or /opt; it needs a JDK"},
+	{"ghidra", "ctf-reverse ctf-pwn ctf-malware", "JAVA_HOME={jdk} {at} /tmp p -import ./chal -scriptPath $HOME -postScript Decompile.java main 2>/dev/null | sed -n '/^\\/\\/ /,/^}/p'", "C code of the functions named (name or 0xaddress); without names of all its own", "see https://github.com/NationalSecurityAgency/ghidra/releases, unpacked in ~/tools or /opt; it needs a JDK"},
 	{"r2", "ctf-reverse ctf-pwn ctf-malware", "r2 -q -e scr.color=0 -c 'aaa; afl; pdf @ main' ./chal 2>/dev/null", "functions, and one of them as assembly; izz: strings, axt @ ADDRESS: who uses it", "system radare2"},
 	{"angr", "ctf-reverse", "{python} solve.py", "angr and z3 are in this Python only: import angr, angr.claripy, z3. Give a script a limit: timeout 100", "python angr"},
 	{"ltrace", "ctf-reverse", "ltrace ./chal < in.txt", "library calls with their arguments, such as what strcmp compares with", "system ltrace"},
@@ -49,7 +52,14 @@ var kits = []struct{ name, books, how, gives, from string }{
 
 // kit: the recipes that go with a playbook, of programs that are here.
 func kit(home, book string) string {
-	var ls []string
+	ls := kitLines(home, book)
+	if len(ls) == 0 {
+		return ""
+	}
+	return "Installed here and tried in this sandbox, so call them as they stand, with your files' names:\n" + strings.Join(ls, "\n")
+}
+
+func kitLines(home, book string) (ls []string) {
 	loose := looseTools(home, programFolders(home, known()))
 	for _, k := range kits {
 		if slices.Contains(strings.Fields(k.books), book) {
@@ -58,13 +68,83 @@ func kit(home, book string) string {
 			}
 		}
 	}
+	if len(ls) > 0 && slices.Contains([]string{"ctf-pwn", "ctf-reverse", "ctf-misc"}, book) {
+		ls = append(ls, "- To type into a program while it runs (nc HOST PORT, gdb, a game): load \"jobs\", job_start with talk true, then job_send")
+	}
+	return ls
+}
+
+// filesKit: the recipes for the files of a CTF task, by what they are: few tasks name their category. serves: the task has a server.
+func filesKit(home, dir string, serves bool) string {
+	n, found := 0, map[string]bool{}
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || n > 200 {
+			return filepath.SkipAll
+		}
+		if d.IsDir() && strings.HasPrefix(d.Name(), ".") && p != dir {
+			return filepath.SkipDir
+		}
+		if d.Type().IsRegular() {
+			n++
+			found[fileBook(p, serves)] = true
+		}
+		return nil
+	})
+	var ls, books []string
+	for _, b := range []string{"ctf-pwn", "ctf-reverse", "ctf-crypto", "ctf-forensics"} {
+		if !found[b] {
+			continue
+		}
+		books = append(books, b)
+		for _, l := range kitLines(home, b) {
+			if !slices.Contains(ls, l) {
+				ls = append(ls, l)
+			}
+		}
+	}
 	if len(ls) == 0 {
 		return ""
 	}
-	if slices.Contains([]string{"ctf-pwn", "ctf-reverse", "ctf-misc"}, book) {
-		ls = append(ls, "- To type into a program while it runs (nc HOST PORT, gdb, a game): load \"jobs\", job_start with talk true, then job_send")
+	return "Programs for these files. They are installed and were tried in this sandbox, so call them as they stand, with your files' names:\n" +
+		strings.Join(ls, "\n") + "\nTechniques: load " + strings.Join(books, " or ")
+}
+
+var (
+	cryptoRE = regexp.MustCompile(`getPrime|bytes_to_long|long_to_bytes|Crypto\.|from sage|random_prime|EllipticCurve|hashlib|\bpow\(|\bAES\b|\bxor\b`)
+	webRE    = regexp.MustCompile(`(?i)\b(flask|django|fastapi|aiohttp)\b`)
+	magics   = []struct{ start, book string }{
+		{"\x7fELF", "ctf-reverse"}, {"MZ", "ctf-reverse"}, {"dex\n", "ctf-reverse"}, {"\x00asm", "ctf-reverse"},
+		{"\xd4\xc3\xb2\xa1", "ctf-forensics"}, {"\xa1\xb2\xc3\xd4", "ctf-forensics"}, {"\x0a\x0d\x0d\x0a", "ctf-forensics"},
+		{"\x89PNG", "ctf-forensics"}, {"\xff\xd8\xff", "ctf-forensics"}, {"RIFF", "ctf-forensics"}, {"GIF8", "ctf-forensics"},
 	}
-	return "Installed here and tried in this sandbox, so call them as they stand, with your files' names:\n" + strings.Join(ls, "\n")
+)
+
+// fileBook: the CTF playbook a file is a case for; "" for none.
+func fileBook(path string, serves bool) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	b := make([]byte, 16<<10)
+	k, _ := f.Read(b)
+	head, ext := string(b[:k]), strings.ToLower(filepath.Ext(path))
+	switch {
+	case strings.HasPrefix(head, "\x7fELF") && serves: // a service whose program you get
+		return "ctf-pwn"
+	case slices.Contains([]string{".apk", ".jar", ".class", ".pyc"}, ext):
+		return "ctf-reverse"
+	case slices.Contains([]string{".raw", ".img", ".mem", ".vmem", ".dmp", ".dd"}, ext):
+		return "ctf-forensics"
+	case ext == ".sage" || slices.Contains([]string{".py", ".txt"}, ext) && cryptoRE.MatchString(head) && !webRE.MatchString(head):
+		return "ctf-crypto"
+	}
+	for _, m := range magics {
+		if picture := m.start[0] == '\x89' || m.start[0] == '\xff' || m.start[0] == 'G'; strings.HasPrefix(head, m.start) && !(serves && picture) { // a web app's own pictures
+			return m.book
+		}
+	}
+	return ""
 }
 
 // kitsMissing: the recipes' programs that aren't here.
@@ -95,7 +175,7 @@ func recipe(home, name, how string, loose map[string]string) string {
 	if p, err := filepath.EvalSymlinks(at); err == nil {
 		python = filepath.Join(filepath.Dir(p), "python")
 	}
-	return strings.NewReplacer("{at}", at, "{jdk}", java, "{python}", python, "{skills}", filepath.Join(home, ".osm/skills")).Replace(how)
+	return strings.NewReplacer("{at}", at, "{jdk}", java, "{python}", python).Replace(how)
 }
 
 // known: the names of the programs osm works with or has a recipe for.

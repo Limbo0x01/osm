@@ -582,6 +582,9 @@ func run() int {
 	if net {
 		hows = append(hows, strings.TrimSpace(rulesNote(cfg.Target)))
 	}
+	if accounts == nil && *reconFor == "" && *review == "" && *goal == "" { // a CTF task
+		hows = append(hows, filesKit(home, absDir, net))
+	}
 	for _, how := range hows {
 		if how != "" && !strings.Contains(st.Task, how) { // -resume has it already
 			if ask += "\n" + how; *goal == "" { // what a goal is checked against is the user's words alone

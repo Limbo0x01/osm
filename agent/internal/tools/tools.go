@@ -157,6 +157,9 @@ func (b Box) Run(ctx context.Context, argv ...string) (string, int) {
 	return s, code
 }
 
+//go:embed Decompile.java
+var decompile string // a script for Ghidra: the recipe for it names it
+
 //go:embed words.txt
 var words string // written for osm: paths apps have and don't link
 
@@ -205,8 +208,10 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	jail = append(jail, how, b.Dir, b.Dir, "--bind", b.Home, b.Home, "--clearenv", "--setenv", "HOME", b.Home)
 	jail = append(jail, nucleiBinds(b.Home)...)
 	if b.Home != "" { // scans need a word list, and few machines have one
-		if !exists(filepath.Join(b.Home, "words.txt")) {
-			b.place("words.txt", words)
+		for name, text := range map[string]string{"words.txt": words, "Decompile.java": decompile} {
+			if !exists(filepath.Join(b.Home, name)) {
+				b.place(name, text)
+			}
 		}
 	}
 	if p, _ := exec.LookPath("nmap"); p != "" && exists(systemNmap) {

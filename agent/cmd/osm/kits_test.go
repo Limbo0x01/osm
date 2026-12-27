@@ -74,7 +74,6 @@ func TestKits(t *testing.T) {
 		t.Skip("bubblewrap not usable here")
 	}
 	home, _ := os.UserHomeDir()
-	skills, _ := filepath.Abs("../../skills")
 	hide, loose := hidden(home), looseTools(home, programFolders(home, known()))
 	for _, k := range kits {
 		want, ok := tried[k.name]
@@ -82,13 +81,13 @@ func TestKits(t *testing.T) {
 			t.Errorf("%s: a recipe nobody tried", k.name)
 			continue
 		}
-		line := strings.ReplaceAll(recipe(home, k.name, k.how, loose), filepath.Join(home, ".osm/skills"), skills)
+		line := recipe(home, k.name, k.how, loose)
 		t.Run(k.name, func(t *testing.T) {
 			if line == "" {
 				t.Skip("not installed here")
 			}
 			t.Parallel()
-			box := tools.Box{Dir: t.TempDir(), Home: t.TempDir(), Hide: hide, Show: append(shown(home, hide), skills), Scratch: scratch(home), Env: jailEnv(home), Timeout: 2 * time.Minute}
+			box := tools.Box{Dir: t.TempDir(), Home: t.TempDir(), Hide: hide, Show: shown(home, hide), Scratch: scratch(home), Env: jailEnv(home), Timeout: 2 * time.Minute}
 			box.Run(context.Background(), "bash", "-c", makeSamples)
 			for from, made := range map[string]string{"jadx": "app.apk", "apktool": "app.apk", "ilspycmd": "app.dll", "zbarimg": "qr.png", "steghide": "pic.jpg", "stegseek": "pic.jpg", "exiftool": "pic.jpg", "wasm2wat": "m.wasm", "upx": "packed-upx"} {
 				if from == k.name && !exists(filepath.Join(box.Dir, made)) {
@@ -125,6 +124,30 @@ func TestAKitStandsInItsPlaybook(t *testing.T) {
 		t.Error(got)
 	}
 	if got := kit(home, "idor"); got != "" {
+		t.Error(got)
+	}
+}
+
+func TestATasksFilesBringTheirPrograms(t *testing.T) {
+	put := func(name, text string) string {
+		p := filepath.Join(t.TempDir(), name)
+		os.WriteFile(p, []byte(text), 0o644)
+		return p
+	}
+	for _, x := range []struct {
+		name, text string
+		serves     bool
+		want       string
+	}{
+		{"chal", "\x7fELF\x02", true, "ctf-pwn"}, {"chal", "\x7fELF\x02", false, "ctf-reverse"}, {"a.apk", "PK\x03\x04", false, "ctf-reverse"},
+		{"cap", "\xd4\xc3\xb2\xa1\x02", false, "ctf-forensics"}, {"x.png", "\x89PNG\r\n", false, "ctf-forensics"}, {"logo.png", "\x89PNG\r\n", true, ""}, {"chal.py", "from Crypto.Util.number import getPrime", false, "ctf-crypto"},
+		{"app.py", "import flask", true, ""}, {"notes.txt", "hello", false, ""},
+	} {
+		if got := fileBook(put(x.name, x.text), x.serves); got != x.want {
+			t.Errorf("%s: %q, want %q", x.name, got, x.want)
+		}
+	}
+	if got := filesKit("/home/u", t.TempDir(), false); got != "" {
 		t.Error(got)
 	}
 }
