@@ -1,14 +1,17 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,7 +27,7 @@ func TestReadsAnAppsScripts(t *testing.T) {
 		"sourcesContent": []string{
 			"const q = new URLSearchParams(location.search).get('term');\nresults.innerHTML = 'You searched ' + q;\napi.delete(`/api/coupons/${coupon.id}`);",
 			"const q = new URLSearchParams(location.search).get('safe');\nresults.innerHTML = DOMPurify.sanitize(q);",
-			"window.addEventListener('message', e => eval(e.data))", "export {}", strings.Repeat("// long\n", 1300000), "a", "b"}})
+			"window.addEventListener('message', e => eval(e.data))", "export {}", "x", "a", "b"}})
 	files := map[string]string{
 		"/":                          `<script src="/static/js/main.js"></script><script src="/static/js/lost.js"></script><script src="http://cdn.test/other.js"></script>`,
 		"/static/js/main.js":         `r.u=e=>"static/js/"+e+"."+{7:"ab12"}[e]+".chunk.js";n.innerHTML=new URLSearchParams(location.search).get("term")` + "\n//# sourceMappingURL=main.js.map",
@@ -147,5 +150,33 @@ func TestTheAppsOwnBaseIsSaidOnce(t *testing.T) {
 	}
 	if left := listed(found["call"]); !left("/api/cards") || left("/api/pets") {
 		t.Error("what is listed")
+	}
+}
+
+// The sandbox's network can lose the end of a big answer: osm notices the silence and asks again.
+func TestAStuckScriptIsAskedForAgain(t *testing.T) {
+	t.Parallel()
+	needNet(t)
+	var n atomic.Int32
+	gone := make(chan bool)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "8")
+		if io.WriteString(w, "let "); n.Add(1) == 1 {
+			w.(http.Flusher).Flush()
+			<-gone
+		}
+		io.WriteString(w, "a=1;")
+	}))
+	defer srv.Close()
+	defer close(gone)
+	tl := newTools(t, true)
+	tl.Extra = &Extra{}
+	if out := tl.whole(context.Background(), srv.URL, 1<<20); bodyOf(out) != "let a=1;" || n.Load() != 2 {
+		t.Errorf("%d requests: %s", n.Load(), out)
+	}
+	c := Capped{most: 9 << 20}
+	c.Write(make([]byte, 10<<20))
+	if len(c.b) != 9<<20 || c.lost != 1<<20 {
+		t.Errorf("kept %d, lost %d", len(c.b), c.lost)
 	}
 }
