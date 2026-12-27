@@ -68,6 +68,7 @@ const MaxOut = 3000 // chars of tool output the model sees (ctf/env.py)
 type Box struct {
 	Dir, Home string
 	Hide      []string
+	Scratch   []string // folders of programs that must be able to write there: empty ones
 	Show      []string
 	Env       []string // "K=V" set in the jail besides the basics
 	Spill     string   // where an output longer than MaxOut is saved whole (inside Home, so later calls read it); "" = dropped
@@ -193,6 +194,9 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	}
 	for _, p := range b.Show {
 		jail = append(jail, "--ro-bind-try", p, p)
+	}
+	for _, p := range b.Scratch {
+		jail = append(jail, "--tmpfs", p)
 	}
 	how := "--bind"
 	if b.Fixed {

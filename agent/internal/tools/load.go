@@ -17,24 +17,25 @@ import (
 // starts with none of their schemas: the model asks for a group with load, so the first job's prompt stays small.
 // nil (one-shot) offers only the trained tools.
 type Extra struct {
-	Skills    string                 // folder of playbooks (human-written), <name>/SKILL.md
-	Lessons   string                 // folder of learned lessons (agent-written), same shape
-	Knowledge string                 // folder of the user's own references, for the knowledge tool: .md, .txt, .jsonl
-	Memory    string                 // notes file
-	Accounts  map[string]Account     // the user's test accounts on the target
-	Look      bool                   // a read-only hunt (-look): request_as without an account too
-	NoWrites  bool                   // a hunt nobody watches, without -allow-changes: request_as sends nothing that changes the target (writes)
-	Lab       bool                   // a task on this very machine, without accounts: no login there is anybody's, so none can be locked
-	Review    bool                   // a source review (-review): only reading, and its report is what the user gets
-	Headers   map[string]string      // the program's rules: headers every request carries,
-	Rate      int                    // and how many requests a second it allows; 0 = no limit
-	Callback  Callback               // where a target's server can reach osm
-	OneBug    bool                   // the program wants testing of an application to stop at its first bug
-	Done      map[string]string      // host -> its bug: with OneBug nothing goes there again, also after Resume
-	OnDone    func(host, bug string) // saves a new one
-	Caido     *caido.Client          // the user's Caido; nil = not connected
-	Recon     *recon.Map             // the investigation that is open (/recon, or a wish for recon); nil = none
-	ReconDir  string                 // where investigations are kept; "" = no recon
+	Skills    string                   // folder of playbooks (human-written), <name>/SKILL.md
+	Kit       func(book string) string // commands for the programs that are here and go with a playbook
+	Lessons   string                   // folder of learned lessons (agent-written), same shape
+	Knowledge string                   // folder of the user's own references, for the knowledge tool: .md, .txt, .jsonl
+	Memory    string                   // notes file
+	Accounts  map[string]Account       // the user's test accounts on the target
+	Look      bool                     // a read-only hunt (-look): request_as without an account too
+	NoWrites  bool                     // a hunt nobody watches, without -allow-changes: request_as sends nothing that changes the target (writes)
+	Lab       bool                     // a task on this very machine, without accounts: no login there is anybody's, so none can be locked
+	Review    bool                     // a source review (-review): only reading, and its report is what the user gets
+	Headers   map[string]string        // the program's rules: headers every request carries,
+	Rate      int                      // and how many requests a second it allows; 0 = no limit
+	Callback  Callback                 // where a target's server can reach osm
+	OneBug    bool                     // the program wants testing of an application to stop at its first bug
+	Done      map[string]string        // host -> its bug: with OneBug nothing goes there again, also after Resume
+	OnDone    func(host, bug string)   // saves a new one
+	Caido     *caido.Client            // the user's Caido; nil = not connected
+	Recon     *recon.Map               // the investigation that is open (/recon, or a wish for recon); nil = none
+	ReconDir  string                   // where investigations are kept; "" = no recon
 	// WholeRecon: recon itself was asked for. A question about some hosts keeps the usual call limit and isn't sent back
 	// to the open leads, or it grows into an investigation nobody asked for.
 	WholeRecon bool
