@@ -63,7 +63,7 @@ once before you trust a green test run.
 | MCP | `agent/internal/mcp` | the MCP client (Burp, IDA, …) |
 | Learning | `agent/internal/lessons`, `agent/lessons` | lessons from proven wins. Secret masking is **safety-critical** |
 | Playbooks | `agent/skills` | one folder per bug or CTF class |
-| Evaluation and research | `ctf/`, `agent/RESEARCH_landscape.md`, `agent/PLAN*.md` | benchmarks, experiments, plans. The challenge sets aren't in the repo |
+| Evaluation and research | `ctf/`, `agent/RESEARCH_landscape.md`, `agent/PLAN.md` | benchmarks, experiments, plans. The challenge sets aren't in the repo |
 | Setup, build, docs | `agent/setup.sh`, `agent/build.sh`, `.github/README.md` | install path and user docs |
 
 ### Playbooks
