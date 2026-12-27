@@ -24,9 +24,9 @@ func TestMCPGivesAnAgentTheJobsTools(t *testing.T) {
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "hello FLAG{seen_it_here}") }))
 	defer srv.Close()
-	home, run := t.TempDir(), t.TempDir()
+	home, run, jailHome := t.TempDir(), filepath.Join(t.TempDir(), "run"), t.TempDir()
 	t.Setenv("HOME", home)
-	cmd := exec.Command(exe, "-mcp", "-url", srv.URL, "-scope", "127.0.0.1", "-fmt", "FLAG{...}", "-out", run, "-endpoint", "http://127.0.0.1:1/v1", "-home", t.TempDir(), "-max-calls", "3")
+	cmd := exec.Command(exe, "-mcp", "-url", srv.URL, "-scope", "127.0.0.1", "-fmt", "FLAG{...}", "-out", run, "-endpoint", "http://127.0.0.1:1/v1", "-home", jailHome, "-max-calls", "3")
 	in, _ := cmd.StdinPipe()
 	out, _ := cmd.StdoutPipe()
 	var log strings.Builder
@@ -47,6 +47,11 @@ func TestMCPGivesAnAgentTheJobsTools(t *testing.T) {
 	get := func(u string) string {
 		x, _ := r.tool("http_request", `{"method":"GET","url":"`+u+`","body":""}`)
 		return x
+	}
+	// another run whose folder has the same name comes and goes: it must not take this one's home away
+	other := exec.Command(exe, "-mcp", "-task", "x", "-dir", t.TempDir(), "-out", filepath.Join(t.TempDir(), "run"), "-endpoint", "http://127.0.0.1:1/v1", "-home", jailHome)
+	if out, err := other.CombinedOutput(); !strings.Contains(string(out), `"status":"unsolved"`) {
+		t.Fatalf("%v %s", err, out)
 	}
 	if x := get("http://198.51.100.7/"); !strings.Contains(x, "scope") {
 		t.Fatal(x)

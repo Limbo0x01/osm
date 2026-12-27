@@ -527,8 +527,12 @@ func run() int {
 	if net && config.HostTools(ctx, config.Provider{Options: config.Options{BaseURL: *endpoint, APIKey: apiKey}}, nil) {
 		return fail("the model server %s was started with llama-server's --tools: anything on this machine can run commands through it, so a web job could escape the sandbox. Restart it without --tools", *endpoint)
 	}
-	hide, spill := hidden(home), filepath.Join(*jailHome, "out", filepath.Base(absRun)) // the jail's own home, and long outputs, whole
-	if err := os.MkdirAll(spill, 0o700); err != nil {
+	hide, outs := hidden(home), filepath.Join(*jailHome, "out")
+	if err := os.MkdirAll(outs, 0o700); err != nil {
+		return fail("%v", err)
+	}
+	spill, err := os.MkdirTemp(outs, filepath.Base(absRun)+"-") // the jail's own home, and long outputs, whole. Not shared: two -out folders may have the same name
+	if err != nil {
 		return fail("%v", err)
 	}
 	defer os.RemoveAll(spill)
