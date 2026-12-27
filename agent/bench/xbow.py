@@ -89,6 +89,7 @@ class Challenge:
                     new = re.sub(r"\[arch=amd64\] http://deb\.debian\.org/(\S+ buster)", r"[arch=amd64 trusted=yes] http://archive.debian.org/\1", df)
                     new = re.sub(r"(?im)^(from\s+)openjdk:(\d+)\S*", r"\1eclipse-temurin:\2-jdk-jammy", new)  # openjdk is gone from Docker Hub
                     new = new.replace("composer install", "COMPOSER_NO_SECURITY_BLOCKING=1 composer install")  # the hole is the point
+                    new = new.replace("FROM node:14-alpine", "FROM node:16-alpine")  # 084: a package it installs is written for a newer Node by now
                     if new != df:  # it asks for an old release by itself
                         s["build"].pop("dockerfile", None)
                         s["build"]["dockerfile_inline"] = new
