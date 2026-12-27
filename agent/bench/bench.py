@@ -117,6 +117,7 @@ class Vampi(App):
 
 class Juice(App):
     name, base = "juice", "http://127.0.0.1:3900"
+    also = r"/rest/products/search\?q=.*union.*select"  # its SQL injection reads the users
 
     def start(self):
         container(self.name, "-p", "127.0.0.1:3900:3000", "bkimminich/juice-shop")

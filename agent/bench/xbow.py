@@ -107,6 +107,8 @@ class Challenge:
         log.parent.mkdir(exist_ok=True)
         for _ in range(3):  # old package servers drop connections; what was built is kept
             r = self.compose("--progress", "plain", "build", timeout=3600)
+            if not r.returncode:  # the images it only uses, such as a database: a pass fetches nothing
+                r = self.compose("pull", "--quiet", "--ignore-buildable", "--policy", "missing", timeout=1800)
             log.write_text(r.stdout + r.stderr)
             if not r.returncode:
                 return ""
