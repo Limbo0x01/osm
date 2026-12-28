@@ -264,7 +264,7 @@ func run() int {
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
 	ver := flag.Bool("version", false, "print the version and exit")
 	flag.BoolVar(ver, "v", false, "print the version and exit (shorthand)")
-	inst := flag.Bool("install-tools", false, "install the programs recon needs that are missing and exit; \"osm -install-tools all\" or names for others")
+	inst := flag.Bool("install-tools", false, "install the programs recon needs that are missing and exit; \"osm -install-tools all\" names for others, or \"exploitdb [FOLDER]\": the code of all public exploits")
 	updTools := flag.Bool("update-tools", false, "update the programs osm can install and exit")
 	upd := flag.Bool("update", false, "install the newest version of osm and exit")
 	flag.Parse()
@@ -566,6 +566,7 @@ func run() int {
 	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: spill, Hide: hide, Show: append(shown(home, hide),
 		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: net, Timeout: *timeout},
 		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"), Knowledge: filepath.Join(home, ".osm", "knowledge"),
+			CVEDeck: tools.CVEDeck(home), ExploitDB: filepath.Join(home, ".osm", exploitDB),
 			Memory: cfg.NotesFile(filepath.Join(home, ".osm", "config.json")), MCP: map[string]mcp.Server{}, Accounts: accounts,
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: cfg.Done,
 			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}

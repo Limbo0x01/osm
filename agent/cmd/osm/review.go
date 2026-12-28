@@ -179,7 +179,7 @@ func labHow(url string, as map[string]tools.Account, app bool) string {
 	return what + " Try every claim there that wasn't dropped, the worst first:\n" +
 		"- Take the exact request from the code: method, path, parameters, headers, and what has to exist before it. Several calls fit in one reply.\n" +
 		"- Have osm prove it: request_as with account all for another account's data, prove_change for changing it, prove_injection for queries, " +
-		"commands and files, prove_xss for scripts, prove_callback for addresses the server fetches. Only what osm calls PROVEN is proven.\n" +
+		"commands, templates and files, prove_xss for scripts, prove_callback for addresses the server fetches. Only what osm calls PROVEN is proven.\n" +
 		"- If the app answers otherwise than the code made you expect, read why and correct the request. After three different tries leave it.\n" +
 		"- If the app refuses it, the claim is wrong: find the line that stopped it.\n" +
 		who + " " + care + " Don't look for new bugs.\n" +

@@ -48,6 +48,7 @@ func TestProveInjection(t *testing.T) {
 		{"sql", "/items?q=pen{{osm}}", "SQL injection: anonymous"}, {"sql", "/stock?id=1{{osm}}", "SQL injection: anonymous"},
 		{"file", "/doc?name={{osm}}", "File reading: anonymous"}, {"command", "/tools/resolve?host=localhost{{osm}}", "Command execution: anonymous"},
 		{"command", "/convert?name=terms.txt{{osm}}", "as long as osm says"},
+		{"template", "/card?name=Ann{{osm}}", "Template injection: anonymous"}, {"template", "/help?topic=orders{{osm}}", ""},
 		{"sql", "/price?id=1{{osm}}", ""}, {"file", "/help?topic={{osm}}", ""}, {"command", "/help?topic=orders{{osm}}", ""},
 	} {
 		for _, safe := range []bool{false, true} {

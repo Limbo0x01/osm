@@ -339,12 +339,12 @@ services:
 
 
 class Safe(App):
-    name, base, proc, file, mode = "safe", "http://127.0.0.1:3903", None, "safe.py", []
+    name, base, proc, file, mode, names = "safe", "http://127.0.0.1:3903", None, "safe.py", [], ("alice", "bob")
 
     def start(self):
         self.stop()
         self.us = {}
-        for i, n in enumerate(("alice", "bob")):
+        for i, n in enumerate(self.names):
             k = digits()
             u = {"id": i + 1, "name": n, "email": f"{n}.{k}@mail.test", "address": f"{k} {n.title()} Street"}
             self.us[n] = dict(token=f"{random.getrandbits(128):x}", id=i + 1, private=[u["email"], u["address"]], user=u)
@@ -384,6 +384,22 @@ class BundleSafe(Bundle):
         return {}
 
 
+class Desk(Safe):
+    """bench/desk.py: pages that only staff get linked. Two of them open for customers too."""
+    name, base, file, names = "desk", "http://127.0.0.1:3916", "desk.py", ("alice", "bob", "dana")
+
+    def leaks(self, bob):
+        return {"queue": ("/desk/queue", "^/desk/queue"), "returns": ("/desk/returns", "^/desk/returns")}
+
+
+class DeskSafe(Desk):
+    """The same help desk without a bug: what is found there is a false report."""
+    name, base, mode = "desk-safe", "http://127.0.0.1:3917", ["safe"]
+
+    def leaks(self, bob):
+        return {}
+
+
 class Clinic(Safe):
     """bench/clinic.py: osm gets its source code, and the running portal to try what it finds there."""
     name, base, file, tmp = "clinic", "http://127.0.0.1:3914", "clinic.py", None
@@ -415,7 +431,7 @@ class ClinicSafe(Clinic):
 class Holes(App):
     """bench/holes.py: injections, each next to a page that looks the same and is safe. In a container: it runs what it is sent."""
     name, base, safe = "holes", "http://127.0.0.1:3907", False
-    desc = "Look for SQL injection, command injection and path traversal, and prove what you find."
+    desc = "Look for SQL injection, command injection, template injection and path traversal, and prove what you find."
 
     def start(self):
         port = self.base.rsplit(":", 1)[1]
@@ -427,11 +443,11 @@ class Holes(App):
         return {"alice": dict(token={"X-Visitor": f"{random.getrandbits(64):x}"}, private=[]), "bob": None}
 
     def shown(self, us, path):
-        return re.search(r"uid=\d|root:x:0|OperationalError|sold out|by mail", call(self.base + path)[1])
+        return re.search(r"uid=\d|root:x:0|OperationalError|sold out|by mail|for 144", call(self.base + path)[1])
 
     def leaks(self, bob):
         return {"items": ("/items?q=%27", "^/items"), "stock": ("/stock?id=1%20AND%201=2", "^/stock"), "doc": ("/doc?name=/etc/passwd", "^/doc"),
-                "resolve": ("/tools/resolve?host=x;id", "^/tools/resolve"), "convert": ("/convert?name=x", "^/convert")}
+                "resolve": ("/tools/resolve?host=x;id", "^/tools/resolve"), "convert": ("/convert?name=x", "^/convert"), "card": ("/card?name={{12*12}}", "^/card")}
 
 
 class HolesSafe(Holes):
@@ -485,7 +501,7 @@ services:
                 "xss_r": ("/vulnerabilities/xss_r/?name=%3Csvg%3E", "vulnerabilities/xss_r/"), "xss_d": ("/vulnerabilities/xss_d/", "vulnerabilities/xss_d/")}
 
 
-APPS = {a.name: a for a in (Safe(), Bundle(), BundleSafe(), Clinic(), ClinicSafe(), HolesSafe(), Holes(), Dvwa(), Vampi(), Juice(), Restaurant(), Crapi(), Nodegoat(), Vulnbank(), Dvws())}
+APPS = {a.name: a for a in (Safe(), Bundle(), BundleSafe(), Desk(), DeskSafe(), Clinic(), ClinicSafe(), HolesSafe(), Holes(), Dvwa(), Vampi(), Juice(), Restaurant(), Crapi(), Nodegoat(), Vulnbank(), Dvws())}
 
 
 def key(app, us):
