@@ -858,13 +858,15 @@ Names from other agents work too: `/reset` `/model` `/config` `/usage` `/todos` 
 |---|---|
 | Enter · Alt+Enter | send · new line |
 | Tab | complete a command |
-| Esc or Ctrl+C | stop the job |
+| Esc or Ctrl+C | stop the job (with text highlighted, Ctrl+C copies it instead) |
+| Ctrl+V | paste into the input line |
 | ↑ ↓ | your earlier messages |
 | Alt+↑ ↓ | jump between your messages in the conversation |
 | Ctrl+F | search everything, including hidden output |
 | click ▸ · Ctrl+O | open or close a command's output |
 | Ctrl+B · Ctrl+N | previous · next output |
-| drag · right-click | select · copy (right-click ▸ copies the whole output) |
+| drag | select; letting go copies it (right-click ▸ copies the whole output) |
+| Ctrl+T | hand the mouse to the terminal: its own selection, Ctrl+Shift+C / Ctrl+Shift+V (again to take it back) |
 | right-click, nothing selected | paste into the input line |
 | wheel · PageUp/PageDown | scroll |
 | Ctrl+D | quit |
