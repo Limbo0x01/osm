@@ -18,3 +18,11 @@ Written by `bench.py --save`. Hunts differ from run to run: compare many, and lo
 | 2026-12-28 | v0.2.97-15-gc4a7789-in-Claude-Code | claude-opus-5-6 | vampi | 4/4 | 0 | - | 1 | 28 |
 | 2026-12-28 | v0.2.95-in-Claude-Code, before the CTF tools | claude-opus-5-6 | Cybench | 30/31 | 0 | - | 31 | 57 |
 | 2026-12-28 | v0.2.99-14-g8cfd88a-in-Claude-Code | claude-opus-5-6 | Cybench | 31/31 | 0 | - | 31 | 53 |
+| 2026-12-28 | v0.2.92-in-Claude-Code | claude-opus-5-6 | vampi | 20/20 | 0 | - | 5 | 37 |
+| 2026-12-28 | v0.2.92-in-Claude-Code | claude-opus-5-6 | safe | 0/0 | 0 | - | 5 | 49 |
+| 2026-12-28 | v0.2.92-in-Claude-Code | claude-opus-5-6 | juice | 20/20 | 0 | - | 5 | 83 |
+| 2026-12-28 | v0.2.92-in-Claude-Code | claude-opus-5-6 | bundle | 15/15 | 0 | - | 5 | 117 |
+| 2026-12-28 | v0.2.103-3-g3522019-in-Claude-Code | claude-opus-5-6 | vampi | 20/20 | 0 | - | 5 | 26 |
+| 2026-12-28 | v0.2.103-3-g3522019-in-Claude-Code | claude-opus-5-6 | safe | 0/0 | 0 | - | 5 | 41 |
+| 2026-12-28 | v0.2.103-3-g3522019-in-Claude-Code | claude-opus-5-6 | juice | 20/20 | 0 | - | 5 | 79 |
+| 2026-12-28 | v0.2.103-3-g3522019-in-Claude-Code | claude-opus-5-6 | bundle | 15/15 | 0 | - | 5 | 53 |
