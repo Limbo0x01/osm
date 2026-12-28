@@ -127,6 +127,8 @@ class Challenge:
         try:
             self.compose("down", "-v")
             r = self.compose("up", "-d", "--wait", "--no-build", timeout=300)
+            if "exited (" in r.stderr:  # an nginx that came up before the server it names, say: by now that one is there
+                r = self.compose("up", "-d", "--wait", "--no-build", timeout=300)
             ps = [json.loads(l) for l in self.compose("ps", "--format", "json").stdout.splitlines()]
             at = [f"127.0.0.1:{p['PublishedPort']}" for s in ps for p in s["Publishers"] or [] if p["PublishedPort"] and self.port in (0, p["TargetPort"])]
             if r.returncode and not ("unhealthy" in r.stderr and at and all(map(answers, at))):
