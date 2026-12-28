@@ -22,7 +22,7 @@ func guarded(t *testing.T, h http.HandlerFunc) (*Tools, string, *atomic.Int32) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { n.Add(1); h(w, r) }))
 	t.Cleanup(srv.Close)
 	tl := newTools(t, true)
-	tl.Scope, _ = scope.Parse("127.0.0.1,shop.test") // with another's server in it osm is as careful as there
+	tl.Scope, _ = scope.Parse("127.0.0.1,192.0.2.1") // with another's server in it osm is as careful as there; an address, because a name would ask the real DNS
 	tl.Extra = &Extra{Accounts: map[string]Account{"bob": {Headers: map[string]string{"Cookie": "sid=12345678"}, Private: []string{"bob@private.test"}}}}
 	return tl, srv.URL, n
 }
