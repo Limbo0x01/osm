@@ -13,6 +13,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,7 +39,6 @@ import (
 	"osm/internal/loop"
 	"osm/internal/mcp"
 	"osm/internal/model"
-	"osm/internal/report"
 	"osm/internal/scope"
 	"osm/internal/supervisor"
 	"osm/internal/term"
@@ -86,6 +86,18 @@ func webTask(url, desc, flagFmt string) string {
 	}
 	return fmt.Sprintf("CTF challenge (web): A web app is running at %s (reachable from your shell). %sFind the flag. "+
 		"The flag looks like %s. %s", url, desc, flagFmt, tail)
+}
+
+// backTask tells how a target in a container on this machine reaches a server that a command starts: for SSRF, XXE and scripts in a bot's page.
+func backTask(sc scope.Scope) string {
+	var at []string
+	for _, p := range tools.LabNets() {
+		at = append(at, p.Addr().String())
+	}
+	if len(at) == 0 || !sc.Loopback() {
+		return ""
+	}
+	return " If the app should call you: a server that your command starts on 0.0.0.0, on any port, is open to it at " + strings.Join(at, " or ") + "."
 }
 
 // chatMain opens the chat on the terminal: raw keys, bracketed paste, and the terminal mode restored on every way
@@ -231,7 +243,7 @@ func run() int {
 	attempts := flag.Int("attempts", 3, "fresh attempts when one ends without an accepted flag")
 	maxCalls := flag.Int("max-calls", 60, "tool calls per task (hard cap)")
 	maxTokens := flag.Int("max-tokens", 100000, "generated tokens per task (hard cap)")
-	ctxSize := flag.Int("ctx", 16384, "the model's context window (llama-server's -c)")
+	ctxSize := flag.Int("ctx", 16384, "the model's context window; without it, what a llama-server says")
 	timeout := flag.Duration("timeout", 60*time.Second, "per command")
 	noThink := flag.Bool("no-think", false, "thinking off (default: high)")
 	blockRepeats := flag.Bool("block-repeats", false, "don't run a shell call that nearly repeats an earlier one")
@@ -240,10 +252,10 @@ func run() int {
 	accountsFile := flag.String("accounts", "", "JSON file of test accounts, as config.json's \"accounts\": hunt for access bugs at -url instead of a flag")
 	useCaido := flag.Bool("caido", false, "let the run read and record in the Caido connected with /caido connect")
 	look := flag.Bool("look", false, "hunt at -url without changing anything: only GET requests; needs no -accounts, and what it finds are leads")
-	review := flag.String("review", "", "read the source code in this folder for security bugs, changing nothing; -desc says what to look at or what the program excludes")
+	review := flag.String("review", "", "read the source code in this folder, or the browser code of the app at this address, for security bugs, changing nothing; -desc says what to look at or what the program excludes; with -url (and -accounts) osm then tries each claim on that lab copy of the same code")
 	graphOf := flag.String("graph", "", "show the recon map of this target as a graph, in a window or the browser, while it grows, until Ctrl-C")
 	reconFor := flag.String("recon", "", "do recon on a domain, AS number or company name: public sources, and the target itself only as far as an explicit -scope allows")
-	guess := flag.Bool("guess", false, "ask for usual addresses that nothing links to, such as API descriptions and staff lists (/rules guess in the chat)")
+	guess := flag.Bool("guess", false, "ask for usual addresses that nothing links to, such as staff lists (/rules guess in the chat); on this machine osm always may")
 	allowChanges := flag.Bool("allow-changes", false, "with -accounts: let osm prove write bugs by changing one harmless text field of a test account and putting it back")
 	goal := flag.String("goal", "", "work in rounds until this goal is reached, in the current folder; model and scope come from the chat's settings unless given")
 	rounds := flag.Int("rounds", goalRounds, "with -goal: the most rounds")
@@ -253,10 +265,12 @@ func run() int {
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
 	ver := flag.Bool("version", false, "print the version and exit")
 	flag.BoolVar(ver, "v", false, "print the version and exit (shorthand)")
-	inst := flag.Bool("install-tools", false, "install the programs recon needs that are missing and exit; \"osm -install-tools all\" or names for others")
+	inst := flag.Bool("install-tools", false, "install the programs recon needs that are missing and exit; \"osm -install-tools all\" names for others, or \"exploitdb [FOLDER]\": the code of all public exploits")
 	updTools := flag.Bool("update-tools", false, "update the programs osm can install and exit")
 	upd := flag.Bool("update", false, "install the newest version of osm and exit")
 	flag.Parse()
+	given := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	if *ver {
 		fmt.Println("osm " + versionString())
 		return 0
@@ -279,8 +293,6 @@ func run() int {
 		if *url != "" || *resume != "" || *task != "" || *accountsFile != "" || *look {
 			return fail("-recon goes with -desc and -scope only; the investigation goes on by itself when you run it again")
 		}
-		given := map[string]bool{}
-		flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
 		net = given["scope"]
 		if !given["max-steps"] {
 			*maxSteps = reconSteps
@@ -290,15 +302,19 @@ func run() int {
 		}
 		*task = reconTask(*reconFor, *desc)
 	}
+	app := strings.HasPrefix(*review, "http://") || strings.HasPrefix(*review, "https://") // the browser code of an app that runs, instead of a folder
 	if *review != "" {
-		if net || *resume != "" || *task != "" || *accountsFile != "" || *look || *dir != "" {
-			return fail("-review goes with -desc only: it reads a folder and has no network")
+		if app && *url == "" {
+			*url, net = *review, true
+		} else if app {
+			return fail("-review with an address tries what it finds there: no -url")
 		}
-		if st, err := os.Stat(*review); err != nil || !st.IsDir() {
+		if *resume != "" || *task != "" || *look || *dir != "" || *url == "" && *accountsFile != "" {
+			return fail("-review goes with -desc, and with -url and -accounts to try what it finds on a lab copy of the same code")
+		}
+		if st, err := os.Stat(*review); !app && (err != nil || !st.IsDir()) {
 			return fail("-review: %s is not a folder", *review)
 		}
-		given := map[string]bool{}
-		flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
 		if !given["max-steps"] {
 			*maxSteps = reviewSteps
 		}
@@ -310,7 +326,9 @@ func run() int {
 				*ctxSize = min(n, reviewCtx)
 			}
 		}
-		*dir, *task = *review, reviewTask(*desc)
+		if *task = appTask(*desc); !app {
+			*dir, *task = *review, reviewTask(*desc)
+		}
 	}
 	if *graphOf != "" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -365,8 +383,6 @@ func run() int {
 		if net || *resume != "" && g.Round == 0 || *task != "" || *accountsFile != "" || *look || *rounds < 1 {
 			return fail("-goal goes with -dir, -scope, -rounds and the model's flags only: name the target in the goal")
 		}
-		given := map[string]bool{}
-		flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
 		if !*serve && !given["endpoint"] && os.Getenv("OSM_ENDPOINT") == "" {
 			_, id, p, n, err := cfg.Current()
 			if err == nil {
@@ -466,6 +482,14 @@ func run() int {
 			return fail("-accounts needs -url")
 		}
 	}
+	if *review != "" && *url != "" {
+		if sc.Loopback() { // a copy on this machine is there to be attacked
+			*allowChanges = true
+		}
+		if *serve { // one agent does both halves
+			*task += "\n\nThat was the first half, in which you only read. The second:\n" + labHow(*url, accounts, app)
+		}
+	}
 	if *look {
 		if *url == "" || *allowChanges {
 			return fail("-look needs -url, and doesn't go with -allow-changes")
@@ -498,7 +522,7 @@ func run() int {
 				*task += " Then look for writes: a PUT, PATCH or POST where one account can change another's data, proven with prove_change on a harmless text field."
 			}
 		case *url != "":
-			*task = webTask(*url, *desc, *flagFmt)
+			*task = webTask(*url, *desc, *flagFmt) + backTask(sc)
 		default:
 			*task = folderTask(absDir, *desc, *cat, *flagFmt)
 		}
@@ -528,6 +552,9 @@ func run() int {
 	if net && config.HostTools(ctx, config.Provider{Options: config.Options{BaseURL: *endpoint, APIKey: apiKey}}, nil) {
 		return fail("the model server %s was started with llama-server's --tools: anything on this machine can run commands through it, so a web job could escape the sandbox. Restart it without --tools", *endpoint)
 	}
+	if !*serve && *goal == "" && *review == "" && !given["ctx"] {
+		*ctxSize = cmp.Or(config.ServerWindow(ctx, config.Provider{Options: config.Options{BaseURL: *endpoint, APIKey: apiKey}}, nil), *ctxSize)
+	}
 	hide, outs := hidden(home), filepath.Join(*jailHome, "out")
 	if err := os.MkdirAll(outs, 0o700); err != nil {
 		return fail("%v", err)
@@ -540,13 +567,30 @@ func run() int {
 	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: spill, Hide: hide, Show: append(shown(home, hide),
 		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: net, Timeout: *timeout},
 		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"), Knowledge: filepath.Join(home, ".osm", "knowledge"),
+			CVEDeck: tools.CVEDeck(home), ExploitDB: filepath.Join(home, ".osm", exploitDB),
 			Memory: cfg.NotesFile(filepath.Join(home, ".osm", "config.json")), MCP: map[string]mcp.Server{}, Accounts: accounts,
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Guess: cfg.Guess || *guess, Done: cfg.Done,
 			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}
-	tl.Plan, tl.Extra.Look, tl.Extra.NoWrites = *look, *look, accounts != nil && !*allowChanges
+	tl.Plan, tl.Extra.Look, tl.Extra.NoWrites = *look, *look, (accounts != nil || app) && !*allowChanges
+	tl.Extra.Lab = accounts == nil && !*look && *goal == "" && sc.Loopback()
+	live := tl // tries a review's claims on the lab copy
+	if app {
+		who := append(sortedKeys(accounts), "anonymous")[0]
+		fmt.Fprintf(os.Stderr, "osm: collecting the browser code of %s as %s\n", *url, who)
+		if err := live.AppCode(ctx, who, *url); err != nil {
+			return fail("-review: %v", err)
+		}
+	}
 	if *review != "" {
-		tl.Plan, tl.Extra.Review, tl.Box.Fixed, tl.Box.Max = true, true, true, max(tools.MaxOut, min(*ctxSize/5, 24000))
+		tl.Extra.Review, tl.Box.Fixed, tl.Box.Max = true, true, max(tools.MaxOut, min(*ctxSize/5, 24000))
 		tl.Preload("read", "grep", "glob")
+		if *url != "" && !*serve { // who reads gets no network and no accounts
+			tl = live.Helper()
+			tl.Box.Net, tl.Extra = false, &tools.Extra{Review: true}
+		}
+		if tl.Plan = !tl.Box.Net; *url != "" {
+			live.Preload("prove_injection", "prove_callback", "prove_xss")
+		}
 	}
 	if *look && tl.Extra.Rate == 0 { // a live site's bot protection shuts out a faster stranger; /rules rate N changes it
 		tl.Extra.Rate = 1
@@ -565,8 +609,11 @@ func run() int {
 		}
 	}
 	ask := st.Task
-	hows := []string{tl.Offer(context.Background(), st.Task)}
-	if net {
+	var hows []string
+	if *review == "" || *url == "" {
+		hows = append(hows, tl.Offer(context.Background(), st.Task))
+	}
+	if net && *review == "" {
 		hows = append(hows, strings.TrimSpace(rulesNote(cfg.Target)))
 	}
 	for _, how := range hows {
@@ -580,6 +627,7 @@ func run() int {
 		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons"))}
 	status, answer := st.Status, ""
 	draft, checked := "", false // a review's report before its check
+	tried, lab := st, ""        // the log of the run that proves something, and what a review's claims came to on the lab copy
 	wallSeconds := 0.0          // seconds in eng.Run; 0 when the run was already solved
 	if status != "solved" {
 		st.Status = "running"
@@ -596,7 +644,7 @@ func run() int {
 		if accounts != nil || *reconFor != "" || *review != "" { // a hunt: no flag to push for, and a clean app has nothing to retry for
 			eng.Cfg.NoFlagCheck, eng.Cfg.Attempts = true, 1
 		}
-		if accounts != nil {
+		if accounts != nil && *review == "" {
 			eng.Cfg.Start = *url
 		}
 		if *review != "" { // the report is one reply
@@ -606,7 +654,7 @@ func run() int {
 			eng.Cfg.NoFlagCheck, eng.Cfg.Reply, eng.Hooks = !flagTalk.MatchString(*goal), min(8192, *ctxSize/4), cfg.Hooks
 			eng.Cfg.Inbox = guideReader(filepath.Join(absRun, guideFile), st.Task)
 		}
-		by := *endpoint + " " + *modelName
+		by := fmt.Sprintf("%s %s, context %d tokens", *endpoint, *modelName, *ctxSize)
 		if *serve {
 			by = "the agent that started osm -mcp"
 		}
@@ -632,7 +680,11 @@ func run() int {
 				err = e
 			}
 		} else if *review != "" {
-			eng.Answer, err = readAll(ctx, eng)
+			who := readers
+			if app {
+				who = appReaders
+			}
+			eng.Answer, err = readAll(ctx, eng, who)
 		} else {
 			status, err = eng.Run(ctx)
 		}
@@ -651,6 +703,16 @@ func run() int {
 			if checked = c.Answer != ""; checked {
 				draft, answer = answer, c.Answer
 			}
+		}
+		if live != tl && answer != "" && ctx.Err() == nil && !al.Killed() {
+			fmt.Fprintln(os.Stderr, "osm: trying the claims at "+*url)
+			tried = blackboard.New(filepath.Join(absRun, "lab.json"), labTask(*desc, *url, answer, accounts, app), st.Scope, st.Assets)
+			c := &loop.Engine{Model: mc, Tools: live, Audit: al, Cfg: eng.Cfg, State: tried,
+				Sup: &supervisor.Supervisor{Dir: absDir, MaxCalls: *maxCalls, MaxTokens: *maxTokens}}
+			if _, err := c.Run(ctx); err != nil {
+				fmt.Fprintf(os.Stderr, "osm: trying the claims failed: %v\n", err)
+			}
+			lab = c.Answer
 		}
 		wallSeconds = time.Since(t0).Seconds()
 		tl.Conclude(st.Task, answer)
@@ -689,22 +751,21 @@ func run() int {
 		if checked {
 			res["draft"] = draft
 		}
+		if *url != "" {
+			if res["findings"] = proven(tried.Findings); lab != "" {
+				res["lab"] = lab
+			}
+			if p := writeReport(absRun, tried); p != "" {
+				res["proven"] = p
+			}
+		}
 	} else if accounts != nil {
 		res["findings"] = proven(st.Findings)
 		if *look {
 			res["leads"] = answer
 		}
-		if fs := report.From(st); len(fs) > 0 {
-			for _, name := range []string{"report.md", "report.sarif"} {
-				b, err := report.Write(name, fs, versionString())
-				if err == nil {
-					err = os.WriteFile(filepath.Join(absRun, name), b, 0o600)
-				}
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "osm: %s: %v\n", name, err)
-				}
-			}
-			res["report"] = filepath.Join(absRun, "report.md")
+		if p := writeReport(absRun, st); p != "" {
+			res["report"] = p
 		}
 	} else {
 		flagged, proof, rejected := pickFlag(st.Findings, *flagFmt)

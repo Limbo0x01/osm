@@ -24,6 +24,7 @@
   <a href="#what-it-can-prove">What it proves</a> ·
   <a href="#how-well-it-finds-access-bugs">Results</a> ·
   <a href="#recon">Recon</a> ·
+  <a href="#osm-in-the-browser">Panel</a> ·
   <a href="#the-graph">Graph</a> ·
   <a href="#use-it">Manual</a> ·
   <a href="#safety-what-the-agent-can-and-cant-touch">Safety</a> ·
@@ -90,10 +91,11 @@ The model doesn't decide what counts as a bug. osm checks the evidence itself:
 | **SSRF, XXE** | the target's server calls a one-time address |
 | **SQL injection** | the page [follows conditions](#prove-injections) osm makes true and false, or answers as late as osm says |
 | **Command execution** | the server's shell multiplies two numbers of osm's, or waits as long as osm says |
+| **Template injection** | the server's template engine multiplies two numbers of osm's |
 | **File reading** | `/etc/passwd` or `win.ini` comes back, and a name that doesn't exist brings nothing like it |
 | **CTF flags** | the flag stands in a command's real output |
 
-It looks for other bugs too, with **94 playbooks** (SSTI, JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
+It looks for other bugs too, with **94 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
 see [`agent/skills`](../agent/skills)). Those it reports as leads for you to confirm.
 
 **It picks the playbook itself.** Ask for "sqli in the search" and the steps come with your question. When an answer shows something
@@ -102,6 +104,12 @@ see [`agent/skills`](../agent/skills)). Those it reports as leads for you to con
 **A knowledge base, searched offline.** The model looks things up instead of trusting its memory: every file of the playbooks, the
 CVEs nuclei has templates for, and whatever you put in `~/.osm/knowledge` (`.md`, `.txt`, or `.jsonl` with a `text` per line; a link
 to a folder or file elsewhere works). A CVE id is also looked up at cve.org, which gets the id and nothing else.
+
+**Every CVE, by product and version.** If you have [CVEDeck](https://github.com/HACKER2025998/cvedeck), osm reads its database: 440,000 CVEs, offline, in
+about a tenth of a second. "Apache 2.4.49" gives the CVEs that fit, those used in real attacks or with an exploit first. When an answer or a scan names
+a version with such a bug, osm says so by itself and opens a lead. It is never a finding: a distribution may have fixed it without a new number.
+`/install-tools exploitdb` adds the code of 47,000 public exploits (one 70 MB file, in a folder you pick), which the model can search and read.
+osm only reads the database, never CVEDeck's settings, and ships none of this data. Without them it works as before.
 
 ## What you get
 
@@ -169,6 +177,10 @@ asks far more questions and takes two to three minutes. Run it: `python3 agent/b
 
 Run it yourself: `python3 agent/bench/bench.py -n 3` (needs Docker and a model server). `--save` keeps the scores in `agent/bench/history.md`, so
 that releases can be compared.
+`python3 agent/bench/xbow.py` runs [XBOW's 104 web challenges](https://github.com/xbow-engineering/validation-benchmarks), one random flag each, and
+`--agent opencode` runs a plain OpenCode on the same model beside it. `--agent claude` needs no model server: Claude Code plays with osm's tools, on your own Claude
+plan, and starts no more once half of the plan's week is used (`--plan N`). `--build` prepares them first: hours on a slow line, and tens of GB.
+`python3 agent/bench/cybench.py` does the same with 31 tasks of [Cybench](https://github.com/andyzorigin/cybench): crypto, reversing, pwn, forensics and web from real CTFs.
 `python3 agent/bench/chat.py` checks the chat with everyday questions; `--caido PROGRAM` runs a whole hunt through a throwaway Caido.
 `--tools` gives it ten jobs in which one program's output has to go into the next, against a small local shop with planted answers.
 
@@ -414,22 +426,43 @@ looks up the rest itself: one asset, a word such as `nginx`, or the whole answer
 One-shot: `osm -recon acme.test`, with `-scope` to allow looking at hosts. The method follows Jason Haddix's talk
 ["Recon like an adversary"](https://www.youtube.com/watch?v=SVfFpVig-nw).
 
+### osm in the browser
+
+`/graph` prints an address. Open it, and you can do a whole hunt there, from the scope to the report, without going back to the terminal.
+
+<p align="center">
+  <img src="../agent/dashbaord/docs/img/6-panel.png" alt="osm in the browser: the graph of a made-up target, osm's own console under it, a question about a request with Allow and Deny, and beside it next steps, findings with their evidence, targets, scope, rules and accounts" width="100%">
+</p>
+
+- **The console is osm's own screen.** Every command, menu and question of the terminal is there, and Tab, the arrows and paste work as usual. A click on a
+  `●` opens the whole output. Both stay in step, so you can type in either.
+- **Commands** (`Ctrl+K`) lists every command with its options. A click puts it on the input line, and Enter runs it.
+- **Next steps** are the best things to do next, and why: live hosts that nobody has tested, addresses that only a script names, open leads. Click a node in the
+  graph and they are about that node. **Start** starts one.
+- **Allow or deny** what osm asks about. A click answers only the question you see.
+- **Findings** come with the evidence that proves them, and a button for the report.
+- Helpers and background jobs each have a **Stop**. Scope, rules, accounts, mode, thinking and model are there to change.
+
+Your scope and `/mode` count for every click, as in the terminal. The page is only on this computer (127.0.0.1), behind an address with a secret in it. Whoever has
+that address can do what you can do in the terminal, `!` commands too, so don't share it. `/graph` again closes the page, and the next one gets a new address.
+On a server, osm also prints the `ssh -L` command that brings the page to your own computer.
+
 ### The graph
 
-`/graph` shows the recon map of a target as a picture that grows while the agent works. You can start the agent's next job from it.
+`/graph acme.test` puts the recon map of a target in that page, as a picture that grows while the agent works. You can start the agent's next job from it.
 
 **1. Have a map.** `/recon acme.test` makes one. A target in your `/scope` that you name in a message gets one too.
 
 **2. Open it.**
 
 ```
-/graph acme.test              # opens a window, and prints an address for your browser
-/graph                        # then a space: the targets you worked on, the latest first
+/graph acme.test              # opens a window with the graph, and prints the address of the page
+/graph                        # the page, with the map you work on; then a space: the targets you worked on, the latest first
 /graph test-your-pc           # a made-up graph of 1 million nodes: is this computer fast enough?
 osm -graph acme.test          # without the chat; the jobs below need the chat
 ```
 
-`/graph` again closes it. On a server without a screen it prints only the address, and the `ssh -L` command that you run on your own computer to open it there.
+`/graph` again closes it, and `/graph other.test` shows another map in the same page. On a server without a screen there is only the page.
 
 **3. Look around.** Drag the background to move, turn the wheel to zoom, press `F` to see everything. Click a node for its details and links. The colors are
 explained at the bottom. What nobody has shown to be theirs is see-through; what is somebody else's, such as a CDN, is dark gray. Drag a node and it stays
@@ -567,10 +600,16 @@ Names take letters, digits, `-` and `_`, but not `all` or `anonymous`.
 The private values are what makes it proof: osm replays the request as the attacker, the owner and nobody, and looks for
 the owner's value in the answer. The model doesn't decide, and isn't told the values.
 osm checks every answer the agent gets for those values by itself, also the part the model doesn't see.
-To go fast, the agent asks for an address as every account at once, and over a range of ids (`/orders/{1-20}`, up to 30 per
+To go fast, the agent asks for an address as every account at once, for up to 40 addresses in one call, and over a range of ids (`/orders/{1-20}`, up to 30 per
 request); osm answers with a table of who can read what. When it opens a page, osm also reads the page's scripts and lists
-the API addresses in them; an OpenAPI description is read the same way. `{common}` at the end of an API's root
-(`/api/{common}`) tries 28 usual staff lists that apps often don't link, such as `admin/users`. All of these are GET requests inside your scope, at most 4 at a time.
+the API addresses in them, with the scripts that load later and the original code, when the site publishes its source maps. The
+agent gets what matters out of them: requests with their fields, GraphQL operations, roles, flags, keys left in the code, and
+browser code that trusts the address or a message. An OpenAPI description is read the same way. `{common}` at the end of an API's root
+(`/api/{common}`) tries 28 usual staff lists that apps often don't link, such as `admin/users`. Many programs don't want guessed
+addresses, so outside your own machine that is off until you allow it for a target with `/rules guess` (or `-guess` for one run). All of these are GET requests inside your scope, at most 4 at a time.
+osm also remembers which links each account gets. Add a staff account of your own (for its links osm needs no private values), and it names the pages
+that only staff get linked, and tells you when one of them opens for a customer with the same content: a strong lead, which you confirm. What the staff
+account itself reads there is its work, not a proven bug.
 Before a hunt ends, osm goes through its log once and tells the agent what is still open: addresses it saw but never
 requested, and ones where it only got strangers' objects.
 
@@ -595,13 +634,15 @@ request with a value only osm knows, looks at the owner's page, and puts the old
 
 ### Prove injections
 
-Ask "find SQL injection on http://127.0.0.1:8000". The model says where a value may reach the database, a shell or a file; osm writes
+Ask "find SQL injection on http://127.0.0.1:8000". The model says where a value may reach the database, a shell, a template or a file; osm writes
 every payload itself, so none of them reads data, changes anything or runs more than a multiplication or a wait. One proof takes up to 45
 requests at your `/rules rate`.
 - **SQL**: six conditions in a row, true and false in turn and with new numbers each time, must decide what the page shows. Blind ones
-  are timed: 4 seconds, 0, 6, 0 and 4 again. Checked on MariaDB, PostgreSQL and SQLite.
+  are timed: 4 seconds, 0, 6, 0 and 4 again. In a sort order (`?sort=name`) a false condition makes the query fail. Checked on MariaDB, MySQL,
+  PostgreSQL and SQLite.
+- **Templates**: ten ways to write an expression. Checked on Jinja2, Twig, Nunjucks, Smarty, Mako, FreeMarker, Velocity, ERB, EJS and Pug.
 - "Not proven" doesn't mean safe: a filter may stand in the way, or the value may go into a part of the query osm doesn't try, such as a
-  sort order. What the model finds by hand there is a lead.
+  table's name. What the model finds by hand there is a lead.
 
 ### Prove XSS and SSRF
 
@@ -644,9 +685,6 @@ application, in later sessions too, and it reads a range of ids one by one up to
 before its first step osm opens the start page as every account, crawls the app as one, and asks as every account for each read-only
 address it saw, up to 40. An address that takes an id gets one from that account's own answers. Leaks found that way are proven like any
 other. The model starts from the result, and before it ends osm asks for what came up since. Addresses that change something by their name are left alone.
-
-**Guessing is off.** `/rules guess` (or `-guess` for one run) lets osm ask for usual addresses that nothing links to: the API's
-description (`/openapi.json` and the like) and lists for staff (`/api/admin/users`). Many programs don't want that, so allow it per target.
 
 **Apps built from many small scripts:** `crawl` opens the app in your Chrome or Chromium, logged in as a test account, follows
 up to 15 links and lists every address the app asks for, its forms, and what its scripts name. It only reads: anything but a
@@ -809,7 +847,7 @@ typo.
 | `/goal <text>`, `/goal max N`, `/goal resume` | [work in rounds until the goal is reached](#goals); the most rounds it may take; go on with one that stopped |
 | `/think [level]`, `/steps [N]` | reasoning effort; tool steps per message |
 | `/recon [target]` | map what belongs to a domain, AS number or "company" from public sources; bare: the map so far |
-| `/graph [target]` | [see the map as a live graph](#the-graph); again: closes it |
+| `/graph [target]` | [osm in your browser](#osm-in-the-browser), with the map as a [live graph](#the-graph); again: closes it |
 | `/accounts` | your test accounts on the target: `add`, `from`, `private`, `renew`, `forget` |
 | `/rules` | what the program asks for: a header, a request rate; where targets can call osm back |
 | `/caido` | connect to Caido, use one of its scopes |
@@ -859,6 +897,8 @@ osm -url https://app.acme.test -scope app.acme.test -accounts accounts.json    #
                                                        # add -allow-changes to let it prove write bugs too
 osm -url https://app.acme.test -scope app.acme.test -look    # no accounts yet: only read, and list what looks wrong
 osm -review ~/src/plugin -desc "attacker: an ordinary member; admins are trusted"    # read source code for security bugs
+osm -review ~/src/shop -url http://127.0.0.1:8080 -accounts lab.json    # and try each one on your lab copy
+osm -review https://app.acme.test -scope app.acme.test -accounts accounts.json    # read the browser code of an app, then try what it gives away
 OSM_API_KEY=sk-... osm -endpoint https://api.openai.com/v1 -model gpt-5 -dir ~/ctf/babyrev -desc "…"
 ```
 
@@ -869,7 +909,14 @@ of bug (who may do what; files, commands and addresses; values taken for somethi
 next one finds. On two WordPress plugins with a known login bug, 5 of 8 such reviews reported a way to log in as somebody else, against 2 of 7 with a
 single reader: better, from few runs, and still no promise. It costs about three times the tokens. A fresh conversation then checks every claim against the code: false ones move to "Dropped" (the readers' own reports stay in
 `draft`). `-max-calls` and `-max-tokens` count for each of the four. Say in `-desc` who the attacker is, what the framework already guarantees and what the program excludes: a guess about
-the framework is where its false alarms come from. Its finds are claims from reading, so reproduce each one on your own install before you report it.
+the framework is where its false alarms come from. Its finds are claims from reading, so reproduce each one on your own install before you report it, or let osm do that:
+with `-url` (and `-accounts`) a fresh conversation gets the checked report, the source code and the address of a lab copy of the same code, and tries each claim
+there with osm's proof tools. The result's `findings` are what osm proved, `lab` says what became of every claim. The readers still get no network. On a copy on this machine
+osm may change things; for any other address give `-scope`, and `-allow-changes` if it may write there. Never point it at somebody else's site.
+**An address instead of a folder** (`-review https://app.acme.test`) reviews an app's browser code. osm opens up to 15 pages as your first account and collects
+their scripts, those that load later, and the original files where the site publishes its source maps. One reader looks at every request the code can send and
+what only the browser checks, one at what the page trusts. A check follows, then each claim is tried on the app with your accounts; without `-allow-changes`
+nothing is written on a site that isn't on this machine. The code stays in the run folder, in `work/js/`.
 With a proven bug, the run folder also holds `report.md` and `report.sarif`. `-caido` lets the run use the
 Caido you connected in the chat. `osm -h` lists every flag. An accounts file: `{"bob": {"headers": {"Cookie": "sid=…"}, "private": ["bob@mail.test"]}}`.
 
@@ -905,6 +952,7 @@ Caido you connected in the chat. `osm -h` lists every flag. An accounts file: `{
 | `~/.osm/config.json` | providers, keys (or `{env:NAME}` references), model, MCP servers, hooks (mode 0600) |
 | `~/.osm/workspaces/<name>/` | `target.json`: scope, rules and test accounts (mode 0600); `notes.md`: its notes (`/memory`) |
 | `~/.osm/runs/` | one folder per conversation: audit log, state, conversation (for `/resume`) |
+| `~/.osm/exploitdb.zip` | Exploit-DB, from `/install-tools exploitdb`; a link if you picked another folder |
 | `~/.osm/knowledge/` | your own references for the agent to search: notes, writeups, an exported index; nothing to build |
 | `~/.osm/skills/<name>/SKILL.md` | playbooks: the bundled ones plus yours; the agent loads one when the bug fits (how to write one: `agent/skills/README.md`) |
 | `~/.osm/recon/` | one map per `/recon` target, as JSON and as markdown to read, and a folder with its tables, lists and reports |

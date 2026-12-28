@@ -292,13 +292,23 @@ func TestFullContextIsCompacted(t *testing.T) {
 }
 
 func TestRetriesFreshAttempts(t *testing.T) {
-	r := newRig(t, answer("no idea"), shellCall("base64 -d cipher.txt"), answer("OSM{in_the_box}"))
-	r.eng.Cfg.Attempts = 2
+	r := newRig(t, shellCall("seq 500"), answer("no idea, maybe base64"), shellCall("base64 -d cipher.txt"), answer("OSM{in_the_box}"))
+	r.eng.Cfg.Attempts, r.eng.Tools.Box.Spill = 2, r.eng.Tools.Box.Home
 	if status, _ := r.eng.Run(context.Background()); status != "solved" || r.state.Attempt != 2 {
 		t.Fatalf("status %q attempt %d", status, r.state.Attempt)
 	}
-	if n := len(r.fake.reqs[1]["messages"].([]any)); n != 1 {
-		t.Fatalf("attempt 2 must start fresh, got %d messages", n)
+	msgs := r.fake.reqs[2]["messages"].([]any)
+	if len(msgs) != 1 {
+		t.Fatalf("attempt 2 must start fresh, got %d messages", len(msgs))
+	}
+	first := msgs[0].(map[string]any)["content"].(string)
+	for _, want := range []string{"#e1 run_shell `seq 500`", "no idea, maybe base64", "another way", r.eng.Tools.Box.Spill + "/ID.txt"} {
+		if !strings.Contains(first, want) {
+			t.Errorf("attempt 2 isn't told %q: %s", want, first)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.eng.Tools.Box.Spill, "e1.txt")); !strings.Contains(string(b), "\n499\n") {
+		t.Errorf("the whole output isn't in its file: %q", b)
 	}
 }
 
@@ -634,12 +644,40 @@ func TestOldToolOutputIsCleared(t *testing.T) {
 	if !strings.Contains(r.log.String(), "5 old tool outputs cut to their start") {
 		t.Fatalf("no note: %s", r.log.String())
 	}
-	once, _ := clearOld(msgs, 1)
-	if again, n := clearOld(once, 1); n != 0 || again[3].Content != once[3].Content {
+	once, _ := clearOld(msgs, 1, r.eng.kept)
+	if again, n := clearOld(once, 1, r.eng.kept); n != 0 || again[3].Content != once[3].Content {
 		t.Fatalf("second pass cut %d more", n)
 	}
-	if _, n := clearOld(msgs, 1_000_000); n != 0 {
+	if _, n := clearOld(msgs, 1_000_000, r.eng.kept); n != 0 {
 		t.Fatal("cut although it frees too little to be worth a cache miss")
+	}
+}
+
+// A cleared output says where all of it is, unless it didn't come from the target: read from a file, a flag in the
+// knowledge base would pass for evidence.
+func TestClearedOutputCanBeReadAgain(t *testing.T) {
+	r := newRig(t)
+	r.eng.Tools.Box.Spill = t.TempDir()
+	ran, doc := strings.Repeat("port 80 open\n", 200), strings.Repeat("such as FLAG{example}\n", 200)
+	r.state.AddExec("run_shell", "nmap", ran, true)
+	r.state.AddExec("knowledge", "flags", doc, false)
+	msgs := []model.Msg{{Role: "tool", Content: ran + "\n[hint]"}, {Role: "tool", Content: doc}}
+	for range keepOutputs {
+		msgs = append(msgs, model.Msg{Role: "tool", Content: "new"})
+	}
+	out, n := clearOld(msgs, 1, r.eng.kept)
+	f := filepath.Join(r.eng.Tools.Box.Spill, "e1.txt")
+	if n != 2 || !strings.Contains(out[0].Content, " in "+f+cleared) || strings.Contains(out[1].Content, r.eng.Tools.Box.Spill) {
+		t.Errorf("%d cut:\n%s\n%s", n, out[0].Content[clearHead:], out[1].Content[clearHead:])
+	}
+	if p := r.eng.past(); !strings.Contains(p, r.eng.Tools.Box.Spill+"/ID.txt") {
+		t.Error(p)
+	}
+	if b, _ := os.ReadFile(f); string(b) != ran {
+		t.Errorf("%d chars, want %d", len(b), len(ran))
+	}
+	if fs, _ := os.ReadDir(r.eng.Tools.Box.Spill); len(fs) != 1 {
+		t.Errorf("%d files, want only the call that ran", len(fs))
 	}
 }
 

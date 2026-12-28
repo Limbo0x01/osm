@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +27,7 @@ import (
 	"unicode/utf8"
 
 	"osm/internal/evidence"
+	"osm/internal/recon"
 	"osm/internal/scope"
 )
 
@@ -77,6 +79,7 @@ type Box struct {
 	Names     []string          // names under the scope's *.domains to make reachable
 	Headers   map[string]string // the program's: every request carries them
 	Rate      int               // new connections a second at most; 0 = no limit
+	Back      []netip.Prefix    // hosts there get answers from a server in the jail, which can't connect to them itself
 	Deny      int               // a port on this machine the jail never reaches: a proxy there would lead out of the scope
 	Max       int               // chars of an output the model sees; 0 = MaxOut
 	Whole     func(string)      // gets a command's output before it is cut
@@ -91,14 +94,15 @@ func JailWorks() bool {
 	return exec.Command("bwrap", "--ro-bind", "/", "/", "--unshare-net", "true").Run() == nil
 }
 
-// Capped keeps the first 8 MiB of output and counts the rest, so a runaway command can't fill memory.
+// Capped keeps the first 8 MiB of output, or most, and counts the rest, so a runaway command can't fill memory.
 type Capped struct {
 	b    []byte
 	lost int
+	most int
 }
 
 func (c *Capped) Write(p []byte) (int, error) {
-	room := 8<<20 - len(c.b)
+	room := cmp.Or(c.most, 8<<20) - len(c.b)
 	if room >= len(p) {
 		c.b = append(c.b, p...)
 	} else {
@@ -145,7 +149,7 @@ func (b Box) Run(ctx context.Context, argv ...string) (string, int) {
 	}
 	s := b.Limit(strings.TrimSpace(strings.ToValidUTF8(string(out.b), "\uFFFD")), out.lost)
 	if ctx.Err() == context.DeadlineExceeded {
-		return strings.TrimSpace(s + fmt.Sprintf("\n(command timed out after %ds and was killed)", int(b.Timeout.Seconds()))), code
+		return strings.TrimSpace(s + fmt.Sprintf("\n(command timed out after %ds and was killed. Many slow requests? Send them side by side with xargs -P 8, and print each answer at once: sed -u, grep --line-buffered)", int(b.Timeout.Seconds()))), code
 	}
 	if s == "" {
 		return fmt.Sprintf("(exit code %d, no output)", code), code
@@ -224,6 +228,7 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 		}
 		jail = append(jail, "--setenv", "BASH_FUNC_curl%%", "() { command curl"+h.String()+` "$@"; }`)
 	}
+	jail = append(jail, "--setenv", "PYTHONUNBUFFERED", "1") // or a script that runs out of time has printed nothing
 	for _, kv := range b.Env {
 		k, v, _ := strings.Cut(kv, "=")
 		jail = append(jail, "--setenv", k, v)
@@ -304,21 +309,27 @@ type Tools struct {
 	jobMu       sync.Mutex
 	jobs        []*job // background jobs, id = index+1
 
-	sentMu  sync.Mutex        // request_as GETs run in parallel
-	sent    []string          // requests that may have changed something: what the model posted itself proves nothing
-	read    map[string]string // script URL -> the addresses found in it
-	asked   map[string]bool   // "account URL" of every range this agent asked for since it last changed something
-	walk    map[string][2]int // address with a range -> where its last empty range ended, and how many were empty in a row
-	told    map[string]bool   // scripts whose addresses this agent has seen (its own, not shared)
-	proved  map[string]bool   // owner and URL already proven: not replayed again
-	lists   map[string]string // recon's lists as last written for the commands
-	hosts   []string          // names under the scope's *.domains seen in answers, newest last
-	acts    *regexp.Regexp    // addresses that change something, by their API description
-	next    time.Time         // when the next request may go: Extra.Rate, or a 429
-	slow    time.Duration     // least time between requests, once a target said 429
-	loginMu sync.Mutex
-	fresh   map[string]relogin // account -> its renewed login
-	inCaido map[string]string  // requestKey -> its id in Caido's history
+	sentMu     sync.Mutex                  // request_as GETs run in parallel
+	sent       []string                    // requests that may have changed something: what the model posted itself proves nothing
+	read       map[string]string           // script URL -> the addresses found in it
+	asked      map[string]bool             // "account URL" of every range this agent asked for since it last changed something
+	walk       map[string][2]int           // address with a range -> where its last empty range ended, and how many were empty in a row
+	told       map[string]bool             // scripts whose addresses this agent has seen (its own, not shared)
+	gates      []gate                      // addresses that the app's code offers only to a role
+	menus      map[string]map[string]*menu // page, account: what it got there
+	startAsked map[string]bool             // "account URL" of the start pages that startMenus asked for
+	proved     map[string]bool             // owner and URL already proven: not replayed again
+	lists      map[string]string           // recon's lists as last written for the commands
+	hosts      []string                    // names under the scope's *.domains seen in answers, newest last
+	acts       *regexp.Regexp              // addresses that change something, by their API description
+	next       time.Time                   // when the next request may go: Extra.Rate, or a 429
+	slow       time.Duration               // least time between requests, once a target said 429
+	loginMu    sync.Mutex
+	fresh      map[string]relogin // account -> its renewed login
+	inCaido    map[string]string  // requestKey -> its id in Caido's history
+
+	bugs     map[recon.Program]string // what is known of a version (sentMu)
+	bugsTold map[recon.Program]bool   // the versions this agent heard about (its own)
 
 	guardMu   sync.Mutex
 	hostsSeen map[string]*hostState // what the guard knows of each host, by hostKey
@@ -443,8 +454,12 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 		}
 	case "run_shell":
 		c := str("command")
-		if err := t.Scope.CheckCommand(c); err != nil {
-			return t.scopeBlocked(c, err)
+		if err := t.checkCommand(c); err != nil {
+			r := t.scopeBlocked(c, err)
+			if t.Box.Net && t.Scope.Mentions(c) { // often a test for SSRF: the shell can't tell a value from a target
+				r.Out += "\n(if that address is only a value you give an allowed target, write it inside that target's own URL, or send it with http_request: there only the address the request goes to is checked)"
+			}
+			return r
 		}
 		b := t.box()
 		b.Net = b.Net && len(t.Stopped()) == 0 // a script can reach a stopped host without naming it
@@ -465,13 +480,21 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 		if t.Extra != nil && t.Extra.NoWrites && writes(strings.ToUpper(m), str("url"), str("body")) {
 			return noWrite(in)
 		}
-		b, start := t.box(), time.Now()
+		b, start, whole := t.box(), time.Now(), ""
 		b.Whole = func(out string) {
+			whole = out
 			t.record(ctx, Account{}, m, str("url"), str("body"), out, time.Since(start))
 			t.observe(ctx, Account{}, m, str("url"), str("body"), out)
 		}
+		if ct := bodyType(str("body")); ct != formType { // curl's own
+			argv = append(argv, "-H", "Content-Type: "+ct)
+		}
 		argv = append(argv, "-g") // one approved address is one request: no [1-20] or {a,b} ranges of curl's own
-		return t.runIn(ctx, b, name, in, append(argv, t.programHeaders()...)...)
+		r := t.runIn(ctx, b, name, in, append(argv, t.programHeaders()...)...)
+		if m == "GET" && r.Exit == 0 && t.Extra != nil {
+			r.Out += t.scripts(ctx, str("url"), whole)
+		}
+		return r
 	}
 	avail := "run_shell, http_request"
 	if t.Extra != nil {
@@ -508,6 +531,9 @@ func (t *Tools) box() Box {
 	t.shared().sentMu.Unlock()
 	if t.Extra != nil {
 		b.Headers, b.Rate = t.Extra.Headers, t.Extra.Rate
+		if t.Extra.Lab {
+			b.Back = LabNets()
+		}
 	}
 	if n := int(time.Second / max(slow, 1)); slow > 0 && (b.Rate == 0 || n < b.Rate) {
 		b.Rate = max(n, 1)

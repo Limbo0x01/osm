@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"osm/internal/blackboard"
+	"osm/internal/scope"
 	"osm/internal/tools"
 )
 
@@ -52,7 +53,8 @@ func TestOsmMakesTheFirstRequests(t *testing.T) {
 	r.eng.Tools.Box.Net = true
 	r.eng.Tools.Extra = &tools.Extra{NoWrites: true, Accounts: map[string]tools.Account{"alice": acc("alice"), "bob": acc("bob")}}
 	r.eng.Cfg.NoFlagCheck, r.eng.Cfg.Start = true, site.URL
-	r.eng.Sup.MaxCalls = 1 // osm's own requests aren't taken off it
+	r.eng.Tools.Scope, _ = scope.Parse("127.0.0.1,shop.test") // on this machine alone osm may guess
+	r.eng.Sup.MaxCalls = 1                                    // osm's own requests aren't taken off it
 	first := ""
 	r.say(t, func(_ context.Context, chat string) string {
 		if first == "" {

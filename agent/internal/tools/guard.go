@@ -332,8 +332,10 @@ func (t *Tools) shutOut(ctx context.Context, key, page string, answered map[stri
 	st := ""
 	ask := func(a Account, u string) bool { // true: refused
 		a, _ = t.current(a)
-		out, _ := t.sendOnce(ctx, a, "GET", u, "")
-		st = status(out)
+		out, _ := t.request(ctx, a, "GET", u, "")
+		if st = status(out); known || st != "" { // no answer from what never answered: a port only the target can reach, say
+			t.observe(ctx, a, "GET", u, "", out)
+		}
 		return ctx.Err() == nil && blockLike(st)
 	}
 	refused := ask(as, good)
@@ -359,7 +361,7 @@ func (t *Tools) shutOut(ctx context.Context, key, page string, answered map[stri
 // tooManyLogins: another try with this user name could lock the account.
 func (t *Tools) tooManyLogins(method, rawURL, body string) string {
 	m := userRE.FindStringSubmatch(body)
-	if !strings.EqualFold(method, "POST") || m == nil || !signRE.MatchString(strings.SplitN(rawURL, "?", 2)[0]) {
+	if t.Extra.Lab || !strings.EqualFold(method, "POST") || m == nil || !signRE.MatchString(strings.SplitN(rawURL, "?", 2)[0]) {
 		return ""
 	}
 	s := t.shared()
@@ -417,6 +419,14 @@ func (t *Tools) Call(ctx context.Context, name, args string) (r Result) {
 	}
 	var a struct{ Method, URL, Body, Command string }
 	json.Unmarshal([]byte(args), &a)
+	if name == "request_as" && len(strings.Fields(a.URL)) > 1 || name == "prove_callback" && len(variants(a.URL)) > 1 { // before the checks below, which look for whole addresses
+		a.URL = wholeList(a.URL)
+		var all map[string]any
+		json.Unmarshal([]byte(args), &all)
+		all["url"] = a.URL
+		b, _ := json.Marshal(all)
+		args = string(b)
+	}
 	sends := slices.Contains([]string{"http_request", "request_as", "prove_access", "prove_change", "prove_xss", "prove_callback", "prove_injection", "nuclei", "crawl"}, name) || strings.HasPrefix(name, "mcp__")
 	shell := name == "run_shell" || name == "job_start"
 	before := t.Stopped()
@@ -433,7 +443,7 @@ func (t *Tools) Call(ctx context.Context, name, args string) (r Result) {
 	if in := cmp.Or(a.URL, a.Command); t.Ask == nil && t.Acts(name, in) { // nobody to ask
 		return Result{Input: in, Out: "(not run: by its name an address in it changes or deletes something, and there is nobody to ask. Leave that address out and name it in your report)"}
 	}
-	if t.Ask == nil && Guesses(name, a.Command) {
+	if t.Ask == nil && !t.Extra.Lab && Guesses(name, a.Command) {
 		return Result{Input: a.Command, Out: "(not run: it tries logins in a row, which could lock an account, and there is nobody to ask. Log in with single http_request calls: osm counts the failed ones. Name what you left out in your report)"}
 	}
 	if t.Extra.NoWrites && t.ShellWrites(name, a.Command) {

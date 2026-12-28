@@ -46,7 +46,7 @@ func (e *Engine) groundwork(ctx context.Context) []model.Msg {
 		e.byItself(ctx, call("crawl", map[string]string{"account": names[0], "url": e.Cfg.Start}))
 	}
 	n := e.askDue(ctx, groundCalls)
-	if e.Tools.Extra.Guess {
+	if e.Tools.MayGuess() {
 		n += e.guess(ctx) + e.askDue(ctx, groundCalls/2)
 	}
 	e.Sup.NewAttempt() // the model has repeated nothing yet

@@ -114,6 +114,18 @@ func TestStopsLoginsBeforeALockout(t *testing.T) {
 	}
 }
 
+// On the user's own machine, in a task without accounts, there is nobody to lock out.
+func TestALabMayTryLogins(t *testing.T) {
+	t.Parallel()
+	tl, u, n := guarded(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(401) })
+	tl.Extra.Lab = true
+	call(tl, "run_shell", map[string]string{"command": "for p in a b c d e f; do curl -s -d \"username=admin&password=$p\" " + u + "/login; done"})
+	call(tl, "http_request", map[string]string{"method": "POST", "url": u + "/login", "body": "username=admin&password=g"})
+	if n.Load() != 7 {
+		t.Errorf("%d logins, want 7", n.Load())
+	}
+}
+
 // A program may want testing of an application to end at its first bug: also after the user wrote again, and next time.
 func TestOneBugEndsTheApplication(t *testing.T) {
 	t.Parallel()
@@ -179,7 +191,6 @@ func TestLookAsksForNoWholeList(t *testing.T) {
 		fmt.Fprint(w, `[{"email":"stranger@private.test"}]`)
 	})
 	tl.Plan, tl.Extra = true, &Extra{Look: true}
-	tl.Extra.Guess = true
 	out := call(tl, "request_as", map[string]string{"account": "anonymous", "method": "GET", "url": u + "/api/{common}"}).Out
 	if gets.Load() != 0 || !strings.Contains(out, "/api/users/all  anonymous 200") || !strings.Contains(out, "only headers") || strings.Contains(out, "stranger@") {
 		t.Errorf("%d GETs\n%s", gets.Load(), out)
@@ -285,6 +296,24 @@ func TestEndsAScriptThatGetsBlocked(t *testing.T) {
 				t.Errorf("stopped: %v", tl.Stopped())
 			}
 		})
+	}
+}
+
+// An address inside a request's data may be one that only the target can reach: osm's own knocking there proves nothing.
+func TestAnAddressThatNeverAnsweredIsNotABlock(t *testing.T) {
+	t.Parallel()
+	tl, u, _ := guarded(t, func(http.ResponseWriter, *http.Request) {})
+	answered := map[string]bool{}
+	for range refusals + 1 {
+		if why := tl.shutOut(context.Background(), "127.0.0.1:1", "http://127.0.0.1:1/", answered); why != "" {
+			t.Fatal(why)
+		}
+	}
+	if s := tl.Stopped(); len(s) > 0 {
+		t.Errorf("stopped: %v", s)
+	}
+	if get(tl, u+"/"); tl.stopped(u) {
+		t.Error("the app itself is stopped")
 	}
 }
 

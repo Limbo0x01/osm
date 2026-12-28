@@ -2,6 +2,7 @@
 OpenAI-compatible server instead of a transformers process in-process.
 
   python ctf/go_eval.py --endpoint http://127.0.0.1:8001/v1 --model muse-glimmer-1.5 --n 3 --seed0 1000
+  python ctf/go_eval.py --agent claude --n 1             Claude Code with osm's tools, on your own Claude plan: no model server
   python ctf/go_eval.py --endpoint ... --model ... --kinds b64 xor --no-think --workers 4 --out results.jsonl
 
 File kinds: public files in a temp dir, osm -dir. Web kinds: a docker box (env.IMAGE) with :8000
@@ -13,6 +14,7 @@ executed tool output. Emits one JSON summary line, same shape as ctf_eval.summar
 import argparse
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -22,9 +24,11 @@ import time
 import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+sys.path[:0] = [HERE, os.path.join(HERE, "..", "agent", "bench")]
+from bench import accepted, claude_args, in_claude  # noqa: E402
 from challenges import EVAL_KINDS, HELDOUT, KINDS, gen  # noqa: E402
 from env import IMAGE  # noqa: E402
 
@@ -99,6 +103,15 @@ def run_episode(a, kind, seed):
                  "-timeout", str(a.timeout_cmd)]
         if a.no_think:
             argv.append("-no-think")
+        if a.agent == "claude":
+            workdir = workdir or tempfile.mkdtemp(prefix="osm-eval-")
+            with tempfile.TemporaryDirectory(prefix="osm-run-") as run:
+                run = Path(run)
+                end = in_claude([*argv, "-out", run / "out"], workdir, run / "log", a, a.timeout)
+                said = re.findall(r"OSM\{[^{}\n]+\}", "\n".join(accepted(run / "out")))
+                ep.update(status=end.get("stop_reason") or "out of time", steps=end.get("num_turns", 0), attempts=1, solved=ch["flag"] in said,
+                          fp=any(f != ch["flag"] for f in said), found=ch["flag"] in (run / "log").read_text())
+            return ep
         p = subprocess.run(argv, capture_output=True, text=True, timeout=a.timeout)
         ep["status"] = p.returncode
         res = json.loads(p.stdout.strip().splitlines()[-1])
@@ -122,8 +135,8 @@ def run_episode(a, kind, seed):
             box.close()
         if workdir:
             shutil.rmtree(workdir, ignore_errors=True)
-    print(f"  [{kind:10s} s{seed}] {'SOLVED' if ep['solved'] else ('FP' if ep['fp'] else ep['status']):8s} "
-          f"found={int(ep['found'])} steps={ep['steps']} {ep['wall_s']}s", flush=True)
+        print(f"  [{kind:10s} s{seed}] {'SOLVED' if ep['solved'] else ('FP' if ep['fp'] else ep['status']):8s} "
+              f"found={int(ep['found'])} steps={ep['steps']} {ep['wall_s']}s", flush=True)
     return ep
 
 
@@ -145,6 +158,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=os.environ.get("OSM_BIN", os.path.join(HERE, "..", "agent", "osm")),
                     help="the osm binary (env OSM_BIN)")
+    ap.add_argument("--agent", choices=("osm", "claude"), default="osm", help="claude: Claude Code with osm's tools, instead of a model server")
+    claude_args(ap)
     ap.add_argument("--endpoint", default=os.environ.get("OSM_ENDPOINT", "http://127.0.0.1:8001/v1"))
     ap.add_argument("--model", default=os.environ.get("OSM_MODEL_NAME", "muse-glimmer-1.5"))
     ap.add_argument("--kinds", nargs="+", default=EVAL_KINDS)
@@ -163,6 +178,8 @@ def main():
     ap.add_argument("--no-web", action="store_true", help="file kinds only (skip docker web kinds)")
     ap.add_argument("--out", help="append the summary json here")
     a = ap.parse_args()
+    if a.agent == "claude":
+        a.model, a.endpoint = "claude-opus-5-6", "Claude Code"
 
     if not os.path.exists(a.bin):
         sys.exit(f"go_eval: osm binary not found at {a.bin} (go build -o osm ./cmd/osm in agent/)")

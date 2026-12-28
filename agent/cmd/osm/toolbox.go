@@ -364,6 +364,10 @@ func toolsMain(update bool, arg string) int {
 	var err error
 	if update {
 		err = b.update()
+	} else if name, folder, _ := strings.Cut(arg, " "); name == "exploitdb" {
+		home, _ := os.UserHomeDir()
+		b.say(term.Plain, exploitSize)
+		err = b.exploits(home, folder)
 	} else {
 		var names []string
 		if names, err = wanted(arg); err == nil && len(names) == 0 {
@@ -383,7 +387,21 @@ func toolsMain(update bool, arg string) int {
 
 // installTools is /install-tools, and /update-tools.
 func (c *chat) installTools(update bool, arg string) {
+	name, folder, _ := strings.Cut(arg, " ")
+	exploits := name == "exploitdb" && !update
+	if exploits {
+		if c.say(term.Plain, exploitSize); folder == "" {
+			var ok bool
+			if folder, ok = c.ask("a folder for it (Enter: ~/.osm, Esc: don't): ", false); !ok {
+				return
+			}
+		}
+		arg = ""
+	}
 	names, err := wanted(arg)
+	if exploits {
+		names = []string{name}
+	}
 	if err != nil && !update {
 		c.say(term.Red, err.Error())
 		return
@@ -406,6 +424,8 @@ func (c *chat) installTools(update bool, arg string) {
 		b := &toolbox{ctx: ctx, say: c.say}
 		if update {
 			err = b.update()
+		} else if exploits {
+			err = b.exploits(c.o.Home, folder)
 		} else {
 			err = b.install(names)
 		}
@@ -454,6 +474,14 @@ func (c *chat) showTools() {
 	c.say(term.Dim, "The model loads a group when it needs one. Its commands run in the sandbox and reach only the scope, so subfinder, bbot and amass work through /recon alone.")
 	if len(c.extra.MCP) > 0 {
 		c.say(term.Plain, "  mcp        "+strings.Join(sortedKeys(c.extra.MCP), ", ")+" (/mcp)")
+	}
+	c.say(term.Cyan, "A library of known bugs, offline: the model's knowledge tool looks in it")
+	for _, l := range [][3]string{{"CVEDeck", c.extra.CVEDeck, "which CVEs fit a version. Get it: https://github.com/HACKER2025998/cvedeck"}, {"exploitdb", c.extra.ExploitDB, "the code of 47,000 exploits. Get it: /install-tools exploitdb [FOLDER]"}} {
+		if use, get, _ := strings.Cut(l[2], ". Get it: "); l[1] != "" && exists(l[1]) {
+			c.say(term.Green, fmt.Sprintf("  ✓ %-10s %s", l[0], use))
+		} else {
+			c.say(term.Yellow, fmt.Sprintf("  ✗ %-10s %s: %s", l[0], use, get))
+		}
 	}
 	if ms := missing(false); len(ms) > 0 {
 		c.say(term.Yellow, "missing: "+strings.Join(ms, ", ")+". /install-tools installs what recon needs, /install-tools all everything")

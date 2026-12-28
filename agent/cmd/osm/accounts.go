@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	"osm/internal/blackboard"
 	"osm/internal/config"
 	"osm/internal/evidence"
+	"osm/internal/report"
 	"osm/internal/term"
 	"osm/internal/tools"
 )
@@ -143,7 +146,7 @@ var accessTalk = regexp.MustCompile(`(?i)\b(idor|bola|access|authori[sz]ation|pr
 // accessHow: how to hunt for access bugs with the test accounts, for a run and for a chat message about it.
 const accessHow = "Look for access-control bugs: an account that can read another account's private data. Start with request_as on the " +
 	"start page: osm lists the API addresses in its scripts. If you have crawl, call it once next, as one account: it finds more. Then request every list and every address that takes an id as " +
-	"account all, which shows who can read what and proves each leak; for plain numbers use a range such as {1-20}, and " +
+	"account all, up to 40 addresses in one call, which shows who can read what and proves each leak; for plain numbers use a range such as {1-20}, and " +
 	"for other ids those seen in earlier answers. "
 
 // groundDone: the same for a hunt in which osm makes the first requests itself (loop.Config.Start).
@@ -152,12 +155,16 @@ const groundDone = "Look for access-control bugs: an account that can read anoth
 	"name. As account all, request_as shows who can read what and proves each leak; for plain numbers use a range such as {1-20}, and " +
 	"for other ids those seen in earlier answers. "
 
-func huntTask(url, desc string, as map[string]tools.Account) string {
+func accountNames(as map[string]tools.Account) string {
 	names := make([]string, 0, len(as))
 	for n := range as {
 		names = append(names, n)
 	}
 	slices.Sort(names)
+	return strings.Join(names, ", ")
+}
+
+func huntTask(url, desc string, as map[string]tools.Account) string {
 	if desc = strings.TrimSpace(desc); desc != "" {
 		desc += "\n"
 	}
@@ -168,7 +175,7 @@ func huntTask(url, desc string, as map[string]tools.Account) string {
 	return fmt.Sprintf("Bug hunt on the web app at %s. You have test accounts on it: %s.\n%s"+access+
 		"Several calls fit in one reply. Only what osm proves is a finding. Send every logged-in request with request_as, and use only these "+
 		"accounts: no guessed passwords, no new users. The app may have no bug at all. When nothing is left to test, reply "+
-		"with a short summary.", url, strings.Join(names, ", "), desc)
+		"with a short summary.", url, accountNames(as), desc)
 }
 
 // lookTask: a hunt that changes nothing and needs no account. What it finds is a lead: osm has no proof for these kinds.
@@ -188,6 +195,24 @@ func lookTask(url, desc string) string {
 		"calls fit in one reply. An address that answers normally with public content is no bug, and there may be none. When nothing is left " +
 		"to look at, reply with the leads, each with its exact address, the part of the answer that shows it, and why it matters; say " +
 		"\"no leads\" if there are none."
+}
+
+// writeReport puts what osm proved into dir, for people and for other programs; the first file's path, or "" when nothing was.
+func writeReport(dir string, st *blackboard.State) string {
+	fs := report.From(st)
+	if len(fs) == 0 {
+		return ""
+	}
+	for _, name := range []string{"report.md", "report.sarif"} {
+		b, err := report.Write(name, fs, versionString())
+		if err == nil {
+			err = os.WriteFile(filepath.Join(dir, name), b, 0o600)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "osm: %s: %v\n", name, err)
+		}
+	}
+	return filepath.Join(dir, "report.md")
 }
 
 func proven(vs []evidence.Verdict) []evidence.Verdict {

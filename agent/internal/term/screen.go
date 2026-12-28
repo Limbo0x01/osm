@@ -60,6 +60,8 @@ type Screen struct {
 	sel   bool     // a selection is showing
 	rows  []rowRef // the window's rows on screen now, top first (mouse mapping)
 	top   int      // the screen row the block starts on now
+	rev   uint64   // counts what Shot shows
+	hrev  uint64   // counts changes of hist
 	size  [2]int   // width and height at the last full redraw
 	// Width and Height are the terminal's size now; nil = asked of stdout.
 	Width, Height func() int
@@ -91,6 +93,7 @@ func (s *Screen) Clear() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.hist, s.cnt, s.off, s.sel = nil, nil, 0, false
+	s.hrev++
 	s.render()
 }
 
@@ -100,6 +103,27 @@ func (s *Screen) SetSide(lines []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.side = lines
+}
+
+// Shot is the screen for another display: the whole history, and the block with the cursor's place in it, styled as written.
+type Shot struct {
+	Hist, Block []string
+	Row, Col    int
+	rev, hrev   uint64
+}
+
+// Shot gives the screen, if it changed since last. Its history is last's if only the block changed.
+func (s *Screen) Shot(last Shot) (Shot, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.rev == last.rev {
+		return last, false
+	}
+	now := Shot{last.Hist, append([]string(nil), s.block...), s.row, s.col, s.rev, s.hrev}
+	if s.hrev != last.hrev {
+		now.Hist = append([]string(nil), s.hist...)
+	}
+	return now, true
 }
 
 // Light switches to the light palette and redraws; lines printed before change too, as they are written out.
@@ -172,6 +196,7 @@ func (s *Screen) Print(lines ...string) int {
 	w, _ := s.dims()
 	s.recount(w)
 	first := len(s.hist)
+	s.hrev++
 	for _, l := range lines {
 		s.hist = append(s.hist, l)
 		s.cnt = append(s.cnt, rowCount(l, w))
@@ -193,6 +218,7 @@ func (s *Screen) BottomAt(lines []string, row, col int) {
 	defer s.mu.Unlock()
 	same := len(lines) == len(s.block)
 	s.block, s.row, s.col = lines, row, col
+	s.rev++
 	if w, h := s.dims(); !same || s.size != [2]int{w, h} {
 		s.render()
 		return
@@ -229,6 +255,7 @@ func (s *Screen) Splice(start, oldLen int, lines []string) int {
 	defer s.mu.Unlock()
 	w, h := s.dims()
 	s.recount(w)
+	s.hrev++
 	start = min(max(start, 0), len(s.hist))
 	if oldLen < 0 || start+oldLen > len(s.hist) {
 		oldLen = len(s.hist) - start
@@ -301,6 +328,7 @@ func (s *Screen) recount(w int) {
 
 // render redraws the window and the block. Caller holds s.mu.
 func (s *Screen) render() {
+	s.rev++
 	w, h := s.dims()
 	s.recount(w)
 	win := max(1, h-len(s.block))

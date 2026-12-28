@@ -41,6 +41,10 @@ const (
 	Newline  // Alt+Enter: a line break inside the input
 	Resize   // the window changed size: nothing to apply, only a redraw
 	Wish     // no key: something that the user chose elsewhere, in Text
+	Start    // a Wish that needs no Enter. This and the next three come from the panel in the browser
+	Run      // a whole command line, in Text
+	Answer   // Rune answers question X
+	Open     // open or close the tool view on line X of the history
 	Click    // left button press (SGR 1006): X, Y are 1-based terminal columns/rows
 	WheelUp  // mouse wheel up: scroll the scrollback (3 lines a notch)
 	WheelDn  // mouse wheel down

@@ -57,7 +57,7 @@ type Step struct {
 // State: open, done, empty, failed, dropped, yes, no.
 type Lead struct {
 	ID     int    `json:"id"`
-	Do     string `json:"do"` // the lookup source, "probe", or "judge"
+	Do     string `json:"do"` // the lookup source, "probe", "cve", or "judge"
 	About  string `json:"about"`
 	Why    string `json:"why"`
 	Score  int    `json:"score"` // 0 to 100
@@ -80,6 +80,8 @@ type Map struct {
 	Steps  []Step    `json:"steps"`
 	Leads  []*Lead   `json:"leads"`
 	Memory []Note    `json:"memory,omitempty"`
+	// what the browser code of a page said, and when first: "app.acme.com/shop" -> "call GET /api/orders/{id}" -> time
+	Code map[string]map[string]time.Time `json:"code,omitempty"`
 
 	InScope func(target string) bool `json:"-"` // the user's scope as it is now; nil = nothing is
 
@@ -433,7 +435,7 @@ func (m *Map) Close(do, about, status, result string, step int) {
 // lead opens a lead once: the same thing to do about the same asset is never asked twice.
 func (m *Map) lead(l Lead) *Lead {
 	for _, x := range m.Leads {
-		if x.Do == l.Do && x.About == l.About && (l.Do != "judge" || x.Why == l.Why) {
+		if x.Do == l.Do && x.About == l.About && (l.Do != "judge" && l.Do != "cve" || x.Why == l.Why) {
 			return x
 		}
 	}

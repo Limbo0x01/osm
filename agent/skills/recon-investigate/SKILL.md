@@ -19,7 +19,7 @@ description: Run a recon investigation of a company or domain from start to end.
 |---|---|---|
 | company name | `asn`, `certs` by organisation | own networks; domains, clouds included |
 | AS number | `ranges`, `related` | address space; subsidiaries, bought companies |
-| domain | `certs`, `subdomains`, `dns`, `tenant`, `github` | hosts, mail network, same owner, private names |
+| domain | `certs`, `subdomains`, `dns`, `tenant`, `github`, `archive` | hosts, mail network, same owner, private names, old addresses and scripts |
 | mail server in a network that is no cloud | `asn` with that holder's name | the name they register networks under |
 | a bought or former company | `certs` of its likely domain | old systems still running |
 | an odd domain | `github` | files that list more of them |

@@ -15,7 +15,9 @@ import (
 	"net/url"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"osm/internal/evidence"
@@ -33,7 +35,10 @@ type Callback struct {
 	URL    string `json:"url,omitempty"`    // how the target reaches it, when that differs: a tunnel's public address
 }
 
-const callbackWait = 6 * time.Second
+const (
+	callbackWait = 6 * time.Second
+	maxVariants  = 20 // urls in one call of prove_callback
+)
 
 // tidy: models write a payload into an address as it is.
 var tidy = strings.NewReplacer(" ", "%20", "<", "%3C", ">", "%3E", `"`, "%22", "`", "%60")
@@ -43,7 +48,7 @@ func (t *Tools) refuse(in, why string) Result {
 }
 
 // ProofTalk: the text is about bugs the "proofs" tools prove.
-var ProofTalk = regexp.MustCompile(`(?i)\b(xss|ssrf|xxe|cross-site scripting|server-side request|sqli?|(command|code|shell) (injection|execution)|rce|lfi|(path|directory) traversal|file (read|inclusion)\w*)`)
+var ProofTalk = regexp.MustCompile(`(?i)\b(xss|ssrf|xxe|cross-site scripting|server-side request|sqli?|(command|code|shell|template) (injection|execution)|ssti|rce|lfi|(path|directory) traversal|file (read|inclusion)\w*)`)
 
 // Offer has the tools a task is about ready from the first step, and says how a hunt goes with them; "" when it isn't
 // about these. Models don't go looking in load for them.
@@ -75,7 +80,7 @@ func (t *Tools) offerProofs(ctx context.Context, task string) string {
 	}
 	t.load(ctx, "proofs")
 	return "First open every page the app links to, several request_as calls in one reply: osm lists under each what its scripts take " +
-		"from the address or send as one. Try each of those at once with prove_xss or prove_callback, and values that go to a database, a command or a file with prove_injection. Then form fields and stored text " +
+		"from the address or send as one. Try each of those at once with prove_xss or prove_callback, and values that go to a database, a command, a template or a file with prove_injection. Then form fields and stored text " +
 		"that come back in a page, and requests that take an address, a file to import or XML. Trying is quicker than reading source: " +
 		"read it only when a proof fails and you need to know why. Only PROVEN counts."
 }
@@ -101,12 +106,31 @@ func place(rawURL, body, value string) (string, string, int) {
 	return rawURL, body, n
 }
 
-// proveCallback sends a request with a one-time address of osm's in it, and waits for the target to call that address.
+// variants: several addresses with spaces between them, each with the marker. A single one may have spaces in its payload.
+func variants(rawURL string) []string {
+	fs := strings.Fields(rawURL)
+	if len(fs) == 0 {
+		return []string{rawURL}
+	}
+	for _, f := range fs {
+		if !strings.Contains(f, marker) || !strings.HasPrefix(f, "http") && !strings.HasPrefix(f, "/") {
+			return []string{rawURL}
+		}
+	}
+	return fs
+}
+
+// proveCallback sends a request with a one-time address of osm's in it, and waits for the target to call that address. A
+// list of urls goes out side by side with one address each, and shares the wait.
 func (t *Tools) proveCallback(ctx context.Context, name, method, rawURL, body string) Result {
 	if method = strings.ToUpper(method); method == "" {
 		method = "GET"
 	}
-	rawURL = tidy.Replace(rawURL)
+	urls := variants(rawURL)
+	for i := range urls {
+		urls[i] = tidy.Replace(urls[i])
+	}
+	rawURL = strings.Join(urls, " ")
 	in := method + " " + rawURL + " as " + name
 	if body != "" {
 		in += "\n" + body
@@ -114,13 +138,19 @@ func (t *Tools) proveCallback(ctx context.Context, name, method, rawURL, body st
 	if !headerName.MatchString(method) {
 		return t.refuse(in, "bad method")
 	}
-	probe, _, n := place(rawURL, body, "http://osm.invalid/x")
-	if n == 0 {
-		return t.refuse(in, "put "+marker+" in the url or the body, where the target takes an address: osm fills in its own")
+	if len(urls) > maxVariants {
+		return t.refuse(in, fmt.Sprintf("a list takes up to %d addresses", maxVariants))
 	}
-	a, err := t.login(name, probe)
-	if err != nil {
-		return Result{Input: in, Blocked: err.Error(), Out: "(not run: " + err.Error() + ")"}
+	var a Account
+	for _, x := range urls {
+		probe, _, n := place(x, body, "http://osm.invalid/x")
+		if n == 0 {
+			return t.refuse(in, "put "+marker+" in the url or the body, where the target takes an address: osm fills in its own")
+		}
+		var err error
+		if a, err = t.login(name, probe); err != nil {
+			return Result{Input: in, Blocked: err.Error(), Out: "(not run: " + err.Error() + ")"}
+		}
 	}
 	cb := t.Extra.Callback
 	listen := cb.Listen
@@ -134,17 +164,25 @@ func (t *Tools) proveCallback(ctx context.Context, name, method, rawURL, body st
 	if err != nil {
 		return t.refuse(in, "osm can't listen for the callback: "+err.Error()+". The user sets where with /rules callback")
 	}
-	b := make([]byte, 12)
-	rand.Read(b)
-	path := "/" + hex.EncodeToString(b)
-	hit := make(chan string, 1)
+	paths := make([]string, len(urls))
+	for i := range paths {
+		b := make([]byte, 12)
+		rand.Read(b)
+		paths[i] = "/" + hex.EncodeToString(b)
+	}
+	type call struct {
+		i    int
+		seen string
+	}
+	hit := make(chan call, 1)
 	srv := &http.Server{ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != path {
+		i := slices.Index(paths, r.URL.Path)
+		if i < 0 {
 			http.NotFound(w, r)
 			return
 		}
 		select {
-		case hit <- fmt.Sprintf("%s %s from %s, User-Agent: %.200s", r.Method, path, r.RemoteAddr, r.UserAgent()):
+		case hit <- call{i, fmt.Sprintf("%s %s from %s, User-Agent: %.200s", r.Method, paths[i], r.RemoteAddr, r.UserAgent())}:
 		default:
 		}
 		fmt.Fprintln(w, "osm")
@@ -159,13 +197,25 @@ func (t *Tools) proveCallback(ctx context.Context, name, method, rawURL, body st
 		t.changed(rawURL, body)
 	}
 	start := time.Now()
-	u, sent, _ := place(rawURL, body, base+path)
-	out, code := t.fetch(ctx, a, method, u, sent)
-	v := evidence.Verdict{Claim: fmt.Sprintf("Server-side request: %s makes the target's server fetch an address of their choice with %s %s", name, method, rawURL)}
+	outs, codes := make([]string, len(urls)), make([]int, len(urls))
+	slots := make(chan struct{}, atOnce)
+	var wg sync.WaitGroup
+	for i, x := range urls {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			u, sent, _ := place(x, body, base+paths[i])
+			outs[i], codes[i] = t.fetch(ctx, a, method, u, sent)
+		}()
+	}
+	wg.Wait()
+	at := 0
+	v := evidence.Verdict{}
 	seen := ""
 	select {
-	case seen = <-hit:
-		v.OK = true
+	case c := <-hit:
+		at, seen, v.OK = c.i, c.seen, true
 	case <-time.After(callbackWait):
 		v.Reason = "the target's server didn't call osm within " + callbackWait.String()
 		if cb == (Callback{}) {
@@ -174,15 +224,29 @@ func (t *Tools) proveCallback(ctx context.Context, name, method, rawURL, body st
 	case <-ctx.Done():
 		v.Reason = "stopped"
 	}
+	claimed := urls[at]
+	if !v.OK {
+		claimed = rawURL
+	}
+	v.Claim = fmt.Sprintf("Server-side request: %s makes the target's server fetch an address of their choice with %s %s", name, method, claimed)
 	head := "NOT PROVEN: " + v.Reason
 	if v.OK {
 		head = "PROVEN: " + v.Claim + "\nThe call came in: " + seen + "\nHow bad it is depends on what that server can reach: say so in the report, and don't probe its inside network unless the program allows it."
 	}
-	text := head + "\n\n--- the request got\n" + t.Box.Limit(brief(out), 0)
+	text := head
+	if len(urls) == 1 || v.OK {
+		text += "\n\n--- the request got\n" + t.Box.Limit(brief(outs[at]), 0)
+	} else {
+		for i, x := range urls {
+			b := []rune(strings.TrimSpace(bodyOf(outs[i])))
+			text += fmt.Sprintf("\n\n--- %s got %s\n%s", x, cmp.Or(status(outs[i]), "no answer"), string(b[:min(len(b), listed1)]))
+		}
+	}
 	if v.OK {
+		u, sent, _ := place(urls[at], body, base+paths[at])
 		t.report(ctx, a, method, u, sent, v.Claim, text)
 	}
-	return Result{Out: text, Input: in, Ran: true, Exit: code, Took: time.Since(start), Verdict: &v}
+	return Result{Out: text, Input: in, Ran: true, Exit: codes[at], Took: time.Since(start), Verdict: &v}
 }
 
 // changed notes that the target may answer differently now, and what the model put there.

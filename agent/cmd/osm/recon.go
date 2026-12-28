@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/netip"
@@ -9,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,9 +66,9 @@ func (c *chat) recon(arg string) {
 
 const openNow = ", open now: Enter closes it"
 
-// investigations lists the saved recon maps, the one worked on last first, and the test graph.
-func (c *chat) investigations() (items []term.Item) {
-	files, _ := filepath.Glob(filepath.Join(reconDir(c.o.Home), "*.json"))
+// worked lists the saved recon maps, the one worked on last first.
+func worked(home string) (items []term.Item) {
+	files, _ := filepath.Glob(filepath.Join(reconDir(home), "*.json"))
 	when := map[string]time.Time{}
 	for _, f := range files {
 		var m struct {
@@ -81,71 +81,85 @@ func (c *chat) investigations() (items []term.Item) {
 			continue
 		}
 		when[m.Target] = st.ModTime()
-		it := term.Item{Label: term.Cut(term.Clean(m.Target), 60), Detail: fmt.Sprintf("%d found, last worked on %s", len(m.Assets), st.ModTime().Format("2006-01-02 15:04")), Value: m.Target}
-		if c.noGraph != nil && strings.EqualFold(m.Target, c.graphOf) {
-			it.Now, it.Detail = true, it.Detail+openNow
-		}
-		items = append(items, it)
+		items = append(items, term.Item{Label: term.Cut(term.Clean(m.Target), 60), Detail: fmt.Sprintf("%d found, last worked on %s", len(m.Assets), st.ModTime().Format("2006-01-02 15:04")), Value: m.Target})
 	}
 	slices.SortFunc(items, func(a, b term.Item) int { return when[b.Value].Compare(when[a.Value]) })
-	it := term.Item{Label: graph.Test, Detail: "a made-up graph of 1 million nodes and 5 million edges, to see how fast this computer draws", Value: graph.Test}
-	if it.Now = c.noGraph != nil && strings.EqualFold(it.Value, c.graphOf); it.Now {
-		it.Detail += openNow
-	}
-	return append(items, it)
+	return items
 }
 
-// graph opens the graph of a target's map (without one: of one picked from a list), or closes the one that
-// is open.
+// investigations lists what /graph can show: the saved recon maps and the test graph.
+func (c *chat) investigations() []term.Item {
+	items := append(worked(c.o.Home), term.Item{Label: graph.Test, Detail: "a made-up graph of 1 million nodes and 5 million edges, to see how fast this computer draws", Value: graph.Test})
+	for i := range items {
+		if it := &items[i]; c.noGraph != nil && strings.EqualFold(it.Value, c.graphOf) {
+			it.Now, it.Detail = true, it.Detail+openNow
+		}
+	}
+	return items
+}
+
+// graph opens the panel in the browser, with the graph of a target's map in it (without a target: of the one worked on, if
+// any), or shows another map in the open panel. Asked for what is open already, it closes the panel.
 func (c *chat) graph(target string) {
-	if c.noGraph != nil {
-		c.closeGraph()
-		if target == "" || strings.EqualFold(target, c.graphOf) {
-			c.say(term.Dim, "the graph is closed")
+	if c.panel != nil && (target == "" || c.noGraph != nil && strings.EqualFold(target, c.graphOf)) {
+		c.closePanel()
+		c.say(term.Dim, "the panel is closed")
+		return
+	}
+	c.closeGraph()
+	named := target != ""
+	if !named && c.extra.Recon != nil {
+		target = c.extra.Recon.Target
+	}
+	first := c.panel == nil
+	if first {
+		if err := c.openPanel(); err != nil {
+			c.say(term.Red, "the panel: "+err.Error())
 			return
 		}
 	}
-	if target == "" {
-		pick := c.pick(&term.List{Title: "Show the graph of", Items: c.investigations()})
-		if pick == nil {
-			return
-		}
-		target = pick.Value
+	p := c.panel
+	if target != "" && !c.openGraph(target, first || p.window) && first && named { // without a map it is a panel still
+		c.closePanel()
+		return
 	}
+	if !first {
+		return
+	}
+	c.say(term.Plain, "osm in your browser: open "+p.url)
+	if t := graph.Tunnel(p.url); t != "" {
+		c.say(term.Yellow, "osm runs on a server: first run this on your own computer and leave it open\n  "+t)
+	}
+	c.say(term.Dim, "whoever has this address can do there what you can do here: keep it to yourself. /graph closes it")
+}
+
+// openGraph opens the graph of a target's map in the panel, and with window in one of its own.
+func (c *chat) openGraph(target string, window bool) bool {
 	test := strings.EqualFold(target, graph.Test)
 	if test {
 		c.say(term.Dim, "making the test graph: some seconds, and about 600 MB of memory until you close it ...")
 	}
 	c.shareScope()
-	ctx, cancel := context.WithCancel(context.Background())
-	url, over, window := make(chan string, 1), make(chan error, 1), false
-	go func() {
-		over <- graph.Show(ctx, reconDir(c.o.Home), target, graph.Chat{Scope: c.scopeNow, Do: c.wish}, func(u string, w bool) { window = w; url <- u })
-	}()
-	select {
-	case u := <-url:
-		c.noGraph, c.graphOf = func() { cancel(); <-over }, target
-		if !test && (c.extra.Recon == nil || c.extra.Recon == c.viewed) { // so that what the agent does from now on shows up there
-			if c.extra.OpenRecon(target) == nil {
-				c.viewed = c.extra.Recon
-			}
-		}
-		if window {
-			c.say(term.Plain, "the graph of "+term.Clean(target)+" is open in its own window. In a browser: "+u)
-		} else {
-			c.say(term.Plain, "the graph of "+term.Clean(target)+": "+u)
-			if t := graph.Tunnel(u); t != "" {
-				c.say(term.Yellow, "osm runs on a server: first run this on your own computer and leave it open\n  "+t)
-			}
-		}
-		c.say(term.Dim, "drag a node to move it, or the picture beside it; the wheel zooms, a click shows a node's links. A right click copies its name (another one in osm pastes it) and has a menu: jobs for the agent, such as curl it, find its pages or scan its ports, which go on the input line; find JavaScript and endpoints, which starts at once; and focus, hide, delete. A double click opens a node alone in a new tab. / finds nodes by name; 1 to 4 show only findings, live hosts, what is in scope, or what is new; W colors hosts by the work done on them. F shows everything, M turns animation off for a slow computer, G gives it the look of a 16-bit game. /graph closes it")
-		if test {
-			c.say(term.Plain, "zoom and drag, and watch the last number at the bottom right: how long a picture takes. Under 16 ms is smooth")
-		}
-	case err := <-over:
-		cancel()
+	p := c.panel
+	g, err := graph.Open(reconDir(c.o.Home), target, graph.Chat{Scope: c.scopeNow, Do: c.wish, Picked: p.pick}, window)
+	if err != nil {
 		c.say(term.Red, err.Error())
+		return false
 	}
+	h := g.Handler()
+	p.graph.Store(&h)
+	p.window, c.noGraph, c.graphOf = g.Window, g.Close, target
+	if !test && (c.extra.Recon == nil || c.extra.Recon == c.viewed) { // so that what the agent does from now on shows up there
+		if c.extra.OpenRecon(target) == nil {
+			c.viewed = c.extra.Recon
+		}
+	}
+	c.say(term.Plain, "the graph of "+term.Clean(target)+" is open"+map[bool]string{true: " in its own window too"}[g.Window])
+	c.say(term.Dim, "drag a node to move it, or the picture beside it; the wheel zooms, a click shows a node's links. A right click copies its name (another one in osm pastes it) and has a menu: jobs for the agent, such as curl it, find its pages or scan its ports, which go on the input line; find JavaScript and endpoints, which starts at once; and focus, hide, delete. A double click opens a node alone in a new tab. / finds nodes by name; 1 to 4 show only findings, live hosts, what is in scope, or what is new; W colors hosts by the work done on them. F shows everything, M turns animation off for a slow computer, G gives it the look of a 16-bit game")
+	if test {
+		c.say(term.Plain, "zoom and drag, and watch the last number at the bottom right: how long a picture takes. Under 16 ms is smooth")
+	}
+	return true
 }
 
 // shareScope gives the scope, as it is now, to the graph's own goroutine.
@@ -175,14 +189,14 @@ func inScope(sc scope.Scope, kind, name string) bool {
 
 // wish: the user chose a job on the graph. It goes to the key loop, like what they type.
 func (c *chat) wish(job, kind, name string) {
-	c.kmu.Lock()
-	defer c.kmu.Unlock()
-	if !c.shut {
-		select { // never block
-		case c.keys <- term.Key{Code: term.Wish, Text: job + "\t" + kind + "\t" + name}:
-		default:
-		}
-	}
+	c.press(term.Key{Code: term.Wish, Text: job + "\t" + kind + "\t" + name})
+}
+
+// pick: the user clicked a node in the graph, or none.
+func (p *panel) pick(kind, name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.kind, p.name = kind, name
 }
 
 // A node's name comes from the target: only what can be nothing but an address goes on the input line.
@@ -212,11 +226,20 @@ var jobs = map[string]struct {
 // atOnce: a job that only reads. It starts without Enter, on what is in the scope.
 const atOnce = "scripts"
 
-// wished puts the task on the input line, where the user reads it and starts it with Enter, or doesn't. start: it is atOnce.
-func (c *chat) wished(text string) (start bool) {
-	job, rest, _ := strings.Cut(text, "\t")
+// leadTask: a lead of the map, by its number: the words about it may be a target's.
+func leadTask(id, target string) string {
+	return "work on lead #" + id + " of " + target + " until it is settled: recon_map has it"
+}
+
+// wished puts the task on the input line, where the user reads it and starts it with Enter, or doesn't. start: it is atOnce,
+// or the user clicked on the task itself, in the panel (term.Start).
+func (c *chat) wished(k term.Key) (start bool) {
+	job, rest, _ := strings.Cut(k.Text, "\t")
 	kind, name, _ := strings.Cut(rest, "\t")
 	do, known := jobs[job]
+	if _, err := strconv.Atoi(name); job == "lead" && k.Code == term.Start && err == nil && c.noGraph != nil {
+		do.task, do.quiet, known = leadTask("%s", strings.ReplaceAll(c.graphOf, "%", "%%")), true, true // its calls are checked one by one
+	}
 	sc, err := scope.Parse(c.cfg.Scope)
 	switch now := strings.TrimSpace(c.line.Text()); {
 	case !known || !plainAddress.MatchString(name):
@@ -232,7 +255,7 @@ func (c *chat) wished(text string) (start bool) {
 		c.wishedFor = fmt.Sprintf(do.task, name)
 		c.line.Set(c.wishedFor)
 		c.notice = "from the graph: Enter starts it, Ctrl-U clears it"
-		return job == atOnce
+		return job == atOnce || k.Code == term.Start
 	}
 	return false
 }
@@ -247,5 +270,7 @@ func (c *chat) closeGraph() {
 	if c.noGraph != nil {
 		c.noGraph()
 		c.noGraph = nil
+		c.panel.graph.Store(nil)
+		c.panel.pick("", "")
 	}
 }
