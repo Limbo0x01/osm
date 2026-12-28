@@ -339,6 +339,34 @@ func TestAnAddressThatNeverAnsweredIsNotABlock(t *testing.T) {
 	}
 }
 
+// A server on this machine that ends has ended: a script's own listener, say. Nobody shut osm out.
+func TestAServerHereThatEndsIsNoBlock(t *testing.T) {
+	t.Parallel()
+	tl, u, _ := guarded(t, func(http.ResponseWriter, *http.Request) {})
+	own := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	key, answered := strings.TrimPrefix(own.URL, "http://"), map[string]bool{}
+	for range 2 { // while it runs, and after
+		if why := tl.shutOut(context.Background(), key, own.URL+"/", answered); why != "" {
+			t.Error(why)
+		}
+		own.Close()
+	}
+	if !answered[key] {
+		t.Error("it never answered")
+	}
+	for range refusals + 1 {
+		get(tl, own.URL+"/")
+	}
+	if get(tl, u+"/"); len(tl.Stopped()) > 0 {
+		t.Errorf("stopped: %v", tl.Stopped())
+	}
+	for host, want := range map[string]bool{"127.0.0.1:4455": false, "localhost:80": false, "[::1]:8080": false, "192.0.2.1:80": true, "shop.test": true} {
+		if blockLike(host, "") != want || !blockLike(host, "403") {
+			t.Errorf("%s: not %v", host, want)
+		}
+	}
+}
+
 func TestDrasticAddressesDontRunUnasked(t *testing.T) {
 	t.Parallel()
 	tl, u, n := guarded(t, func(http.ResponseWriter, *http.Request) {})

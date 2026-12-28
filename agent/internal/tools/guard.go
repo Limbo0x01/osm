@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"osm/internal/scope"
 )
 
 // The guard stops a hunt before it harms the user's standing with a target: a locked account, a site that keeps saying
@@ -215,7 +217,7 @@ func (t *Tools) observe(ctx context.Context, a Account, method, rawURL, body, ou
 		if method == "GET" && !drasticRE.MatchString(rawURL) { // it gets asked for again
 			h.good, h.goodAs = rawURL, a
 		}
-	case blockLike(st):
+	case blockLike(key, st):
 		if h.refused++; h.refused >= refusals && !h.checking {
 			h.refused, h.checking, check = 0, true, true
 		}
@@ -236,8 +238,14 @@ func (t *Tools) observe(ctx context.Context, a Account, method, rawURL, body, ou
 	}
 }
 
-// blockLike: what a firewall or a dead server gives. 401 and 404 are everyday answers.
-func blockLike(st string) bool {
+// blockLike: what a firewall or a dead server gives. 401 and 404 are everyday answers. When this machine itself gives no
+// answer, no server runs there (any more), often one that a script had started: nobody shut osm out.
+func blockLike(key, st string) bool {
+	if u, err := url.Parse("http://" + key); st == "" && err == nil {
+		if sc, err := scope.Parse(u.Hostname()); err == nil && sc.Loopback() {
+			return false
+		}
+	}
 	return slices.Contains([]string{"", "403", "406", "429", "503"}, st)
 }
 
@@ -256,7 +264,7 @@ func (t *Tools) stillThere(ctx context.Context, key, good string, as Account, an
 	as, _ = t.current(as)
 	out, _ := t.request(ctx, as, "GET", good, "")
 	st := status(out)
-	if ctx.Err() != nil || !blockLike(st) {
+	if ctx.Err() != nil || !blockLike(key, st) {
 		return
 	}
 	t.blocked(key, good+should, st)
@@ -336,7 +344,7 @@ func (t *Tools) shutOut(ctx context.Context, key, page string, answered map[stri
 		if st = status(out); known || st != "" { // no answer from what never answered: a port only the target can reach, say
 			t.observe(ctx, a, "GET", u, "", out)
 		}
-		return ctx.Err() == nil && blockLike(st)
+		return ctx.Err() == nil && blockLike(key, st)
 	}
 	refused := ask(as, good)
 	if good == page && !refused && ctx.Err() == nil {
