@@ -130,3 +130,63 @@ func TestAReviewsClaimsAreTriedOnTheLabCopy(t *testing.T) {
 		t.Errorf("accounts without a lab copy: %s", b)
 	}
 }
+
+// An address instead of a folder: osm collects the browser code, two readers get it without network, and the claims are tried on the app.
+func TestAnAppsBrowserCodeIsReviewed(t *testing.T) {
+	if !tools.JailWorks() || tools.NetJailWorks() != nil {
+		t.Skip("no sandbox with network")
+	}
+	built := `fetch("/api/notes/"+id);` + strings.Repeat("var a=1;", 400) + "\n//# sourceMappingURL=app.js.map"
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, `<html><script src="/app.js"></script><p>12 Elm Street`)
+		case "/app.js":
+			io.WriteString(w, built)
+		case "/app.js.map":
+			io.WriteString(w, `{"version":3,"sources":["webpack://x/./src/notes.js"],"sourcesContent":["export const auditOf = (id) => fetch('/api/audit/' + id);\n"]}`)
+		case "/api/audit/alice":
+			io.WriteString(w, "Alice, 12 Elm Street")
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer app.Close()
+	accounts := filepath.Join(t.TempDir(), "accounts.json")
+	os.WriteFile(accounts, []byte(`{"alice":{"headers":{"Authorization":"Bearer alice"},"private":["12 Elm Street"]},"bob":{"headers":{"Authorization":"Bearer bob"},"private":["77 Oak Lane"]}}`), 0o600)
+	host := "js/" + strings.ReplaceAll(strings.TrimPrefix(app.URL, "http://"), ":", "_") + "/"
+	read := func(f string) string { return toolCall("read", map[string]any{"path": host + f}) }
+	f := &fakeLLM{replies: []string{read("src/notes.js"), read("app.js"), read("osm-page.html"), read("osm-found.txt"), reply("notes.js:1: /api/audit/ID", ""), reply("notes.js:1: /api/audit/ID", ""), reply("UNSURE: /api/audit/ID", ""),
+		toolCall("request_as", map[string]any{"account": "all", "method": "GET", "url": app.URL + "/api/audit/alice"}), reply("PROVEN: audit", ""), reply("PROVEN: audit", "")}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	code, b := review(t, srv.URL, app.URL, "-accounts", accounts)
+	var got struct {
+		Lab      string
+		Findings []struct{ Claim string }
+	}
+	if err := json.Unmarshal(b, &got); err != nil || code != 0 || len(got.Findings) != 1 || !strings.Contains(got.Findings[0].Claim, "/api/audit/alice") {
+		t.Fatalf("exit %d, %v: %s", code, err, b)
+	}
+	var all string
+	for i, b := range f.bodies[:6] {
+		s, _ := json.Marshal(b)
+		if all += string(s); strings.Contains(string(s), `"request_as"`) {
+			t.Errorf("reader's request %d has the app's tools", i)
+		}
+	}
+	for _, w := range []string{"auditOf", "/app.js", "var a=1;", "/api/audit/{id}  GET", "12 Elm Street"} {
+		if !strings.Contains(all, w) {
+			t.Errorf("no reader saw %q", w)
+		}
+	}
+	if s, _ := json.Marshal(f.bodies[7]); !strings.Contains(string(s), "The app runs at "+app.URL) || strings.Contains(string(s), "lab copy") {
+		t.Errorf("%.3000s", s)
+	}
+	for _, args := range [][]string{{app.URL, "-url", app.URL}, {app.URL + "/nothing"}, {"https://example.com/"}} {
+		if code, b := review(t, srv.URL, args[0], args[1:]...); code != 2 {
+			t.Errorf("%v: exit %d, %s", args, code, b)
+		}
+	}
+}

@@ -893,6 +893,7 @@ osm -url https://app.acme.test -scope app.acme.test -accounts accounts.json    #
 osm -url https://app.acme.test -scope app.acme.test -look    # no accounts yet: only read, and list what looks wrong
 osm -review ~/src/plugin -desc "attacker: an ordinary member; admins are trusted"    # read source code for security bugs
 osm -review ~/src/shop -url http://127.0.0.1:8080 -accounts lab.json    # and try each one on your lab copy
+osm -review https://app.acme.test -scope app.acme.test -accounts accounts.json    # read the browser code of an app, then try what it gives away
 OSM_API_KEY=sk-... osm -endpoint https://api.openai.com/v1 -model gpt-5 -dir ~/ctf/babyrev -desc "…"
 ```
 
@@ -907,6 +908,10 @@ the framework is where its false alarms come from. Its finds are claims from rea
 with `-url` (and `-accounts`) a fresh conversation gets the checked report, the source code and the address of a lab copy of the same code, and tries each claim
 there with osm's proof tools. The result's `findings` are what osm proved, `lab` says what became of every claim. The readers still get no network. On a copy on this machine
 osm may change things; for any other address give `-scope`, and `-allow-changes` if it may write there. Never point it at somebody else's site.
+**An address instead of a folder** (`-review https://app.acme.test`) reviews an app's browser code. osm opens up to 15 pages as your first account and collects
+their scripts, those that load later, and the original files where the site publishes its source maps. One reader looks at every request the code can send and
+what only the browser checks, one at what the page trusts. A check follows, then each claim is tried on the app with your accounts; without `-allow-changes`
+nothing is written on a site that isn't on this machine. The code stays in the run folder, in `work/js/`.
 With a proven bug, the run folder also holds `report.md` and `report.sarif`. `-caido` lets the run use the
 Caido you connected in the chat. `osm -h` lists every flag. An accounts file: `{"bob": {"headers": {"Cookie": "sid=…"}, "private": ["bob@mail.test"]}}`.
 
