@@ -92,7 +92,7 @@ var commands = []term.Item{
 	{Label: "/caido", Detail: "[connect | scope | off]  your Caido proxy: the agent reads your history there, its requests show up in it"},
 	{Label: "/mcp", Detail: "[add rea | add NAME URL|COMMAND]  MCP servers (REA, Burp, IDA, ...)"},
 	{Label: "/tools", Detail: "the programs and tools the agent can use: installed, missing, version"},
-	{Label: "/install-tools", Detail: "[all | NAME... | exploitdb [FOLDER]]  install what recon needs and you don't have (all: every program in /tools; exploitdb: the code of all public exploits; in a terminal: osm -install-tools)"},
+	{Label: "/install-tools", Detail: "[all | NAME... | exploitdb [FOLDER]]  install what recon needs and you don't have (all: every program in /tools; exploitdb: public exploits)"},
 	{Label: "/update-tools", Detail: "bring those programs to their newest version (in a terminal: osm -update-tools)"},
 	{Label: "/update", Detail: "install the newest version of osm (in a terminal: osm -update)"},
 	{Label: "/help", Detail: "list the commands"},
