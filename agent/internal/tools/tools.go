@@ -249,7 +249,8 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	}
 	cmd := exec.CommandContext(ctx, prog, args...)
 	// own process group: on timeout kill the whole pipeline, not just the shell (rev on binary input loops forever)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// and it ends with osm, also when osm is killed: a scan must not go on that nobody watches
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
 	return cmd
