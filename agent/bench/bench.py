@@ -658,7 +658,7 @@ def main():
     p.add_argument("--apps", default=",".join(APPS), help="which, of " + ",".join(APPS))
     p.add_argument("-n", type=int, default=5, help="hunts per app and build")
     p.add_argument("--exe", default=str(HERE.parent / "osm"))
-    p.add_argument("--base", help="an older osm to compare with")
+    p.add_argument("--base", help="an older osm to compare with, or several with commas between them")
     p.add_argument("--endpoint", default="http://127.0.0.1:8001/v1")
     p.add_argument("--model", default="")
     p.add_argument("--agent", choices=("osm", "claude"), default="osm", help="claude: Claude Code with osm's tools, on your own Claude plan, instead of a model server")
@@ -679,7 +679,7 @@ def main():
         pass  # it answers, that is enough
     except OSError as e:
         sys.exit(f"no model at {a.endpoint} ({e}): a score without one says nothing")
-    builds = {"new": a.exe, **({"base": a.base} if a.base else {})}
+    builds = {"new": a.exe, **{f"base{i or ''}": b for i, b in enumerate(a.base.split(","))}} if a.base else {"new": a.exe}
     for b, exe in builds.items():
         print(f"{b}: {run(exe, '-version')}")
     out = Path(tempfile.mkdtemp(prefix=time.strftime("%m%d-%H%M-"), dir=(CACHE / "runs").mkdir(parents=True, exist_ok=True) or CACHE / "runs"))

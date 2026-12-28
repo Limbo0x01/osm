@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -159,7 +160,7 @@ func TestWildcardsAndExclusions(t *testing.T) {
 func TestWildcardNamesOpenNoInsideAddress(t *testing.T) {
 	foundMu.Lock()
 	for n, a := range map[string]string{"pub.acme.test": "203.0.114.9", "in.acme.test": "192.168.1.7", "lo.acme.test": "127.0.0.1", "meta.acme.test": "169.254.169.254"} {
-		found[n] = lookup{time.Now(), []netip.Addr{netip.MustParseAddr(a)}}
+		found[n] = lookup{time.Now().Add(time.Minute), []netip.Addr{netip.MustParseAddr(a)}}
 	}
 	foundMu.Unlock()
 	s, _ := Parse("*.acme.test")
@@ -170,6 +171,30 @@ func TestWildcardNamesOpenNoInsideAddress(t *testing.T) {
 	s, _ = Parse("*.acme.test,192.168.0.0/16")
 	if _, hosts := s.Resolve(context.Background(), names...); !strings.Contains(hosts, "192.168.1.7 in.acme.test") {
 		t.Errorf("the user allowed that network: %q", hosts)
+	}
+}
+
+// Programs list hosts that are long gone. One of them must neither hide the live ones nor hold up every command.
+func TestADeadNameHoldsNothingUp(t *testing.T) {
+	was, asked := resolve, atomic.Int32{}
+	defer func() { resolve = was }()
+	resolve = func(ctx context.Context, _, name string) ([]netip.Addr, error) {
+		asked.Add(1)
+		if strings.HasPrefix(name, "dead") {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return []netip.Addr{netip.MustParseAddr("192.168.1.9")}, nil // the user named this host: it may be inside
+	}
+	s, _ := Parse("dead1.shop.test,dead2.shop.test,dead3.shop.test,live.shop.test")
+	start := time.Now()
+	for range 3 {
+		if nets, hosts := s.Resolve(context.Background()); len(nets) != 1 || hosts != "192.168.1.9 live.shop.test\n" {
+			t.Fatalf("%v %q", nets, hosts)
+		}
+	}
+	if d := time.Since(start); d > 7*time.Second || asked.Load() != 4 {
+		t.Errorf("three commands waited %s for %d lookups", d, asked.Load())
 	}
 }
 

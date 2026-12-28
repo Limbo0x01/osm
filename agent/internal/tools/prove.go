@@ -198,7 +198,7 @@ func (t *Tools) proveCallback(ctx context.Context, name, method, rawURL, body st
 	}
 	start := time.Now()
 	outs, codes := make([]string, len(urls)), make([]int, len(urls))
-	slots := make(chan struct{}, atOnce)
+	slots := make(chan struct{}, t.atOnce())
 	var wg sync.WaitGroup
 	for i, x := range urls {
 		wg.Add(1)

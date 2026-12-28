@@ -134,11 +134,12 @@ func (s Scope) NamesIn(text string) (out []string) {
 
 var (
 	foundMu sync.Mutex
-	found   = map[string]lookup{} // names under a *.domain: every command would look them all up again
+	found   = map[string]lookup{} // every command would look all names up again
+	resolve = net.DefaultResolver.LookupNetIP
 )
 
 type lookup struct {
-	at    time.Time
+	until time.Time
 	addrs []netip.Addr
 }
 
@@ -147,7 +148,7 @@ func inside(a netip.Addr) bool {
 	return !a.IsGlobalUnicast() || a.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(a)
 }
 
-// lookUp resolves names under a *.domain, up to 20 at a time, remembered for 5 minutes.
+// lookUp resolves names, up to 20 at a time, and remembers the answers for 5 minutes.
 func (s Scope) lookUp(ctx context.Context, names []string) (nets []netip.Prefix, hosts string) {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 20)
@@ -156,7 +157,7 @@ func (s Scope) lookUp(ctx context.Context, names []string) (nets []netip.Prefix,
 		foundMu.Lock()
 		l, ok := found[n]
 		foundMu.Unlock()
-		if ok && time.Since(l.at) < 5*time.Minute {
+		if ok && time.Now().Before(l.until) {
 			got[i] = l.addrs
 			continue
 		}
@@ -164,22 +165,29 @@ func (s Scope) lookUp(ctx context.Context, names []string) (nets []netip.Prefix,
 		slots <- struct{}{}
 		go func() {
 			defer func() { <-slots; wg.Done() }()
-			as, err := net.DefaultResolver.LookupNetIP(ctx, "ip", n)
-			if err != nil && ctx.Err() != nil {
+			if ctx.Err() != nil {
+				return // never asked
+			}
+			keep := 5 * time.Minute
+			as, err := resolve(ctx, "ip", n)
+			switch {
+			case err != nil && s.names[n] && ctx.Err() != context.Canceled:
+				keep = time.Minute // a dead host must not hold up every command; the user may just be adding it to /etc/hosts
+			case err != nil && ctx.Err() != nil:
 				return // no answer yet is not "no such name"
 			}
 			for _, a := range as {
 				got[i] = append(got[i], a.Unmap().WithZone(""))
 			}
 			foundMu.Lock()
-			found[n] = lookup{time.Now(), got[i]}
+			found[n] = lookup{time.Now().Add(keep), got[i]}
 			foundMu.Unlock()
 		}()
 	}
 	wg.Wait()
 	for i, n := range names {
 		for _, a := range got[i] {
-			if inside(a) && !s.hasAddr(a) {
+			if inside(a) && !s.names[n] && !s.hasAddr(a) {
 				continue
 			}
 			nets, hosts = append(nets, netip.PrefixFrom(a, a.BitLen())), hosts+a.String()+" "+n+"\n"
@@ -193,20 +201,14 @@ func (s Scope) lookUp(ctx context.Context, names []string) (nets []netip.Prefix,
 func (s Scope) Resolve(ctx context.Context, seen ...string) (nets []netip.Prefix, hosts string) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	nets = slices.Clone(s.nets)
+	var names []string
 	for n := range s.names {
-		if !s.hasName(n) { // excluded too
-			continue
-		}
-		as, _ := net.DefaultResolver.LookupNetIP(ctx, "ip", n)
-		for _, a := range as {
-			a = a.Unmap().WithZone("")
-			nets = append(nets, netip.PrefixFrom(a, a.BitLen()))
-			hosts += a.String() + " " + n + "\n"
+		if s.hasName(n) { // not excluded too
+			names = append(names, n)
 		}
 	}
-	more, lines := s.lookUp(ctx, seen)
-	return append(nets, more...), hosts + lines
+	more, hosts := s.lookUp(ctx, append(names, seen...))
+	return append(slices.Clone(s.nets), more...), hosts
 }
 
 // Mentions: text names a target in scope: a URL, an address, a network or an allowlisted name.

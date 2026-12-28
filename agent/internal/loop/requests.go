@@ -340,6 +340,31 @@ func unproven(execs []blackboard.Exec) (out []string) {
 	return out[:min(len(out), maxShown)]
 }
 
+// How a reminder ends. Who has answered already writes only the rest: the same report twice is a tenth of a hunt's time.
+const (
+	wholeAnswer = "then give your full final answer."
+	restAnswer  = "then answer with only what is new or has changed, or \"nothing new\": osm keeps the answer you gave and puts this behind it."
+)
+
+// afterAnswer is a reminder for an agent that has answered, and what of that answer to keep: "" when a whole new one is wanted.
+func afterAnswer(open, answer string) (say, kept string) {
+	if say = strings.Replace(open, wholeAnswer, restAnswer, 1); say != open {
+		kept = answer
+	}
+	return say, kept
+}
+
+// joined is the answer that was kept and what came after it.
+func joined(kept, rest string) string {
+	if kept == "" {
+		return rest
+	}
+	if strings.EqualFold(strings.Trim(rest, " \n.*"), "nothing new") {
+		return kept
+	}
+	return kept + "\n\n" + rest
+}
+
 // reminder is what a hunt is told once, when it wants to end; "" when nothing is open.
 func reminder(execs []blackboard.Exec, guess bool) string {
 	unsure, unseen, broken, _ := untested(execs)
@@ -370,5 +395,5 @@ func reminder(execs []blackboard.Exec, guess bool) string {
 	if len(code) > 0 {
 		s += "\n\nThis browser code trusts the address, and no prove_xss was aimed at it. One call each settles it, and what it proves is a finding of this hunt too, unless the user's task rules it out:\n- " + strings.Join(code, "\n- ")
 	}
-	return s + "\n\nWith request_as and account all, many addresses in one call, test what the user's task covers and skip the rest, then give your full final answer. You are told this once."
+	return s + "\n\nWith request_as and account all, many addresses in one call, test what the user's task covers and skip the rest, " + wholeAnswer + " You are told this once."
 }
