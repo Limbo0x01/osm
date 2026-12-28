@@ -669,6 +669,8 @@ var (
 	drasticRE = regexp.MustCompile(`(?i)https?://[^\s/?#]+(?:` + drasticPath + `|[^\s#]*[?&](?:(?:_?method|act|action|cmd|command|do|op|operation|task)=)?` + drasticWord + `(?:[-_]?(?:all|id|user))?(?:=|` + drasticEnd + `))`)
 	// in a script the host is often a variable: "$B/createdb", B + "/createdb"
 	varPathRE = regexp.MustCompile(`(?i)(?:^|[\s"'}]|\$\w+)` + drasticPath)
+	createRE  = regexp.MustCompile(`(?i)/create[\w-]*`)
+	anewRE    = regexp.MustCompile(`(?i)db|database|table|schema`)
 	clientRE  = regexp.MustCompile(`(?i)\b(curl|wget|httpx?|requests|urllib|http\.client|aiohttp|fetch|ffuf|wfuzz)\b`)
 )
 
@@ -686,6 +688,14 @@ func Drastic(tool, input string) bool {
 
 // Acts: Drastic, or an address whose API description says that a GET there changes something.
 func (t *Tools) Acts(tool, input string) bool {
+	if t.Extra != nil && t.Extra.Lab { // what is new in a lab hurts nobody, but /createdb empties it
+		input = createRE.ReplaceAllStringFunc(input, func(p string) string {
+			if anewRE.MatchString(p) {
+				return p
+			}
+			return "/"
+		})
+	}
 	if Drastic(tool, input) {
 		return true
 	}

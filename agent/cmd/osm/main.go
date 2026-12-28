@@ -563,7 +563,7 @@ func run() int {
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: cfg.Done,
 			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}
 	tl.Plan, tl.Extra.Look, tl.Extra.NoWrites = *look, *look, accounts != nil && !*allowChanges
-	tl.Extra.Lab = accounts == nil && !*look && *goal == "" && sc.Loopback()
+	tl.Extra.Lab = len(accounts) == 0 && !*look && (*goal == "" || flagTalk.MatchString(*goal)) && sc.Loopback()
 	live := tl // tries a review's claims on the lab copy
 	if *review != "" {
 		tl.Extra.Review, tl.Box.Fixed, tl.Box.Max = true, true, max(tools.MaxOut, min(*ctxSize/5, 24000))
