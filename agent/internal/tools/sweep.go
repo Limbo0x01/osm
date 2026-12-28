@@ -106,6 +106,18 @@ func wholeList(list string) string {
 	return strings.Join(fs, " ")
 }
 
+// MayGuess: whether osm may ask this target for addresses that nothing links to. Many programs don't want it, so the user says; on the
+// user's own machine nobody minds.
+func (t *Tools) MayGuess() bool { return t.Extra != nil && t.Extra.Guess || t.Scope.Loopback() }
+
+// commonHow tells the model of {common}, where it may be used.
+func (t *Tools) commonHow() string {
+	if !t.MayGuess() {
+		return ""
+	}
+	return " {common} at its end tries the usual unlinked staff lists: /api/{common}."
+}
+
 // expand: the URLs of one {1-20} range, of {common} or of a list; the URL itself without one.
 func expand(rawURL string) ([]string, error) {
 	if fs := strings.Fields(rawURL); len(fs) > 1 {
@@ -178,6 +190,9 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	list := strings.Contains(rawURL, " ")
 	if t.Extra.Look && len(t.accountNames()) == 0 && (rangeRE.MatchString(rawURL) || list && sameButNumbers(rawURL)) { // without own accounts every record found is a stranger's
 		return refuse("a read-only hunt never walks through ids: they are other people's records. Send one that can't exist, such as OSM-NOT-REAL-0")
+	}
+	if strings.Contains(rawURL, Common) && !t.MayGuess() {
+		return refuse("guessing addresses that nothing links to is off. Only the user can allow it for this target, with /rules guess")
 	}
 	urls, err := expand(rawURL)
 	if err != nil {

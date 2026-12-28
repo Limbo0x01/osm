@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"osm/internal/scope"
 )
 
 // One call asks as everyone over a range of ids: who got what, whose it is, and each leak proven once.
@@ -164,6 +166,20 @@ func TestCommonAddresses(t *testing.T) {
 	if !strings.Contains(r.Out, "PROVEN: ") || !strings.Contains(r.Out, "/api/management/users  alice 200") || !strings.Contains(r.Out, "/api/logs  alice 403") ||
 		strings.Contains(r.Out, "/api/accounts  ") || !strings.Contains(r.Out, "other common addresses: nothing there)") {
 		t.Fatal(r.Out)
+	}
+
+	// a program's app is in scope too: only with the user's word
+	tl, _ = shop(t)
+	tl.Scope, _ = scope.Parse("127.0.0.1,shop.test")
+	ask := func() string {
+		return tl.Call(context.Background(), "request_as", `{"account":"alice","method":"GET","url":"`+srv.URL+`/api/{common}"}`).Out
+	}
+	if out := ask(); !strings.Contains(out, "/rules guess") || strings.Contains(out, "PROVEN") || strings.Contains(strings.Join(tl.accountSchemas(), ""), Common) {
+		t.Fatal("guessed without the user's word: " + out)
+	}
+	tl.Extra.Guess = true
+	if out := ask(); !strings.Contains(out, "PROVEN: ") || !strings.Contains(strings.Join(tl.accountSchemas(), ""), Common) {
+		t.Fatal(out)
 	}
 }
 
