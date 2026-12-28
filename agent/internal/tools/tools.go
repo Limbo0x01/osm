@@ -27,6 +27,7 @@ import (
 	"unicode/utf8"
 
 	"osm/internal/evidence"
+	"osm/internal/recon"
 	"osm/internal/scope"
 )
 
@@ -326,6 +327,9 @@ type Tools struct {
 	loginMu    sync.Mutex
 	fresh      map[string]relogin // account -> its renewed login
 	inCaido    map[string]string  // requestKey -> its id in Caido's history
+
+	bugs     map[recon.Program]string // what is known of a version (sentMu)
+	bugsTold map[recon.Program]bool   // the versions this agent heard about (its own)
 
 	guardMu   sync.Mutex
 	hostsSeen map[string]*hostState // what the guard knows of each host, by hostKey
