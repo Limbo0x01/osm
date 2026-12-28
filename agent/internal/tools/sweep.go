@@ -283,6 +283,7 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 
 	res := Result{Input: in, Ran: true}
 	var lines, samples []string
+	menus := ""
 	last, from := "", 0 // ids in a row where nobody got anything, or all got the same: one line
 	var proofs strings.Builder
 	shown, proved, most, size := map[string]bool{}, 0, maxProofs, sample
@@ -337,6 +338,11 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 		}
 		if s := t.forOthers(u, in); s != "" {
 			notes = append(notes, s)
+		} else if s := t.keptFrom(u, names, outs[i]); s != "" {
+			notes = append(notes, s)
+		}
+		if method == "GET" {
+			menus += t.seeMenus(u, names, outs[i])
 		}
 		all := strings.Join(st, ", ")
 		if m := rangeRE.FindStringSubmatchIndex(rawURL); m != nil {
@@ -370,7 +376,7 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	if headOnly {
 		cut += "\n(only headers were asked for: a 200 with JSON may be an open list. Report it, and read no more than one record, with limit=1 or the like if the API has that)"
 	}
-	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String()
+	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String() + menus
 	if len(urls) == 1 {
 		for _, out := range outs[0] {
 			res.Out += t.scripts(ctx, rawURL, out)
