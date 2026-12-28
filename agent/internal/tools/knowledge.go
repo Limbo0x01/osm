@@ -19,11 +19,11 @@ import (
 )
 
 // knowledge: one search over what is written down on this machine: the playbooks with all their files, the CVEs nuclei has
-// templates for, and the user's own ~/.osm/knowledge. Nothing is indexed: a search reads the files (a second for 250 MB),
+// templates for, the user's own ~/.osm/knowledge, and CVEDeck's database (cvedeck.go). Nothing is indexed: a search reads the files (a second for 250 MB),
 // so what the user adds counts at once.
 
 const (
-	knowledgeSchema = `{"type": "function", "function": {"name": "knowledge", "description": "Search what is written down here: payloads, bypasses and steps for every kind of bug and CTF category, known CVEs, and the user's own notes. A CVE id also asks cve.org: affected versions, severity, known exploits. Look here before you trust your memory for a payload, a CVE or what a product's version is open to.", "parameters": {"type": "object", "properties": {"query": {"type": "string", "description": "a few words, a CVE id, or a product and its version"}}, "required": ["query"]}}}`
+	knowledgeSchema = `{"type": "function", "function": {"name": "knowledge", "description": "Search what is written down here: payloads, bypasses and steps for every kind of bug and CTF category, known CVEs, and the user's own notes. A CVE id gives affected versions, severity and known exploits, a product with its version the CVEs that fit, EDB-1234 an exploit's code. Look here before you trust your memory for a payload, a CVE or what a product's version is open to.", "parameters": {"type": "object", "properties": {"query": {"type": "string", "description": "a few words, a CVE id, or a product and its version"}}, "required": ["query"]}}}`
 
 	passageMax = 3000 // chars of one passage; a longer section is several
 	passageCut = 800  // of it, what an answer shows
@@ -262,15 +262,26 @@ func (t *Tools) knowledge(ctx context.Context, query string) Result {
 	if len(s.words) == 0 {
 		return Result{Input: in, Out: "(give a few words: a kind of bug, a product and its version, a CVE id)"}
 	}
-	var out []string
-	asked := 0
+	var out, bad, ids []string
+	for _, g := range edbRE.FindAllStringSubmatch(query, 2) {
+		out = append(out, t.exploit(g[1]))
+	}
+	if len(out) > 0 {
+		return Result{Input: in, Out: t.Box.Limit(strings.Join(out, "\n\n"), 0)}
+	}
 	for _, w := range s.words {
-		if strings.HasPrefix(w, "cve-") && knowID.MatchString(w) && asked < 2 {
-			asked++
-			out = append(out, t.cve(ctx, strings.ToUpper(w)))
+		if strings.HasPrefix(w, "cve-") && knowID.MatchString(w) && len(ids) < 2 {
+			ids = append(ids, strings.ToUpper(w))
 		}
 	}
-	var bad []string
+	found, err := t.fromDeck(ctx, ids, query)
+	if err != nil {
+		bad = append(bad, err.Error())
+	}
+	out = append(out, found...)
+	if x := s.exploitsOn(t.Extra.ExploitDB); x != "" && len(ids) == 0 {
+		out = append(out, x)
+	}
 	for _, sk := range append(Skills(t.Extra.Skills), Skills(t.Extra.Lessons)...) {
 		bad = append(bad, s.folder(sk.Dir, sk.Name)...)
 	}

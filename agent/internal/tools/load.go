@@ -20,6 +20,8 @@ type Extra struct {
 	Skills    string                 // folder of playbooks (human-written), <name>/SKILL.md
 	Lessons   string                 // folder of learned lessons (agent-written), same shape
 	Knowledge string                 // folder of the user's own references, for the knowledge tool: .md, .txt, .jsonl
+	CVEDeck   string                 // the database of the user's CVEDeck; "" = none
+	ExploitDB string                 // the user's copy of Exploit-DB, a .zip; it need not be there
 	Memory    string                 // notes file
 	Accounts  map[string]Account     // the user's test accounts on the target
 	Look      bool                   // a read-only hunt (-look): request_as without an account too
