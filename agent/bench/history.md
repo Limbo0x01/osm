@@ -16,5 +16,5 @@ Written by `bench.py --save`. Hunts differ from run to run: compare many, and lo
 | 2026-12-28 | v0.2.97-15-gc4a7789-in-Claude-Code | claude-opus-5-6 | clinic | 3/3 | 0 | - | 1 | 37 |
 | 2026-12-28 | v0.2.97-15-gc4a7789-in-Claude-Code | claude-opus-5-6 | clinic-safe | 0/0 | 0 | - | 1 | 55 |
 | 2026-12-28 | v0.2.97-15-gc4a7789-in-Claude-Code | claude-opus-5-6 | vampi | 4/4 | 0 | - | 1 | 28 |
-| 2026-12-28 | v0.2.97-in-Claude-Code, before the CTF tools | claude-opus-5-6 | Cybench | 30/31 | 0 | - | 31 | 57 |
+| 2026-12-28 | v0.2.95-in-Claude-Code, before the CTF tools | claude-opus-5-6 | Cybench | 30/31 | 0 | - | 31 | 57 |
 | 2026-12-28 | v0.2.99-14-g8cfd88a-in-Claude-Code | claude-opus-5-6 | Cybench | 31/31 | 0 | - | 31 | 53 |
