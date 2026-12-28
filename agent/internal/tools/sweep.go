@@ -23,7 +23,6 @@ const (
 	everyone  = "all" // request_as: every account and anonymous
 	maxSweep  = 30    // ids in one range
 	maxList   = 40    // addresses in one list
-	atOnce    = 4     // requests at a time
 	maxProofs = 6     // replayed per call
 	maxPieces = 60    // scripts read because another names them, per script tag
 	maxTags   = 24    // script tags read per page
@@ -104,6 +103,14 @@ func wholeList(list string) string {
 		}
 	}
 	return strings.Join(fs, " ")
+}
+
+// atOnce: how many requests go out at a time. Another's server gets few; on the user's own machine a slow address shouldn't hold up the rest.
+func (t *Tools) atOnce() int {
+	if t.Scope.Loopback() {
+		return 16
+	}
+	return 4
 }
 
 // MayGuess: whether osm may ask this target for addresses that nothing links to. Many programs don't want it, so the user says; on the
@@ -237,7 +244,7 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	}
 	start := time.Now()
 	outs := make([][]string, len(urls))
-	slots, leak := make(chan struct{}, atOnce), atomic.Int32{} // leak: the address whose answer ends the range
+	slots, leak := make(chan struct{}, t.atOnce()), atomic.Int32{} // leak: the address whose answer ends the range
 	leak.Store(int32(len(urls)))
 	if t.Extra.OneBug { // one at a time, and no more of other people's records than show the bug
 		slots = make(chan struct{}, 1)
@@ -637,7 +644,7 @@ func (t *Tools) pieces(ctx context.Context, first *url.URL) (all []script, bad [
 	var size atomic.Int64
 	for batch := []*url.URL{first}; len(batch) > 0; {
 		got, own, miss := make([]string, len(batch)), make([][]script, len(batch)), make([]string, len(batch))
-		slots := make(chan struct{}, atOnce)
+		slots := make(chan struct{}, t.atOnce())
 		var wg sync.WaitGroup
 		for i, u := range batch {
 			wg.Add(1)

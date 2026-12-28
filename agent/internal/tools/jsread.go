@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -176,7 +177,7 @@ var jsKinds = []struct {
 // readAll reads the files, several at a time: what each kind found, each thing once.
 func readAll(files []script) map[string][]js.Find {
 	got := make([][]js.Find, len(files))
-	slots := make(chan struct{}, atOnce)
+	slots := make(chan struct{}, runtime.NumCPU())
 	var wg sync.WaitGroup
 	for i, f := range files {
 		if f.built {

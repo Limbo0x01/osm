@@ -606,7 +606,7 @@ the API addresses in them, with the scripts that load later and the original cod
 agent gets what matters out of them: requests with their fields, GraphQL operations, roles, flags, keys left in the code, and
 browser code that trusts the address or a message. An OpenAPI description is read the same way. `{common}` at the end of an API's root
 (`/api/{common}`) tries 28 usual staff lists that apps often don't link, such as `admin/users`. Many programs don't want guessed
-addresses, so outside your own machine that is off until you allow it for a target with `/rules guess` (or `-guess` for one run). All of these are GET requests inside your scope, at most 4 at a time.
+addresses, so outside your own machine that is off until you allow it for a target with `/rules guess` (or `-guess` for one run). All of these are GET requests inside your scope, at most 4 at a time, or 16 on your own machine.
 osm also remembers which links each account gets. Add a staff account of your own (for its links osm needs no private values), and it names the pages
 that only staff get linked, and tells you when one of them opens for a customer with the same content: a strong lead, which you confirm. What the staff
 account itself reads there is its work, not a proven bug.

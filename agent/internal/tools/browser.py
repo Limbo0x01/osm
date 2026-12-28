@@ -35,6 +35,7 @@ loaded = []
 held, sent, scripts, bodies = [], {}, {}, {}  # crawl: requests waiting for their turn; id -> what went out; script bodies asked for
 held_back = set()
 calls, api, unsent, refusals, stop = {}, [], [], 0, ""
+flying, ready = set(), False  # requests without an answer yet; whether the page has loaded
 due = last = time.time()
 
 
@@ -91,6 +92,7 @@ def going(p, session):
     if "redirectResponse" in p:
         came({"requestId": p["requestId"], "response": p["redirectResponse"], "type": p.get("type")}, session)
     sent[p["requestId"]] = p["request"]["method"]
+    flying.add(p["requestId"])
 
 
 def came(p, session):
@@ -109,7 +111,19 @@ def came(p, session):
         stop = str(st)
 
 
+def landed(p, session):
+    global last
+    flying.discard(p["requestId"])
+    last = time.time()
+
+
+def loaded_all(p, session):
+    global ready, last
+    ready, last = True, time.time()
+
+
 def finished(p, session):
+    landed(p, session)
     if p["requestId"] in scripts:
         bodies[send("Network.getResponseBody", {"requestId": p["requestId"]}, session)] = scripts.pop(p["requestId"])
 
@@ -120,7 +134,8 @@ def read(u, r):
             note(api, m[0])
 
 
-CRAWL = {"Fetch.requestPaused": paused, "Network.requestWillBeSent": going, "Network.responseReceived": came, "Network.loadingFinished": finished}
+CRAWL = {"Fetch.requestPaused": paused, "Network.requestWillBeSent": going, "Network.responseReceived": came, "Network.loadingFinished": finished,
+         "Network.loadingFailed": landed, "Page.loadEventFired": loaded_all}
 # the links and forms of a page as it stands after its scripts ran. Nothing is clicked
 LOOK = """(() => { const text = e => (e.innerText || e.title || e.getAttribute('aria-label') || '').trim().slice(0, 60);
     return JSON.stringify({ links: [...document.querySelectorAll('a[href],area[href]')].slice(0, 500).map(a => [a.href, text(a)]),
@@ -132,8 +147,13 @@ def upset(i):  # the sandbox's network was still being set up when the browser s
     return "ERR_NETWORK_CHANGED" in answers.get(i, {}).get("result", {}).get("errorText", "")
 
 
+def quiet(i, first):  # how long nothing may have happened until the page counts as done. The first one shows how the app starts: more time
+    same = "loaderId" not in answers[i].get("result", {})  # only the part behind the # changed: nothing loads again
+    return 1 if first or flying or not (ready or same) else 0.3
+
+
 def walk():
-    global last
+    global last, ready
     end = time.time() + crawl["seconds"]
     queue, known, pages, forms = [url], {shape(url)}, [], []
     while queue and len(pages) < crawl["pages"] and time.time() < end and not stop:
@@ -141,8 +161,10 @@ def walk():
         last = time.time()
         until = min(end, time.time() + max(12, 25 * crawl["every"]))  # a slow rate loads slowly
         for _ in range(3):
+            flying.clear()
+            ready = False
             i = send("Page.navigate", {"url": u}, page)
-            pump(until, lambda: stop or upset(i) or i in answers and not held and time.time() > last + 1)
+            pump(until, lambda: stop or upset(i) or i in answers and not held and time.time() > last + quiet(i, not pages))
             if not upset(i):
                 break
         if crawl.get("shot"):
@@ -172,7 +194,7 @@ def pump(until, done=lambda: False):
     global buf, seen, left
     while not done() and time.time() < until:
         release()
-        if not select([from_r], [], [], min(0.05 if held else 0.2, max(0, until - time.time())))[0]:
+        if not select([from_r], [], [], min(0.05 if held or crawl else 0.2, max(0, until - time.time())))[0]:
             continue
         got = os.read(from_r, 1 << 20)
         if not got:
