@@ -341,12 +341,15 @@ func unproven(execs []blackboard.Exec) (out []string) {
 }
 
 // reminder is what a hunt is told once, when it wants to end; "" when nothing is open.
-func reminder(execs []blackboard.Exec) string {
+func reminder(execs []blackboard.Exec, guess bool) string {
 	unsure, unseen, broken, _ := untested(execs)
 	for _, l := range []*[]string{&unsure, &unseen, &broken} {
 		*l = (*l)[:min(len(*l), maxListed)]
 	}
 	bases, code := unguessed(execs), unproven(execs)
+	if !guess {
+		bases = nil
+	}
 	if len(unsure)+len(unseen)+len(broken)+len(bases)+len(code) == 0 {
 		return ""
 	}

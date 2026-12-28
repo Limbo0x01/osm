@@ -491,7 +491,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 // openWork: what a hunt, or an investigation, would leave open if it ended now; "" for nothing.
 func (e *Engine) openWork(execs []blackboard.Exec) string {
 	if investigated(execs) < reconCalls {
-		return reminder(e.State.Log())
+		return reminder(e.State.Log(), e.Tools.MayGuess())
 	}
 	ls, more := e.Tools.ReconOpen(reconWorth, 6)
 	if len(ls) == 0 {
