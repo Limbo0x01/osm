@@ -69,6 +69,7 @@ const MaxOut = 3000 // chars of tool output the model sees (ctf/env.py)
 type Box struct {
 	Dir, Home string
 	Hide      []string
+	Scratch   []string // folders of programs that must be able to write there: empty ones
 	Show      []string
 	Env       []string // "K=V" set in the jail besides the basics
 	Spill     string   // where an output longer than MaxOut is saved whole (inside Home, so later calls read it); "" = dropped
@@ -157,6 +158,9 @@ func (b Box) Run(ctx context.Context, argv ...string) (string, int) {
 	return s, code
 }
 
+//go:embed Decompile.java
+var decompile string // a script for Ghidra: the recipe for it names it
+
 //go:embed words.txt
 var words string // written for osm: paths apps have and don't link
 
@@ -195,6 +199,9 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	for _, p := range b.Show {
 		jail = append(jail, "--ro-bind-try", p, p)
 	}
+	for _, p := range b.Scratch {
+		jail = append(jail, "--tmpfs", p)
+	}
 	how := "--bind"
 	if b.Fixed {
 		how = "--ro-bind"
@@ -202,8 +209,10 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	jail = append(jail, how, b.Dir, b.Dir, "--bind", b.Home, b.Home, "--clearenv", "--setenv", "HOME", b.Home)
 	jail = append(jail, nucleiBinds(b.Home)...)
 	if b.Home != "" { // scans need a word list, and few machines have one
-		if !exists(filepath.Join(b.Home, "words.txt")) {
-			b.place("words.txt", words)
+		for name, text := range map[string]string{"words.txt": words, "Decompile.java": decompile} {
+			if !exists(filepath.Join(b.Home, name)) {
+				b.place(name, text)
+			}
 		}
 	}
 	if p, _ := exec.LookPath("nmap"); p != "" && exists(systemNmap) {
@@ -411,7 +420,9 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 		case "recon_lookup", "recon_probe", "recon_ports", "recon_map", "recon_note":
 			return t.recon(ctx, name, str, num("id"))
 		case "job_start":
-			return t.jobStart(ctx, str("command"))
+			return t.jobStart(ctx, str("command"), str("talk") == "true")
+		case "job_send":
+			return t.jobSend(ctx, num("id"), str("text"), num("wait"))
 		case "job_check":
 			return t.jobCheck(ctx, num("id"), num("wait"))
 		case "job_stop":
@@ -665,6 +676,8 @@ var (
 	drasticRE = regexp.MustCompile(`(?i)https?://[^\s/?#]+(?:` + drasticPath + `|[^\s#]*[?&](?:(?:_?method|act|action|cmd|command|do|op|operation|task)=)?` + drasticWord + `(?:[-_]?(?:all|id|user))?(?:=|` + drasticEnd + `))`)
 	// in a script the host is often a variable: "$B/createdb", B + "/createdb"
 	varPathRE = regexp.MustCompile(`(?i)(?:^|[\s"'}]|\$\w+)` + drasticPath)
+	createRE  = regexp.MustCompile(`(?i)/create[\w-]*`)
+	anewRE    = regexp.MustCompile(`(?i)db|database|table|schema`)
 	clientRE  = regexp.MustCompile(`(?i)\b(curl|wget|httpx?|requests|urllib|http\.client|aiohttp|fetch|ffuf|wfuzz)\b`)
 )
 
@@ -682,6 +695,14 @@ func Drastic(tool, input string) bool {
 
 // Acts: Drastic, or an address whose API description says that a GET there changes something.
 func (t *Tools) Acts(tool, input string) bool {
+	if t.Extra != nil && t.Extra.Lab { // what is new in a lab hurts nobody, but /createdb empties it
+		input = createRE.ReplaceAllStringFunc(input, func(p string) string {
+			if anewRE.MatchString(p) {
+				return p
+			}
+			return "/"
+		})
+	}
 	if Drastic(tool, input) {
 		return true
 	}

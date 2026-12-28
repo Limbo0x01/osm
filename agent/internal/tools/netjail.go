@@ -27,24 +27,24 @@ import (
 // rules and becomes the jail. (pasta can't start the jail itself: it drops a capability nesting needs.)
 // Everything stays in one process group; pasta leaves when the namespace does.
 const netScript = `pasta=$1 fwd=$2; shift 2
-exec 5>&1
+exec 5>&1 6<&0
 coproc J { exec bwrap --bind / / --dev-bind /dev /dev --unshare-user --uid 0 --gid 0 --unshare-net --cap-add ALL --die-with-parent -- bash -c '
 	nft=$1 hosts=$2 rules=$3; shift 3
 	echo $$
 	read -r go && [ "$go" = go ] || exit 125
-	exec >&5 5>&- </dev/null
+	exec >&5 5>&- <&6 6<&-
 	echo "0 0" 2>/dev/null >/proc/sys/net/ipv4/ping_group_range
 	"$nft" "$rules" || { echo "(network sandbox: the firewall rules did not load)"; exit 125; }
 	exec 7<<<"$hosts"
 	exec "$@"' holder "$@"; }
 pid=$J_PID
 read -r ns <&"${J[0]}" || { echo "(network sandbox: no network namespace)"; exit 125; }
-if ! err=$("$pasta" --config-net -q --no-map-gw -T "$fwd" -U "$fwd" "$ns" 2>&1 5>&-); then
+if ! err=$("$pasta" --config-net -q --no-map-gw -T "$fwd" -U "$fwd" "$ns" 2>&1 5>&- 6<&- </dev/null); then
 	echo "(network sandbox: pasta: $err)"
 	exit 125
 fi
 echo go >&"${J[1]}"
-exec 5>&- >/dev/null
+exec 5>&- 6<&- >/dev/null
 wait "$pid"`
 
 // netTool finds pasta or nft; nft lives in sbin, which a user's $PATH may lack.

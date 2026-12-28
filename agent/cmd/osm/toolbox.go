@@ -217,6 +217,50 @@ func (b *toolbox) goInstall(p program, version string) {
 
 func has(name string) bool { _, err := exec.LookPath(name); return err == nil }
 
+// pythonProgram installs one with a Python folder of its own.
+func (b *toolbox) pythonProgram(name string) {
+	b.say(term.Dim, "  installing "+name)
+	err := errors.New("it needs uv or pipx")
+	if has("uv") {
+		err = b.run(nil, "uv", "tool", "install", "--python", "3.12", name)
+	} else if has("pipx") {
+		err = b.run(nil, "pipx", "install", name)
+	}
+	if err != nil {
+		b.fail(name + " didn't install: " + err.Error())
+	} else {
+		b.ok(name)
+	}
+}
+
+// installKits installs programs of CTF recipes; for some it can only say where they are.
+func (b *toolbox) installKits(names []string) {
+	var sys []string
+	for _, k := range kits {
+		how, what, _ := strings.Cut(k.from, " ")
+		if !slices.Contains(names, k.name) || b.ctx.Err() != nil {
+			continue
+		}
+		switch how {
+		case "system":
+			sys = append(sys, what)
+		case "python":
+			b.pythonProgram(what)
+		case "pip": // scripts import it
+			if err := b.run(nil, "python3", "-m", "pip", "install", "--user", "--break-system-packages", what); err != nil {
+				b.fail(what + " didn't install: " + err.Error())
+			} else {
+				b.ok(what)
+			}
+		case "go":
+			b.goInstall(program{name: k.name, mod: what}, "latest")
+		default:
+			b.say(term.Yellow, "  - "+k.name+" is yours to install: "+what)
+		}
+	}
+	b.system(sys)
+}
+
 // install installs the named programs, over what is there if named one by one.
 func (b *toolbox) install(names []string) error {
 	var sys []string
@@ -249,24 +293,12 @@ func (b *toolbox) install(names []string) error {
 		case p.mod != "":
 			b.goInstall(p, "latest")
 		case p.name == "bbot":
-			b.say(term.Dim, "  installing bbot")
-			var err error
-			if has("uv") {
-				err = b.run(nil, "uv", "tool", "install", "--python", "3.12", "bbot")
-			} else if has("pipx") {
-				err = b.run(nil, "pipx", "install", "bbot")
-			} else {
-				err = errors.New("it needs uv or pipx")
-			}
-			if err != nil {
-				b.fail("bbot didn't install: " + err.Error())
-			} else {
-				b.ok("bbot")
-			}
+			b.pythonProgram("bbot")
 		case p.name == browserName:
 			b.fail("Chrome or Chromium: install it yourself, https://www.google.com/chrome (Ubuntu's snap package can't run in the sandbox)")
 		}
 	}
+	b.installKits(names)
 	if b.bad {
 		return errors.New("not everything was installed, see above")
 	}
@@ -341,16 +373,19 @@ func (b *toolbox) changed(p program, before string, err error) {
 	}
 }
 
-// wanted: which programs an argument means: none = what recon misses, all = everything missing, or names.
+// wanted: which programs an argument means: none = what recon misses, all = everything missing, ctf = the recipes' missing ones, or names.
 func wanted(arg string) (names []string, err error) {
 	switch arg {
 	case "":
 		return missing(true), nil
 	case "all":
 		return missing(false), nil
+	case "ctf":
+		home, _ := os.UserHomeDir()
+		return kitsMissing(home), nil
 	}
 	for _, n := range strings.Fields(strings.ReplaceAll(arg, ",", " ")) {
-		if !slices.ContainsFunc(programs, func(p program) bool { return p.name == n }) {
+		if !slices.Contains(known(), n) {
 			return nil, fmt.Errorf("osm can't install %q: /tools lists what it knows", n)
 		}
 		names = append(names, n)
@@ -464,6 +499,18 @@ func (c *chat) showTools() {
 			}
 			c.say(st, term.Cut(fmt.Sprintf("  %s %-10s %-10s %s", mark, p.name, v, p.use), c.o.Width()))
 		}
+	}
+	c.say(term.Cyan, "Programs for CTFs, each with a tested recipe")
+	var have []string
+	absent := kitsMissing(c.o.Home)
+	for _, k := range kits {
+		if !slices.Contains(absent, k.name) {
+			have = append(have, k.name)
+		}
+	}
+	c.say(term.Green, term.Cut("  ✓ "+cmp.Or(strings.Join(have, " "), "none"), c.o.Width()))
+	if len(absent) > 0 {
+		c.say(term.Yellow, term.Cut("  ✗ "+strings.Join(absent, " ")+": /install-tools ctf", c.o.Width()))
 	}
 	c.say(term.Cyan, "osm's own tools, which the model calls")
 	c.say(term.Plain, "  always     run_shell, http_request")
