@@ -155,7 +155,7 @@ func hidden(home string) []string {
 
 // shown: what stays readable inside the hidden trees: the resolver config (/etc/resolv.conf links into /run),
 // pip --user packages (pwntools) and the $PATH folders (~/.local/bin holds the trained helpers bf and xorbrute),
-// so DNS and installed tools keep working.
+// so DNS and installed tools keep working, and what the programs osm knows need elsewhere in the home.
 func shown(home string, hide []string) []string {
 	out := []string{"/run/systemd/resolve", filepath.Join(home, ".local", "lib")}
 	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
@@ -166,7 +166,7 @@ func shown(home string, hide []string) []string {
 			}
 		}
 	}
-	return out
+	return append(out, toolFolders(home)...)
 }
 
 // pickFlag: the first accepted flag, one in the task's format (PREFIX{...}) first. An answer that quotes the
@@ -184,9 +184,10 @@ func pickFlag(found []evidence.Verdict, format string) (flag, proof string, reje
 	return flag, proof, rejected
 }
 
-// jailEnv: python finds pip --user packages through PYTHONUSERBASE, since HOME in the jail is the jail's.
+// jailEnv: python finds pip --user packages through PYTHONUSERBASE, since HOME in the jail is the jail's. It can't keep what it compiled
+// there, so it would warn about the same old regular expressions each time. .NET otherwise makes a file of 2 TB, past the jail's limit.
 func jailEnv(home string) []string {
-	return []string{"PYTHONUSERBASE=" + filepath.Join(home, ".local")}
+	return []string{"PYTHONUSERBASE=" + filepath.Join(home, ".local"), "PYTHONWARNINGS=ignore::SyntaxWarning", "DOTNET_EnableWriteXorExecute=0", "NO_COLOR=1"}
 }
 
 // exposesHome: dir is /, your home, or a folder above it. As the jail's writable folder it would cover the hidden
@@ -265,7 +266,7 @@ func run() int {
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
 	ver := flag.Bool("version", false, "print the version and exit")
 	flag.BoolVar(ver, "v", false, "print the version and exit (shorthand)")
-	inst := flag.Bool("install-tools", false, "install the programs recon needs that are missing and exit; \"osm -install-tools all\" names for others, or \"exploitdb [FOLDER]\": the code of all public exploits")
+	inst := flag.Bool("install-tools", false, "install the programs recon needs that are missing and exit; \"osm -install-tools all\", \"ctf\" or names for others, \"exploitdb [FOLDER]\": the code of all public exploits")
 	updTools := flag.Bool("update-tools", false, "update the programs osm can install and exit")
 	upd := flag.Bool("update", false, "install the newest version of osm and exit")
 	flag.Parse()
@@ -564,15 +565,15 @@ func run() int {
 		return fail("%v", err)
 	}
 	defer os.RemoveAll(spill)
-	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: spill, Hide: hide, Show: append(shown(home, hide),
+	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: spill, Hide: hide, Scratch: scratch(home), Show: append(shown(home, hide),
 		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: net, Timeout: *timeout},
-		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"), Knowledge: filepath.Join(home, ".osm", "knowledge"),
+		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Kit: func(book string) string { return kit(home, book) }, Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"), Knowledge: filepath.Join(home, ".osm", "knowledge"),
 			CVEDeck: tools.CVEDeck(home), ExploitDB: filepath.Join(home, ".osm", exploitDB),
 			Memory: cfg.NotesFile(filepath.Join(home, ".osm", "config.json")), MCP: map[string]mcp.Server{}, Accounts: accounts,
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Guess: cfg.Guess || *guess, Done: cfg.Done,
 			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}
 	tl.Plan, tl.Extra.Look, tl.Extra.NoWrites = *look, *look, (accounts != nil || app) && !*allowChanges
-	tl.Extra.Lab = accounts == nil && !*look && *goal == "" && sc.Loopback()
+	tl.Extra.Lab = len(accounts) == 0 && !*look && (*goal == "" || flagTalk.MatchString(*goal)) && sc.Loopback()
 	live := tl // tries a review's claims on the lab copy
 	if app {
 		who := append(sortedKeys(accounts), "anonymous")[0]
@@ -615,6 +616,9 @@ func run() int {
 	}
 	if net && *review == "" {
 		hows = append(hows, strings.TrimSpace(rulesNote(cfg.Target)))
+	}
+	if accounts == nil && *reconFor == "" && *review == "" && *goal == "" { // a CTF task
+		hows = append(hows, filesKit(home, absDir, net))
 	}
 	for _, how := range hows {
 		if how != "" && !strings.Contains(st.Task, how) { // -resume has it already

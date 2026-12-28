@@ -417,7 +417,7 @@ func (t *Tools) Call(ctx context.Context, name, args string) (r Result) {
 		done := t.Extra.OnCall(name, args)
 		defer func() { done(r) }()
 	}
-	var a struct{ Method, URL, Body, Command string }
+	var a struct{ Method, URL, Body, Command, Text string }
 	json.Unmarshal([]byte(args), &a)
 	if name == "request_as" && len(strings.Fields(a.URL)) > 1 || name == "prove_callback" && len(variants(a.URL)) > 1 { // before the checks below, which look for whole addresses
 		a.URL = wholeList(a.URL)
@@ -428,7 +428,11 @@ func (t *Tools) Call(ctx context.Context, name, args string) (r Result) {
 		args = string(b)
 	}
 	sends := slices.Contains([]string{"http_request", "request_as", "prove_access", "prove_change", "prove_xss", "prove_callback", "prove_injection", "nuclei", "crawl"}, name) || strings.HasPrefix(name, "mcp__")
-	shell := name == "run_shell" || name == "job_start"
+	as := name
+	if name == "job_send" { // a line typed into a shell is a command
+		as, a.Command = "job_start", a.Text
+	}
+	shell := as == "run_shell" || as == "job_start"
 	before := t.Stopped()
 	if sends {
 		for _, s := range before {
@@ -440,13 +444,13 @@ func (t *Tools) Call(ctx context.Context, name, args string) (r Result) {
 			return Result{Input: cmp.Or(a.URL, args), Out: "(not run: " + why + ")"}
 		}
 	}
-	if in := cmp.Or(a.URL, a.Command); t.Ask == nil && t.Acts(name, in) { // nobody to ask
+	if in := cmp.Or(a.URL, a.Command); t.Ask == nil && t.Acts(as, in) { // nobody to ask
 		return Result{Input: in, Out: "(not run: by its name an address in it changes or deletes something, and there is nobody to ask. Leave that address out and name it in your report)"}
 	}
-	if t.Ask == nil && !t.Extra.Lab && Guesses(name, a.Command) {
+	if t.Ask == nil && !t.Extra.Lab && Guesses(as, a.Command) {
 		return Result{Input: a.Command, Out: "(not run: it tries logins in a row, which could lock an account, and there is nobody to ask. Log in with single http_request calls: osm counts the failed ones. Name what you left out in your report)"}
 	}
-	if t.Extra.NoWrites && t.ShellWrites(name, a.Command) {
+	if t.Extra.NoWrites && t.ShellWrites(as, a.Command) {
 		return Result{Input: a.Command, Blocked: "changes are not allowed", Out: "(not run: it sends POST, PUT, PATCH or DELETE from the shell, where osm can't check it, and nobody watches this run. Send a login or a search with http_request, or with request_as, which is logged in already. Name a change you would have tried in your report as a lead)"}
 	}
 	signin, user := "", ""

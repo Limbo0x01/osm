@@ -289,3 +289,19 @@ func TestNotesCostNoCalls(t *testing.T) {
 		t.Error("a note counts, or the cap doesn't")
 	}
 }
+
+func TestStepsInADebuggerAreNoRepeat(t *testing.T) {
+	s := &Supervisor{}
+	for _, out := range []string{"5\ti++;", "6\tf(i);", "7\tg();", "8\treturn;"} {
+		s.After("job_send", `{"id": 1, "text": "next"}`, out)
+		if s.Repeating() {
+			t.Fatal("ended at " + out)
+		}
+	}
+	s.After("job_send", `{"id": 1, "text": "next"}`, "The program is not being run.")
+	s.After("job_send", `{"id": 1, "text": "next"}`, "The program is not being run.")
+	s.After("job_send", `{"id": 1, "text": "next"}`, "The program is not being run.")
+	if !s.Repeating() {
+		t.Error("the same line with the same answer three times is a repeat")
+	}
+}

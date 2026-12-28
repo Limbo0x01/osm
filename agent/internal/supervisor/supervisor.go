@@ -176,7 +176,7 @@ func (s *Supervisor) After(name, args, out string) (string, bool) {
 	canon, _ := json.Marshal(a) // sorted keys: same call, same key
 	key, raw := name+"\x00"+string(canon), out
 	stuck := false
-	if key == s.lastKey {
+	if key == s.lastKey && (name != "job_send" || out == s.lastOut) { // "next" in a debugger goes on each time
 		s.repeats++
 		if out == s.lastOut {
 			out = "(identical to your previous call, so the result is the same; try a different approach)\n" + out

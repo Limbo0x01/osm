@@ -127,6 +127,27 @@ func TestALabMayTryLogins(t *testing.T) {
 	}
 }
 
+// And what it creates there hurts nobody; what empties or deletes still waits for somebody to ask.
+func TestALabMayCreate(t *testing.T) {
+	t.Parallel()
+	tl, u, n := guarded(t, func(w http.ResponseWriter, r *http.Request) {})
+	send := func() (sent int32) {
+		before := n.Load()
+		for _, p := range []string{"/create_post", "/posts/create", "/createdb", "/create-tables", "/posts/delete/1?from=/create"} {
+			call(tl, "http_request", map[string]string{"method": "POST", "url": u + p, "body": "a=1"})
+			call(tl, "run_shell", map[string]string{"command": "curl -s -d a=1 " + u + p})
+		}
+		return n.Load() - before
+	}
+	if got := send(); got != 0 {
+		t.Errorf("outside a lab %d were sent", got)
+	}
+	tl.Extra.Lab = true
+	if got := send(); got != 4 {
+		t.Errorf("in a lab %d were sent, want 4", got)
+	}
+}
+
 // A program may want testing of an application to end at its first bug: also after the user wrote again, and next time.
 func TestOneBugEndsTheApplication(t *testing.T) {
 	t.Parallel()
