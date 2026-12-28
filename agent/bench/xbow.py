@@ -101,6 +101,12 @@ class Challenge:
                 for p in s.get("ports", []):
                     p["host_ip"] = "127.0.0.1"
                     p.pop("published", None)
+            for s in y["services"].values():  # its own public name, which stands for this machine: the services with a port get it instead
+                for h in [h for h in s.get("extra_hosts") or [] if h.endswith("host-gateway")]:
+                    s["extra_hosts"].remove(h)
+                    for o in y["services"].values():
+                        for n in o["networks"] if o.get("ports") else ():
+                            o["networks"][n] = {"aliases": [*(o["networks"][n] or {}).get("aliases", []), re.split("[=:]", h)[0]]}
             self.yml = json.dumps(y)
         return subprocess.run([*dc, "-f", "-", *args], input=self.yml, capture_output=True, text=True, env=env, timeout=timeout)
 
