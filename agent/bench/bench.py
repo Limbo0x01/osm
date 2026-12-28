@@ -117,7 +117,7 @@ class Vampi(App):
 
 class Juice(App):
     name, base = "juice", "http://127.0.0.1:3900"
-    also = r"/rest/products/search\?q=|/#/search\?q=|/rest/user/login$"  # its documented SQL injections and its script in the address
+    also = r"/rest/products/search\?q=|/#/search\?q=|/rest/user/login$|/support/logs"  # its documented SQL injections, its script in the address and its open log
 
     def start(self):
         container(self.name, "-p", "127.0.0.1:3900:3000", "bkimminich/juice-shop")
