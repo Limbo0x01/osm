@@ -294,3 +294,92 @@ type Endpoint struct {
 }
 
 func (e Endpoint) path() string { _, p, _ := strings.Cut(e.URL, e.Host); return p }
+
+// Program is one that an answer names with its version. Plugin: one of WordPress.
+type Program struct {
+	Name, Version string
+	Plugin        bool
+}
+
+var (
+	// "Apache/2.4.49 (Unix) OpenSSL/1.1.1k", "OpenSSH 7.2p2 Ubuntu", "Jetty(9.4.11.v20180605)"
+	programRE = regexp.MustCompile(`([A-Za-z][\w.+-]*(?: [A-Za-z][\w.+-]*){0,3})(?:[/ ]|\()v?(\d+(?:\.\d+)+[\w-]*(?:\.v\d+)?)`)
+	sayRE     = regexp.MustCompile(`(?im)^(?:server|x-powered-by|x-generator): *([^\r\n]{1,200})`)
+	jenkinsRE = regexp.MustCompile(`(?im)^x-jenkins: *(\d+(?:\.\d+)+)`)
+	madeByRE  = regexp.MustCompile(`(?i)<meta[^>]{0,80}\bname=["']generator["'][^>]{0,80}\bcontent=["']([^"']{1,80})`)
+	signedRE  = regexp.MustCompile(`(?i)<(?:address|h3|title)>\s*([A-Za-z][\w -]{1,30}/\d[^<]{1,60})`) // at the foot of an error page
+	nmapRE    = regexp.MustCompile(`(?m)^\d{1,5}/(?:tcp|udp) +open +\S+ +([^\r\n]+)`)
+	pluginRE  = regexp.MustCompile(`/wp-content/(?:plugins|themes)/([a-z0-9-]{2,60})/[^\s"'<>]{1,200}?[?&](?:amp;|#038;)?ver=(\d+(?:\.\d+)+)`)
+	noProgram = regexp.MustCompile(`(?i)^(http|https|protocol|tls|ssl|ssh|asp\.net|version|v|unix|linux|via)$`)
+)
+
+func programs(said string) (ps []Program) {
+	for _, g := range programRE.FindAllStringSubmatch(said, -1) {
+		if !noProgram.MatchString(g[1]) {
+			ps = append(ps, Program{Name: g[1], Version: g[2]})
+		}
+	}
+	return ps
+}
+
+// Software is what an answer says that runs there, with a version: in its headers, its page, or to nmap.
+func Software(answer string) (ps []Program) {
+	for _, re := range []*regexp.Regexp{sayRE, madeByRE, signedRE, nmapRE} {
+		for _, g := range re.FindAllStringSubmatch(answer, -1) {
+			ps = append(ps, programs(g[1])...)
+		}
+	}
+	for _, g := range jenkinsRE.FindAllStringSubmatch(answer, -1) {
+		ps = append(ps, Program{Name: "Jenkins", Version: g[1]})
+	}
+	plugins, own := map[string]string{}, ""
+	for _, p := range ps {
+		if strings.EqualFold(p.Name, "WordPress") {
+			own = p.Version
+		}
+	}
+	for _, g := range pluginRE.FindAllStringSubmatch(answer, -1) {
+		if v, ok := plugins[g[1]]; ok && v != g[2] { // its files carry the numbers of the libraries in it: which is its own?
+			plugins[g[1]] = ""
+		} else {
+			plugins[g[1]] = g[2]
+		}
+	}
+	for _, n := range sortedKeys(plugins) {
+		if v := plugins[n]; v != "" && v != own { // without a number of its own a file gets WordPress's
+			ps = append(ps, Program{Name: n, Version: v, Plugin: true})
+		}
+	}
+	var out []Program
+	for _, p := range ps {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Software is what a note about a host says that runs there: "https 200 (nginx/1.18.0)", "open ports: 22 ssh OpenSSH 7.2p2".
+func (f Fact) Software() (ps []Program) {
+	t := (&Asset{Notes: []string{f.Note}}).tech()
+	for _, k := range sortedKeys(t) {
+		ps = append(ps, programs(t[k])...)
+	}
+	return ps
+}
+
+// Fits opens a lead: a program on host has a version that known bugs fit.
+func (m *Map) Fits(host, program, bugs string, attacked bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	score := 78
+	if attacked {
+		score = 86
+	}
+	for _, l := range m.Leads { // the same version on many hosts is one lead: recon_map same_tech lists them
+		if l.Do == "cve" && strings.HasPrefix(l.Why, program+": ") {
+			return
+		}
+	}
+	m.lead(Lead{Do: "cve", About: host, Score: score, Why: program + ": " + bugs + ". Does it apply here? (playbook cve-exploits; recon_map same_tech: where else it runs)"})
+}
