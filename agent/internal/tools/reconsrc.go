@@ -885,7 +885,7 @@ func listNames(ctx context.Context, tool string, args func(domain, dir string) [
 	defer cancel()
 	cmd := exec.CommandContext(ctx, tool, args(domain, dir)...)
 	cmd.Dir = dir
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGINT) } // bbot then still prints what it has
 	cmd.WaitDelay = 15 * time.Second
 	var out Capped

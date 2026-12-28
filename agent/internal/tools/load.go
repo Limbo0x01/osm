@@ -33,6 +33,7 @@ type Extra struct {
 	Rate      int                      // and how many requests a second it allows; 0 = no limit
 	Callback  Callback                 // where a target's server can reach osm
 	OneBug    bool                     // the program wants testing of an application to stop at its first bug
+	Guess     bool                     // the user lets osm ask for usual addresses that nothing links to
 	Done      map[string]string        // host -> its bug: with OneBug nothing goes there again, also after Resume
 	OnDone    func(host, bug string)   // saves a new one
 	Caido     *caido.Client            // the user's Caido; nil = not connected

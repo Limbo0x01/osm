@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -101,7 +102,7 @@ func late(from *url.URL, code string) (us []*url.URL) {
 	return us
 }
 
-// keepJS puts the code where run_shell can search it, and says where; "" = nowhere. The jail unpacks it: its commands may
+// keepJS puts the code where run_shell can search it, in lines one can read, and says where; "" = nowhere. The jail unpacks it: its commands may
 // write to that folder, so a link they left there must not lead osm's own hand elsewhere.
 func (t *Tools) keepJS(ctx context.Context, host string, files []script) string {
 	if t.Box.Spill == "" || len(files) == 0 {
@@ -110,12 +111,12 @@ func (t *Tools) keepJS(ctx context.Context, host string, files []script) string 
 	var b bytes.Buffer
 	w, size := tar.NewWriter(&b), 0
 	for _, f := range files {
-		n := strings.Trim(f.name, "/")
-		if size += len(f.code); size > maxJS || !filepath.IsLocal(n) {
+		n, code := strings.Trim(f.name, "/"), js.Lines(f.code)
+		if size += len(code); size > maxJS || !filepath.IsLocal(n) {
 			continue
 		}
-		w.WriteHeader(&tar.Header{Name: n, Mode: 0o600, Size: int64(len(f.code)), Typeflag: tar.TypeReg})
-		w.Write([]byte(f.code))
+		w.WriteHeader(&tar.Header{Name: n, Mode: 0o600, Size: int64(len(code)), Typeflag: tar.TypeReg})
+		w.Write([]byte(code))
 	}
 	w.Close()
 	dir := filepath.Join(t.Box.Spill, "js", strings.ReplaceAll(host, ":", "_"))
@@ -130,6 +131,32 @@ func (t *Tools) keepJS(ctx context.Context, host string, files []script) string 
 		return ""
 	}
 	return dir
+}
+
+// AppCode opens an app as this account and puts the code of its pages into the work folder, js/HOST, for a review: the scripts, and the
+// original files where the site publishes its source maps. What osm saw and read there itself stands beside them.
+func (t *Tools) AppCode(ctx context.Context, name, rawURL string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return err
+	}
+	a, err := t.login(name, rawURL)
+	if err != nil {
+		return err
+	}
+	page, code := t.fetch(ctx, a, "GET", rawURL, "")
+	if code != 0 || !strings.HasPrefix(status(page), "2") {
+		return fmt.Errorf("%s gave no page: %.200s", rawURL, strings.TrimSpace(t.maskLogins(page)))
+	}
+	spill := t.Box.Spill
+	t.Box.Spill = t.Box.Dir
+	defer func() { t.Box.Spill = spill }()
+	crawled := t.crawl(ctx, name, rawURL).Out
+	t.scripts(ctx, rawURL, page) // without a browser, those that the page names
+	if t.keepJS(ctx, u.Host, []script{{name: "osm-page.html", code: t.maskLogins(bodyOf(page))}, {name: "osm-crawl.txt", code: crawled}}) == "" {
+		return errors.New("the code can't be written to " + t.Box.Dir)
+	}
+	return nil
 }
 
 var jsKinds = []struct {
