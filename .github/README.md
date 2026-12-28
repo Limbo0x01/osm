@@ -601,7 +601,8 @@ agent gets what matters out of them: requests with their fields, GraphQL operati
 browser code that trusts the address or a message. An OpenAPI description is read the same way. `{common}` at the end of an API's root
 (`/api/{common}`) tries 28 usual staff lists that apps often don't link, such as `admin/users`. All of these are GET requests inside your scope, at most 4 at a time.
 osm also remembers which links each account gets. Add a staff account of your own (for its links osm needs no private values), and it names the pages
-that only staff get linked, and tells you when one of them opens for a customer with the same content: a strong lead, which you confirm.
+that only staff get linked, and tells you when one of them opens for a customer with the same content: a strong lead, which you confirm. What the staff
+account itself reads there is its work, not a proven bug.
 Before a hunt ends, osm goes through its log once and tells the agent what is still open: addresses it saw but never
 requested, and ones where it only got strangers' objects.
 
