@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"osm/internal/blackboard"
+	"osm/internal/evidence"
 	"osm/internal/tools"
 )
 
@@ -158,5 +160,22 @@ func TestRiskyBrowserCodeStaysOpen(t *testing.T) {
 	log = append(log, blackboard.Exec{Tool: "prove_xss", Ran: true, Input: "GET http://h/?campaign=<img src=x onerror={{osm}}> as alice, in a browser"})
 	if got := unproven(log); len(got) != 1 || !strings.Contains(got[0], "after #") {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestAnAnswerHearsWhatIsProven(t *testing.T) {
+	st := blackboard.New(filepath.Join(t.TempDir(), "s.json"), "review", "", nil)
+	e := &Engine{State: st, Cfg: Config{NoFlagCheck: true}}
+	if got := e.Check("PROVEN: everything"); got != "Received. osm has proven: nothing." {
+		t.Error(got)
+	}
+	st.Find(evidence.Verdict{Claim: "IDOR at /a", OK: true})
+	st.Find(evidence.Verdict{Claim: "SQL injection at /b"})
+	if got := e.Check("PROVEN: everything"); got != "Received. osm has proven:\n- IDOR at /a" {
+		t.Error(got)
+	}
+	e.Cfg.NoFlagCheck = false
+	if got := e.Check("no flag"); got != "Received." {
+		t.Error(got)
 	}
 }
