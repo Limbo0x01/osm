@@ -88,7 +88,7 @@ var commands = []term.Item{
 	{Label: "/checkpoint", Detail: "save a copy of the work folder"},
 	{Label: "/undo", Detail: "[list | N]  put the work folder back as at a checkpoint"},
 	{Label: "/hooks", Detail: "your scripts that check or log tool calls (config.json)"},
-	{Label: "/rules", Detail: "[header NAME: VALUE | rate N | note TEXT | onebug | done HOST BUG | callback ADDRESS | clear]  what the program asks: header, requests a second, rule in words, where targets can call back"},
+	{Label: "/rules", Detail: "[header NAME: VALUE | rate N | note TEXT | onebug | guess | done HOST BUG | callback ADDRESS | clear]  what the program asks: header, requests a second, rule in words, callbacks"},
 	{Label: "/caido", Detail: "[connect | scope | off]  your Caido proxy: the agent reads your history there, its requests show up in it"},
 	{Label: "/mcp", Detail: "[add rea | add NAME URL|COMMAND]  MCP servers (REA, Burp, IDA, ...)"},
 	{Label: "/tools", Detail: "the programs and tools the agent can use: installed, missing, version"},

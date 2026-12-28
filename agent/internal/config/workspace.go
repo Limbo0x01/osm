@@ -21,6 +21,7 @@ type Target struct {
 	Headers  map[string]string        `json:"headers,omitempty"`   // sent with every request, as the program asks (/rules)
 	Rate     int                      `json:"rate,omitempty"`      // requests a second the program allows; 0 = no limit (/rules)
 	OneBug   bool                     `json:"oneBug,omitempty"`    // stop testing an application at its first bug (/rules onebug)
+	Guess    bool                     `json:"guess,omitempty"`     // osm may ask for usual addresses that nothing links to (/rules guess)
 	Done     map[string]string        `json:"done,omitempty"`      // host -> the bug that ended testing there
 	Notes    []string                 `json:"ruleNotes,omitempty"` // the program's rules in words, told to the agent (/rules note)
 	Callback tools.Callback           `json:"callback,omitempty"`  // where a target's server can reach osm (/rules callback)

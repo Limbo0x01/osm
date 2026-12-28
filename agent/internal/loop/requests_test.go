@@ -56,7 +56,7 @@ func TestWhatAHuntLeftOpen(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, rec)
 		}
 	}
-	if record(nil) != "" || reminder(nil) != "" {
+	if record(nil) != "" || reminder(nil, true) != "" {
 		t.Error("nothing requested, nothing to say")
 	}
 }
@@ -97,7 +97,10 @@ func TestReminderNamesUntriedStaffLists(t *testing.T) {
 	}
 	execs := []blackboard.Exec{x("GET http://h/shop/api/v2/items as all", "http://h/shop/api/v2/items  alice 200, bob 200"),
 		x("GET http://h/gone/api/items as all", "http://h/gone/api/items  alice 404, bob 404")}
-	if got := unguessed(execs); len(got) != 1 || got[0] != "http://h/shop/api/{common}" || !strings.Contains(reminder(execs), got[0]) {
+	if strings.Contains(reminder(execs, false), "{common}") {
+		t.Error("told to guess without the user's word")
+	}
+	if got := unguessed(execs); len(got) != 1 || got[0] != "http://h/shop/api/{common}" || !strings.Contains(reminder(execs, true), got[0]) {
 		t.Fatalf("%q", got)
 	}
 	if got := unguessed(append(execs, x("GET http://h/shop/api/{common} as all", ""))); len(got) != 0 {
@@ -154,7 +157,7 @@ func TestRiskyBrowserCodeStaysOpen(t *testing.T) {
 	if got := unproven(append(log, log...)); len(got) != 2 || got[0] != line[2:] {
 		t.Errorf("%q", got)
 	}
-	if r := reminder(log); !strings.Contains(r, line) || strings.Contains(r, "evil") {
+	if r := reminder(log, true); !strings.Contains(r, line) || strings.Contains(r, "evil") {
 		t.Error(r)
 	}
 	log = append(log, blackboard.Exec{Tool: "prove_xss", Ran: true, Input: "GET http://h/?campaign=<img src=x onerror={{osm}}> as alice, in a browser"})
