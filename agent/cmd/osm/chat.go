@@ -60,7 +60,7 @@ var commands = []term.Item{
 	{Label: "/goal", Detail: "[max N | TEXT]  work in rounds until the goal is reached"},
 	{Label: "/ctf", Detail: "[URL] [description]  solve the challenge in this folder, or at URL"},
 	{Label: "/recon", Detail: "[TARGET] [wishes]  map what belongs to a domain, AS number or \"company\" from public sources; bare: the map so far"},
-	{Label: "/graph", Detail: "[TARGET]  see a recon map as a live graph; a space after it lists what you worked on; again: closes it"},
+	{Label: "/graph", Detail: "[TARGET]  osm in the browser, with a target's recon map as a live graph; again: closes it"},
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
 	{Label: "/scope", Detail: "[TARGETS | file PATH]  hosts and networks the agent may touch (replaces the list; !HOST leaves one out)"},
@@ -101,7 +101,7 @@ var commands = []term.Item{
 
 // examples: one real use per command, shown under it by /help.
 var examples = map[string]string{
-	"/graph":         "e.g. to see how it hangs together: /graph acme.test",
+	"/graph":         "e.g. /graph acme.test, then open the address it prints in your browser",
 	"/recon":         "e.g. a new program: /recon acme.test, then /scope for what it allows",
 	"/models":        "e.g. a hard target needs a bigger model: /models, pick it, Enter",
 	"/connect":       "e.g. /connect openrouter, paste the key, then pick a model",
@@ -192,12 +192,16 @@ type chat struct {
 	asks     chan chan bool              // a job's call waiting for the user's answer (job goroutine -> wait)
 	askMu    sync.Mutex                  // one call asks at a time (a parallel batch asks from several goroutines)
 	askTool  string                      // what the pending question is about
+	askText  string                      // the call it asks for, whole
+	askNo    int                         // which question it is: a click in the panel answers only the one it shows
 	changes  bool                        // request_as may change things on the target without asking, for this conversation
 	answer   chan bool                   // the pending call's answer channel, nil when none
 	eng      *loop.Engine                // nil until the conversation's first job
 	extra    *tools.Extra                // the loadable tools, one per session
 	noGraph  func()                      // closes the graph that /graph opened, nil when none is
 	graphOf  string                      // whose graph that is
+	panel    *panel                      // the panel in the browser, nil when it is closed
+	menu     string                      // what takes the keys instead of the prompt, for the panel: aMenu, or a yes-or-no question
 	viewed   *recon.Map                  // the investigation that /graph opened, not the user or the agent
 	atWork   graph.Live                  // tells the graph what the agent does
 	shared   atomic.Pointer[scope.Scope] // the scope, for the graph
@@ -283,7 +287,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	c.extra.OnDone, c.extra.OnAbout = saveDone(o.CfgPath), saveAbout(o.CfgPath)
 	defer c.extra.Close() // the MCP servers osm started
 	c.extra.OnCall = c.tellGraph
-	defer c.closeGraph()
+	defer c.closePanel()
 	c.o.Width = contentWidth(o.Width) // on a wide terminal, the side panel takes the right of it
 	c.scr.Width, c.scr.Full = c.o.Width, o.Width
 	c.scr.SetSide(c.sideLines())
@@ -415,12 +419,20 @@ func (c *chat) prompt() (text string, ok bool) {
 			c.drawPrompt()
 			continue
 		}
-		if k.Code == term.Wish {
-			if c.wished(k.Text) {
+		switch k.Code {
+		case term.Wish, term.Start:
+			if c.wished(k) {
 				c.notice = ""
 				return c.submit()
 			}
 			c.drawPrompt()
+			continue
+		case term.Run: // what stands on the input line stays there
+			c.notice = ""
+			c.echo(k.Text)
+			return k.Text, true
+		case term.Open:
+			c.openAt(k.X)
 			continue
 		}
 		armed = false
@@ -655,6 +667,7 @@ func (c *chat) suggestion() (*term.List, *term.Item) {
 }
 
 func (c *chat) drawPrompt() {
+	c.publish(false)
 	w := c.o.Width()
 	lines, row, col := c.typed(w)
 	if from, sel := c.suggestion(); sel != nil {
@@ -1088,6 +1101,13 @@ func reaServer() mcp.Server {
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
+func jobState(j tools.JobInfo) string {
+	if j.Running {
+		return "running " + j.Took.Round(time.Second).String()
+	}
+	return fmt.Sprintf("exited %d after %s", j.Exit, j.Took.Round(time.Second))
+}
+
 // jobs lists the background jobs, or stops one.
 func (c *chat) jobs(arg string) {
 	if c.eng == nil || len(c.eng.Tools.Jobs()) == 0 {
@@ -1107,11 +1127,7 @@ func (c *chat) jobs(arg string) {
 		return
 	}
 	for _, j := range c.eng.Tools.Jobs() {
-		state := fmt.Sprintf("exited %d after %s", j.Exit, j.Took.Round(time.Second))
-		if j.Running {
-			state = "running " + j.Took.Round(time.Second).String()
-		}
-		c.say(term.Plain, fmt.Sprintf("  %d  %-22s %s", j.ID, state, j.Command))
+		c.say(term.Plain, fmt.Sprintf("  %d  %-22s %s", j.ID, jobState(j), j.Command))
 	}
 }
 
@@ -1175,6 +1191,7 @@ func lessonNames(dir string) []string {
 
 // yesNo asks one question on the bottom line and reads one key: y is yes; n, Esc, Ctrl-C or the input ending is no.
 func (c *chat) yesNo(question string) bool {
+	defer c.inMenu(question)()
 	draw := func() { c.scr.Bottom([]string{c.scr.Style(term.Cyan, question)}, 0) }
 	draw()
 	for k := range c.keys {
@@ -1366,6 +1383,7 @@ func (c *chat) models(only string) {
 
 // pick shows a list until one item is picked (nil: Esc, or the input ended).
 func (c *chat) pick(l *term.List) *term.Item {
+	defer c.inMenu(aMenu)()
 	l.Start()
 	c.drawList(l)
 	for k := range c.keys {
@@ -1388,6 +1406,7 @@ func (c *chat) drawList(l *term.List) {
 
 // ask reads one answer on the input line; Esc or Ctrl-C cancels (ok=false). Masked answers are never echoed.
 func (c *chat) ask(question string, mask bool) (answer string, ok bool) {
+	defer c.inMenu(aMenu)()
 	l := term.Line{Prompt: question, Mask: mask}
 	draw := func() { v, cur := l.View(c.o.Width()); c.scr.Bottom([]string{v}, cur) }
 	draw()
@@ -1561,6 +1580,7 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 	defer tick.Stop()
 	keys := c.keys
 	draw := func() {
+		c.publish(true)
 		c.mu.Lock()
 		w := c.o.Width()
 		word := []rune(cmp.Or(c.phase, "working"))
@@ -1610,10 +1630,18 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 				c.stopKey = map[bool]string{true: "Ctrl-C", false: "Esc"}[k.Code == term.CtrlC]
 				c.decide(false)
 				cancel()
-			case k.Code == term.Wish:
-				if c.wished(k.Text) { // next, when this task is done
+			case k.Code == term.Wish || k.Code == term.Start:
+				if c.wished(k) { // next, when this task is done
 					c.queued, c.notice = true, ""
 				}
+			case k.Code == term.Run:
+				c.runNow(k.Text)
+			case k.Code == term.Answer:
+				if k.X == c.askNo {
+					c.answerWith(k.Rune)
+				}
+			case k.Code == term.Open:
+				c.openAt(k.X)
 			case c.answer != nil && k.Code == term.Rune && strings.ContainsRune("yna", k.Rune):
 				c.answerWith(k.Rune)
 			case c.answer != nil && k.Code == term.Click && c.buttonAt(k.X, k.Y) != 0:
@@ -1688,7 +1716,8 @@ func (c *chat) allow(ctx context.Context, tool, input string) bool {
 		mode == "auto" && c.eng.Tools.ReadOnly(tool, input):
 		return true
 	}
-	c.askTool = tool // before the question reaches the key loop, as askLine
+	c.askTool, c.askText = tool, input // before the question reaches the key loop, as askLine
+	c.askNo++
 	if sends {
 		c.askTool = "request_as" // the same question, so the same answers
 	}

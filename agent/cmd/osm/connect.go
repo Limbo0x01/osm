@@ -27,6 +27,7 @@ func (f *field) text() string { return strings.TrimSpace(f.line.Text()) }
 // is shown under the fields, which keep their text; one that may be ignored passes when Enter is pressed again with
 // nothing changed. false: Esc, or the input ended.
 func (c *chat) form(title string, fs []*field, check func() (problem string, ignorable bool)) bool {
+	defer c.inMenu(aMenu)()
 	at, problem, warned, label := 0, "", "", 0
 	for _, f := range fs {
 		label = max(label, len(f.label))

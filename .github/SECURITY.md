@@ -28,6 +28,8 @@ Breaking the guarantees in the README's [Safety section](README.md#safety-what-t
 - **A false proof.** The flag check accepting a flag that never appeared in a real command's output.
 - **Running without approval.** Target-controlled content (pages, files, tool output) running a command without
   the approval your mode requires, or reaching a host outside the scope.
+- **Using the browser panel without its address.** Another user of the computer, a web page or a target's content that
+  reads or controls the page `/graph` opens.
 - **Logic bugs** that run code or reach hosts the user didn't choose.
 
 ## Out of scope

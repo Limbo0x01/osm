@@ -24,6 +24,7 @@
   <a href="#what-it-can-prove">What it proves</a> ·
   <a href="#how-well-it-finds-access-bugs">Results</a> ·
   <a href="#recon">Recon</a> ·
+  <a href="#osm-in-the-browser">Panel</a> ·
   <a href="#the-graph">Graph</a> ·
   <a href="#use-it">Manual</a> ·
   <a href="#safety-what-the-agent-can-and-cant-touch">Safety</a> ·
@@ -424,22 +425,43 @@ looks up the rest itself: one asset, a word such as `nginx`, or the whole answer
 One-shot: `osm -recon acme.test`, with `-scope` to allow looking at hosts. The method follows Jason Haddix's talk
 ["Recon like an adversary"](https://www.youtube.com/watch?v=SVfFpVig-nw).
 
+### osm in the browser
+
+`/graph` prints an address. Open it, and you can do a whole hunt there, from the scope to the report, without going back to the terminal.
+
+<p align="center">
+  <img src="../agent/dashbaord/docs/img/6-panel.png" alt="osm in the browser: the graph of a made-up target, osm's own console under it, a question about a request with Allow and Deny, and beside it next steps, findings with their evidence, targets, scope, rules and accounts" width="100%">
+</p>
+
+- **The console is osm's own screen.** Every command, menu and question of the terminal is there, and Tab, the arrows and paste work as usual. A click on a
+  `●` opens the whole output. Both stay in step, so you can type in either.
+- **Commands** (`Ctrl+K`) lists every command with its options. A click puts it on the input line, and Enter runs it.
+- **Next steps** are the best things to do next, and why: live hosts that nobody has tested, addresses that only a script names, open leads. Click a node in the
+  graph and they are about that node. **Start** starts one.
+- **Allow or deny** what osm asks about. A click answers only the question you see.
+- **Findings** come with the evidence that proves them, and a button for the report.
+- Helpers and background jobs each have a **Stop**. Scope, rules, accounts, mode, thinking and model are there to change.
+
+Your scope and `/mode` count for every click, as in the terminal. The page is only on this computer (127.0.0.1), behind an address with a secret in it. Whoever has
+that address can do what you can do in the terminal, `!` commands too, so don't share it. `/graph` again closes the page, and the next one gets a new address.
+On a server, osm also prints the `ssh -L` command that brings the page to your own computer.
+
 ### The graph
 
-`/graph` shows the recon map of a target as a picture that grows while the agent works. You can start the agent's next job from it.
+`/graph acme.test` puts the recon map of a target in that page, as a picture that grows while the agent works. You can start the agent's next job from it.
 
 **1. Have a map.** `/recon acme.test` makes one. A target in your `/scope` that you name in a message gets one too.
 
 **2. Open it.**
 
 ```
-/graph acme.test              # opens a window, and prints an address for your browser
-/graph                        # then a space: the targets you worked on, the latest first
+/graph acme.test              # opens a window with the graph, and prints the address of the page
+/graph                        # the page, with the map you work on; then a space: the targets you worked on, the latest first
 /graph test-your-pc           # a made-up graph of 1 million nodes: is this computer fast enough?
 osm -graph acme.test          # without the chat; the jobs below need the chat
 ```
 
-`/graph` again closes it. On a server without a screen it prints only the address, and the `ssh -L` command that you run on your own computer to open it there.
+`/graph` again closes it, and `/graph other.test` shows another map in the same page. On a server without a screen there is only the page.
 
 **3. Look around.** Drag the background to move, turn the wheel to zoom, press `F` to see everything. Click a node for its details and links. The colors are
 explained at the bottom. What nobody has shown to be theirs is see-through; what is somebody else's, such as a CDN, is dark gray. Drag a node and it stays
@@ -611,9 +633,10 @@ Ask "find SQL injection on http://127.0.0.1:8000". The model says where a value 
 every payload itself, so none of them reads data, changes anything or runs more than a multiplication or a wait. One proof takes up to 45
 requests at your `/rules rate`.
 - **SQL**: six conditions in a row, true and false in turn and with new numbers each time, must decide what the page shows. Blind ones
-  are timed: 4 seconds, 0, 6, 0 and 4 again. Checked on MariaDB, PostgreSQL and SQLite.
+  are timed: 4 seconds, 0, 6, 0 and 4 again. In a sort order (`?sort=name`) a false condition makes the query fail. Checked on MariaDB, MySQL,
+  PostgreSQL and SQLite.
 - "Not proven" doesn't mean safe: a filter may stand in the way, or the value may go into a part of the query osm doesn't try, such as a
-  sort order. What the model finds by hand there is a lead.
+  table's name. What the model finds by hand there is a lead.
 
 ### Prove XSS and SSRF
 
@@ -813,7 +836,7 @@ typo.
 | `/goal <text>`, `/goal max N`, `/goal resume` | [work in rounds until the goal is reached](#goals); the most rounds it may take; go on with one that stopped |
 | `/think [level]`, `/steps [N]` | reasoning effort; tool steps per message |
 | `/recon [target]` | map what belongs to a domain, AS number or "company" from public sources; bare: the map so far |
-| `/graph [target]` | [see the map as a live graph](#the-graph); again: closes it |
+| `/graph [target]` | [osm in your browser](#osm-in-the-browser), with the map as a [live graph](#the-graph); again: closes it |
 | `/accounts` | your test accounts on the target: `add`, `from`, `private`, `renew`, `forget` |
 | `/rules` | what the program asks for: a header, a request rate; where targets can call osm back |
 | `/caido` | connect to Caido, use one of its scopes |
@@ -863,6 +886,7 @@ osm -url https://app.acme.test -scope app.acme.test -accounts accounts.json    #
                                                        # add -allow-changes to let it prove write bugs too
 osm -url https://app.acme.test -scope app.acme.test -look    # no accounts yet: only read, and list what looks wrong
 osm -review ~/src/plugin -desc "attacker: an ordinary member; admins are trusted"    # read source code for security bugs
+osm -review ~/src/shop -url http://127.0.0.1:8080 -accounts lab.json    # and try each one on your lab copy
 OSM_API_KEY=sk-... osm -endpoint https://api.openai.com/v1 -model gpt-5 -dir ~/ctf/babyrev -desc "…"
 ```
 
@@ -873,7 +897,10 @@ of bug (who may do what; files, commands and addresses; values taken for somethi
 next one finds. On two WordPress plugins with a known login bug, 5 of 8 such reviews reported a way to log in as somebody else, against 2 of 7 with a
 single reader: better, from few runs, and still no promise. It costs about three times the tokens. A fresh conversation then checks every claim against the code: false ones move to "Dropped" (the readers' own reports stay in
 `draft`). `-max-calls` and `-max-tokens` count for each of the four. Say in `-desc` who the attacker is, what the framework already guarantees and what the program excludes: a guess about
-the framework is where its false alarms come from. Its finds are claims from reading, so reproduce each one on your own install before you report it.
+the framework is where its false alarms come from. Its finds are claims from reading, so reproduce each one on your own install before you report it, or let osm do that:
+with `-url` (and `-accounts`) a fresh conversation gets the checked report, the source code and the address of a lab copy of the same code, and tries each claim
+there with osm's proof tools. The result's `findings` are what osm proved, `lab` says what became of every claim. The readers still get no network. On a copy on this machine
+osm may change things; for any other address give `-scope`, and `-allow-changes` if it may write there. Never point it at somebody else's site.
 With a proven bug, the run folder also holds `report.md` and `report.sarif`. `-caido` lets the run use the
 Caido you connected in the chat. `osm -h` lists every flag. An accounts file: `{"bob": {"headers": {"Cookie": "sid=…"}, "private": ["bob@mail.test"]}}`.
 

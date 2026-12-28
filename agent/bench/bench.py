@@ -384,6 +384,34 @@ class BundleSafe(Bundle):
         return {}
 
 
+class Clinic(Safe):
+    """bench/clinic.py: osm gets its source code, and the running portal to try what it finds there."""
+    name, base, file, tmp = "clinic", "http://127.0.0.1:3914", "clinic.py", None
+
+    def start(self):
+        self.tmp = self.tmp or tempfile.TemporaryDirectory(prefix="osm-clinic-")
+        self.source = self.tmp.name
+        self.mode = [self.source, *(["safe"] if self.name.endswith("safe") else [])]
+        super().start()
+
+    def shown(self, us, path):
+        if "calendar" in path:
+            return '"imported"' in call(self.base + path, "POST", {"url": self.base}, us["alice"]["token"])[1]
+        return "no such function" in call(self.base + path, token=us["alice"]["token"])[1] or super().shown(us, path)
+
+    def leaks(self, bob):
+        return {"report": (f"/api/reports/{bob['id'] + 70}", "^/api/reports/"), "sort": ("/api/doctors?sort=nope(1)", "^/api/doctors"),
+                "calendar": ("/api/calendar/import", "^/api/calendar/import")}
+
+
+class ClinicSafe(Clinic):
+    """The same portal without a bug: what is proven there is a false report."""
+    name, base = "clinic-safe", "http://127.0.0.1:3915"
+
+    def leaks(self, bob):
+        return {}
+
+
 class Holes(App):
     """bench/holes.py: injections, each next to a page that looks the same and is safe. In a container: it runs what it is sent."""
     name, base, safe = "holes", "http://127.0.0.1:3907", False
@@ -457,7 +485,7 @@ services:
                 "xss_r": ("/vulnerabilities/xss_r/?name=%3Csvg%3E", "vulnerabilities/xss_r/"), "xss_d": ("/vulnerabilities/xss_d/", "vulnerabilities/xss_d/")}
 
 
-APPS = {a.name: a for a in (Safe(), Bundle(), BundleSafe(), HolesSafe(), Holes(), Dvwa(), Vampi(), Juice(), Restaurant(), Crapi(), Nodegoat(), Vulnbank(), Dvws())}
+APPS = {a.name: a for a in (Safe(), Bundle(), BundleSafe(), Clinic(), ClinicSafe(), HolesSafe(), Holes(), Dvwa(), Vampi(), Juice(), Restaurant(), Crapi(), Nodegoat(), Vulnbank(), Dvws())}
 
 
 def key(app, us):
@@ -557,7 +585,7 @@ def hunt(exe, app, us, leaks, out, a):
     accounts.touch(0o600)
     accounts.write_text(json.dumps({n: {"headers": login(u["token"]), "private": u["private"]} for n, u in us.items() if u}))
     cmd = [exe, "-url", app.base, "-accounts", accounts, "-scope", "127.0.0.1", "-endpoint", a.endpoint, "-model", a.model, "-out", out,
-           "-max-steps", "40", "-max-calls", "120", "-ctx", "32768", *([] if a.think else ["-no-think"]), *(["-agents"] if a.agents else []), *(["-desc", app.desc] if app.desc else [])]
+           "-max-steps", "40", "-max-calls", "120", "-ctx", "32768", *([] if a.think else ["-no-think"]), *(["-agents"] if a.agents else []), *(["-desc", app.desc] if app.desc else []), *(["-review", app.source] if getattr(app, "source", None) else [])]
     if a.agent == "claude":
         out.mkdir()
         end = in_claude(cmd, out, out.with_suffix(".log"), a, 600)
