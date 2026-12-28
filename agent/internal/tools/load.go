@@ -21,6 +21,8 @@ type Extra struct {
 	Kit       func(book string) string // commands for the programs that are here and go with a playbook
 	Lessons   string                   // folder of learned lessons (agent-written), same shape
 	Knowledge string                   // folder of the user's own references, for the knowledge tool: .md, .txt, .jsonl
+	CVEDeck   string                   // the database of the user's CVEDeck; "" = none
+	ExploitDB string                   // the user's copy of Exploit-DB, a .zip; it need not be there
 	Memory    string                   // notes file
 	Accounts  map[string]Account       // the user's test accounts on the target
 	Look      bool                     // a read-only hunt (-look): request_as without an account too
@@ -65,7 +67,7 @@ var groups = []group{
 	{"files", "read, edit, write, grep, glob", []string{"read", "edit", "write", "grep", "glob"}},
 	{"tasks", "a step list", []string{"tasks"}},
 	{"jobs", "long commands in the background, and programs you type into while they run (gdb, nc, a shell, a CTF service)", []string{"job_start", "job_send", "job_check", "job_stop"}},
-	{"proofs", "prove SQL injection, command execution and file reading, XSS in a real browser, and SSRF or XXE by a callback to osm", []string{"prove_xss", "prove_callback", "prove_injection"}},
+	{"proofs", "prove SQL injection, command execution, template injection and file reading, XSS in a real browser, and SSRF or XXE by a callback to osm", []string{"prove_xss", "prove_callback", "prove_injection"}},
 	{"nuclei", "scan with nuclei: known holes and CVEs, exposed files and panels, injection in addresses with parameters", []string{"nuclei"}},
 	{"recon", "map what belongs to a target from public sources, and look at what the scope allows", []string{"recon_lookup", "recon_probe", "recon_ports", "recon_map", "recon_note"}},
 	{"memory", "notes from earlier sessions", []string{"remember"}},

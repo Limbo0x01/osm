@@ -91,10 +91,11 @@ The model doesn't decide what counts as a bug. osm checks the evidence itself:
 | **SSRF, XXE** | the target's server calls a one-time address |
 | **SQL injection** | the page [follows conditions](#prove-injections) osm makes true and false, or answers as late as osm says |
 | **Command execution** | the server's shell multiplies two numbers of osm's, or waits as long as osm says |
+| **Template injection** | the server's template engine multiplies two numbers of osm's |
 | **File reading** | `/etc/passwd` or `win.ini` comes back, and a name that doesn't exist brings nothing like it |
 | **CTF flags** | the flag stands in a command's real output |
 
-It looks for other bugs too, with **94 playbooks** (SSTI, JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
+It looks for other bugs too, with **94 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
 see [`agent/skills`](../agent/skills)). Those it reports as leads for you to confirm.
 
 **It picks the playbook itself.** Ask for "sqli in the search" and the steps come with your question. When an answer shows something
@@ -109,6 +110,12 @@ others and says where the rest is. The model can also type into a program while 
 **A knowledge base, searched offline.** The model looks things up instead of trusting its memory: every file of the playbooks, the
 CVEs nuclei has templates for, and whatever you put in `~/.osm/knowledge` (`.md`, `.txt`, or `.jsonl` with a `text` per line; a link
 to a folder or file elsewhere works). A CVE id is also looked up at cve.org, which gets the id and nothing else.
+
+**Every CVE, by product and version.** If you have [CVEDeck](https://github.com/HACKER2025998/cvedeck), osm reads its database: 440,000 CVEs, offline, in
+about a tenth of a second. "Apache 2.4.49" gives the CVEs that fit, those used in real attacks or with an exploit first. When an answer or a scan names
+a version with such a bug, osm says so by itself and opens a lead. It is never a finding: a distribution may have fixed it without a new number.
+`/install-tools exploitdb` adds the code of 47,000 public exploits (one 70 MB file, in a folder you pick), which the model can search and read.
+osm only reads the database, never CVEDeck's settings, and ships none of this data. Without them it works as before.
 
 ## What you get
 
@@ -605,6 +612,9 @@ the API addresses in them, with the scripts that load later and the original cod
 agent gets what matters out of them: requests with their fields, GraphQL operations, roles, flags, keys left in the code, and
 browser code that trusts the address or a message. An OpenAPI description is read the same way. `{common}` at the end of an API's root
 (`/api/{common}`) tries 28 usual staff lists that apps often don't link, such as `admin/users`. All of these are GET requests inside your scope, at most 4 at a time.
+osm also remembers which links each account gets. Add a staff account of your own (for its links osm needs no private values), and it names the pages
+that only staff get linked, and tells you when one of them opens for a customer with the same content: a strong lead, which you confirm. What the staff
+account itself reads there is its work, not a proven bug.
 Before a hunt ends, osm goes through its log once and tells the agent what is still open: addresses it saw but never
 requested, and ones where it only got strangers' objects.
 
@@ -629,12 +639,13 @@ request with a value only osm knows, looks at the owner's page, and puts the old
 
 ### Prove injections
 
-Ask "find SQL injection on http://127.0.0.1:8000". The model says where a value may reach the database, a shell or a file; osm writes
+Ask "find SQL injection on http://127.0.0.1:8000". The model says where a value may reach the database, a shell, a template or a file; osm writes
 every payload itself, so none of them reads data, changes anything or runs more than a multiplication or a wait. One proof takes up to 45
 requests at your `/rules rate`.
 - **SQL**: six conditions in a row, true and false in turn and with new numbers each time, must decide what the page shows. Blind ones
   are timed: 4 seconds, 0, 6, 0 and 4 again. In a sort order (`?sort=name`) a false condition makes the query fail. Checked on MariaDB, MySQL,
   PostgreSQL and SQLite.
+- **Templates**: ten ways to write an expression. Checked on Jinja2, Twig, Nunjucks, Smarty, Mako, FreeMarker, Velocity, ERB, EJS and Pug.
 - "Not proven" doesn't mean safe: a filter may stand in the way, or the value may go into a part of the query osm doesn't try, such as a
   table's name. What the model finds by hand there is a lead.
 
@@ -936,6 +947,7 @@ Caido you connected in the chat. `osm -h` lists every flag. An accounts file: `{
 | `~/.osm/config.json` | providers, keys (or `{env:NAME}` references), model, MCP servers, hooks (mode 0600) |
 | `~/.osm/workspaces/<name>/` | `target.json`: scope, rules and test accounts (mode 0600); `notes.md`: its notes (`/memory`) |
 | `~/.osm/runs/` | one folder per conversation: audit log, state, conversation (for `/resume`) |
+| `~/.osm/exploitdb.zip` | Exploit-DB, from `/install-tools exploitdb`; a link if you picked another folder |
 | `~/.osm/knowledge/` | your own references for the agent to search: notes, writeups, an exported index; nothing to build |
 | `~/.osm/skills/<name>/SKILL.md` | playbooks: the bundled ones plus yours; the agent loads one when the bug fits (how to write one: `agent/skills/README.md`) |
 | `~/.osm/recon/` | one map per `/recon` target, as JSON and as markdown to read, and a folder with its tables, lists and reports |
