@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"html"
 	"net/url"
@@ -141,6 +142,54 @@ func (t *Tools) keeps(at, link, name string) bool {
 		}
 	}
 	return true
+}
+
+// meantFor: the app itself links this page, or one above it, to name and not to owner. Then name may be staff, whose work is to see
+// others' data. A link with a number or name's own name in it is a personal one and says nothing.
+func (t *Tools) meantFor(rawURL, name, owner string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	path := strings.TrimSuffix(u.Path, "/") + "/"
+	for at, by := range t.menus {
+		if by[name] == nil {
+			continue
+		}
+		for l := range by[name].links {
+			p, err := url.Parse(l)
+			if err != nil || p.Host != u.Host || strings.Trim(p.Path, "/") == "" || strings.ContainsAny(p.Path, "0123456789") || strings.Contains(strings.ToLower(p.Path), strings.ToLower(name)) {
+				continue
+			}
+			if strings.HasPrefix(path, strings.TrimSuffix(p.Path, "/")+"/") && t.keeps(at, l, owner) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// startMenus reads the start page as these accounts, once each: what the app links there tells who is meant to see what.
+func (t *Tools) startMenus(ctx context.Context, rawURL string, names ...string) (said string) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	start := u.Scheme + "://" + u.Host + "/"
+	for _, n := range names {
+		a, err := t.login(n, start)
+		if err != nil || t.menus[start][n] != nil || t.startAsked[n+" "+start] || t.stopped(start) {
+			continue
+		}
+		if t.startAsked == nil {
+			t.startAsked = map[string]bool{}
+		}
+		t.startAsked[n+" "+start] = true
+		if out, code := t.fetch(ctx, a, "GET", start, ""); code == 0 {
+			said += t.seeMenus(start, []string{n}, []string{out})
+		}
+	}
+	return said
 }
 
 // keptFrom: a remark when an account gets what stands behind a link that the app shows only to another.

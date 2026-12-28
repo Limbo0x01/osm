@@ -47,6 +47,45 @@ func TestPagesThatOnlyStaffSeeLinked(t *testing.T) {
 	}
 }
 
+// Staff read customers' data: that is their work. The same page is a proven bug when a customer opens it.
+func TestStaffMaySeeWhatTheAppShowsThem(t *testing.T) {
+	t.Parallel()
+	users := `{"a":{"id":1,"name":"alice","email":"a@mail.test","address":"1 Elm Street"},"b":{"id":2,"name":"bob","email":"b@mail.test","address":"2 Oak Street"},"d":{"id":3,"name":"dana","email":"d@mail.test","address":"3 Ash Street"}}`
+	for _, mode := range []string{"open", "safe"} {
+		base := practice(t, "desk.py", users, mode)
+		fresh := func() *Tools {
+			tl := newTools(t, true)
+			tl.Extra = &Extra{Accounts: map[string]Account{}}
+			for n, token := range map[string]string{"alice": "a", "bob": "b", "dana": "d"} {
+				tl.Extra.Accounts[n] = Account{Headers: map[string]string{"Authorization": "Bearer " + token}, Private: []string{map[string]string{"alice": "1 Elm Street", "bob": "2 Oak Street", "dana": "3 Ash Street"}[n]}}
+			}
+			return tl
+		}
+		// its first call: osm has seen no menu yet
+		if r := call(fresh(), "prove_access", map[string]string{"attacker": "dana", "owner": "alice", "url": base + "/desk/customers?x=1"}); r.Verdict == nil || r.Verdict.OK || !strings.Contains(r.Out, "may work there") {
+			t.Errorf("%s: %s", mode, r.Out)
+		}
+		tl := fresh()
+		var proven []string
+		for _, p := range []string{"/", "/desk/queue", "/desk/returns", "/desk/customers", "/desk/figures", "/profile"} {
+			r := call(tl, "request_as", map[string]string{"account": "all", "url": base + p})
+			for _, v := range append(r.Also, r.Verdict) {
+				if v != nil && v.OK {
+					proven = append(proven, strings.ReplaceAll(v.Claim, base, ""))
+				}
+			}
+		}
+		for _, p := range proven {
+			if strings.Contains(p, "dana can") || mode == "safe" {
+				t.Errorf("%s: %s", mode, p)
+			}
+		}
+		if mode == "open" && !slices.ContainsFunc(proven, func(p string) bool { return strings.HasSuffix(p, "/desk/returns") }) {
+			t.Errorf("a customer reads the others' addresses: %v", proven)
+		}
+	}
+}
+
 func TestLinksAreComparedWithoutTokens(t *testing.T) {
 	page := func(body string) string { return "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n" + body }
 	tl := newTools(t, true)

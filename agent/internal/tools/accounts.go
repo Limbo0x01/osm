@@ -302,7 +302,7 @@ func (t *Tools) spot(ctx context.Context, name, rawURL, out string) *Result {
 		t.shared().sentMu.Lock()
 		done := t.shared().proved[key]
 		t.shared().sentMu.Unlock()
-		if owner == name || done || leaked(t.usable(t.Extra.Accounts[owner], rawURL), out) == "" {
+		if owner == name || done || leaked(t.usable(t.Extra.Accounts[owner], rawURL), out) == "" || t.meantFor(rawURL, name, owner) {
 			continue
 		}
 		r := t.proveAccess(ctx, owner, name, rawURL)
@@ -396,8 +396,14 @@ func (t *Tools) proveAccess(ctx context.Context, ownerName, attackerName, rawURL
 			map[bool]string{true: "shows " + ownerName + "'s private value " + seen[i], false: "none of " + ownerName + "'s private values"}[seen[i] != ""],
 			excerpt(brief(out), seen[i]))
 	}
+	if seen[2] == "" && seen[0] != "" {
+		log.WriteString(t.startMenus(ctx, rawURL, attackerName, ownerName))
+	}
 	v := evidence.Verdict{}
 	switch {
+	case seen[2] == "" && seen[0] != "" && t.meantFor(rawURL, attackerName, ownerName):
+		v.Claim = "IDOR: " + attackerName + " reads " + ownerName + "'s data at GET " + rawURL
+		v.Reason = "the app itself links this page to " + attackerName + " and not to " + ownerName + ". " + attackerName + " may work there and be meant to see it. Prove it with an account that gets no link to it, or tell the user it is a lead if " + attackerName + " is an ordinary user"
 	case seen[2] != "":
 		v.OK, v.Claim = true, "Missing login check: anyone can read "+ownerName+"'s private data at GET "+rawURL
 	case seen[0] != "":

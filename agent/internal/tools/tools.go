@@ -308,23 +308,24 @@ type Tools struct {
 	jobMu       sync.Mutex
 	jobs        []*job // background jobs, id = index+1
 
-	sentMu  sync.Mutex                  // request_as GETs run in parallel
-	sent    []string                    // requests that may have changed something: what the model posted itself proves nothing
-	read    map[string]string           // script URL -> the addresses found in it
-	asked   map[string]bool             // "account URL" of every range this agent asked for since it last changed something
-	walk    map[string][2]int           // address with a range -> where its last empty range ended, and how many were empty in a row
-	told    map[string]bool             // scripts whose addresses this agent has seen (its own, not shared)
-	gates   []gate                      // addresses that the app's code offers only to a role
-	menus   map[string]map[string]*menu // page, account: what it got there
-	proved  map[string]bool             // owner and URL already proven: not replayed again
-	lists   map[string]string           // recon's lists as last written for the commands
-	hosts   []string                    // names under the scope's *.domains seen in answers, newest last
-	acts    *regexp.Regexp              // addresses that change something, by their API description
-	next    time.Time                   // when the next request may go: Extra.Rate, or a 429
-	slow    time.Duration               // least time between requests, once a target said 429
-	loginMu sync.Mutex
-	fresh   map[string]relogin // account -> its renewed login
-	inCaido map[string]string  // requestKey -> its id in Caido's history
+	sentMu     sync.Mutex                  // request_as GETs run in parallel
+	sent       []string                    // requests that may have changed something: what the model posted itself proves nothing
+	read       map[string]string           // script URL -> the addresses found in it
+	asked      map[string]bool             // "account URL" of every range this agent asked for since it last changed something
+	walk       map[string][2]int           // address with a range -> where its last empty range ended, and how many were empty in a row
+	told       map[string]bool             // scripts whose addresses this agent has seen (its own, not shared)
+	gates      []gate                      // addresses that the app's code offers only to a role
+	menus      map[string]map[string]*menu // page, account: what it got there
+	startAsked map[string]bool             // "account URL" of the start pages that startMenus asked for
+	proved     map[string]bool             // owner and URL already proven: not replayed again
+	lists      map[string]string           // recon's lists as last written for the commands
+	hosts      []string                    // names under the scope's *.domains seen in answers, newest last
+	acts       *regexp.Regexp              // addresses that change something, by their API description
+	next       time.Time                   // when the next request may go: Extra.Rate, or a 429
+	slow       time.Duration               // least time between requests, once a target said 429
+	loginMu    sync.Mutex
+	fresh      map[string]relogin // account -> its renewed login
+	inCaido    map[string]string  // requestKey -> its id in Caido's history
 
 	guardMu   sync.Mutex
 	hostsSeen map[string]*hostState // what the guard knows of each host, by hostKey
