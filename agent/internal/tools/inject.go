@@ -17,7 +17,7 @@ import (
 // prove_injection proves that a value reaches the database, the server's shell or its files. osm writes every payload
 // itself: they compare two numbers, multiply two numbers, wait, or read a file every system has. None changes anything.
 
-const injectionSchema = `{"type": "function", "function": {"name": "prove_injection", "description": "Prove SQL injection, command execution or file reading. Put {{osm}} right after a value that works, e.g. /items?id=3{{osm}} (kind sql, command) or in place of a file name, e.g. /view?file={{osm}} (kind file): osm tries its own harmless payloads there, up to 45 requests, also blind ones by time. Such a bug only counts once this says PROVEN.", "parameters": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["sql", "command", "file"]}, "account": {"type": "string", "description": "account, or anonymous"}, "method": {"type": "string"}, "url": {"type": "string"}, "body": {"type": "string", "description": "JSON, form or XML"}}, "required": ["kind", "account", "url"]}}}`
+const injectionSchema = `{"type": "function", "function": {"name": "prove_injection", "description": "Prove SQL injection, command execution or file reading. Put {{osm}} right after a value that works, e.g. /items?id=3{{osm}} or ?sort=name{{osm}} (kind sql, command) or in place of a file name, e.g. /view?file={{osm}} (kind file): osm tries its own harmless payloads there, up to 45 requests, also blind ones by time. Such a bug only counts once this says PROVEN.", "parameters": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["sql", "command", "file"]}, "account": {"type": "string", "description": "account, or anonymous"}, "method": {"type": "string"}, "url": {"type": "string"}, "body": {"type": "string", "description": "JSON, form or XML"}}, "required": ["kind", "account", "url"]}}}`
 
 const slowBy = 4 // seconds a blind payload waits
 
@@ -60,6 +60,8 @@ func (i *injection) over() bool { return i.ctx.Err() != nil || i.t.stopped(i.url
 var sqlEnds = [][2]string{
 	{" AND ", ""}, {"' AND ", " AND 'a'='a"}, {"%' AND ", " AND '%'='"}, {`" AND `, ` AND "a"="a`}, {"' AND ", "-- -"},
 	{") AND ", " AND (1=1"}, {"') AND ", " AND ('a'='a"}, {"%') AND ", " AND ('%'='"}, {"') AND ", "-- -"}, {"')) AND ", "-- -"},
+	// after a column to sort by, where a false condition makes the query fail: MySQL, MariaDB and Postgres; SQLite
+	{",(CASE WHEN ", " THEN 1 ELSE (SELECT 1 UNION ALL SELECT 2) END)"}, {",(CASE WHEN ", " THEN 1 ELSE abs(-9223372036854775808) END)"},
 }
 
 // sql: a condition osm makes true or false decides what the page shows. The subselect is what only a database works out.

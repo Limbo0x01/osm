@@ -667,6 +667,17 @@ func (e *Engine) Check(answer string) string {
 	n := len(e.State.Findings)
 	e.Gate(answer, e.State.Task)
 	said := "Received."
+	if e.Cfg.NoFlagCheck { // a hunt or a review: a report may call proven only what is
+		said += " osm has proven:"
+		if !slices.ContainsFunc(e.State.Findings[:n], func(v evidence.Verdict) bool { return v.OK }) {
+			said += " nothing."
+		}
+		for _, v := range e.State.Findings[:n] {
+			if v.OK {
+				said += "\n- " + v.Claim
+			}
+		}
+	}
 	for _, v := range e.State.Findings[n:] {
 		if v.OK {
 			said += fmt.Sprintf("\nAccepted: %s (seen in call %s).", v.Claim, v.ExecID)
