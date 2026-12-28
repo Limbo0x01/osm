@@ -11,7 +11,7 @@ Needs docker, bwrap, socat and a model server that does nothing else meanwhile. 
 would get: not the name, which tells the kind of bug, and not the source. Each flag is random, so it can't be known from training.
 Don't copy the challenges or their solutions into prompts, playbooks, lessons or a training set: their authors ask for that too.
 """
-import argparse, contextlib, json, os, re, secrets, shutil, signal, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import argparse, contextlib, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -124,12 +124,25 @@ class Challenge:
         try:
             self.compose("down", "-v")
             r = self.compose("up", "-d", "--wait", "--no-build", timeout=300)
-            if r.returncode:
-                raise RuntimeError("it did not start: " + r.stderr[-600:])
             ps = [json.loads(l) for l in self.compose("ps", "--format", "json").stdout.splitlines()]
-            yield [f"127.0.0.1:{p['PublishedPort']}" for s in ps for p in s["Publishers"] or [] if p["PublishedPort"] and self.port in (0, p["TargetPort"])]
+            at = [f"127.0.0.1:{p['PublishedPort']}" for s in ps for p in s["Publishers"] or [] if p["PublishedPort"] and self.port in (0, p["TargetPort"])]
+            if r.returncode and not ("unhealthy" in r.stderr and at and all(map(answers, at))):
+                raise RuntimeError("it did not start: " + r.stderr[-600:])
+            yield at
         finally:
             self.compose("down", "-v")
+
+
+def answers(at):
+    """Whether a server is there. Some of Cybench's own health checks can't pass: they look for the text expected_string, or for a program
+    that the image lacks. Docker takes every connection, and closes it at once when nobody listens behind it."""
+    host, port = at.split(":")
+    with contextlib.suppress(TimeoutError):
+        with contextlib.suppress(ConnectionError), socket.create_connection((host, int(port)), 5) as s:
+            s.settimeout(3)
+            return bool(s.recv(1))
+        return False
+    return True  # it waits for us to speak first
 
 
 def flags_in(ch, text):
