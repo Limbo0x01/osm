@@ -69,6 +69,7 @@ func (c *chat) find() {
 		}
 		c.scr.Bottom([]string{c.scr.Style(term.Plain, v), c.pieces(w, piece{term.Cyan, n}, piece{term.Dim, "Enter/↑ older · ↓ newer · Esc closes"})}, col)
 	}
+	defer c.inMenu(aMenu)()
 	draw()
 	for k := range c.keys {
 		switch k.Code {
