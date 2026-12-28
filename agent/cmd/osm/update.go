@@ -85,9 +85,12 @@ func newest(ctx context.Context, root, have string) (string, error) {
 	return tag, nil
 }
 
-// update moves the clone to tag and builds it, writing progress to w. It never touches local work: commits of your own
-// or changed files in the way end it. ask: a terminal is there, so sudo may ask for a password.
-func update(ctx context.Context, root, tag string, w io.Writer, ask bool) error {
+// update moves the clone to tag and builds it, writing progress to w, and reports whether local work was kept.
+// Your own commits stay: the tag is merged into the branch you are on. Uncommitted changes are stashed for the
+// merge and put back after it. A conflict either way stops the update with your work intact: a merge conflict
+// aborts back to exactly where you were, and a stash that won't reapply stays in git stash for you to resolve.
+// ask: a terminal is there, so sudo may ask for a password.
+func update(ctx context.Context, root, tag string, w io.Writer, ask bool) (bool, error) {
 	run := func(dir, name string, args ...string) error {
 		cmd := exec.CommandContext(ctx, name, args...)
 		if cmd.Dir = dir; ask {
@@ -98,20 +101,50 @@ func update(ctx context.Context, root, tag string, w io.Writer, ask bool) error 
 		cmd.Stdout, cmd.Stderr = w, w
 		return cmd.Run()
 	}
-	b, err := exec.CommandContext(ctx, "git", "-C", root, "symbolic-ref", "--short", "HEAD").Output()
-	if branch := strings.TrimSpace(string(b)); err != nil || branch != "main" {
-		return fmt.Errorf("%s isn't on its main branch (%q): run git switch main there first", root, branch)
+	git := func(args ...string) error { return run(root, "git", args...) }
+	// restore puts the stashed changes back; on a conflict it leaves the tree clean and the stash kept,
+	// so the clone is never left half-merged.
+	restore := func() error {
+		if err := git("stash", "pop"); err != nil {
+			git("checkout", "HEAD", "--", ".")
+			return err
+		}
+		return nil
 	}
-	if err := run(root, "git", "fetch", "origin", "refs/tags/"+tag+":refs/tags/"+tag); err != nil {
-		return fmt.Errorf("downloading %s: %w", tag, err)
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "status", "--porcelain").Output()
+	if err != nil {
+		return false, fmt.Errorf("%s isn't a git clone osm can update", root)
 	}
-	if err := run(root, "git", "merge", "--ff-only", tag); err != nil {
-		return fmt.Errorf("%s has changes of its own that %s would overwrite; nothing was changed", root, tag)
+	dirty := strings.TrimSpace(string(out)) != ""
+	if err := git("fetch", "origin", "refs/tags/"+tag+":refs/tags/"+tag); err != nil {
+		return false, fmt.Errorf("downloading %s: %w", tag, err)
+	}
+	if dirty {
+		if err := git("stash", "push", "--include-untracked", "-m", "osm update: local changes"); err != nil {
+			return false, fmt.Errorf("setting your changes aside: %w; nothing was changed", err)
+		}
+	}
+	// A merge commit needs an identity; use yours when git has one.
+	ident := []string{"-c", "user.name=osm update", "-c", "user.email=osm@localhost"}
+	if exec.CommandContext(ctx, "git", "-C", root, "config", "user.email").Run() == nil {
+		ident = nil
+	}
+	if err := git(append(ident, "merge", "--no-edit", tag)...); err != nil {
+		git("merge", "--abort")
+		if dirty {
+			restore()
+		}
+		return false, fmt.Errorf("your changes conflict with %s; nothing was changed. Merge %s by hand in %s, then run /update again", tag, tag, root)
+	}
+	if dirty {
+		if err := restore(); err != nil {
+			return true, fmt.Errorf("the code is %s now, but your changes conflict with it and are kept in git stash in %s: resolve them there (git stash pop), then run %s/agent/setup.sh", tag, root, root)
+		}
 	}
 	if err := run(filepath.Join(root, "agent"), "./setup.sh"); err != nil {
-		return fmt.Errorf("the code is %s now but building it failed; run %s/agent/setup.sh in a terminal", tag, root)
+		return dirty, fmt.Errorf("the code is %s now but building it failed; run %s/agent/setup.sh in a terminal", tag, root)
 	}
-	return nil
+	return dirty, nil
 }
 
 // updateMain is osm -update.
@@ -125,7 +158,10 @@ func updateMain() int {
 	}
 	if err == nil {
 		fmt.Println("updating osm " + versionString() + " to " + tag)
-		err = update(ctx, root, tag, os.Stdout, true)
+		var kept bool
+		if kept, err = update(ctx, root, tag, os.Stdout, true); err == nil && kept {
+			fmt.Println("your local changes were kept")
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "osm: %v\n", err)
@@ -152,12 +188,13 @@ func (c *chat) update() {
 	c.mu.Unlock()
 	out := &tools.Capped{}
 	var tag string
+	var kept bool
 	var err error
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		if tag, err = newest(ctx, c.o.Clone, version); err == nil && tag != "" {
-			err = update(ctx, c.o.Clone, tag, out, false)
+			kept, err = update(ctx, c.o.Clone, tag, out, false)
 		}
 	}()
 	c.wait(cancel, done)
@@ -174,6 +211,10 @@ func (c *chat) update() {
 	case tag == "":
 		c.say(term.Dim, "osm "+versionString()+" is the newest version")
 	default:
-		c.say(term.Green, "updated to "+tag+": /exit and start osm again to use it (/resume brings this conversation back)")
+		keptNote := ""
+		if kept {
+			keptNote = ", your local changes kept"
+		}
+		c.say(term.Green, "updated to "+tag+keptNote+": /exit and start osm again to use it (/resume brings this conversation back)")
 	}
 }

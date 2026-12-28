@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// The chat says that a newer release is out, /update installs it, and your own changes are never overwritten.
+// The chat says that a newer release is out, /update installs it, and your own changes are kept, never overwritten.
 func TestUpdate(t *testing.T) {
 	old := version
 	defer func() { version = old }()
@@ -54,18 +54,40 @@ func TestUpdate(t *testing.T) {
 		git(origin, "tag", tag)
 	}
 	session("osm v0.2.10 is out")
-	put(clone, "mine")
-	session("nothing was changed", "/update\r")
-	if built() != "" {
-		t.Fatal("built over local changes")
-	}
-	git(clone, "checkout", "-q", ".")
-	session("updated to v0.2.10", "/update\r")
+	os.WriteFile(filepath.Join(clone, "notes.txt"), []byte("mine"), 0o644) // uncommitted work of your own
+	session("your local changes kept", "/update\r")
 	if built() != "ten" {
 		t.Fatalf("built %q", built())
 	}
-	git(clone, "switch", "-qc", "work")
-	session("run git switch main", "/update\r")
+	if b, _ := os.ReadFile(filepath.Join(clone, "notes.txt")); string(b) != "mine" {
+		t.Fatal("local changes lost in the update")
+	}
+	git(clone, "switch", "-qc", "work") // your own branch and commit stay too
+	os.WriteFile(filepath.Join(clone, "mine.txt"), []byte("mine"), 0o644)
+	git(clone, "add", ".")
+	git(clone, "commit", "-qm", "mine")
+	put(origin, "eleven")
+	git(origin, "commit", "-qam", "11")
+	git(origin, "tag", "v0.2.11")
+	session("updated to v0.2.11", "/update\r")
+	if built() != "eleven" {
+		t.Fatalf("built %q", built())
+	}
+	if _, err := os.Stat(filepath.Join(clone, "mine.txt")); err != nil {
+		t.Fatal("your commit was lost in the update")
+	}
+	put(origin, "twelve")
+	git(origin, "commit", "-qam", "12")
+	git(origin, "tag", "v0.2.12")
+	put(clone, "clash") // the same file the release changes: a real conflict
+	session("kept in git stash", "/update\r")
+	if out, _ := exec.Command("git", "-C", clone, "status", "--porcelain").Output(); len(out) > 0 {
+		t.Fatalf("tree left half-merged: %s", out)
+	}
+	if out, _ := exec.Command("git", "-C", clone, "stash", "list").Output(); len(out) == 0 {
+		t.Fatal("conflicting changes not kept in the stash")
+	}
+	git(clone, "stash", "drop")
 	version = "dev"
 	session("wasn't built by setup.sh", "/update\r")
 }
