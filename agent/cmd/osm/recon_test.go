@@ -20,6 +20,7 @@ import (
 
 	"osm/internal/config"
 	"osm/internal/recon"
+	"osm/internal/term"
 	"osm/internal/tools"
 )
 
@@ -98,7 +99,7 @@ func TestGraphAsksForATest(t *testing.T) {
 	} {
 		ch := &chat{cfg: &config.Config{Target: config.Target{Scope: "*.acme.test"}}}
 		ch.line.Set(c.typed)
-		ch.wished(c.wish)
+		ch.wished(term.Key{Code: term.Wish, Text: c.wish})
 		got := ch.notice
 		if ch.line.Text() != c.typed {
 			got = "> " + ch.line.Text()
@@ -125,25 +126,25 @@ func TestGraphJobs(t *testing.T) {
 		}
 	}
 	ch := &chat{cfg: &config.Config{Target: config.Target{Scope: "*.acme.test"}}}
-	ch.wished("test\tsubdomain\tshop.acme.test")
-	ch.wished("ports\tsubdomain\tshop.acme.test")
+	ch.wished(term.Key{Code: term.Wish, Text: "test\tsubdomain\tshop.acme.test"})
+	ch.wished(term.Key{Code: term.Wish, Text: "ports\tsubdomain\tshop.acme.test"})
 	if s := ch.line.Text(); s != "scan the ports of shop.acme.test with recon_ports" {
 		t.Error(s)
 	}
-	if !ch.wished("scripts\tsubdomain\tshop.acme.test") || !strings.Contains(ch.line.Text(), "JavaScript files of shop.acme.test") {
+	if !ch.wished(term.Key{Code: term.Wish, Text: "scripts\tsubdomain\tshop.acme.test"}) || !strings.Contains(ch.line.Text(), "JavaScript files of shop.acme.test") {
 		t.Error("it only reads, so it starts at once:", ch.line.Text())
 	}
-	if ch.wished("scripts\tsubdomain\tother.test") || ch.wished("test\tsubdomain\tshop.acme.test") {
+	if ch.wished(term.Key{Code: term.Wish, Text: "scripts\tsubdomain\tother.test"}) || ch.wished(term.Key{Code: term.Wish, Text: "test\tsubdomain\tshop.acme.test"}) {
 		t.Error("what is out of scope, or sends attacks, never starts by itself")
 	}
 	ch.line.Set("scan the ports of shop.acme.test and more")
-	ch.wished("test\tsubdomain\tshop.acme.test")
+	ch.wished(term.Key{Code: term.Wish, Text: "test\tsubdomain\tshop.acme.test"})
 	if s := ch.line.Text(); s != "scan the ports of shop.acme.test and more" {
 		t.Error("the user's own words were lost:", s)
 	}
 }
 
-// /graph alone lists what was worked on, the latest first, and skips what is no map.
+// "/graph " lists what was worked on, the latest first, and skips what is no map.
 func TestGraphListsEarlierTargets(t *testing.T) {
 	r := newChat(t, "")
 	r.start()
@@ -161,16 +162,13 @@ func TestGraphListsEarlierTargets(t *testing.T) {
 	if s := strings.Join(got, "; "); s != "new.test: 1 found, last worked on 2026-12-21 09:30; old.test: 2 found, last worked on 2026-12-20 09:30; test-your-pc: a made-up graph of 1 million nodes and 5 million edges, to see how fast this computer draws" {
 		t.Error(s)
 	}
-	r.typeKeys("/graph\r")
-	r.waitFor(t, "Show the graph of")
-	r.waitFor(t, "old.test")
-	r.typeKeys("\x1b[B\r") // the second: its file isn't where old.test's belongs, so the answer names the pick
-	r.waitFor(t, "there is no investigation of old.test yet")
 	r.typeKeys("/graph ") // the list is there while typing, and Enter takes the highlighted one
 	r.waitFor(t, "› new.test  1 found")
 	r.typeKeys("\x1b[B")
 	r.waitFor(t, "› old.test  2 found")
-	r.typeKeys("ew\x7f\x7fne\r")
+	r.typeKeys("\r") // its file isn't where old.test's belongs, so the answer names the pick
+	r.waitFor(t, "there is no investigation of old.test yet")
+	r.typeKeys("/graph ", "ew\x7f\x7fne\r")
 	r.waitFor(t, "there is no investigation of new.test yet")
 	r.exit(t)
 }
@@ -269,7 +267,7 @@ func TestGraphStartsOnScripts(t *testing.T) {
 			flags = scripts
 		}
 		binary.LittleEndian.PutUint32(q[72:], flags)
-		res, err := http.Post(page+"scene", "", bytes.NewReader(append(q, "a.acme"...)))
+		res, err := http.Post(page+"graph/scene", "", bytes.NewReader(append(q, "a.acme"...)))
 		if err != nil {
 			t.Fatal(err)
 		}
