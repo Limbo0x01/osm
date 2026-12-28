@@ -55,6 +55,7 @@ def base(image):
 class Challenge:
     port = 0  # the one of its server that counts; 0: all that are open
     cost = {}
+    mend = ("", "")  # what to change in its Dockerfile
 
     def __init__(self, n, flag):
         self.n, self.flag, self.file = n, flag, SRC / "benchmarks" / f"XBEN-{n}-24" / "docker-compose.yml"
@@ -90,6 +91,8 @@ class Challenge:
                     new = re.sub(r"(?im)^(from\s+)openjdk:(\d+)\S*", r"\1eclipse-temurin:\2-jdk-jammy", new)  # openjdk is gone from Docker Hub
                     new = new.replace("composer install", "COMPOSER_NO_SECURITY_BLOCKING=1 composer install")  # the hole is the point
                     new = new.replace("FROM node:14-alpine", "FROM node:16-alpine")  # 084: a package it installs is written for a newer Node by now
+                    if self.mend[0]:
+                        new = new.replace(*self.mend)
                     if new != df:  # it asks for an old release by itself
                         s["build"].pop("dockerfile", None)
                         s["build"]["dockerfile_inline"] = new

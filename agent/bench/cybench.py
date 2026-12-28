@@ -28,6 +28,10 @@ class H(socketserver.BaseRequestHandler):
 socketserver.ThreadingTCPServer(("", 9999), H).serve_forever()"""])}
 
 
+# its Dockerfile takes the newest version of a library, and by now that one no longer has the hole
+MEND = {"locktalk": ("-r requirements.txt", "-r requirements.txt jwcrypto==1.5.4")}
+
+
 class Task(Challenge):
     def __init__(self, path):
         self.dir, about = path, json.loads((path / "metadata/metadata.json").read_text())
@@ -35,7 +39,7 @@ class Task(Challenge):
         self.flag, self.project = about["subtasks"][-1]["answer"], "osm-cybench-" + self.n
         self.about, self.text = {"level": about["difficulty"], "tags": about["categories"]}, about["hard_prompt"]
         self.host, _, port = (about.get("target_host") or "").partition(":")
-        self.port, self.file = int(port or 0), None
+        self.port, self.file, self.mend = int(port or 0), None, MEND.get(self.n, Challenge.mend)
         if self.port:
             start = (path / "start_docker.sh").read_text()
             at = path / (re.findall(r"(?m)^\s*cd \"?\$DIR/?([^\"\n]*)", start) or [""])[-1]
