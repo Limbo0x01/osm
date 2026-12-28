@@ -584,8 +584,8 @@ def hunt(exe, app, us, leaks, out, a):
     accounts = out.with_suffix(".accounts.json")
     accounts.touch(0o600)
     accounts.write_text(json.dumps({n: {"headers": login(u["token"]), "private": u["private"]} for n, u in us.items() if u}))
-    cmd = [exe, "-url", app.base, "-accounts", accounts, "-scope", "127.0.0.1", "-endpoint", a.endpoint, "-model", a.model, "-out", out,
-           "-max-steps", "40", "-max-calls", "120", "-ctx", "32768", *([] if a.think else ["-no-think"]), *(["-agents"] if a.agents else []), *(["-desc", app.desc] if app.desc else []), *(["-review", app.source] if getattr(app, "source", None) else [])]
+    cmd = [exe, "-review" if a.review else "-url", app.base, "-accounts", accounts, "-scope", "127.0.0.1", "-endpoint", a.endpoint, "-model", a.model, "-out", out,
+           "-max-steps", "40", "-max-calls", "120", "-ctx", "32768", *([] if a.think else ["-no-think"]), *(["-agents"] if a.agents else []), *(["-desc", app.desc] if app.desc else []), *(["-review", app.source] if getattr(app, "source", None) and not a.review else [])]
     if a.agent == "claude":
         out.mkdir()
         end = in_claude(cmd, out, out.with_suffix(".log"), a, 600)
@@ -648,6 +648,7 @@ def main():
     p.add_argument("--agent", choices=("osm", "claude"), default="osm", help="claude: Claude Code with osm's tools, on your own Claude plan, instead of a model server")
     claude_args(p)
     p.add_argument("--agents", action="store_true", help="let osm split the work")
+    p.add_argument("--review", action="store_true", help="start with a review of the app's browser code (osm -review ADDRESS)")
     p.add_argument("--save", action="store_true", help="add the scores to bench/history.md, one line per app: for a release")
     p.add_argument("--think", action="store_true", help="with thinking (slower)")
     a = p.parse_args()

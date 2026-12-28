@@ -252,7 +252,7 @@ func run() int {
 	accountsFile := flag.String("accounts", "", "JSON file of test accounts, as config.json's \"accounts\": hunt for access bugs at -url instead of a flag")
 	useCaido := flag.Bool("caido", false, "let the run read and record in the Caido connected with /caido connect")
 	look := flag.Bool("look", false, "hunt at -url without changing anything: only GET requests; needs no -accounts, and what it finds are leads")
-	review := flag.String("review", "", "read the source code in this folder for security bugs, changing nothing; -desc says what to look at or what the program excludes; with -url (and -accounts) osm then tries each claim on that lab copy of the same code")
+	review := flag.String("review", "", "read the source code in this folder, or the browser code of the app at this address, for security bugs, changing nothing; -desc says what to look at or what the program excludes; with -url (and -accounts) osm then tries each claim on that lab copy of the same code")
 	graphOf := flag.String("graph", "", "show the recon map of this target as a graph, in a window or the browser, while it grows, until Ctrl-C")
 	reconFor := flag.String("recon", "", "do recon on a domain, AS number or company name: public sources, and the target itself only as far as an explicit -scope allows")
 	allowChanges := flag.Bool("allow-changes", false, "with -accounts: let osm prove write bugs by changing one harmless text field of a test account and putting it back")
@@ -301,11 +301,17 @@ func run() int {
 		}
 		*task = reconTask(*reconFor, *desc)
 	}
+	app := strings.HasPrefix(*review, "http://") || strings.HasPrefix(*review, "https://") // the browser code of an app that runs, instead of a folder
 	if *review != "" {
+		if app && *url == "" {
+			*url, net = *review, true
+		} else if app {
+			return fail("-review with an address tries what it finds there: no -url")
+		}
 		if *resume != "" || *task != "" || *look || *dir != "" || *url == "" && *accountsFile != "" {
 			return fail("-review goes with -desc, and with -url and -accounts to try what it finds on a lab copy of the same code")
 		}
-		if st, err := os.Stat(*review); err != nil || !st.IsDir() {
+		if st, err := os.Stat(*review); !app && (err != nil || !st.IsDir()) {
 			return fail("-review: %s is not a folder", *review)
 		}
 		if !given["max-steps"] {
@@ -319,7 +325,9 @@ func run() int {
 				*ctxSize = min(n, reviewCtx)
 			}
 		}
-		*dir, *task = *review, reviewTask(*desc)
+		if *task = appTask(*desc); !app {
+			*dir, *task = *review, reviewTask(*desc)
+		}
 	}
 	if *graphOf != "" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -478,7 +486,7 @@ func run() int {
 			*allowChanges = true
 		}
 		if *serve { // one agent does both halves
-			*task += "\n\nThat was the first half, in which you only read. The second:\n" + labHow(*url, accounts)
+			*task += "\n\nThat was the first half, in which you only read. The second:\n" + labHow(*url, accounts, app)
 		}
 	}
 	if *look {
@@ -561,9 +569,16 @@ func run() int {
 			Memory: cfg.NotesFile(filepath.Join(home, ".osm", "config.json")), MCP: map[string]mcp.Server{}, Accounts: accounts,
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: cfg.Done,
 			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}
-	tl.Plan, tl.Extra.Look, tl.Extra.NoWrites = *look, *look, accounts != nil && !*allowChanges
+	tl.Plan, tl.Extra.Look, tl.Extra.NoWrites = *look, *look, (accounts != nil || app) && !*allowChanges
 	tl.Extra.Lab = accounts == nil && !*look && *goal == "" && sc.Loopback()
 	live := tl // tries a review's claims on the lab copy
+	if app {
+		who := append(sortedKeys(accounts), "anonymous")[0]
+		fmt.Fprintf(os.Stderr, "osm: collecting the browser code of %s as %s\n", *url, who)
+		if err := live.AppCode(ctx, who, *url); err != nil {
+			return fail("-review: %v", err)
+		}
+	}
 	if *review != "" {
 		tl.Extra.Review, tl.Box.Fixed, tl.Box.Max = true, true, max(tools.MaxOut, min(*ctxSize/5, 24000))
 		tl.Preload("read", "grep", "glob")
@@ -660,7 +675,11 @@ func run() int {
 				err = e
 			}
 		} else if *review != "" {
-			eng.Answer, err = readAll(ctx, eng)
+			who := readers
+			if app {
+				who = appReaders
+			}
+			eng.Answer, err = readAll(ctx, eng, who)
 		} else {
 			status, err = eng.Run(ctx)
 		}
@@ -681,8 +700,8 @@ func run() int {
 			}
 		}
 		if live != tl && answer != "" && ctx.Err() == nil && !al.Killed() {
-			fmt.Fprintln(os.Stderr, "osm: trying the claims on the lab copy at "+*url)
-			tried = blackboard.New(filepath.Join(absRun, "lab.json"), labTask(*desc, *url, answer, accounts), st.Scope, st.Assets)
+			fmt.Fprintln(os.Stderr, "osm: trying the claims at "+*url)
+			tried = blackboard.New(filepath.Join(absRun, "lab.json"), labTask(*desc, *url, answer, accounts, app), st.Scope, st.Assets)
 			c := &loop.Engine{Model: mc, Tools: live, Audit: al, Cfg: eng.Cfg, State: tried,
 				Sup: &supervisor.Supervisor{Dir: absDir, MaxCalls: *maxCalls, MaxTokens: *maxTokens}}
 			if _, err := c.Run(ctx); err != nil {
