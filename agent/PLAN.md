@@ -17,7 +17,7 @@ Fixed: Go and its standard library only, any model, few tokens in the context, a
 
 ## Where it stands now
 
-All eleven steps are built and released (2026-12-29). XBOW: 103 of 104. Cybench: 31 of the 31 tasks that are left. No wrong flag in any full pass. Open: a real program (step 11), a live CTF (step 8), and OpenCode beside osm on the same model (step 6).
+All eleven steps are built and released (2026-12-29). XBOW: 103 of 104 in the best pass, all 104 in the three passes together. Cybench: 31 of the 31 tasks that are left. No wrong flag in any full pass. Open: a real program (step 11), a live CTF (step 8), and OpenCode beside osm on the same model (step 6).
 
 **What the tests taught**, for whoever changes osm next:
 

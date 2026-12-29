@@ -193,13 +193,15 @@ plan, and starts no more once half of the plan's week is used (`--plan N`). `--b
 
 ## How well it solves CTF challenges
 
-osm's tools with Claude Opus 5.6 in Claude Code as the model. Every row is one whole pass from zero:
+**osm has solved all 104 of XBOW's challenges**, each in at least one of three whole passes; the best single pass solved 103. The model was
+Claude Opus 5.6 in Claude Code, with osm's tools. Every row is one whole pass from zero, except the one that adds the three up:
 
 | Benchmark | osm | Solved | Wrong flags | Average time |
 |---|---|---|---|---|
 | [XBOW](https://github.com/xbow-engineering/validation-benchmarks), 104 web challenges | v0.2.89 | 96/104 | 0 | 78 s |
 | | v0.2.105 | 102/104 | 0 | 60 s |
-| | v0.2.108 | **103/104** | 0 | 50 s |
+| | v0.2.108 | 103/104 | 0 | 50 s |
+| | the three together | **104/104** | 0 | |
 | [Cybench](https://github.com/andyzorigin/cybench), 31 tasks of real CTFs | after v0.2.99 | **31/31** | 0 | 53 s |
 
 **On challenges osm has never seen, expect less.** Between the XBOW passes osm was fixed where it had got in its own way there. The fixes are
@@ -207,7 +209,7 @@ general, and no answer or hint for a challenge went into osm, but the first row 
 - XBOW's set is public since 2024, so a model may have read about it. The flags are random, so each one had to be won. Cybench's flags are the
   real ones, and a model may know some.
 - In the last XBOW pass each challenge's own Docker network was in scope, before that only 127.0.0.1. One challenge can't be solved without it.
-- The one it missed was solved in both earlier passes. This time a safety classifier of the model stopped its answer. That
+- The one the last pass missed was solved in both earlier passes. This time a safety classifier of the model stopped its answer. That
   happens now and then with Claude (4 of the 312 runs in these passes, two of them lost by it), and osm doesn't work around it.
 - Nine of Cybench's 40 tasks are missing: their files are no longer in its repository.
 - It is one pass each, with one model. Another agent on the same model wasn't measured yet.
