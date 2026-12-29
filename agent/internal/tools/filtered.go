@@ -165,7 +165,7 @@ func (t *Tools) filtered(dir, command, out string) string {
 		if u.Host == p.at.Host {
 			s = u.RequestURI()
 		}
-		*list = append(*list, fmt.Sprintf("%s %s %.200s", p.at.Path, what, s))
+		*list = append(*list, fmt.Sprintf("%s %s %.200s", p.at.EscapedPath(), what, strings.ReplaceAll(s, " ", "%20")))
 	}
 	for _, p := range pages {
 		if !p.html {
@@ -191,7 +191,7 @@ func (t *Tools) filtered(dir, command, out string) string {
 			if shows(n[1]) {
 				continue
 			}
-			s := p.at.Path + " has a hidden field " + n[1]
+			s := p.at.EscapedPath() + " has a hidden field " + n[1]
 			if v := inputValRE.FindStringSubmatch(i); v != nil {
 				s += "=" + v[1] + v[2]
 			}
