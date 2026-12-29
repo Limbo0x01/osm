@@ -473,7 +473,8 @@ func (c *chat) prompt() (text string, ok bool) {
 			c.dragTo(k.X, k.Y)
 			continue
 		case term.DragEnd:
-			c.dragging = false
+			c.release(k.X, k.Y)
+			c.drawPrompt()
 			continue
 		case term.WheelUp, term.WheelDn, term.PageUp, term.PageDn:
 			c.scroll(k.Code)
@@ -1663,7 +1664,7 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 			case k.Code == term.DragMove:
 				c.dragTo(k.X, k.Y)
 			case k.Code == term.DragEnd:
-				c.dragging = false
+				c.release(k.X, k.Y)
 			case k.Code == term.MsgUp || k.Code == term.MsgDn:
 				c.jump(map[bool]int{true: -1, false: 1}[k.Code == term.MsgUp])
 			case k.Code == term.WheelUp, k.Code == term.WheelDn, k.Code == term.PageUp, k.Code == term.PageDn:
@@ -2455,15 +2456,19 @@ func (c *chat) navView(dir int) {
 var openBrowser = func(url string) error {
 	for _, cmd := range [][]string{{"xdg-open", url}, {"gio", "open", url}, {"sensible-browser", url}} {
 		if path, err := exec.LookPath(cmd[0]); err == nil {
-			return exec.Command(path, cmd[1:]...).Start()
+			x := exec.Command(path, cmd[1:]...)
+			x.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // a browser started here outlives osm's terminal
+			if err = x.Start(); err == nil {
+				go x.Wait()
+			}
+			return err
 		}
 	}
 	return errors.New("no xdg-open found")
 }
 
-// clickView: a click on a link opens it in the browser; a click on a view's button (● on its header,
-// ▴ on its last line when open) toggles it; anywhere else the left button starts a selection
-// (dragging highlights, the right button copies).
+// clickView: a click on a view's button (● on its header, ▴ on its last line when open) toggles it; anywhere
+// else the left button starts a selection (dragging highlights, the right button copies).
 func (c *chat) clickView(x, y int) {
 	p, ok := c.scr.At(x, y)
 	c.scr.ClearSelection()
@@ -2471,19 +2476,29 @@ func (c *chat) clickView(x, y int) {
 	if !ok {
 		return
 	}
-	if url := c.scr.LinkAt(x, y); url != "" {
-		if err := openBrowser(url); err != nil {
-			c.notice = "could not open the link: " + err.Error()
-		} else {
-			c.notice = "opened in your browser: " + url
-		}
-		return
-	}
 	if hit := c.arrowAt(p); hit >= 0 {
 		c.toggleView(hit)
 		return
 	}
 	c.anchor, c.dragging = p, true
+}
+
+// release: the left button goes up. Where it went down, without a drag, that was a click: on a link it opens the
+// link. Not on the press, or a link could not be selected by dragging over it.
+func (c *chat) release(x, y int) {
+	was := c.dragging
+	c.dragging = false
+	p, ok := c.scr.At(x, y)
+	if _, _, sel := c.scr.Selection(); !was || sel || !ok || p != c.anchor {
+		return
+	}
+	if url := c.scr.LinkAt(x, y); url == "" {
+		return
+	} else if err := openBrowser(url); err != nil {
+		c.notice = "could not open the link: " + err.Error()
+	} else {
+		c.notice = "opened in your browser: " + url
+	}
 }
 
 // arrowAt: the view whose button (● on its header, ▴ on its last line when open) is at p, -1 if none.
