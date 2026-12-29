@@ -2,7 +2,9 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -85,6 +87,72 @@ func TestKillSwitchEndsAJob(t *testing.T) {
 	for end := time.Now().Add(5 * time.Second); tl.Jobs()[0].Running; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the job outlived the kill switch")
+		}
+	}
+}
+
+func TestTypeIntoAJob(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip(err)
+	}
+	tl := newTools(t, true)
+	tl.Extra, tl.Box.Spill = &Extra{}, tl.Box.Home
+	t.Cleanup(tl.StopJobs)
+	call(tl, "load", map[string]string{"name": "jobs"})
+	do := func(name string, args map[string]any) string {
+		b, _ := json.Marshal(args)
+		return tl.Call(context.Background(), name, string(b)).Out
+	}
+	// a program that holds its output back when no terminal is there, asks, and uses a shell's own words
+	os.WriteFile(filepath.Join(tl.Box.Dir, "ask.py"), []byte("import sys\nsys.stdout.reconfigure(line_buffering=False)\nwhile True:\n    print('\\x1b[31mname?\\x1b[0m', end=' ', flush=sys.stdout.isatty())\n    n = input()\n    if n == 'bye': sys.exit(3)\n    print('hello', n)\n"), 0o644)
+	if out := do("job_start", map[string]any{"command": "python3 ask.py", "talk": true}); !strings.HasSuffix(out, "\nname? ") {
+		t.Fatalf("%q", out)
+	}
+	if out := do("job_send", map[string]any{"id": 1, "text": "ann"}); out != "hello ann\nname? " {
+		t.Errorf("%q", out)
+	}
+	if out := do("job_send", map[string]any{"id": 1, "text": "bye"}); !strings.Contains(out, "job 1: exited 3") {
+		t.Errorf("%q", out)
+	}
+	if out := do("job_send", map[string]any{"id": 1, "text": "x"}); !strings.Contains(out, "not sent") {
+		t.Errorf("%q", out)
+	}
+	do("job_start", map[string]any{"command": "bash --norc", "talk": true})
+	if out := do("job_send", map[string]any{"id": 2, "text": "curl http://evil.test/"}); !strings.Contains(out, "scope") {
+		t.Error("a line for a shell got past the scope: " + out)
+	}
+	if out := do("job_send", map[string]any{"id": 2, "text": "echo $((6*7)); sleep 60"}); !strings.Contains(out, "42") {
+		t.Error(out)
+	}
+	if out := do("job_send", map[string]any{"id": 2, "text": "\x03"}); !strings.Contains(out, "bash") {
+		t.Errorf("Ctrl-C didn't bring the prompt back: %q", out)
+	}
+	do("job_start", map[string]any{"command": "sleep 60"})
+	if out := do("job_send", map[string]any{"id": 3, "text": "x"}); !strings.Contains(out, "talk true") {
+		t.Error(out)
+	}
+}
+
+// What a hunt's rules stop in a command they stop in a line typed into a shell too.
+func TestTypedLinesFollowTheRulesOfAHunt(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip(err)
+	}
+	tl := newTools(t, true)
+	tl.Extra, tl.Box.Spill = &Extra{Accounts: map[string]Account{"alice": {}}, NoWrites: true}, tl.Box.Home
+	t.Cleanup(tl.StopJobs)
+	call(tl, "load", map[string]string{"name": "jobs"})
+	tl.Call(context.Background(), "job_start", `{"command": "bash --norc", "talk": true}`)
+	for _, line := range []string{
+		"curl -X DELETE http://127.0.0.1:1/api/users/3",
+		"curl http://127.0.0.1:1/createdb",
+		"for p in a b c; do curl -d pass=$p http://127.0.0.1:1/login; done",
+	} {
+		b, _ := json.Marshal(map[string]any{"id": 1, "text": line})
+		if out := tl.Call(context.Background(), "job_send", string(b)).Out; !strings.Contains(out, "not run") {
+			t.Errorf("%s was sent: %q", line, out)
 		}
 	}
 }

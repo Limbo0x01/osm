@@ -39,7 +39,6 @@ import (
 	"osm/internal/loop"
 	"osm/internal/mcp"
 	"osm/internal/model"
-	"osm/internal/report"
 	"osm/internal/scope"
 	"osm/internal/supervisor"
 	"osm/internal/term"
@@ -95,10 +94,14 @@ func backTask(sc scope.Scope) string {
 	for _, p := range tools.LabNets() {
 		at = append(at, p.Addr().String())
 	}
-	if len(at) == 0 || !sc.Loopback() {
+	if len(at) == 0 || !tools.Here(sc) {
 		return ""
 	}
-	return " If the app should call you: a server that your command starts on 0.0.0.0, on any port, is open to it at " + strings.Join(at, " or ") + "."
+	how := ""
+	if !sc.Loopback() {
+		how = " You may also reach the servers behind it: allowed are " + sc.String() + "."
+	}
+	return how + " If the app should call you: a server that your command starts on 0.0.0.0, on any port, is open to it at " + strings.Join(at, " or ") + "."
 }
 
 // chatMain opens the chat on the terminal: raw keys, bracketed paste, and the terminal mode restored on every way
@@ -156,7 +159,7 @@ func hidden(home string) []string {
 
 // shown: what stays readable inside the hidden trees: the resolver config (/etc/resolv.conf links into /run),
 // pip --user packages (pwntools) and the $PATH folders (~/.local/bin holds the trained helpers bf and xorbrute),
-// so DNS and installed tools keep working.
+// so DNS and installed tools keep working, and what the programs osm knows need elsewhere in the home.
 func shown(home string, hide []string) []string {
 	out := []string{"/run/systemd/resolve", filepath.Join(home, ".local", "lib")}
 	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
@@ -167,7 +170,7 @@ func shown(home string, hide []string) []string {
 			}
 		}
 	}
-	return out
+	return append(out, toolFolders(home)...)
 }
 
 // pickFlag: the first accepted flag, one in the task's format (PREFIX{...}) first. An answer that quotes the
@@ -185,9 +188,10 @@ func pickFlag(found []evidence.Verdict, format string) (flag, proof string, reje
 	return flag, proof, rejected
 }
 
-// jailEnv: python finds pip --user packages through PYTHONUSERBASE, since HOME in the jail is the jail's.
+// jailEnv: python finds pip --user packages through PYTHONUSERBASE, since HOME in the jail is the jail's. It can't keep what it compiled
+// there, so it would warn about the same old regular expressions each time. .NET otherwise makes a file of 2 TB, past the jail's limit.
 func jailEnv(home string) []string {
-	return []string{"PYTHONUSERBASE=" + filepath.Join(home, ".local")}
+	return []string{"PYTHONUSERBASE=" + filepath.Join(home, ".local"), "PYTHONWARNINGS=ignore::SyntaxWarning", "DOTNET_EnableWriteXorExecute=0", "NO_COLOR=1"}
 }
 
 // exposesHome: dir is /, your home, or a folder above it. As the jail's writable folder it would cover the hidden
@@ -253,9 +257,10 @@ func run() int {
 	accountsFile := flag.String("accounts", "", "JSON file of test accounts, as config.json's \"accounts\": hunt for access bugs at -url instead of a flag")
 	useCaido := flag.Bool("caido", false, "let the run read and record in the Caido connected with /caido connect")
 	look := flag.Bool("look", false, "hunt at -url without changing anything: only GET requests; needs no -accounts, and what it finds are leads")
-	review := flag.String("review", "", "read the source code in this folder for security bugs, changing nothing; -desc says what to look at or what the program excludes")
+	review := flag.String("review", "", "read the source code in this folder, or the browser code of the app at this address, for security bugs, changing nothing; -desc says what to look at or what the program excludes; with -url (and -accounts) osm then tries each claim on that lab copy of the same code")
 	graphOf := flag.String("graph", "", "show the recon map of this target as a graph, in a window or the browser, while it grows, until Ctrl-C")
 	reconFor := flag.String("recon", "", "do recon on a domain, AS number or company name: public sources, and the target itself only as far as an explicit -scope allows")
+	guess := flag.Bool("guess", false, "ask for usual addresses that nothing links to, such as staff lists (/rules guess in the chat); on this machine osm always may")
 	allowChanges := flag.Bool("allow-changes", false, "with -accounts: let osm prove write bugs by changing one harmless text field of a test account and putting it back")
 	goal := flag.String("goal", "", "work in rounds until this goal is reached, in the current folder; model and scope come from the chat's settings unless given")
 	rounds := flag.Int("rounds", goalRounds, "with -goal: the most rounds")
@@ -265,7 +270,7 @@ func run() int {
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
 	ver := flag.Bool("version", false, "print the version and exit")
 	flag.BoolVar(ver, "v", false, "print the version and exit (shorthand)")
-	inst := flag.Bool("install-tools", false, "install the programs recon needs that are missing and exit; \"osm -install-tools all\" or names for others")
+	inst := flag.Bool("install-tools", false, "install the programs recon needs that are missing and exit; \"osm -install-tools all\", \"ctf\" or names for others, \"exploitdb [FOLDER]\": the code of all public exploits")
 	updTools := flag.Bool("update-tools", false, "update the programs osm can install and exit")
 	upd := flag.Bool("update", false, "install the newest version of osm and exit")
 	flag.Parse()
@@ -302,11 +307,17 @@ func run() int {
 		}
 		*task = reconTask(*reconFor, *desc)
 	}
+	app := strings.HasPrefix(*review, "http://") || strings.HasPrefix(*review, "https://") // the browser code of an app that runs, instead of a folder
 	if *review != "" {
-		if net || *resume != "" || *task != "" || *accountsFile != "" || *look || *dir != "" {
-			return fail("-review goes with -desc only: it reads a folder and has no network")
+		if app && *url == "" {
+			*url, net = *review, true
+		} else if app {
+			return fail("-review with an address tries what it finds there: no -url")
 		}
-		if st, err := os.Stat(*review); err != nil || !st.IsDir() {
+		if *resume != "" || *task != "" || *look || *dir != "" || *url == "" && *accountsFile != "" {
+			return fail("-review goes with -desc, and with -url and -accounts to try what it finds on a lab copy of the same code")
+		}
+		if st, err := os.Stat(*review); !app && (err != nil || !st.IsDir()) {
 			return fail("-review: %s is not a folder", *review)
 		}
 		if !given["max-steps"] {
@@ -320,7 +331,9 @@ func run() int {
 				*ctxSize = min(n, reviewCtx)
 			}
 		}
-		*dir, *task = *review, reviewTask(*desc)
+		if *task = appTask(*desc); !app {
+			*dir, *task = *review, reviewTask(*desc)
+		}
 	}
 	if *graphOf != "" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -474,6 +487,14 @@ func run() int {
 			return fail("-accounts needs -url")
 		}
 	}
+	if *review != "" && *url != "" {
+		if tools.Here(sc) { // a copy on this machine is there to be attacked
+			*allowChanges = true
+		}
+		if *serve { // one agent does both halves
+			*task += "\n\nThat was the first half, in which you only read. The second:\n" + labHow(*url, accounts, app)
+		}
+	}
 	if *look {
 		if *url == "" || *allowChanges {
 			return fail("-look needs -url, and doesn't go with -allow-changes")
@@ -548,17 +569,33 @@ func run() int {
 		return fail("%v", err)
 	}
 	defer os.RemoveAll(spill)
-	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: spill, Hide: hide, Show: append(shown(home, hide),
+	tl := &tools.Tools{Box: tools.Box{Dir: absDir, Home: spill, Hide: hide, Scratch: scratch(home), Show: append(shown(home, hide),
 		filepath.Join(home, ".osm", "skills"), filepath.Join(home, ".osm", "lessons")), Env: jailEnv(home), Spill: spill, Net: net, Timeout: *timeout},
-		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"), Knowledge: filepath.Join(home, ".osm", "knowledge"),
+		Scope: sc, Watch: al.Watch, Extra: &tools.Extra{Kit: func(book string) string { return kit(home, book) }, Skills: filepath.Join(home, ".osm", "skills"), Lessons: filepath.Join(home, ".osm", "lessons"), Knowledge: filepath.Join(home, ".osm", "knowledge"),
+			CVEDeck: tools.CVEDeck(home), ExploitDB: filepath.Join(home, ".osm", exploitDB),
 			Memory: cfg.NotesFile(filepath.Join(home, ".osm", "config.json")), MCP: map[string]mcp.Server{}, Accounts: accounts,
-			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Done: cfg.Done,
+			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Guess: cfg.Guess || *guess, Done: cfg.Done,
 			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}
-	tl.Plan, tl.Extra.Look, tl.Extra.NoWrites = *look, *look, accounts != nil && !*allowChanges
-	tl.Extra.Lab = accounts == nil && !*look && *goal == "" && sc.Loopback()
+	tl.Plan, tl.Extra.Look, tl.Extra.NoWrites = *look, *look, (accounts != nil || app) && !*allowChanges
+	tl.Extra.Lab = len(accounts) == 0 && !*look && (*goal == "" || flagTalk.MatchString(*goal)) && tools.Here(sc)
+	live := tl // tries a review's claims on the lab copy
+	if app {
+		who := append(sortedKeys(accounts), "anonymous")[0]
+		fmt.Fprintf(os.Stderr, "osm: collecting the browser code of %s as %s\n", *url, who)
+		if err := live.AppCode(ctx, who, *url); err != nil {
+			return fail("-review: %v", err)
+		}
+	}
 	if *review != "" {
-		tl.Plan, tl.Extra.Review, tl.Box.Fixed, tl.Box.Max = true, true, true, max(tools.MaxOut, min(*ctxSize/5, 24000))
+		tl.Extra.Review, tl.Box.Fixed, tl.Box.Max = true, true, max(tools.MaxOut, min(*ctxSize/5, 24000))
 		tl.Preload("read", "grep", "glob")
+		if *url != "" && !*serve { // who reads gets no network and no accounts
+			tl = live.Helper()
+			tl.Box.Net, tl.Extra = false, &tools.Extra{Review: true}
+		}
+		if tl.Plan = !tl.Box.Net; *url != "" {
+			live.Preload("prove_injection", "prove_callback", "prove_xss")
+		}
 	}
 	if *look && tl.Extra.Rate == 0 { // a live site's bot protection shuts out a faster stranger; /rules rate N changes it
 		tl.Extra.Rate = 1
@@ -577,9 +614,15 @@ func run() int {
 		}
 	}
 	ask := st.Task
-	hows := []string{tl.Offer(context.Background(), st.Task)}
-	if net {
+	var hows []string
+	if *review == "" || *url == "" {
+		hows = append(hows, tl.Offer(context.Background(), st.Task))
+	}
+	if net && *review == "" {
 		hows = append(hows, strings.TrimSpace(rulesNote(cfg.Target)))
+	}
+	if accounts == nil && *reconFor == "" && *review == "" && *goal == "" { // a CTF task
+		hows = append(hows, filesKit(home, absDir, net))
 	}
 	for _, how := range hows {
 		if how != "" && !strings.Contains(st.Task, how) { // -resume has it already
@@ -589,9 +632,10 @@ func run() int {
 		}
 	}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens,
-		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons"))}
+		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons")), Lists: func() string { return wordLists(home) }}
 	status, answer := st.Status, ""
 	draft, checked := "", false // a review's report before its check
+	tried, lab := st, ""        // the log of the run that proves something, and what a review's claims came to on the lab copy
 	wallSeconds := 0.0          // seconds in eng.Run; 0 when the run was already solved
 	if status != "solved" {
 		st.Status = "running"
@@ -641,7 +685,11 @@ func run() int {
 				err = e
 			}
 		} else if *review != "" {
-			eng.Answer, err = readAll(ctx, eng)
+			who := readers
+			if app {
+				who = appReaders
+			}
+			eng.Answer, err = readAll(ctx, eng, who)
 		} else {
 			status, err = eng.Run(ctx)
 		}
@@ -660,6 +708,16 @@ func run() int {
 			if checked = c.Answer != ""; checked {
 				draft, answer = answer, c.Answer
 			}
+		}
+		if live != tl && answer != "" && ctx.Err() == nil && !al.Killed() {
+			fmt.Fprintln(os.Stderr, "osm: trying the claims at "+*url)
+			tried = blackboard.New(filepath.Join(absRun, "lab.json"), labTask(*desc, *url, answer, accounts, app), st.Scope, st.Assets)
+			c := &loop.Engine{Model: mc, Tools: live, Audit: al, Cfg: eng.Cfg, State: tried,
+				Sup: &supervisor.Supervisor{Dir: absDir, MaxCalls: *maxCalls, MaxTokens: *maxTokens}}
+			if _, err := c.Run(ctx); err != nil {
+				fmt.Fprintf(os.Stderr, "osm: trying the claims failed: %v\n", err)
+			}
+			lab = c.Answer
 		}
 		wallSeconds = time.Since(t0).Seconds()
 		tl.Conclude(st.Task, answer)
@@ -698,22 +756,21 @@ func run() int {
 		if checked {
 			res["draft"] = draft
 		}
+		if *url != "" {
+			if res["findings"] = proven(tried.Findings); lab != "" {
+				res["lab"] = lab
+			}
+			if p := writeReport(absRun, tried); p != "" {
+				res["proven"] = p
+			}
+		}
 	} else if accounts != nil {
 		res["findings"] = proven(st.Findings)
 		if *look {
 			res["leads"] = answer
 		}
-		if fs := report.From(st); len(fs) > 0 {
-			for _, name := range []string{"report.md", "report.sarif"} {
-				b, err := report.Write(name, fs, versionString())
-				if err == nil {
-					err = os.WriteFile(filepath.Join(absRun, name), b, 0o600)
-				}
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "osm: %s: %v\n", name, err)
-				}
-			}
-			res["report"] = filepath.Join(absRun, "report.md")
+		if p := writeReport(absRun, st); p != "" {
+			res["report"] = p
 		}
 	} else {
 		flagged, proof, rejected := pickFlag(st.Findings, *flagFmt)

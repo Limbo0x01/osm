@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"osm/internal/blackboard"
+	"osm/internal/evidence"
 	"osm/internal/tools"
 )
 
@@ -54,15 +56,19 @@ func TestWhatAHuntLeftOpen(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, rec)
 		}
 	}
-	if record(nil) != "" || reminder(nil) != "" {
+	if record(nil) != "" || reminder(nil, true) != "" {
 		t.Error("nothing requested, nothing to say")
 	}
 }
 
 // A hunt that wants to end is told once what it left open; a quick check isn't.
 func TestHuntIsRemindedOnce(t *testing.T) {
-	for _, n := range []int{huntCalls, 2} {
-		r := newRig(t)
+	for _, c := range []struct {
+		n, steps int
+		want     string
+	}{{huntCalls, 40, "first\n\nsecond"}, {huntCalls, 10, "second"}, {2, 40, "first"}} { // with few steps left it hears so before it answers
+		n, r := c.n, newRig(t)
+		r.eng.Cfg.MaxSteps = c.steps
 		site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) { fmt.Fprint(w, "someone's") }))
 		defer site.Close()
 		r.eng.Tools.Box.Net = true
@@ -83,7 +89,7 @@ func TestHuntIsRemindedOnce(t *testing.T) {
 			return answer("first")
 		})
 		ans, err := r.turn(context.Background())
-		if want := map[bool]string{true: "second", false: "first"}[n >= huntCalls]; ans != want || err != nil || reminders > 1 {
+		if ans != c.want || err != nil || reminders > 1 {
 			t.Fatalf("%d requests: %q, %v, reminded %d times\n%s", n, ans, err, reminders, r.log.String())
 		}
 	}
@@ -95,7 +101,10 @@ func TestReminderNamesUntriedStaffLists(t *testing.T) {
 	}
 	execs := []blackboard.Exec{x("GET http://h/shop/api/v2/items as all", "http://h/shop/api/v2/items  alice 200, bob 200"),
 		x("GET http://h/gone/api/items as all", "http://h/gone/api/items  alice 404, bob 404")}
-	if got := unguessed(execs); len(got) != 1 || got[0] != "http://h/shop/api/{common}" || !strings.Contains(reminder(execs), got[0]) {
+	if strings.Contains(reminder(execs, false), "{common}") {
+		t.Error("told to guess without the user's word")
+	}
+	if got := unguessed(execs); len(got) != 1 || got[0] != "http://h/shop/api/{common}" || !strings.Contains(reminder(execs, true), got[0]) {
 		t.Fatalf("%q", got)
 	}
 	if got := unguessed(append(execs, x("GET http://h/shop/api/{common} as all", ""))); len(got) != 0 {
@@ -152,11 +161,46 @@ func TestRiskyBrowserCodeStaysOpen(t *testing.T) {
 	if got := unproven(append(log, log...)); len(got) != 2 || got[0] != line[2:] {
 		t.Errorf("%q", got)
 	}
-	if r := reminder(log); !strings.Contains(r, line) || strings.Contains(r, "evil") {
+	if r := reminder(log, true); !strings.Contains(r, line) || strings.Contains(r, "evil") {
 		t.Error(r)
 	}
 	log = append(log, blackboard.Exec{Tool: "prove_xss", Ran: true, Input: "GET http://h/?campaign=<img src=x onerror={{osm}}> as alice, in a browser"})
 	if got := unproven(log); len(got) != 1 || !strings.Contains(got[0], "after #") {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestAnAnswerHearsWhatIsProven(t *testing.T) {
+	st := blackboard.New(filepath.Join(t.TempDir(), "s.json"), "review", "", nil)
+	e := &Engine{State: st, Cfg: Config{NoFlagCheck: true}}
+	over := "\nThe job is over. Don't repeat the answer: a word is enough."
+	if got := e.Check("PROVEN: everything"); got != "Received. osm has proven: nothing."+over {
+		t.Error(got)
+	}
+	st.Find(evidence.Verdict{Claim: "IDOR at /a", OK: true})
+	st.Find(evidence.Verdict{Claim: "SQL injection at /b"})
+	if got := e.Check("PROVEN: everything"); got != "Received. osm has proven:\n- IDOR at /a"+over {
+		t.Error(got)
+	}
+	e.Cfg.NoFlagCheck = false
+	if got := e.Check("no flag"); got != "Received." {
+		t.Error(got)
+	}
+}
+
+// Told what is still open, an agent outside adds to its answer instead of writing it again.
+func TestASecondAnswerOnlyAdds(t *testing.T) {
+	for more, want := range map[string]string{"Nothing new.": "orders are safe", "cars leak": "orders are safe\n\ncars leak"} {
+		st := blackboard.New(filepath.Join(t.TempDir(), "s.json"), "hunt", "", nil)
+		for i := 0; i < huntCalls; i++ {
+			st.AddExec("request_as", fmt.Sprintf("GET http://h/api/orders/%d as alice", i), "HTTP/1.1 200 OK\n\n{\"id\":1}", true)
+		}
+		e := &Engine{State: st, Tools: &tools.Tools{}, Cfg: Config{NoFlagCheck: true}}
+		if got := e.Check("orders are safe"); !strings.Contains(got, "Before you finish") || !strings.Contains(got, restAnswer) || strings.Contains(got, wholeAnswer) {
+			t.Fatal(got)
+		}
+		if got := e.Check(more); e.Answer != want || strings.Contains(got, "Before you finish") {
+			t.Errorf("%q\n%s", e.Answer, got)
+		}
 	}
 }

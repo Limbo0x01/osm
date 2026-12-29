@@ -115,3 +115,71 @@ func Late(code string) (out []string) {
 	}
 	return out
 }
+
+// breaks: where Lines starts a new line within one that is too long to read, after a statement.
+func breaks(code string) (at []int) {
+	start, first, last := 0, 0, -1 // of the new line; of the line as it was, and its end
+	for i := 0; i < len(code); i++ {
+		if i > last { // the next line, or a string went over the end of this one
+			first = max(first, strings.LastIndexByte(code[first:i], '\n')+1+first)
+			if last = i + strings.IndexByte(code[i:], '\n'); last < i {
+				last = len(code)
+			}
+			start = max(start, first)
+		}
+		switch c := code[i]; c {
+		case '"', '\'', '`':
+			i = quoted(code, i)
+		case '/':
+			i = pattern(code, i)
+		case ';', '}', ',':
+			if n := i - start; last-first > longLine && (n > 400 || n > 100 && c == ';') && i+1 < last {
+				start = i + 1
+				at = append(at, start)
+			}
+		}
+	}
+	return at
+}
+
+// pattern: where the pattern or comment that starts at i ends; i itself when it is a division.
+func pattern(s string, i int) int {
+	if strings.HasPrefix(s[i:], "/*") {
+		if n := strings.Index(s[i+2:], "*/"); n >= 0 {
+			return i + n + 3
+		}
+		return i
+	}
+	if before := strings.TrimRight(s[max(0, i-12):i], " "); before != "" && !strings.ContainsAny(before[len(before)-1:], "(,=:[!&|?{};+\n") && !strings.HasSuffix(before, "return") {
+		return i
+	}
+	set := false // in [...] a slash is no end
+	for j := i + 1; j < len(s) && s[j] != '\n'; j++ {
+		switch s[j] {
+		case '\\':
+			j++
+		case '[':
+			set = true
+		case ']':
+			set = false
+		case '/':
+			if !set {
+				return j
+			}
+		}
+	}
+	return i
+}
+
+// Lines is built code with its long lines broken, so that it can be read and searched line by line. What Read says about places fits it.
+func Lines(code string) string {
+	var b strings.Builder
+	from := 0
+	for _, i := range breaks(code) {
+		b.WriteString(code[from:i] + "\n")
+		from = i
+	}
+	return b.String() + code[from:]
+}
+
+const longLine = 1000 // characters

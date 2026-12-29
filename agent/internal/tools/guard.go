@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"osm/internal/scope"
 )
 
 // The guard stops a hunt before it harms the user's standing with a target: a locked account, a site that keeps saying
@@ -215,7 +217,7 @@ func (t *Tools) observe(ctx context.Context, a Account, method, rawURL, body, ou
 		if method == "GET" && !drasticRE.MatchString(rawURL) { // it gets asked for again
 			h.good, h.goodAs = rawURL, a
 		}
-	case blockLike(st):
+	case blockLike(key, st):
 		if h.refused++; h.refused >= refusals && !h.checking {
 			h.refused, h.checking, check = 0, true, true
 		}
@@ -236,8 +238,14 @@ func (t *Tools) observe(ctx context.Context, a Account, method, rawURL, body, ou
 	}
 }
 
-// blockLike: what a firewall or a dead server gives. 401 and 404 are everyday answers.
-func blockLike(st string) bool {
+// blockLike: what a firewall or a dead server gives. 401 and 404 are everyday answers. When this machine itself gives no
+// answer, no server runs there (any more), often one that a script had started: nobody shut osm out.
+func blockLike(key, st string) bool {
+	if u, err := url.Parse("http://" + key); st == "" && err == nil {
+		if sc, err := scope.Parse(u.Hostname()); err == nil && Here(sc) {
+			return false
+		}
+	}
 	return slices.Contains([]string{"", "403", "406", "429", "503"}, st)
 }
 
@@ -256,7 +264,7 @@ func (t *Tools) stillThere(ctx context.Context, key, good string, as Account, an
 	as, _ = t.current(as)
 	out, _ := t.request(ctx, as, "GET", good, "")
 	st := status(out)
-	if ctx.Err() != nil || !blockLike(st) {
+	if ctx.Err() != nil || !blockLike(key, st) {
 		return
 	}
 	t.blocked(key, good+should, st)
@@ -333,10 +341,11 @@ func (t *Tools) shutOut(ctx context.Context, key, page string, answered map[stri
 	ask := func(a Account, u string) bool { // true: refused
 		a, _ = t.current(a)
 		out, _ := t.request(ctx, a, "GET", u, "")
-		if st = status(out); known || st != "" { // no answer from what never answered: a port only the target can reach, say
+		// what never let osm in may be meant for others: a port that only the target reaches, a start page that everybody is refused
+		if st = status(out); known || st == "429" || st != "" && !blockLike(key, st) {
 			t.observe(ctx, a, "GET", u, "", out)
 		}
-		return ctx.Err() == nil && blockLike(st)
+		return ctx.Err() == nil && blockLike(key, st)
 	}
 	refused := ask(as, good)
 	if good == page && !refused && ctx.Err() == nil {
@@ -417,7 +426,7 @@ func (t *Tools) Call(ctx context.Context, name, args string) (r Result) {
 		done := t.Extra.OnCall(name, args)
 		defer func() { done(r) }()
 	}
-	var a struct{ Method, URL, Body, Command string }
+	var a struct{ Method, URL, Body, Command, Text string }
 	json.Unmarshal([]byte(args), &a)
 	if name == "request_as" && len(strings.Fields(a.URL)) > 1 || name == "prove_callback" && len(variants(a.URL)) > 1 { // before the checks below, which look for whole addresses
 		a.URL = wholeList(a.URL)
@@ -428,7 +437,11 @@ func (t *Tools) Call(ctx context.Context, name, args string) (r Result) {
 		args = string(b)
 	}
 	sends := slices.Contains([]string{"http_request", "request_as", "prove_access", "prove_change", "prove_xss", "prove_callback", "prove_injection", "nuclei", "crawl"}, name) || strings.HasPrefix(name, "mcp__")
-	shell := name == "run_shell" || name == "job_start"
+	as := name
+	if name == "job_send" { // a line typed into a shell is a command
+		as, a.Command = "job_start", a.Text
+	}
+	shell := as == "run_shell" || as == "job_start"
 	before := t.Stopped()
 	if sends {
 		for _, s := range before {
@@ -440,13 +453,13 @@ func (t *Tools) Call(ctx context.Context, name, args string) (r Result) {
 			return Result{Input: cmp.Or(a.URL, args), Out: "(not run: " + why + ")"}
 		}
 	}
-	if in := cmp.Or(a.URL, a.Command); t.Ask == nil && t.Acts(name, in) { // nobody to ask
+	if in := cmp.Or(a.URL, a.Command); t.Ask == nil && t.Acts(as, in) { // nobody to ask
 		return Result{Input: in, Out: "(not run: by its name an address in it changes or deletes something, and there is nobody to ask. Leave that address out and name it in your report)"}
 	}
-	if t.Ask == nil && !t.Extra.Lab && Guesses(name, a.Command) {
+	if t.Ask == nil && !t.Extra.Lab && Guesses(as, a.Command) {
 		return Result{Input: a.Command, Out: "(not run: it tries logins in a row, which could lock an account, and there is nobody to ask. Log in with single http_request calls: osm counts the failed ones. Name what you left out in your report)"}
 	}
-	if t.Extra.NoWrites && t.ShellWrites(name, a.Command) {
+	if t.Extra.NoWrites && t.ShellWrites(as, a.Command) {
 		return Result{Input: a.Command, Blocked: "changes are not allowed", Out: "(not run: it sends POST, PUT, PATCH or DELETE from the shell, where osm can't check it, and nobody watches this run. Send a login or a search with http_request, or with request_as, which is logged in already. Name a change you would have tried in your report as a lead)"}
 	}
 	signin, user := "", ""

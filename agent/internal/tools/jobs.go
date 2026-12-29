@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -28,6 +29,8 @@ type job struct {
 	took         time.Duration
 	stopped      atomic.Bool
 	capd         bool
+	in           io.WriteCloser // what is typed into it; nil without talk
+	seen         int64          // how much of its log job_send has shown
 }
 
 type JobInfo struct {
@@ -59,7 +62,12 @@ func (j *job) status() string {
 	return fmt.Sprintf("job %d: exited %d after %s", j.id, j.exit, j.took.Round(time.Second))
 }
 
-func (t *Tools) jobStart(ctx context.Context, command string) Result {
+// talkEnv: programs ask the terminal's name how to color and page.
+var talkEnv = []string{"TERM=dumb", "SHELL=/bin/bash"}
+
+// jobStart runs command in the background. talk gives it a terminal that jobSend types into: without one a C program holds its output back
+// until it ends, and gdb or a shell shows no prompt.
+func (t *Tools) jobStart(ctx context.Context, command string, talk bool) Result {
 	if err := t.checkCommand(command); err != nil {
 		return t.scopeBlocked(command, err)
 	}
@@ -90,14 +98,26 @@ func (t *Tools) jobStart(ctx context.Context, command string) Result {
 	if b.Net {
 		jctx, end = t.watch(jctx, command)
 	}
-	cmd := b.command(jctx, "bash", "-c", command)
+	argv := []string{"bash", "-c", command}
+	if talk {
+		b.Env = append(b.Env[:len(b.Env):len(b.Env)], talkEnv...)
+		argv = []string{"script", "-q", "-e", "-f", "-E", "never", "-c", command, "/dev/null"}
+	}
+	cmd := b.command(jctx, argv...)
 	cmd.Stdout, cmd.Stderr = f, f
-	if err := cmd.Start(); err != nil {
+	var in io.WriteCloser
+	if talk {
+		in, err = cmd.StdinPipe()
+	}
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
 		cancel()
 		f.Close()
 		return Result{Out: "(job not started: " + err.Error() + ")", Input: command}
 	}
-	j := &job{id: id, command: command, log: log, start: time.Now(), cancel: cancel, done: make(chan struct{})}
+	j := &job{id: id, command: command, log: log, start: time.Now(), cancel: cancel, done: make(chan struct{}), in: in}
 	go func() {
 		cmd.Wait()
 		j.exit, j.took, j.capd = cmd.ProcessState.ExitCode(), time.Since(j.start), errors.Is(jctx.Err(), context.DeadlineExceeded)
@@ -109,6 +129,9 @@ func (t *Tools) jobStart(ctx context.Context, command string) Result {
 		cancel()
 	}()
 	t.jobs = append(t.jobs, j)
+	if talk {
+		return Result{Out: fmt.Sprintf("job %d started; type into it with job_send. It says:\n%s", id, j.answer(ctx, 5*time.Second)), Input: command, Ran: true}
+	}
 	return Result{Out: fmt.Sprintf("job %d started; log: %s", id, log), Input: command}
 }
 
@@ -140,6 +163,74 @@ func (t *Tools) jobCheck(ctx context.Context, id, wait int) Result {
 	}
 	return Result{Out: strings.TrimRight(out, "\n"), Input: fmt.Sprintf("job %d: %s", id, j.command), Ran: true}
 }
+
+// jobSend types a line into a job that talks and returns what it answers. A line may be a command for a shell, so it passes the same checks.
+func (t *Tools) jobSend(ctx context.Context, id int, text string, wait int) Result {
+	in := fmt.Sprintf("job %d << %s", id, text)
+	j := t.job(id)
+	switch {
+	case j == nil:
+		return Result{Input: in, Out: fmt.Sprintf("no job %d", id)}
+	case j.in == nil:
+		return Result{Input: in, Out: "(not sent: start the job with talk true to type into it)"}
+	case !j.running():
+		return Result{Input: in, Out: "(not sent: " + j.status() + ")\n" + j.answer(ctx, 0)}
+	}
+	if err := t.checkCommand(text); err != nil {
+		return t.scopeBlocked(in, err)
+	}
+	if r, ok := t.allowed(ctx, "job_start", text); !ok {
+		return r
+	}
+	if len(text) != 1 || text[0] >= ' ' { // not a key such as Ctrl-C
+		text += "\n"
+	}
+	if _, err := io.WriteString(j.in, text); err != nil {
+		return Result{Input: in, Out: "(not sent: " + cause(err).Error() + ")"}
+	}
+	start := time.Now()
+	out := j.answer(ctx, time.Duration(min(max(wait, 5), 120))*time.Second)
+	if out == "" {
+		out = "(nothing came back yet: job_check shows more later)"
+	}
+	return Result{Input: in, Out: t.Box.Limit(out, 0), Ran: true, Took: time.Since(start)}
+}
+
+const quiet = 300 * time.Millisecond // so long without output, and a program is taken to wait for input
+
+// answer: what the job wrote since the last answer, once it stops writing or ends.
+func (j *job) answer(ctx context.Context, wait time.Duration) string {
+	size := func() int64 {
+		if st, err := os.Stat(j.log); err == nil {
+			return st.Size()
+		}
+		return 0
+	}
+	last, still, end := j.seen, time.Now(), time.Now().Add(wait)
+	for j.running() && ctx.Err() == nil && time.Now().Before(end) {
+		if n := size(); n != last {
+			last, still = n, time.Now()
+		} else if last > j.seen && time.Since(still) > quiet {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	f, err := os.Open(j.log)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	f.Seek(j.seen, io.SeekStart)
+	b, _ := io.ReadAll(io.LimitReader(f, 8<<20))
+	j.seen += int64(len(b))
+	s := strings.TrimRight(escapes.ReplaceAllString(strings.ToValidUTF8(strings.ReplaceAll(string(b), "\r\n", "\n"), "\uFFFD"), ""), "\n")
+	if !j.running() {
+		s += "\n(" + j.status() + ")"
+	}
+	return s
+}
+
+var escapes = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\^_=>])`)
 
 // tailLines: the last n lines of a file, read from its last 64 KB (a log can grow to gigabytes).
 func tailLines(path string, n int) string {

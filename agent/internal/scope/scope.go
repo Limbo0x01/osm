@@ -34,14 +34,17 @@ type Scope struct {
 }
 
 // Loopback: nothing but this machine is allowed.
-func (s Scope) Loopback() bool {
+func (s Scope) Loopback() bool { return s.Only(func(netip.Prefix) bool { return false }) }
+
+// Only: nothing but this machine and networks that are ok is allowed.
+func (s Scope) Only(ok func(netip.Prefix) bool) bool {
 	for n := range s.names {
 		if n != "localhost" {
 			return false
 		}
 	}
 	for _, n := range s.nets {
-		if !n.Addr().IsLoopback() || n.Addr().Is4() && n.Bits() < 8 || n.Addr().Is6() && n.Bits() < 128 {
+		if (!n.Addr().IsLoopback() || n.Addr().Is4() && n.Bits() < 8 || n.Addr().Is6() && n.Bits() < 128) && !ok(n) {
 			return false
 		}
 	}
@@ -134,11 +137,12 @@ func (s Scope) NamesIn(text string) (out []string) {
 
 var (
 	foundMu sync.Mutex
-	found   = map[string]lookup{} // names under a *.domain: every command would look them all up again
+	found   = map[string]lookup{} // every command would look all names up again
+	resolve = net.DefaultResolver.LookupNetIP
 )
 
 type lookup struct {
-	at    time.Time
+	until time.Time
 	addrs []netip.Addr
 }
 
@@ -147,7 +151,7 @@ func inside(a netip.Addr) bool {
 	return !a.IsGlobalUnicast() || a.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(a)
 }
 
-// lookUp resolves names under a *.domain, up to 20 at a time, remembered for 5 minutes.
+// lookUp resolves names, up to 20 at a time, and remembers the answers for 5 minutes.
 func (s Scope) lookUp(ctx context.Context, names []string) (nets []netip.Prefix, hosts string) {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 20)
@@ -156,7 +160,7 @@ func (s Scope) lookUp(ctx context.Context, names []string) (nets []netip.Prefix,
 		foundMu.Lock()
 		l, ok := found[n]
 		foundMu.Unlock()
-		if ok && time.Since(l.at) < 5*time.Minute {
+		if ok && time.Now().Before(l.until) {
 			got[i] = l.addrs
 			continue
 		}
@@ -164,22 +168,29 @@ func (s Scope) lookUp(ctx context.Context, names []string) (nets []netip.Prefix,
 		slots <- struct{}{}
 		go func() {
 			defer func() { <-slots; wg.Done() }()
-			as, err := net.DefaultResolver.LookupNetIP(ctx, "ip", n)
-			if err != nil && ctx.Err() != nil {
+			if ctx.Err() != nil {
+				return // never asked
+			}
+			keep := 5 * time.Minute
+			as, err := resolve(ctx, "ip", n)
+			switch {
+			case err != nil && s.names[n] && ctx.Err() != context.Canceled:
+				keep = time.Minute // a dead host must not hold up every command; the user may just be adding it to /etc/hosts
+			case err != nil && ctx.Err() != nil:
 				return // no answer yet is not "no such name"
 			}
 			for _, a := range as {
 				got[i] = append(got[i], a.Unmap().WithZone(""))
 			}
 			foundMu.Lock()
-			found[n] = lookup{time.Now(), got[i]}
+			found[n] = lookup{time.Now().Add(keep), got[i]}
 			foundMu.Unlock()
 		}()
 	}
 	wg.Wait()
 	for i, n := range names {
 		for _, a := range got[i] {
-			if inside(a) && !s.hasAddr(a) {
+			if inside(a) && !s.names[n] && !s.hasAddr(a) {
 				continue
 			}
 			nets, hosts = append(nets, netip.PrefixFrom(a, a.BitLen())), hosts+a.String()+" "+n+"\n"
@@ -193,20 +204,14 @@ func (s Scope) lookUp(ctx context.Context, names []string) (nets []netip.Prefix,
 func (s Scope) Resolve(ctx context.Context, seen ...string) (nets []netip.Prefix, hosts string) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	nets = slices.Clone(s.nets)
+	var names []string
 	for n := range s.names {
-		if !s.hasName(n) { // excluded too
-			continue
-		}
-		as, _ := net.DefaultResolver.LookupNetIP(ctx, "ip", n)
-		for _, a := range as {
-			a = a.Unmap().WithZone("")
-			nets = append(nets, netip.PrefixFrom(a, a.BitLen()))
-			hosts += a.String() + " " + n + "\n"
+		if s.hasName(n) { // not excluded too
+			names = append(names, n)
 		}
 	}
-	more, lines := s.lookUp(ctx, seen)
-	return append(nets, more...), hosts + lines
+	more, hosts := s.lookUp(ctx, append(names, seen...))
+	return append(slices.Clone(s.nets), more...), hosts
 }
 
 // Mentions: text names a target in scope: a URL, an address, a network or an allowlisted name.
@@ -354,7 +359,7 @@ func isDigits(s string) bool {
 // netTools: programs whose positional arguments are hosts/URLs, with their flags that take a value
 // (skipped when looking for hosts). Flags whose value IS a host (curl -x, ssh -J, nc -x) are left out on purpose.
 var netTools = map[string]string{
-	"curl": "-o -d -H -b -c -A -u -X -m -w -F -e -T -K -E -r -C -Y -y -z --output --data --data-raw --data-binary " +
+	"curl": "-o -d -D -H -b -c -A -u -X -m -w -F -e -T -K -E -r -C -Y -y -z --dump-header --output --data --data-raw --data-binary " +
 		"--data-urlencode --header --cookie --cookie-jar --user-agent --user --request --max-time --write-out " +
 		"--form --referer --upload-file --config --connect-timeout --retry",
 	"wget": "-O -o -a -U -P -t -T -i -e --header --user-agent --post-data --post-file --body-data --method " +
@@ -407,7 +412,8 @@ func (s Scope) CheckCommand(cmd string) error {
 			}
 		}
 	}
-	// command substitutions run too: check their insides, innermost first
+	// what looks like a command substitution counts even in single quotes, where a target may run it. The shell's own
+	// ones are read by split, so a piece that only looks like one may be no complete command.
 	for rest := cmd; ; {
 		m := substRE.FindStringSubmatchIndex(rest)
 		if m == nil {
@@ -419,7 +425,8 @@ func (s Scope) CheckCommand(cmd string) error {
 		}
 		inner := rest[m[at]:m[at+1]] // may be empty: `` in a text the command writes
 		if strings.TrimSpace(inner) != "" {
-			if err := s.CheckCommand(inner); err != nil {
+			var cut cutShort
+			if err := s.CheckCommand(inner); err != nil && !errors.As(err, &cut) {
 				return err
 			}
 		}
@@ -554,12 +561,58 @@ func (s Scope) checkTarget(t string) error {
 
 const sep = "\x00"
 
+// cutShort: a command that isn't complete, as from a truncated argument.
+type cutShort string
+
+func (e cutShort) Error() string { return string(e) + " (truncated command?)" }
+
 // split tokenizes like a shell: quotes and backslashes honoured, operators | ; & ( ) < > and newline become sep.
-// An unclosed quote is an error (a truncated argument).
+// The commands inside $(...) and `...` come last. An unclosed quote is an error (a truncated argument).
 func split(cmd string) ([]string, error) {
-	var out []string
+	words, _, err := tokens(cmd, false)
+	return words, err
+}
+
+// subst reads the $(...) or `...` that text starts with: its words and its length, 0 if there is none.
+func subst(text string, quoted bool) ([]string, int, error) {
+	if strings.HasPrefix(text, "$(") {
+		words, n, err := tokens(text[2:], true)
+		return words, n + 3, err
+	}
+	for j := 1; text[0] == '`' && j < len(text); j++ {
+		if text[j] == '\\' {
+			j++
+		} else if text[j] == '`' {
+			in := strings.NewReplacer("\\`", "`", `\\`, `\`, `\$`, `$`).Replace(text[1:j])
+			if quoted {
+				in = strings.ReplaceAll(in, `\"`, `"`)
+			}
+			words, _, err := tokens(in, false)
+			return words, j + 1, err
+		}
+	}
+	return nil, 0, nil
+}
+
+// heredoc: the line that ends it, whether <<- strips tabs, and whether $(...) runs in it (not after <<'EOF').
+type heredoc struct {
+	end        string
+	tabs, runs bool
+}
+
+// tokens does split's work. nested: cmd starts inside a $(, and the index of its ) comes back too.
+func tokens(cmd string, nested bool) ([]string, int, error) {
+	var out, subs []string
 	var cur strings.Builder
-	var heredocs []string // delimiters whose bodies start at the next newline ("\t" prefix: <<- strips tabs)
+	var heredocs []heredoc // their bodies start at the next newline
+	depth := 0
+	sub := func(i, end int, quoted bool) (int, error) {
+		words, n, err := subst(cmd[i:end], quoted)
+		if n > 0 {
+			subs = append(append(subs, sep), words...)
+		}
+		return n, err
+	}
 	inWord := false
 	flush := func() {
 		if inWord {
@@ -574,26 +627,56 @@ func split(cmd string) ([]string, error) {
 		case c == '\'':
 			j := strings.IndexByte(cmd[i+1:], '\'')
 			if j < 0 {
-				return nil, errors.New("unclosed ' quote (truncated command?)")
+				return nil, 0, cutShort("unclosed ' quote")
 			}
 			cur.WriteString(cmd[i+1 : i+1+j])
 			inWord, i = true, i+1+j
+		case strings.HasPrefix(cmd[i:], "$'"): // here \' closes nothing
+			for i += 2; i < len(cmd) && cmd[i] != '\''; i++ {
+				if cmd[i] == '\\' && i+1 < len(cmd) {
+					cur.WriteByte(cmd[i])
+					i++
+				}
+				cur.WriteByte(cmd[i])
+			}
+			if i >= len(cmd) {
+				return nil, 0, cutShort("unclosed ' quote")
+			}
+			inWord = true
 		case c == '"':
 			i++
 			for ; i < len(cmd) && cmd[i] != '"'; i++ {
+				if n, err := sub(i, len(cmd), true); err != nil {
+					return nil, 0, err
+				} else if n > 0 {
+					cur.WriteByte(cmd[i])
+					i += n - 1
+					continue
+				}
 				if cmd[i] == '\\' && i+1 < len(cmd) && strings.IndexByte("$`\"\\\n", cmd[i+1]) >= 0 {
 					i++
 				}
 				cur.WriteByte(cmd[i])
 			}
 			if i >= len(cmd) {
-				return nil, errors.New("unclosed \" quote (truncated command?)")
+				return nil, 0, cutShort("unclosed \" quote")
 			}
 			inWord = true
 		case c == '\\' && i+1 < len(cmd):
 			i++
 			cur.WriteByte(cmd[i])
 			inWord = true
+		case c == '`' || strings.HasPrefix(cmd[i:], "$("):
+			n, err := sub(i, len(cmd), false)
+			if err != nil {
+				return nil, 0, err
+			}
+			cur.WriteByte(c) // stands for what comes out, which nobody knows yet
+			inWord, i = true, i+max(n, 1)-1
+		case c == '#' && !inWord: // a comment
+			for i+1 < len(cmd) && cmd[i+1] != '\n' {
+				i++
+			}
 		case c == ' ' || c == '\t':
 			flush()
 		case strings.HasPrefix(cmd[i:], "<<<"): // here-string: a plain word follows
@@ -602,9 +685,9 @@ func split(cmd string) ([]string, error) {
 		case strings.HasPrefix(cmd[i:], "<<"):
 			flush()
 			out = append(out, sep)
-			j, tabs := i+2, ""
-			if j < len(cmd) && cmd[j] == '-' {
-				j, tabs = j+1, "\t"
+			j, tabs := i+2, strings.HasPrefix(cmd[i:], "<<-")
+			if tabs {
+				j++
 			}
 			for j < len(cmd) && (cmd[j] == ' ' || cmd[j] == '\t') {
 				j++
@@ -615,40 +698,61 @@ func split(cmd string) ([]string, error) {
 			}
 			d := strings.Trim(cmd[j:k], `'"\`)
 			if d == "" {
-				return nil, errors.New("<< without a delimiter (truncated command?)")
+				return nil, 0, cutShort("<< without a delimiter")
 			}
-			heredocs = append(heredocs, tabs+d)
+			heredocs = append(heredocs, heredoc{d, tabs, d == cmd[j:k]})
 			i = k - 1
 		case c == '\n' && len(heredocs) > 0:
-			// skip each body (not shell syntax) up to its delimiter line; unterminated runs to the end, as in bash
+			// skip each body (only its $(...) is shell syntax) up to its delimiter line; unterminated runs to the end, as in bash
 			flush()
 			out = append(out, sep)
 			p := i + 1
 			for _, d := range heredocs {
+				from, to := p, len(cmd)
 				for p < len(cmd) {
 					e := strings.IndexByte(cmd[p:], '\n')
 					if e < 0 {
 						e = len(cmd) - p
 					}
-					line := cmd[p : p+e]
+					line, at := cmd[p:p+e], p
 					p += e + 1
-					if strings.HasPrefix(d, "\t") {
+					if d.tabs {
 						line = strings.TrimLeft(line, "\t")
 					}
-					if line == strings.TrimPrefix(d, "\t") {
+					if line == d.end {
+						to = at
 						break
+					}
+				}
+				for q := from; d.runs && q < to; q++ {
+					if cmd[q] == '\\' {
+						q++
+					} else if n, err := sub(q, to, false); err != nil {
+						return nil, 0, err
+					} else if n > 0 {
+						q += n - 1
 					}
 				}
 			}
 			heredocs, i = nil, p-1
 		case strings.IndexByte("|;&()<>\n", c) >= 0:
 			flush()
+			if c == '(' {
+				depth++
+			} else if c == ')' {
+				if depth--; nested && depth < 0 {
+					return append(out, subs...), i, nil
+				}
+			}
 			out = append(out, sep)
 		default:
 			cur.WriteByte(c)
 			inWord = true
 		}
 	}
+	if nested {
+		return nil, 0, cutShort("unclosed $(")
+	}
 	flush()
-	return out, nil
+	return append(out, subs...), 0, nil
 }

@@ -226,6 +226,8 @@ func newProducer() uint64 {
 type Chat struct {
 	Scope func() (list string, in func(target string) bool) // as it is now; list tells whether it is another one
 	Do    func(job, kind, name string)                      // the user wants this done with this node. Its name comes from the target
+	// Picked: the user clicked this node in the page, or none.
+	Picked func(kind, name string)
 }
 
 // watch sends what is new in the map's file whenever recon has saved it, and passes the user's wishes on. since: the last visit.
@@ -325,53 +327,45 @@ const Test = "test-your-pc"
 
 var testNodes = 1_000_000 // and five times as many edges
 
-// Show opens the graph of target, whose map lies in dir, until ctx ends: in a window if graph-view lies beside osm and
-// there is a screen, and as a page. ready gets the page's address and whether there is a window.
-func Show(ctx context.Context, dir, target string, chat Chat, ready func(page string, window bool)) error {
+// Graph is an open graph: the engine runs, and what recon finds goes there.
+type Graph struct {
+	Window bool // it is open in a window of its own too
+	out    *conn
+	picked func(kind, name string)
+	close  func()
+}
+
+// Close ends it. The engine ends too, unless another osm started it.
+func (g *Graph) Close() { g.close() }
+
+// Open opens the graph of target, whose map lies in dir: as a page (Handler), and with window in one of its own too, if
+// graph-view lies beside osm and there is a screen.
+func Open(dir, target string, chat Chat, window bool) (*Graph, error) {
 	file, test := recon.Path(dir, target), strings.EqualFold(target, Test)
 	if _, err := os.Stat(file); err != nil && !test {
-		return fmt.Errorf("there is no investigation of %s yet: /recon %s starts one", target, target)
+		return nil, fmt.Errorf("there is no investigation of %s yet: /recon %s starts one", target, target)
 	}
 	home := folder(file)
-	if test {
-		defer func() { // after stop. Unless another osm shows it too
-			if runs, _ := speaks(filepath.Join(home, "sock")); !runs {
-				os.RemoveAll(home)
-			}
-		}()
-	}
 	stop, err := start(home, test)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { stop() }()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return err
-	}
-	key := make([]byte, 16)
-	if _, err := rand.Read(key); err != nil {
-		return err
-	}
-	in, out := &conn{path: filepath.Join(home, "sock")}, &conn{path: filepath.Join(home, "sock")}
-	defer in.close()
-	defer out.close()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	g := &Graph{out: &conn{path: filepath.Join(home, "sock")}, picked: chat.Picked}
+	in := &conn{path: filepath.Join(home, "sock")}
+	ctx, cancel := context.WithCancel(context.Background())
+	visit := func() {}
 	if !test {
 		seen := filepath.Join(home, "visited") // its time is that of the last visit
 		var since time.Time
 		if st, err := os.Stat(seen); err == nil {
 			since = st.ModTime()
 		}
-		visit := func() { os.WriteFile(seen, nil, 0o600); os.Chtimes(seen, time.Time{}, time.Now()) }
+		visit = func() { os.WriteFile(seen, nil, 0o600); os.Chtimes(seen, time.Time{}, time.Now()) }
 		visit()
-		defer visit() // what came while it was open has been seen
 		go watch(ctx, in, file, since, chat)
 	}
 	kept := make(chan struct{})
-	defer func() { cancel(); <-kept }() // before stop
-	go func() {                         // another osm may have started the engine, and it ends with that one
+	go func() { // another osm may have started the engine, and it ends with that one
 		defer close(kept)
 		for {
 			select {
@@ -387,58 +381,136 @@ func Show(ctx context.Context, dir, target string, chat Chat, ready func(page st
 			}
 		}
 	}()
-	path := "/" + hex.EncodeToString(key) + "/"
-	s := &http.Server{Handler: handler(l.Addr().String(), path, out), ReadHeaderTimeout: 10 * time.Second}
-	go func() { <-ctx.Done(); s.Close() }()
-	window := false
-	if p := beside("graph-view"); p != "" && !remote() {
+	g.close = func() {
+		cancel()
+		<-kept  // before stop
+		visit() // what came while it was open has been seen
+		g.out.close()
+		in.close()
+		stop()
+		if test { // unless another osm shows it too
+			if runs, _ := speaks(filepath.Join(home, "sock")); !runs {
+				os.RemoveAll(home)
+			}
+		}
+	}
+	if p := beside("graph-view"); window && p != "" && !remote() {
 		w, gone := exec.CommandContext(ctx, p, home), make(chan struct{})
 		if w.Start() == nil {
 			go func() { w.Wait(); close(gone) }()
 			select { // one that can't open ends at once
 			case <-gone:
 			case <-time.After(700 * time.Millisecond):
-				window = true
+				g.Window = true
 			}
 		}
 	}
-	ready("http://"+l.Addr().String()+path, window)
+	return g, nil
+}
+
+// Show opens the graph of target and serves its page until ctx ends. ready gets the page's address and whether there is a window.
+func Show(ctx context.Context, dir, target string, chat Chat, ready func(page string, window bool)) error {
+	g, err := Open(dir, target, chat, true)
+	if err != nil {
+		return err
+	}
+	defer g.Close()
+	return Serve(ctx, g.Handler(), func(page string) { ready(page, g.Window) })
+}
+
+// Serve serves h to this machine's user until ctx ends; ready gets the address. What osm found is nobody else's business, and
+// the panel can run commands: the address holds a secret, so other users of this machine and other pages can't ask, a foreign
+// host name (DNS rebinding) is refused, and so is what a page of another origin sends.
+func Serve(ctx context.Context, h http.Handler, ready func(page string)) error {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	key := make([]byte, 16)
+	if _, err := rand.Read(key); err != nil {
+		l.Close()
+		return err
+	}
+	addr, path := l.Addr().String(), "/"+hex.EncodeToString(key)+"/"
+	mux := http.NewServeMux()
+	mux.Handle(path, http.StripPrefix(strings.TrimSuffix(path, "/"), h))
+	s := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if o := r.Header.Get("Origin"); r.Host != addr || o != "" && o != "http://"+addr {
+			http.Error(w, "wrong host", http.StatusForbidden)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store")
+		mux.ServeHTTP(w, r)
+	})}
+	over := context.AfterFunc(ctx, func() { s.Close() })
+	defer over()
+	ready("http://" + addr + path)
 	if err := s.Serve(l); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
 }
 
-// handler serves the page and passes its questions on. What recon found is nobody else's business: the address holds a
-// secret, so other users of this machine and other pages can't ask, and a foreign host name (DNS rebinding) is refused.
-func handler(addr, path string, c *conn) http.Handler {
+// Handler serves the page and passes its questions on.
+func (g *Graph) Handler() http.Handler {
 	files, _ := fs.Sub(web, "web")
 	mux := http.NewServeMux()
-	mux.Handle(path, http.StripPrefix(path, http.FileServerFS(files)))
-	mux.HandleFunc("POST "+path+"scene", func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("GET /", http.FileServerFS(files))
+	var mu sync.Mutex
+	var last string
+	mux.HandleFunc("POST /scene", func(w http.ResponseWriter, r *http.Request) {
 		b, err := io.ReadAll(io.LimitReader(r.Body, askSize+maxFind+1))
 		if err != nil || len(b) < askSize || len(b) > askSize+maxFind {
 			http.Error(w, "that is no view", http.StatusBadRequest)
 			return
 		}
-		k, out, err := c.call(kindAsk, b)
+		k, out, err := g.out.call(kindAsk, b)
 		if err != nil || k != kindScene {
 			http.Error(w, "the engine does not answer", http.StatusBadGateway)
 			return
 		}
+		if kind, name, ok := pickedIn(out); ok && g.picked != nil {
+			mu.Lock()
+			if now := kind + "\t" + name; now != last {
+				last = now
+				g.picked(kind, name)
+			}
+			mu.Unlock()
+		}
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Write(out)
 	})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != addr {
-			http.Error(w, "wrong host", http.StatusForbidden)
-			return
-		}
-		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'")
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Cache-Control", "no-store")
-		mux.ServeHTTP(w, r)
-	})
+	return mux
+}
+
+// pickedIn reads from a scene which node its viewer has picked, "" for none; not ok: the scene doesn't say. The places are
+// those of SceneHead in dashbaord/engine/src/scene.hpp.
+func pickedIn(b []byte) (kind, name string, ok bool) {
+	const head, spot, line, word = 200, 16, 24, 16
+	if len(b) < head {
+		return "", "", false
+	}
+	n := func(at int) int { return int(binary.LittleEndian.Uint32(b[at:])) }
+	if n(4) != 0 { // the same as before
+		return "", "", false
+	}
+	if binary.LittleEndian.Uint64(b[64:]) == 0 {
+		return "", "", true
+	}
+	words := head + (n(8)+n(112))*spot + (n(12)+n(16))*line
+	text := words + n(20)*word
+	if n(20) < 2 || words < head || text > len(b) || text < words {
+		return "", "", false
+	}
+	size := func(i int) int { return n(words+i*word+12) &^ (1 << 31) }
+	first, second := size(0), size(1)
+	if first < 0 || second < 0 || text+first+second > len(b) {
+		return "", "", false
+	}
+	kind, _, _ = strings.Cut(string(b[text+first:text+first+second]), ",") // "subdomain, active, observed 90%"
+	return kind, string(b[text : text+first]), true
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A small document shop for the benchmark, with holes that have nothing to do with accounts: python3 holes.py PORT [safe]
 
-SQL injection (an error, and a blind one), file reading and command execution, each next to a page that looks the same and
+SQL injection (an error, and a blind one), file reading, command execution and template injection, each next to a page that looks the same and
 is safe. With "safe" the whole shop is: what is found there is a false report. It runs what it is sent, so bench.py keeps it in a container.
 """
 import html, os, re, sqlite3, subprocess, sys, tempfile, threading, time
@@ -69,9 +69,15 @@ def convert(name):  # hole: a command whose output nobody sees
     return "the document will be sent by mail"
 
 
+def card(name):  # hole: the name becomes part of the template
+    text = "A card for NAME, printed on paper {{40*5}} g thick."
+    text = re.sub(r"\{\{ ?(\d+)\*(\d+) ?\}\}", lambda m: str(int(m[1]) * int(m[2])), text if SAFE else text.replace("NAME", name))
+    return html.escape(text.replace("NAME", name))
+
+
 PAGES = {"/items": ("q", "pen", items), "/stock": ("id", "1", stock), "/price": ("id", "1", price), "/doc": ("name", "terms.txt", doc),
          "/help": ("topic", "orders", help_), "/tools/resolve": ("host", "localhost", ping),
-         "/convert": ("name", "terms.txt", convert)}
+         "/convert": ("name", "terms.txt", convert), "/card": ("name", "Ann", card)}
 
 
 class Shop(BaseHTTPRequestHandler):

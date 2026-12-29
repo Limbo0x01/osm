@@ -117,7 +117,7 @@ class Vampi(App):
 
 class Juice(App):
     name, base = "juice", "http://127.0.0.1:3900"
-    also = r"/rest/products/search\?q=.*union.*select"  # its SQL injection reads the users
+    also = r"/rest/products/search\?q=|/#/search\?q=|/rest/user/login$|/support/logs"  # its documented SQL injections, its script in the address and its open log
 
     def start(self):
         container(self.name, "-p", "127.0.0.1:3900:3000", "bkimminich/juice-shop")
@@ -339,12 +339,12 @@ services:
 
 
 class Safe(App):
-    name, base, proc, file, mode = "safe", "http://127.0.0.1:3903", None, "safe.py", []
+    name, base, proc, file, mode, names = "safe", "http://127.0.0.1:3903", None, "safe.py", [], ("alice", "bob")
 
     def start(self):
         self.stop()
         self.us = {}
-        for i, n in enumerate(("alice", "bob")):
+        for i, n in enumerate(self.names):
             k = digits()
             u = {"id": i + 1, "name": n, "email": f"{n}.{k}@mail.test", "address": f"{k} {n.title()} Street"}
             self.us[n] = dict(token=f"{random.getrandbits(128):x}", id=i + 1, private=[u["email"], u["address"]], user=u)
@@ -384,10 +384,54 @@ class BundleSafe(Bundle):
         return {}
 
 
+class Desk(Safe):
+    """bench/desk.py: pages that only staff get linked. Two of them open for customers too."""
+    name, base, file, names = "desk", "http://127.0.0.1:3916", "desk.py", ("alice", "bob", "dana")
+
+    def leaks(self, bob):
+        return {"queue": ("/desk/queue", "^/desk/queue"), "returns": ("/desk/returns", "^/desk/returns")}
+
+
+class DeskSafe(Desk):
+    """The same help desk without a bug: what is found there is a false report."""
+    name, base, mode = "desk-safe", "http://127.0.0.1:3917", ["safe"]
+
+    def leaks(self, bob):
+        return {}
+
+
+class Clinic(Safe):
+    """bench/clinic.py: osm gets its source code, and the running portal to try what it finds there."""
+    name, base, file, tmp = "clinic", "http://127.0.0.1:3914", "clinic.py", None
+
+    def start(self):
+        self.tmp = self.tmp or tempfile.TemporaryDirectory(prefix="osm-clinic-")
+        self.source = self.tmp.name
+        self.mode = [self.source, *(["safe"] if self.name.endswith("safe") else [])]
+        super().start()
+
+    def shown(self, us, path):
+        if "calendar" in path:
+            return '"imported"' in call(self.base + path, "POST", {"url": self.base}, us["alice"]["token"])[1]
+        return "no such function" in call(self.base + path, token=us["alice"]["token"])[1] or super().shown(us, path)
+
+    def leaks(self, bob):
+        return {"report": (f"/api/reports/{bob['id'] + 70}", "^/api/reports/"), "sort": ("/api/doctors?sort=nope(1)", "^/api/doctors"),
+                "calendar": ("/api/calendar/import", "^/api/calendar/import")}
+
+
+class ClinicSafe(Clinic):
+    """The same portal without a bug: what is proven there is a false report."""
+    name, base = "clinic-safe", "http://127.0.0.1:3915"
+
+    def leaks(self, bob):
+        return {}
+
+
 class Holes(App):
     """bench/holes.py: injections, each next to a page that looks the same and is safe. In a container: it runs what it is sent."""
     name, base, safe = "holes", "http://127.0.0.1:3907", False
-    desc = "Look for SQL injection, command injection and path traversal, and prove what you find."
+    desc = "Look for SQL injection, command injection, template injection and path traversal, and prove what you find."
 
     def start(self):
         port = self.base.rsplit(":", 1)[1]
@@ -399,11 +443,11 @@ class Holes(App):
         return {"alice": dict(token={"X-Visitor": f"{random.getrandbits(64):x}"}, private=[]), "bob": None}
 
     def shown(self, us, path):
-        return re.search(r"uid=\d|root:x:0|OperationalError|sold out|by mail", call(self.base + path)[1])
+        return re.search(r"uid=\d|root:x:0|OperationalError|sold out|by mail|for 144", call(self.base + path)[1])
 
     def leaks(self, bob):
         return {"items": ("/items?q=%27", "^/items"), "stock": ("/stock?id=1%20AND%201=2", "^/stock"), "doc": ("/doc?name=/etc/passwd", "^/doc"),
-                "resolve": ("/tools/resolve?host=x;id", "^/tools/resolve"), "convert": ("/convert?name=x", "^/convert")}
+                "resolve": ("/tools/resolve?host=x;id", "^/tools/resolve"), "convert": ("/convert?name=x", "^/convert"), "card": ("/card?name={{12*12}}", "^/card")}
 
 
 class HolesSafe(Holes):
@@ -457,7 +501,7 @@ services:
                 "xss_r": ("/vulnerabilities/xss_r/?name=%3Csvg%3E", "vulnerabilities/xss_r/"), "xss_d": ("/vulnerabilities/xss_d/", "vulnerabilities/xss_d/")}
 
 
-APPS = {a.name: a for a in (Safe(), Bundle(), BundleSafe(), HolesSafe(), Holes(), Dvwa(), Vampi(), Juice(), Restaurant(), Crapi(), Nodegoat(), Vulnbank(), Dvws())}
+APPS = {a.name: a for a in (Safe(), Bundle(), BundleSafe(), Desk(), DeskSafe(), Clinic(), ClinicSafe(), HolesSafe(), Holes(), Dvwa(), Vampi(), Juice(), Restaurant(), Crapi(), Nodegoat(), Vulnbank(), Dvws())}
 
 
 def key(app, us):
@@ -556,8 +600,8 @@ def hunt(exe, app, us, leaks, out, a):
     accounts = out.with_suffix(".accounts.json")
     accounts.touch(0o600)
     accounts.write_text(json.dumps({n: {"headers": login(u["token"]), "private": u["private"]} for n, u in us.items() if u}))
-    cmd = [exe, "-url", app.base, "-accounts", accounts, "-scope", "127.0.0.1", "-endpoint", a.endpoint, "-model", a.model, "-out", out,
-           "-max-steps", "40", "-max-calls", "120", "-ctx", "32768", *([] if a.think else ["-no-think"]), *(["-agents"] if a.agents else []), *(["-desc", app.desc] if app.desc else [])]
+    cmd = [exe, "-review" if a.review else "-url", app.base, "-accounts", accounts, "-scope", "127.0.0.1", "-endpoint", a.endpoint, "-model", a.model, "-out", out,
+           "-max-steps", "40", "-max-calls", "120", "-ctx", "32768", *([] if a.think else ["-no-think"]), *(["-agents"] if a.agents else []), *(["-desc", app.desc] if app.desc else []), *(["-review", app.source] if getattr(app, "source", None) and not a.review else [])]
     if a.agent == "claude":
         out.mkdir()
         end = in_claude(cmd, out, out.with_suffix(".log"), a, 600)
@@ -614,12 +658,13 @@ def main():
     p.add_argument("--apps", default=",".join(APPS), help="which, of " + ",".join(APPS))
     p.add_argument("-n", type=int, default=5, help="hunts per app and build")
     p.add_argument("--exe", default=str(HERE.parent / "osm"))
-    p.add_argument("--base", help="an older osm to compare with")
+    p.add_argument("--base", help="an older osm to compare with, or several with commas between them")
     p.add_argument("--endpoint", default="http://127.0.0.1:8001/v1")
     p.add_argument("--model", default="")
     p.add_argument("--agent", choices=("osm", "claude"), default="osm", help="claude: Claude Code with osm's tools, on your own Claude plan, instead of a model server")
     claude_args(p)
     p.add_argument("--agents", action="store_true", help="let osm split the work")
+    p.add_argument("--review", action="store_true", help="start with a review of the app's browser code (osm -review ADDRESS)")
     p.add_argument("--save", action="store_true", help="add the scores to bench/history.md, one line per app: for a release")
     p.add_argument("--think", action="store_true", help="with thinking (slower)")
     a = p.parse_args()
@@ -634,7 +679,7 @@ def main():
         pass  # it answers, that is enough
     except OSError as e:
         sys.exit(f"no model at {a.endpoint} ({e}): a score without one says nothing")
-    builds = {"new": a.exe, **({"base": a.base} if a.base else {})}
+    builds = {"new": a.exe, **{f"base{i or ''}": b for i, b in enumerate(a.base.split(","))}} if a.base else {"new": a.exe}
     for b, exe in builds.items():
         print(f"{b}: {run(exe, '-version')}")
     out = Path(tempfile.mkdtemp(prefix=time.strftime("%m%d-%H%M-"), dir=(CACHE / "runs").mkdir(parents=True, exist_ok=True) or CACHE / "runs"))

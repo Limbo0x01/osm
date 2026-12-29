@@ -365,6 +365,9 @@ func (t *Tools) reconDone(m *recon.Map, tool, in, do, about, source string, a an
 	for _, h := range sortedNames(a.signs) {
 		m.Site(h, a.signs[h])
 	}
+	for _, f := range a.facts {
+		t.bugsOf(m, f.To, f.Software())
+	}
 	out := fmt.Sprintf("[step %d, %s] ", step, a.status) + t.Box.Limit(text, 0)
 	if len(fresh) > 0 {
 		n := map[string]int{}

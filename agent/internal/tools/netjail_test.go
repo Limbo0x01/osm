@@ -177,6 +177,32 @@ func TestALabsTargetCanCallBack(t *testing.T) {
 	}
 }
 
+func TestContainersHereAreThisMachine(t *testing.T) {
+	at := func(list string) bool {
+		sc, err := scope.Parse(list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Here(sc)
+	}
+	for list, want := range map[string]bool{"127.0.0.1": true, "8.8.8.8": false, "0.0.0.0/0": false, "127.0.0.1,192.0.2.0/24": false} {
+		if at(list) != want {
+			t.Errorf("%s: want %v", list, want)
+		}
+	}
+	nets := LabNets()
+	if len(nets) == 0 {
+		t.Skip("no container network is up")
+	}
+	n := nets[0].Masked()
+	wider := netip.PrefixFrom(n.Addr(), n.Bits()-1).String()
+	for list, want := range map[string]bool{n.String(): true, "127.0.0.1," + n.String(): true, n.Addr().Next().Next().String(): true, wider: false, n.String() + ",8.8.8.8": false} {
+		if at(list) != want {
+			t.Errorf("%s: want %v", list, want)
+		}
+	}
+}
+
 func TestALabsOwnAddressInACommand(t *testing.T) {
 	nets := LabNets()
 	if len(nets) == 0 {

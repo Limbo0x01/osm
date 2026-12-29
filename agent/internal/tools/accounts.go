@@ -77,13 +77,13 @@ func (t *Tools) accountSchemas() []string {
 	names := t.accountNames()
 	switch {
 	case t.Box.Net && len(names) == 0 && t.Extra.Look:
-		return append(crawlSchema(anonymous), `{"type": "function", "function": {"name": "request_as", "description": "Send a GET request. On a page, osm also lists the addresses in its scripts. url may be a list of up to 40 addresses with spaces between them, the first one whole, the others just paths: ask for many in one call. {common} at its end tries the usual unlinked staff lists: /api/{common}.", "parameters": {"type": "object", "properties": {"account": {"type": "string", "enum": ["anonymous"]}, "method": {"type": "string", "enum": ["GET"]}, "url": {"type": "string"}}, "required": ["account", "method", "url"]}}}`)
+		return append(crawlSchema(anonymous), `{"type": "function", "function": {"name": "request_as", "description": "Send a GET request. On a page, osm also lists the addresses in its scripts. url may be a list of up to 40 addresses with spaces between them, the first one whole, the others just paths: ask for many in one call.`+t.commonHow()+`", "parameters": {"type": "object", "properties": {"account": {"type": "string", "enum": ["anonymous"]}, "method": {"type": "string", "enum": ["GET"]}, "url": {"type": "string"}}, "required": ["account", "method", "url"]}}}`)
 	case !t.Box.Net || len(names) == 0:
 		return nil
 	}
 	list := strings.Join(names, ", ") // accountName keeps these safe inside JSON
 	s := []string{
-		`{"type": "function", "function": {"name": "request_as", "description": "Send an HTTP request logged in as a test account (` + list + `), as anonymous, or as all: every account and anonymous at once, compared (GET). url may be a list of up to 40 addresses with spaces between them, the first one whole, the others just paths (GET): ask for many in one call. One number range in the url tries many ids: /orders/{1-20}. {common} at its end tries the usual unlinked staff lists: /api/{common}. The login is added for you, and a GET answer that holds another account's private data is proven for you: hunt with account all. Use it for every logged-in request: scripts have no login. Never guess passwords, register users or log in as anyone else unless the user asked for it.", "parameters": {"type": "object", "properties": {"account": {"type": "string"}, "method": {"type": "string"}, "url": {"type": "string"}, "body": {"type": "string", "description": "JSON or form-encoded, may be empty"}}, "required": ["account", "method", "url"]}}}`,
+		`{"type": "function", "function": {"name": "request_as", "description": "Send an HTTP request logged in as a test account (` + list + `), as anonymous, or as all: every account and anonymous at once, compared (GET). url may be a list of up to 40 addresses with spaces between them, the first one whole, the others just paths (GET): ask for many in one call. One number range in the url tries many ids: /orders/{1-20}.` + t.commonHow() + ` The login is added for you, and a GET answer that holds another account's private data is proven for you: hunt with account all. Use it for every logged-in request: scripts have no login. Never guess passwords, register users or log in as anyone else unless the user asked for it.", "parameters": {"type": "object", "properties": {"account": {"type": "string"}, "method": {"type": "string"}, "url": {"type": "string"}, "body": {"type": "string", "description": "JSON or form-encoded, may be empty"}}, "required": ["account", "method", "url"]}}}`,
 		`{"type": "function", "function": {"name": "prove_access", "description": "Prove that attacker can read owner's private data at a URL (IDOR, missing login check): replays the GET as attacker, owner and anonymous and compares. An access bug only counts once this says PROVEN.", "parameters": {"type": "object", "properties": {"owner": {"type": "string", "description": "account whose data it is"}, "attacker": {"type": "string", "description": "account that must not see it"}, "url": {"type": "string"}}, "required": ["owner", "attacker", "url"]}}}`,
 	}
 	s = append(s, crawlSchema(list)...)
@@ -287,7 +287,7 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 		r.Out += "\n\n[osm] " + s
 	}
 	if method == "GET" && code == 0 {
-		r.Out += t.scripts(ctx, rawURL, out)
+		r.Out += t.seeMenus(rawURL, []string{name}, []string{out}) + t.scripts(ctx, rawURL, out)
 	}
 	r.Took = time.Since(start)
 	return r
@@ -302,7 +302,7 @@ func (t *Tools) spot(ctx context.Context, name, rawURL, out string) *Result {
 		t.shared().sentMu.Lock()
 		done := t.shared().proved[key]
 		t.shared().sentMu.Unlock()
-		if owner == name || done || leaked(t.usable(t.Extra.Accounts[owner], rawURL), out) == "" {
+		if owner == name || done || leaked(t.usable(t.Extra.Accounts[owner], rawURL), out) == "" || t.meantFor(rawURL, name, owner) {
 			continue
 		}
 		r := t.proveAccess(ctx, owner, name, rawURL)
@@ -396,8 +396,14 @@ func (t *Tools) proveAccess(ctx context.Context, ownerName, attackerName, rawURL
 			map[bool]string{true: "shows " + ownerName + "'s private value " + seen[i], false: "none of " + ownerName + "'s private values"}[seen[i] != ""],
 			excerpt(brief(out), seen[i]))
 	}
+	if seen[2] == "" && seen[0] != "" {
+		log.WriteString(t.startMenus(ctx, rawURL, attackerName, ownerName))
+	}
 	v := evidence.Verdict{}
 	switch {
+	case seen[2] == "" && seen[0] != "" && t.meantFor(rawURL, attackerName, ownerName):
+		v.Claim = "IDOR: " + attackerName + " reads " + ownerName + "'s data at GET " + rawURL
+		v.Reason = "the app itself links this page to " + attackerName + " and not to " + ownerName + ". " + attackerName + " may work there and be meant to see it. Prove it with an account that gets no link to it, or tell the user it is a lead if " + attackerName + " is an ordinary user"
 	case seen[2] != "":
 		v.OK, v.Claim = true, "Missing login check: anyone can read "+ownerName+"'s private data at GET "+rawURL
 	case seen[0] != "":
