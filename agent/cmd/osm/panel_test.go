@@ -304,7 +304,7 @@ func TestPanelDuringAJob(t *testing.T) {
 	r.typeKeys("/graph\r")
 	v := r.panel(t)
 	v.do(map[string]any{"Keys": "wait a little\r"})
-	v.until("the job", func() bool { return strings.Contains(v.state.Busy, "step 1") })
+	v.until("the job's command", v.shows("sleep 3")) // before that, ask mode would ask about it
 	v.do(map[string]any{"Run": "/mode ask"})
 	v.until("the mode, at once", func() bool { return v.state.Mode == "ask" && v.state.Busy != "" })
 	v.do(map[string]any{"Run": "/scope *.acme.test b.test"})
