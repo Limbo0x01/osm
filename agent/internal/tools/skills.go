@@ -13,6 +13,9 @@ import (
 // target's text). Desc is its first line, or the description: field of a front matter block.
 type Skill struct{ Name, Desc, Dir string }
 
+// installRE: a playbook's section on installing programs, up to the next one.
+var installRE = regexp.MustCompile(`(?s)## Prerequisites\n.*?(\n## )`)
+
 var skillName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 // Skills lists the playbooks in dir, sorted by name.
@@ -101,8 +104,14 @@ func (t *Tools) playbook(name string) (string, bool) {
 			if i := strings.Index(whole, "\n---"); strings.HasPrefix(whole, "---\n") && i > 0 { // the front matter is for the list
 				whole = strings.TrimLeft(whole[i+4:], "-\n")
 			}
+			kit := ""
+			if t.Extra.Kit != nil {
+				if kit = t.Extra.Kit(name); kit != "" { // its own list says how to install programs, which can't be done from here
+					whole, kit = installRE.ReplaceAllString(whole, "$1"), kit+"\n\n"
+				}
+			}
 			text := []rune(mermaid.ReplaceAllString(whole, ""))
-			out := fmt.Sprintf("playbook %s (its folder, read-only in the box: %s):\n%s", name, s.Dir, string(text[:min(len(text), 4000)]))
+			out := fmt.Sprintf("playbook %s (its folder, read-only in the box: %s):\n%s%s", name, s.Dir, kit, string(text[:min(len(text), 4000)]))
 			if len(text) > 4000 { // long playbooks: the start here, the rest on request
 				out += fmt.Sprintf("\n… (the first 4000 of %d chars; read %s for the rest)", len(text), filepath.Join(s.Dir, "SKILL.md"))
 				var more []string

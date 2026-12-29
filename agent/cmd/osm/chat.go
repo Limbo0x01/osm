@@ -88,11 +88,11 @@ var commands = []term.Item{
 	{Label: "/checkpoint", Detail: "save a copy of the work folder"},
 	{Label: "/undo", Detail: "[list | N]  put the work folder back as at a checkpoint"},
 	{Label: "/hooks", Detail: "your scripts that check or log tool calls (config.json)"},
-	{Label: "/rules", Detail: "[header NAME: VALUE | rate N | note TEXT | onebug | done HOST BUG | callback ADDRESS | clear]  what the program asks: header, requests a second, rule in words, where targets can call back"},
+	{Label: "/rules", Detail: "[header NAME: VALUE | rate N | note TEXT | onebug | guess | done HOST BUG | callback ADDRESS | clear]  what the program asks: header, requests a second, rule in words, callbacks"},
 	{Label: "/caido", Detail: "[connect | scope | off]  your Caido proxy: the agent reads your history there, its requests show up in it"},
 	{Label: "/mcp", Detail: "[add rea | add NAME URL|COMMAND]  MCP servers (REA, Burp, IDA, ...)"},
 	{Label: "/tools", Detail: "the programs and tools the agent can use: installed, missing, version"},
-	{Label: "/install-tools", Detail: "[all | NAME...]  install what recon needs and you don't have (all: every program in /tools; in a terminal: osm -install-tools)"},
+	{Label: "/install-tools", Detail: "[all | ctf | NAME... | exploitdb [FOLDER]]  install what recon misses (all, ctf: the others in /tools; exploitdb: public exploits)"},
 	{Label: "/update-tools", Detail: "bring those programs to their newest version (in a terminal: osm -update-tools)"},
 	{Label: "/update", Detail: "install the newest version of osm (in a terminal: osm -update)"},
 	{Label: "/help", Detail: "list the commands"},
@@ -281,7 +281,8 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	}
 	c := &chat{o: o, cfg: cfg, scr: term.NewScreen(out, o.Color), keys: make(chan term.Key, 64),
 		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10, goalMax: goalRounds, asked: map[string]bool{},
-		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Skills: filepath.Join(o.Home, ".osm", "skills"), Lessons: filepath.Join(o.Home, ".osm", "lessons"), Knowledge: filepath.Join(o.Home, ".osm", "knowledge"),
+		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Kit: func(book string) string { return kit(o.Home, book) }, Skills: filepath.Join(o.Home, ".osm", "skills"), Lessons: filepath.Join(o.Home, ".osm", "lessons"), Knowledge: filepath.Join(o.Home, ".osm", "knowledge"),
+			CVEDeck: tools.CVEDeck(o.Home), ExploitDB: filepath.Join(o.Home, ".osm", exploitDB),
 			MCP: cfg.MCP, ReconDir: reconDir(o.Home), ReconBase: os.Getenv("OSM_RECON_BASE"), Caido: openCaido(cfg, o.CfgPath)}}
 	c.useTarget()
 	c.extra.OnDone, c.extra.OnAbout = saveDone(o.CfgPath), saveAbout(o.CfgPath)
@@ -1524,10 +1525,10 @@ func (c *chat) begin(task string) error {
 		os.WriteFile(filepath.Join(runDir, "resumed-from"), []byte(c.from), 0o600)
 	}
 	c.eng = &loop.Engine{
-		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: spill, Hide: hidden(c.o.Home), Show: append(shown(c.o.Home, hidden(c.o.Home)), c.extra.Skills, c.extra.Lessons), Env: jailEnv(c.o.Home), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow, Watch: al.Watch, Extra: c.extra},
+		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: spill, Hide: hidden(c.o.Home), Scratch: scratch(c.o.Home), Show: append(shown(c.o.Home, hidden(c.o.Home)), c.extra.Skills, c.extra.Lessons), Env: jailEnv(c.o.Home), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow, Watch: al.Watch, Extra: c.extra},
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
 		Audit: al,
-		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: jobCalls, MaxTokens: 100000},
+		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: jobCalls, MaxTokens: 100000, Lists: func() string { return wordLists(c.o.Home) }},
 		Hooks: c.cfg.Hooks,
 		Cfg:   loop.Config{Attempts: 1, Log: c.render, Delegate: true, Live: c.startLive, Agents: tools.Agents(c.agentDir()), Inbox: c.takeAdded},
 	}

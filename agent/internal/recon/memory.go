@@ -293,7 +293,7 @@ func (m *Map) merge(o *Map) {
 		}
 	}
 	key := func(l *Lead) string {
-		if l.Do == "judge" {
+		if l.Do == "judge" || l.Do == "cve" {
 			return l.Do + "\x00" + l.About + "\x00" + l.Why
 		}
 		return l.Do + "\x00" + l.About

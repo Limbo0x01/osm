@@ -247,6 +247,14 @@ func TestHTTPToolOnlyWithNetwork(t *testing.T) {
 	}
 }
 
+// The model hears of the time limit before a command runs into it.
+func TestSchemaNamesTheTimeLimit(t *testing.T) {
+	s := (&Tools{Box: Box{Dir: "/chal", Net: true, Timeout: 90 * time.Second}}).Schema()
+	if !json.Valid(s) || !strings.Contains(string(s), "killed after 90 s") {
+		t.Fatalf("%s", s)
+	}
+}
+
 // liveBuf records what Box.Run streams, and when it was opened and closed.
 type liveBuf struct {
 	b              strings.Builder

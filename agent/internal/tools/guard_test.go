@@ -22,6 +22,7 @@ func guarded(t *testing.T, h http.HandlerFunc) (*Tools, string, *atomic.Int32) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { n.Add(1); h(w, r) }))
 	t.Cleanup(srv.Close)
 	tl := newTools(t, true)
+	tl.Scope, _ = scope.Parse("127.0.0.1,192.0.2.1") // with another's server in it osm is as careful as there; an address, because a name would ask the real DNS
 	tl.Extra = &Extra{Accounts: map[string]Account{"bob": {Headers: map[string]string{"Cookie": "sid=12345678"}, Private: []string{"bob@private.test"}}}}
 	return tl, srv.URL, n
 }
@@ -126,6 +127,27 @@ func TestALabMayTryLogins(t *testing.T) {
 	}
 }
 
+// And what it creates there hurts nobody; what empties or deletes still waits for somebody to ask.
+func TestALabMayCreate(t *testing.T) {
+	t.Parallel()
+	tl, u, n := guarded(t, func(w http.ResponseWriter, r *http.Request) {})
+	send := func() (sent int32) {
+		before := n.Load()
+		for _, p := range []string{"/create_post", "/posts/create", "/createdb", "/create-tables", "/posts/delete/1?from=/create"} {
+			call(tl, "http_request", map[string]string{"method": "POST", "url": u + p, "body": "a=1"})
+			call(tl, "run_shell", map[string]string{"command": "curl -s -d a=1 " + u + p})
+		}
+		return n.Load() - before
+	}
+	if got := send(); got != 0 {
+		t.Errorf("outside a lab %d were sent", got)
+	}
+	tl.Extra.Lab = true
+	if got := send(); got != 4 {
+		t.Errorf("in a lab %d were sent, want 4", got)
+	}
+}
+
 // A program may want testing of an application to end at its first bug: also after the user wrote again, and next time.
 func TestOneBugEndsTheApplication(t *testing.T) {
 	t.Parallel()
@@ -190,7 +212,7 @@ func TestLookAsksForNoWholeList(t *testing.T) {
 		}
 		fmt.Fprint(w, `[{"email":"stranger@private.test"}]`)
 	})
-	tl.Plan, tl.Extra = true, &Extra{Look: true}
+	tl.Plan, tl.Extra = true, &Extra{Look: true, Guess: true}
 	out := call(tl, "request_as", map[string]string{"account": "anonymous", "method": "GET", "url": u + "/api/{common}"}).Out
 	if gets.Load() != 0 || !strings.Contains(out, "/api/users/all  anonymous 200") || !strings.Contains(out, "only headers") || strings.Contains(out, "stranger@") {
 		t.Errorf("%d GETs\n%s", gets.Load(), out)
@@ -314,6 +336,49 @@ func TestAnAddressThatNeverAnsweredIsNotABlock(t *testing.T) {
 	}
 	if get(tl, u+"/"); tl.stopped(u) {
 		t.Error("the app itself is stopped")
+	}
+}
+
+// A start page that was refused from the beginning says nothing about the rest of the server, however often osm asks. 429 always counts.
+func TestAStartPageThatNeverWorkedIsNoBlock(t *testing.T) {
+	t.Parallel()
+	for code, want := range map[int]bool{403: false, 503: false, 429: true} {
+		tl, u, _ := guarded(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code) })
+		stopped, answered := false, map[string]bool{}
+		for range refusals + 1 {
+			stopped = stopped || tl.shutOut(context.Background(), hostKey(u), u+"/", answered) != "" || len(tl.Stopped()) > 0
+		}
+		if stopped != want {
+			t.Errorf("%d: stopped %v: %v", code, stopped, tl.Stopped())
+		}
+	}
+}
+
+// A server on this machine that ends has ended: a script's own listener, say. Nobody shut osm out.
+func TestAServerHereThatEndsIsNoBlock(t *testing.T) {
+	t.Parallel()
+	tl, u, _ := guarded(t, func(http.ResponseWriter, *http.Request) {})
+	own := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	key, answered := strings.TrimPrefix(own.URL, "http://"), map[string]bool{}
+	for range 2 { // while it runs, and after
+		if why := tl.shutOut(context.Background(), key, own.URL+"/", answered); why != "" {
+			t.Error(why)
+		}
+		own.Close()
+	}
+	if !answered[key] {
+		t.Error("it never answered")
+	}
+	for range refusals + 1 {
+		get(tl, own.URL+"/")
+	}
+	if get(tl, u+"/"); len(tl.Stopped()) > 0 {
+		t.Errorf("stopped: %v", tl.Stopped())
+	}
+	for host, want := range map[string]bool{"127.0.0.1:4455": false, "localhost:80": false, "[::1]:8080": false, "192.0.2.1:80": true, "shop.test": true} {
+		if blockLike(host, "") != want || !blockLike(host, "403") {
+			t.Errorf("%s: not %v", host, want)
+		}
 	}
 }
 
