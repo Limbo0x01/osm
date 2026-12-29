@@ -818,7 +818,7 @@ Run `/doctor` first. It checks the model server, the key, the sandbox, the kill 
 |---|---|
 | `osm: command not found` | run `./setup.sh` in `osm/agent` again and read its last lines: it says if something stopped it, and puts osm on your `PATH` |
 | `the bubblewrap jail is not usable` | run `agent/setup.sh`. On Debian with `kernel.unprivileged_userns_clone=0`: `sudo sysctl kernel.unprivileged_userns_clone=1` |
-| `network sandbox: …` | run `agent/setup.sh` again: jobs with a target need `passt` and `nftables`, and a network connection |
+| `network sandbox: …` | run `agent/setup.sh` again: jobs with a target need `passt` and `nftables`, and a network connection. On some Ubuntu-based systems an AppArmor profile (`bwrap-userns-restrict-patched`) strips the capability the sandbox needs to load its firewall rules; `setup.sh` disables that one profile |
 | `blocked by scope: … is not an allowed target` | if you may test that host, add it with `/scope` (list the old ones too: it replaces the list) |
 | `Could not resolve host` or `No route to host` in a command | the host isn't in the scope: see [Scope and network](#scope-and-network) |
 | the agent says it has no network | name the target in your message, by URL, host or address |

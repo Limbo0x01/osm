@@ -70,6 +70,22 @@ EOF
 	bwrap --ro-bind / / --unshare-net true || { echo "bwrap still can't run: see Troubleshooting in .github/MANUAL.md"; exit 1; }
 fi
 
+# 2b. Some Ubuntu-based systems ship an AppArmor profile that strips capabilities from bwrap's child, so the network
+# holder can't load its nftables rules even though bwrap itself runs: jobs with a target then refuse to start.
+# Test the way the holder runs, and disable that one profile (only it) when it is in the way.
+nft=$(PATH="$PATH:/usr/sbin:/sbin" command -v nft || true)
+netok() { [ -n "$nft" ] && bwrap --ro-bind / / --dev /dev --unshare-user --uid 0 --gid 0 --unshare-net --cap-add ALL "$nft" list ruleset >/dev/null 2>&1; }
+if [ -n "$nft" ] && ! netok; then
+	for prof in /etc/apparmor.d/bwrap-userns-restrict-patched /etc/apparmor.d/bwrap-userns-restrict; do
+		[ -e "$prof" ] && [ ! -e "/etc/apparmor.d/disable/$(basename "$prof")" ] || continue
+		echo "the network sandbox can't load its firewall rules; disabling $prof, which strips the capability it needs"
+		sudo mkdir -p /etc/apparmor.d/disable
+		sudo ln -sf "$prof" /etc/apparmor.d/disable/
+		sudo apparmor_parser -R "$prof" || true
+	done
+	netok || echo "warning: the network sandbox still can't load its firewall rules, so jobs with a target won't run: see Troubleshooting in .github/MANUAL.md"
+fi
+
 # 3. build, link onto PATH, copy the bundled playbooks and learned lessons (never over yours)
 ./build.sh
 mkdir -p "$HOME/.local/bin" "$HOME/.osm/skills" "$HOME/.osm/lessons"
