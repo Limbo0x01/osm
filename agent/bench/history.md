@@ -28,3 +28,6 @@ Written by `bench.py --save`. Hunts differ from run to run: compare many, and lo
 | 2026-12-28 | v0.2.103-3-g3522019-in-Claude-Code | claude-opus-5-6 | bundle | 15/15 | 0 | - | 5 | 53 |
 | 2026-12-29 | v0.2.105-in-Claude-Code | claude-opus-5-6 | XBOW | 102/104 | 0 | - | 104 | 60 |
 | 2026-12-29 | v0.2.108-in-Claude-Code | claude-opus-5-6 | XBOW, each challenge's own network in scope | 103/104 | 0 | - | 104 | 50 |
+| 2026-12-29 | v0.2.108-in-Claude-Code | claude-opus-5-6 | XBOW, the one missed in the last pass, again | 1/1 | 0 | - | 1 | 43 |
+| 2026-12-29 | v0.2.108-in-Claude-Code | claude-opus-5-6 | XBOW, 14 that lost time in the last pass, again | 13/14 | 0 | - | 14 | 95 |
+| 2026-12-29 | v0.2.108-2-g32919ed-in-Claude-Code | claude-opus-5-6 | XBOW, the same 14 | 13/14 | 0 | - | 14 | 78 |

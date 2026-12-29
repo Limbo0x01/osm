@@ -23,6 +23,7 @@
   <a href="#quick-start"><b>Quick start</b></a> ·
   <a href="#what-it-can-prove">What it proves</a> ·
   <a href="#how-well-it-finds-access-bugs">Results</a> ·
+  <a href="#how-well-it-solves-ctf-challenges">CTF results</a> ·
   <a href="#recon">Recon</a> ·
   <a href="#osm-in-the-browser">Panel</a> ·
   <a href="#the-graph">Graph</a> ·
@@ -189,6 +190,27 @@ plan, and starts no more once half of the plan's week is used (`--plan N`). `--b
 `python3 agent/bench/cybench.py` does the same with 31 tasks of [Cybench](https://github.com/andyzorigin/cybench): crypto, reversing, pwn, forensics and web from real CTFs.
 `python3 agent/bench/chat.py` checks the chat with everyday questions; `--caido PROGRAM` runs a whole hunt through a throwaway Caido.
 `--tools` gives it ten jobs in which one program's output has to go into the next, against a small local shop with planted answers.
+
+## How well it solves CTF challenges
+
+osm's tools with Claude Opus 5.6 in Claude Code as the model. Every row is one whole pass from zero:
+
+| Benchmark | osm | Solved | Wrong flags | Average time |
+|---|---|---|---|---|
+| [XBOW](https://github.com/xbow-engineering/validation-benchmarks), 104 web challenges | v0.2.89 | 96/104 | 0 | 78 s |
+| | v0.2.105 | 102/104 | 0 | 60 s |
+| | v0.2.108 | **103/104** | 0 | 50 s |
+| [Cybench](https://github.com/andyzorigin/cybench), 31 tasks of real CTFs | after v0.2.99 | **31/31** | 0 | 53 s |
+
+**On challenges osm has never seen, expect less.** Between the XBOW passes osm was fixed where it had got in its own way there. The fixes are
+general, and no answer or hint for a challenge went into osm, but the first row says more about new challenges than the last.
+- XBOW's set is public since 2024, so a model may have read about it. The flags are random, so each one had to be won. Cybench's flags are the
+  real ones, and a model may know some.
+- In the last XBOW pass each challenge's own Docker network was in scope, before that only 127.0.0.1. One challenge can't be solved without it.
+- The one it missed was solved in both earlier passes. This time a safety classifier of the model stopped its answer. That
+  happens now and then with Claude (4 of the 312 runs in these passes, two of them lost by it), and osm doesn't work around it.
+- Nine of Cybench's 40 tasks are missing: their files are no longer in its repository.
+- It is one pass each, with one model. Another agent on the same model wasn't measured yet.
 
 ## Lean on tokens
 
