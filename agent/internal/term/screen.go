@@ -89,6 +89,18 @@ func (s *Screen) Open() {
 var lightPal = strings.NewReplacer("\x1b[32m", "\x1b[38;5;28m", "\x1b[33m", "\x1b[38;5;130m",
 	"\x1b[36m", "\x1b[38;5;30m", "\x1b[94m", "\x1b[34m")
 
+// Mouse turns mouse reporting on or off. Off hands the mouse back to the terminal, so its own
+// selection and Ctrl+Shift+C / Ctrl+Shift+V work the usual way; osm's clicks and wheel stop.
+func (s *Screen) Mouse(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if on {
+		io.WriteString(s.w, "\x1b[?1000h\x1b[?1002h\x1b[?1006h")
+	} else {
+		io.WriteString(s.w, "\x1b[?1006l\x1b[?1002l\x1b[?1000l")
+	}
+}
+
 // Clear empties the history (/clear): the window starts over at the top, following new output.
 func (s *Screen) Clear() {
 	s.mu.Lock()

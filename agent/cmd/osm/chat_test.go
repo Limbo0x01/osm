@@ -917,6 +917,24 @@ func TestStoppedRequestIsMarked(t *testing.T) {
 	}
 }
 
+// Text highlighted earlier doesn't keep Ctrl+C from stopping the job.
+func TestCtrlCStopsWithTextHighlighted(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	t.Setenv("DISPLAY", "") // the drag copies: not to the real clipboard
+	t.Setenv("WAYLAND_DISPLAY", "")
+	r := newChat(t, "", reply("", "sleep 8"))
+	r.start()
+	r.typeKeys("count slowly\r")
+	r.waitFor(t, "esc to interrupt")
+	r.typeKeys("\x1b[<0;2;1M", "\x1b[<32;6;1M", "\x1b[<0;6;1m")
+	r.waitFor(t, "copied")
+	r.typeKeys("\x03")
+	r.waitFor(t, "stopped")
+	r.exit(t)
+}
+
 func TestResizeRedraws(t *testing.T) {
 	r := newChat(t, "")
 	resize := make(chan struct{}, 1)
@@ -2251,6 +2269,50 @@ func TestWordsAndCallsAreToldApart(t *testing.T) {
 	}
 }
 
+// Letting go of a drag copies the highlighted text at once, no right click needed.
+func TestDragEndCopiesSelection(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // no clipboard tool: the real clipboard is not touched
+	var buf bytes.Buffer
+	scr := term.NewScreen(&buf, false)
+	scr.Width, scr.Height = func() int { return 40 }, func() int { return 10 }
+	scr.Print("result: found it")
+	scr.Bottom([]string{"> "}, 2)
+	c := &chat{o: chatOpts{Home: t.TempDir()}, scr: scr, dragging: true}
+	scr.Select(term.Pos{Line: 0, Col: 8}, term.Pos{Line: 0, Col: 12})
+	c.release(13, 1)
+	if c.lastYank.Text != "found" || !strings.Contains(c.notice, "copied") {
+		t.Fatalf("drag end: yank %q notice %q", c.lastYank.Text, c.notice)
+	}
+	if _, _, ok := scr.Selection(); !ok {
+		t.Fatal("highlight cleared by the drag copy; Ctrl+C needs it")
+	}
+	if !c.copySelection() || c.lastYank.Text != "found" { // Ctrl+C copies the highlight
+		t.Fatalf("copySelection: yank %q", c.lastYank.Text)
+	}
+	if c.copySelection() {
+		t.Fatal("copySelection with nothing highlighted")
+	}
+}
+
+// Ctrl+T hands the mouse to the terminal (its selection, Ctrl+Shift+C/V) and takes it back.
+func TestToggleMouse(t *testing.T) {
+	var buf bytes.Buffer
+	scr := term.NewScreen(&buf, false)
+	c := &chat{scr: scr}
+	c.toggleMouse()
+	if !c.mouseOff || !strings.Contains(buf.String(), "\x1b[?1000l") || !strings.Contains(c.notice, "Ctrl+Shift+C") {
+		t.Fatalf("off: mouseOff %v out %q notice %q", c.mouseOff, buf.String(), c.notice)
+	}
+	buf.Reset()
+	c.toggleMouse()
+	if c.mouseOff || !strings.Contains(buf.String(), "\x1b[?1000h") {
+		t.Fatalf("on: mouseOff %v out %q", c.mouseOff, buf.String())
+	}
+	if got := new(term.Decoder).Feed([]byte{0x14}); len(got) != 1 || got[0].Code != term.CtrlT {
+		t.Fatalf("Ctrl+T decodes as %v", got)
+	}
+}
+
 // A click on a link opens it when the button goes up; a drag that starts on it selects its text.
 func TestClickOpensALink(t *testing.T) {
 	var buf bytes.Buffer
@@ -2261,6 +2323,7 @@ func TestClickOpensALink(t *testing.T) {
 	opened := ""
 	defer func(old func(string) error) { openBrowser = old }(openBrowser)
 	openBrowser = func(u string) error { opened = u; return nil }
+	t.Setenv("PATH", t.TempDir()) // the drag copies: not to the real clipboard
 	c := &chat{o: chatOpts{Home: t.TempDir()}, scr: scr}
 	c.clickView(7, 1)
 	c.dragTo(12, 1)

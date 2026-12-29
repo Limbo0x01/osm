@@ -247,6 +247,7 @@ type chat struct {
 	sel       int        // index into views; -1 = none yet
 	anchor    term.Pos   // where the left button went down (a drag selects from here)
 	dragging  bool
+	mouseOff  bool       // Ctrl+T: the terminal owns the mouse (its selection, Ctrl+Shift+C/V)
 	notice    string     // the last copy's note, on the status line until the next key
 	wishedFor string     // the task that the graph has put on the input line: another one may replace it
 	askLine   int        // the pending question's button line in the history (its buttons take clicks)
@@ -409,7 +410,9 @@ func (c *chat) prompt() (text string, ok bool) {
 		case k.Code == term.CtrlD && c.line.Text() == "":
 			return "", false
 		case k.Code == term.CtrlC:
-			if c.line.Text() != "" {
+			if c.copySelection() {
+				// copied the highlighted text; Ctrl+C keeps its usual meaning otherwise
+			} else if c.line.Text() != "" {
 				c.line.Set("")
 			} else if armed {
 				return "", false
@@ -441,6 +444,14 @@ func (c *chat) prompt() (text string, ok bool) {
 			c.notice = "" // the copy note lasts until the next key or click
 		}
 		switch k.Code { // tool-view navigation: not text keys, never reach the input line
+		case term.CtrlT:
+			c.toggleMouse()
+			c.drawPrompt()
+			continue
+		case term.CtrlV:
+			c.paste()
+			c.drawPrompt()
+			continue
 		case term.CtrlF:
 			c.find()
 			c.drawPrompt()
@@ -1236,7 +1247,8 @@ func (c *chat) help(name string) {
 			"  the agent can hand a sub-task to a helper with its own context, e.g. \"have a helper enumerate the subdomains\"\n"+
 			"  Alt+Enter or \\ then Enter: new line · Esc or Ctrl-C stops a job · Up/Down: history\n"+
 			"  Ctrl+F: search the conversation · Alt+Up/Down: your previous/next message\n"+
-			"  click a link to open it in your browser · click ● to open a tool's output, right click ● copies all of it · drag to select, right click copies; else it pastes")
+			"  click a link to open it in your browser · click ● to open a tool's output, right click ● copies all of it\n"+
+			"  drag to select: letting go copies · Ctrl+V or right click pastes · Ctrl+T: terminal selection")
 	}
 }
 
@@ -1632,6 +1644,8 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 				c.stopKey = map[bool]string{true: "Ctrl-C", false: "Esc"}[k.Code == term.CtrlC]
 				c.decide(false)
 				cancel()
+			case k.Code == term.CtrlV:
+				c.paste()
 			case k.Code == term.Wish || k.Code == term.Start:
 				if c.wished(k) { // next, when this task is done
 					c.queued, c.notice = true, ""
@@ -1650,6 +1664,8 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 				c.answerWith(c.buttonAt(k.X, k.Y))
 			case c.answer != nil && !isMouse(k.Code):
 				// other keys don't reach the input line while a call waits (clicks, copies and scrolling do)
+			case k.Code == term.CtrlT:
+				c.toggleMouse()
 			case k.Code == term.CtrlO:
 				c.toggleView(-1)
 			case k.Code == term.CtrlB:
@@ -2483,13 +2499,17 @@ func (c *chat) clickView(x, y int) {
 	c.anchor, c.dragging = p, true
 }
 
-// release: the left button goes up. Where it went down, without a drag, that was a click: on a link it opens the
-// link. Not on the press, or a link could not be selected by dragging over it.
+// release: the left button goes up. After a drag it copies the highlighted text, which stays highlighted. Without one
+// it was a click: on a link it opens the link. Not on the press, or a link could not be selected by dragging over it.
 func (c *chat) release(x, y int) {
 	was := c.dragging
 	c.dragging = false
 	p, ok := c.scr.At(x, y)
-	if _, _, sel := c.scr.Selection(); !was || sel || !ok || p != c.anchor {
+	if _, _, sel := c.scr.Selection(); was && sel {
+		c.copied(c.scr.Yank(), "")
+		return
+	}
+	if !was || !ok || p != c.anchor {
 		return
 	}
 	if url := c.scr.LinkAt(x, y); url == "" {
@@ -2540,6 +2560,31 @@ func (c *chat) dragTo(x, y int) {
 	if p, ok := c.scr.At(x, y); ok {
 		c.scr.Select(c.anchor, p)
 	}
+}
+
+// toggleMouse hands the mouse to the terminal or takes it back (Ctrl+T). With the terminal
+// owning it, selecting and Ctrl+Shift+C / Ctrl+Shift+V behave as in any terminal; osm's own
+// clicks, wheel scrolling and drag-copy pause until Ctrl+T again.
+func (c *chat) toggleMouse() {
+	c.mouseOff = !c.mouseOff
+	c.scr.Mouse(!c.mouseOff)
+	if c.mouseOff {
+		c.notice = "terminal mouse: drag to select, Ctrl+Shift+C copies · Ctrl+T back"
+	} else {
+		c.notice = "osm mouse: click, wheel and drag-copy are back"
+	}
+}
+
+// copySelection copies the highlighted text and clears the highlight; false when nothing is highlighted, so Ctrl+C
+// at the input line falls through to its usual meaning. While a job runs Ctrl+C only ever stops it: a highlight
+// stays for as long as nobody clicks, and letting go of the mouse has copied it already.
+func (c *chat) copySelection() bool {
+	if _, _, ok := c.scr.Selection(); !ok {
+		return false
+	}
+	c.copied(c.scr.Yank(), "")
+	c.scr.ClearSelection()
+	return true
 }
 
 // scroll moves the window: the wheel 3 rows a notch, PageUp/PageDown 10.

@@ -34,6 +34,8 @@ const (
 	CtrlU
 	CtrlW
 	CtrlF   // search the conversation
+	CtrlT   // toggle mouse reporting: off = the terminal's own selection (Ctrl+Shift+C/V)
+	CtrlV   // paste the clipboard into the input line
 	MsgUp   // Alt+Up or Ctrl+Up: to your previous message
 	MsgDn   // Alt+Down or Ctrl+Down: to your next message
 	LightBg // the terminal answered Open's query: its background is light (Screen.Light)
@@ -70,7 +72,7 @@ var ss3 = map[byte]Code{'A': Up, 'B': Down, 'C': Right, 'D': Left, 'H': Home, 'F
 
 var ctrl = map[byte]Code{'\r': Enter, '\n': Enter, 0x7f: Backspace, 0x08: Backspace, '\t': Tab,
 	0x01: CtrlA, 0x02: CtrlB, 0x03: CtrlC, 0x04: CtrlD, 0x05: CtrlE, 0x0e: CtrlN, 0x0f: CtrlO,
-	0x15: CtrlU, 0x17: CtrlW, 0x06: CtrlF}
+	0x15: CtrlU, 0x17: CtrlW, 0x06: CtrlF, 0x14: CtrlT, 0x16: CtrlV}
 
 // Decoder turns terminal input into keys. Escape sequences, UTF-8 runes and pastes may arrive split over several
 // reads, so it carries the unfinished part over to the next Feed.
