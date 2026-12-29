@@ -468,3 +468,68 @@ func TestRestartedServerIsWaitedFor(t *testing.T) {
 		t.Fatalf("never up: %v after %v", err, time.Since(start))
 	}
 }
+
+// Gemini 3 signs every function call (extra_content.google.thought_signature) and refuses the
+// next request if the signature is not echoed back verbatim. Other providers get no such field.
+func TestGeminiThoughtSignatureRoundTrips(t *testing.T) {
+	const sig = `{"google":{"thought_signature":"sig-abc123"}}`
+	reply := strings.Replace(toolReply, `"arguments":"{\"command\":\"ls\"}"}}`,
+		`"arguments":"{\"command\":\"ls\"}"},"extra_content":`+sig+`}`, 1)
+	var bodies []string
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(strings.NewReader(reply))}, nil
+	})
+	c := &Client{URL: "https://generativelanguage.googleapis.com/v1beta/openai", Key: "k",
+		Model: "models/gemini-3.5-flash-lite", HTTP: &http.Client{Transport: transport}}
+	rep, err := c.Chat(context.Background(), []Msg{{Role: "user", Content: "ls"}}, tools, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(rep.Msg.ToolCalls[0].ExtraContent); got != sig {
+		t.Fatalf("signature dropped from the reply: %q", got)
+	}
+	hist := []Msg{{Role: "user", Content: "ls"}, rep.Msg,
+		{Role: "tool", ToolCallID: "c1", Content: "file.txt"}}
+	if _, err := c.Chat(context.Background(), hist, tools, params); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(bodies[1], `"extra_content":`+sig) {
+		t.Fatalf("signature not echoed back to Gemini: %s", bodies[1])
+	}
+	c.URL = "https://api.openai.com/v1" // switching provider: the Google field stays behind
+	if _, err := c.Chat(context.Background(), hist, tools, params); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(bodies[2], "extra_content") || strings.Contains(bodies[2], "sig-abc123") {
+		t.Fatalf("extra_content sent to a non-Google provider: %s", bodies[2])
+	}
+	if len(hist[1].ToolCalls[0].ExtraContent) == 0 {
+		t.Fatal("the caller's history was modified")
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The signature also survives streaming, where it may arrive in a later chunk than the call.
+func TestStreamKeepsThoughtSignature(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"run_shell\",\"arguments\":\"{}\"}}]}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"extra_content\":{\"google\":{\"thought_signature\":\"sig-stream\"}}}]},\"finish_reason\":\"tool_calls\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	c := &Client{URL: srv.URL, Stream: func(bool, string) {}}
+	rep, err := c.Chat(context.Background(), []Msg{{Role: "user", Content: "x"}}, tools, Params{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(rep.Msg.ToolCalls[0].ExtraContent); !strings.Contains(got, "sig-stream") {
+		t.Fatalf("streamed signature dropped: %q", got)
+	}
+}
