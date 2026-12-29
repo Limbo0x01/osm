@@ -31,8 +31,8 @@ once before you trust a green test run.
 - **Add tests.** New logic gets a test. A bug fix gets a test that fails without the fix. UI changes need a live
   check, such as a tmux capture or a screenshot. Check them at 80 columns and at 140 or more (where the side
   panel appears), on a dark and a light background.
-- **Keep the docs in step.** If commands, setup or safety behavior change, update `.github/README.md` and
-  `agent/setup.sh` in the same PR.
+- **Keep the docs in step.** If commands, setup or safety behavior change, update `.github/MANUAL.md` and
+  `agent/setup.sh` in the same PR. The README stays short: setup, results, what osm looks like, safety.
 - **Treat safety-critical code with extra care.** That's the sandbox (`internal/tools`), scope and proof
   (`internal/scope`, `internal/evidence`), the masking of secrets in lessons (`internal/lessons`), the audit log
   and config file permissions. A change there needs tests and a Maintainer's review. Never weaken them without an
@@ -64,7 +64,7 @@ once before you trust a green test run.
 | Learning | `agent/internal/lessons`, `agent/lessons` | lessons from proven wins. Secret masking is **safety-critical** |
 | Playbooks | `agent/skills` | one folder per bug or CTF class |
 | Evaluation and research | `ctf/`, `agent/RESEARCH_landscape.md`, `agent/PLAN.md` | benchmarks, experiments, plans. The challenge sets aren't in the repo |
-| Setup, build, docs | `agent/setup.sh`, `agent/build.sh`, `.github/README.md` | install path and user docs |
+| Setup, build, docs | `agent/setup.sh`, `agent/build.sh`, `.github/README.md`, `.github/MANUAL.md` | install path and user docs |
 
 ### Playbooks
 
@@ -107,4 +107,4 @@ Playbooks adapted from other projects keep their own notices in `agent/skills/LI
 
 ## Also read
 
-[Code of conduct](CODE_OF_CONDUCT.md) · [Security policy](SECURITY.md) · [README](README.md)
+[Code of conduct](CODE_OF_CONDUCT.md) · [Security policy](SECURITY.md) · [README](README.md) · [Manual](MANUAL.md)
