@@ -14,6 +14,7 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -37,6 +38,10 @@ type ToolCall struct {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"` // a JSON object as a string (OpenAI format)
 	} `json:"function"`
+	// ExtraContent is a provider extension that must be echoed back verbatim with the call.
+	// Gemini 3's OpenAI-compatible endpoint puts its thought_signature here
+	// (extra_content.google.thought_signature) and rejects the next request without it.
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 // Efforts, weakest to strongest. "off" is no reasoning; the rest scale the
@@ -160,18 +165,32 @@ func (c *Client) dropped(ctx context.Context, err error) error {
 	return again{err, -1}
 }
 
+// googleEndpoint: a Google-hosted OpenAI-compatible endpoint (Gemini API or Vertex AI).
+// Only those get a tool call's extra_content back: it carries Gemini's thought_signature,
+// and strict providers reject fields they don't know.
+func (c *Client) googleEndpoint() bool {
+	u, err := url.Parse(c.URL)
+	return err == nil && (u.Hostname() == "googleapis.com" || strings.HasSuffix(u.Hostname(), ".googleapis.com"))
+}
+
 func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p Params) (Reply, error) {
-	if c.Key != "" { // hosted APIs reject or bill thinking sent back (DeepSeek-style); a copy, the caller keeps it
-		msgs = slices.Clone(msgs)
-		for i := range msgs {
+	msgs = slices.Clone(msgs) // a copy: the caller keeps its history as it was
+	for i := range msgs {
+		msgs[i].ToolCalls = slices.Clone(msgs[i].ToolCalls)
+		if c.Key != "" { // hosted APIs reject or bill thinking sent back (DeepSeek-style)
 			msgs[i].Reasoning, msgs[i].Content = "", c.mask(msgs[i].Content)
-			msgs[i].ToolCalls = slices.Clone(msgs[i].ToolCalls)
-			for j := range msgs[i].ToolCalls {
-				f := &msgs[i].ToolCalls[j].Function
-				if m := c.mask(f.Arguments); m != f.Arguments {
-					if f.Arguments = m; !json.Valid([]byte(m)) { // a cut private key takes the closing quote with it
-						f.Arguments = `{"masked":true}`
-					}
+		}
+		for j := range msgs[i].ToolCalls {
+			if !c.googleEndpoint() {
+				msgs[i].ToolCalls[j].ExtraContent = nil
+			}
+			if c.Key == "" {
+				continue
+			}
+			f := &msgs[i].ToolCalls[j].Function
+			if m := c.mask(f.Arguments); m != f.Arguments {
+				if f.Arguments = m; !json.Valid([]byte(m)) { // a cut private key takes the closing quote with it
+					f.Arguments = `{"masked":true}`
 				}
 			}
 		}
@@ -338,10 +357,11 @@ func (c *Client) readStream(r io.Reader) (Reply, error) {
 					Content   string `json:"content"`
 					Reasoning string `json:"reasoning_content"`
 					ToolCalls []struct {
-						Index    int    `json:"index"`
-						ID       string `json:"id"`
-						Type     string `json:"type"`
-						Function struct{ Name, Arguments string }
+						Index        int    `json:"index"`
+						ID           string `json:"id"`
+						Type         string `json:"type"`
+						Function     struct{ Name, Arguments string }
+						ExtraContent json.RawMessage `json:"extra_content"`
 					} `json:"tool_calls"`
 				} `json:"delta"`
 				Finish string `json:"finish_reason"`
@@ -391,6 +411,9 @@ func (c *Client) readStream(r io.Reader) (Reply, error) {
 				}
 				call.Function.Name += tc.Function.Name
 				call.Function.Arguments += tc.Function.Arguments
+				if len(tc.ExtraContent) > 0 { // Gemini's thought_signature, echoed back with the call
+					call.ExtraContent = tc.ExtraContent
+				}
 			}
 		}
 	}
