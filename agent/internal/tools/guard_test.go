@@ -339,6 +339,21 @@ func TestAnAddressThatNeverAnsweredIsNotABlock(t *testing.T) {
 	}
 }
 
+// A start page that was refused from the beginning says nothing about the rest of the server, however often osm asks. 429 always counts.
+func TestAStartPageThatNeverWorkedIsNoBlock(t *testing.T) {
+	t.Parallel()
+	for code, want := range map[int]bool{403: false, 503: false, 429: true} {
+		tl, u, _ := guarded(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code) })
+		stopped, answered := false, map[string]bool{}
+		for range refusals + 1 {
+			stopped = stopped || tl.shutOut(context.Background(), hostKey(u), u+"/", answered) != "" || len(tl.Stopped()) > 0
+		}
+		if stopped != want {
+			t.Errorf("%d: stopped %v: %v", code, stopped, tl.Stopped())
+		}
+	}
+}
+
 // A server on this machine that ends has ended: a script's own listener, say. Nobody shut osm out.
 func TestAServerHereThatEndsIsNoBlock(t *testing.T) {
 	t.Parallel()

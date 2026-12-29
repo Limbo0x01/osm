@@ -358,6 +358,8 @@ after a change. One entry it can't read, and the old scope stays.
 | `10.10.11.5`, `10.10.11.0/24` | an address, a network |
 | `app.acme.test *.acme.test 10.10.11.0/24` | all of them: spaces or commas between |
 
+The network of Docker containers on this computer, such as `172.18.0.0/16`, counts as this machine: a lab, with nobody else's data in it.
+
 Not accepted: URLs, ports. List each host a wildcard doesn't cover, including the ones the app needs, such as
 its login or API host; a redirect to a host that isn't listed goes nowhere.
 

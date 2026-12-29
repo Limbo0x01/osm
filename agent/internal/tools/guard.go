@@ -341,7 +341,8 @@ func (t *Tools) shutOut(ctx context.Context, key, page string, answered map[stri
 	ask := func(a Account, u string) bool { // true: refused
 		a, _ = t.current(a)
 		out, _ := t.request(ctx, a, "GET", u, "")
-		if st = status(out); known || st != "" { // no answer from what never answered: a port only the target can reach, say
+		// what never let osm in may be meant for others: a port that only the target reaches, a start page that everybody is refused
+		if st = status(out); known || st == "429" || st != "" && !blockLike(key, st) {
 			t.observe(ctx, a, "GET", u, "", out)
 		}
 		return ctx.Err() == nil && blockLike(key, st)
