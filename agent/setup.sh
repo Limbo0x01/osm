@@ -67,7 +67,7 @@ profile bwrap $bw flags=(unconfined) {
 EOF
 		sudo apparmor_parser -r /etc/apparmor.d/bwrap
 	fi
-	bwrap --ro-bind / / --unshare-net true || { echo "bwrap still can't run: see Troubleshooting in the README"; exit 1; }
+	bwrap --ro-bind / / --unshare-net true || { echo "bwrap still can't run: see Troubleshooting in .github/MANUAL.md"; exit 1; }
 fi
 
 # 3. build, link onto PATH, copy the bundled playbooks and learned lessons (never over yours)
