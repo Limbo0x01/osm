@@ -85,13 +85,13 @@ func newest(ctx context.Context, root, have string) (string, error) {
 	return tag, nil
 }
 
-// update moves the clone to tag and builds it, writing progress to w, and reports whether local work was kept.
+// update moves the clone to tag and builds it, writing progress to w, and reports whether changed files were kept.
 // Your own commits stay: the tag is merged into the branch you are on. Uncommitted changes are stashed for the
-// merge and put back after it. A conflict either way stops the update with your work intact: a merge conflict
-// aborts back to exactly where you were, and a stash that won't reapply stays in git stash for you to resolve.
-// ask: a terminal is there, so sudo may ask for a password.
+// merge and put back after it; untracked files are never moved, git refuses a merge that would overwrite one.
+// A conflict stops the update with your work intact: a merge conflict goes back to exactly where you were, and a
+// stash that won't reapply stays in git stash. ask: a terminal is there, so sudo may ask for a password.
 func update(ctx context.Context, root, tag string, w io.Writer, ask bool) (bool, error) {
-	run := func(dir, name string, args ...string) error {
+	run := func(ctx context.Context, ask bool, dir, name string, args ...string) error {
 		cmd := exec.CommandContext(ctx, name, args...)
 		if cmd.Dir = dir; ask {
 			cmd.Stdin = os.Stdin
@@ -101,38 +101,44 @@ func update(ctx context.Context, root, tag string, w io.Writer, ask bool) (bool,
 		cmd.Stdout, cmd.Stderr = w, w
 		return cmd.Run()
 	}
-	git := func(args ...string) error { return run(root, "git", args...) }
-	// restore puts the stashed changes back; on a conflict it leaves the tree clean and the stash kept,
-	// so the clone is never left half-merged.
-	restore := func() error {
-		if err := git("stash", "pop"); err != nil {
-			git("checkout", "HEAD", "--", ".")
-			return err
-		}
-		return nil
+	has := func(ref string) bool {
+		return exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "-q", "--verify", ref).Run() == nil
 	}
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "status", "--porcelain").Output()
+	if has("MERGE_HEAD") || has("REBASE_HEAD") || has("CHERRY_PICK_HEAD") { // setting that aside would lose where it stood
+		return false, fmt.Errorf("%s is in the middle of a merge, rebase or cherry-pick: finish that first", root)
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "status", "--porcelain", "--untracked-files=no").Output()
 	if err != nil {
 		return false, fmt.Errorf("%s isn't a git clone osm can update", root)
 	}
 	dirty := strings.TrimSpace(string(out)) != ""
-	if err := git("fetch", "origin", "refs/tags/"+tag+":refs/tags/"+tag); err != nil {
+	if err := run(ctx, ask, root, "git", "fetch", "origin", "refs/tags/"+tag+":refs/tags/"+tag); err != nil {
 		return false, fmt.Errorf("downloading %s: %w", tag, err)
 	}
+	// From here to the end of the merge nothing stops it, neither Esc nor Ctrl+C: halfway, your changes would be
+	// in git stash alone. It is all local and takes a moment.
+	git := func(args ...string) error { return run(context.WithoutCancel(ctx), false, root, "git", args...) }
+	restore := func() error {
+		err := git("stash", "pop")
+		if err != nil { // a conflict: the stash is kept, and the clone isn't left half-merged
+			git("checkout", "HEAD", "--", ".")
+		}
+		return err
+	}
 	if dirty {
-		if err := git("stash", "push", "--include-untracked", "-m", "osm update: local changes"); err != nil {
+		if err := git("stash", "push", "-m", "osm update: local changes"); err != nil {
 			return false, fmt.Errorf("setting your changes aside: %w; nothing was changed", err)
 		}
 	}
-	// A merge commit needs an identity; use yours when git has one.
-	ident := []string{"-c", "user.name=osm update", "-c", "user.email=osm@localhost"}
-	if exec.CommandContext(ctx, "git", "-C", root, "config", "user.email").Run() == nil {
-		ident = nil
+	// A merge commit needs an identity; use yours when git has one. Unsigned: nobody is there for a passphrase.
+	merge := []string{"merge", "--no-edit", "--no-gpg-sign", tag}
+	if exec.Command("git", "-C", root, "config", "user.email").Run() != nil {
+		merge = append([]string{"-c", "user.name=osm update", "-c", "user.email=osm@localhost"}, merge...)
 	}
-	if err := git(append(ident, "merge", "--no-edit", tag)...); err != nil {
+	if err := git(merge...); err != nil {
 		git("merge", "--abort")
-		if dirty {
-			restore()
+		if dirty && restore() != nil {
+			return true, fmt.Errorf("your changes conflict with %s; the uncommitted ones are kept in git stash in %s (git stash pop)", tag, root)
 		}
 		return false, fmt.Errorf("your changes conflict with %s; nothing was changed. Merge %s by hand in %s, then run /update again", tag, tag, root)
 	}
@@ -141,7 +147,7 @@ func update(ctx context.Context, root, tag string, w io.Writer, ask bool) (bool,
 			return true, fmt.Errorf("the code is %s now, but your changes conflict with it and are kept in git stash in %s: resolve them there (git stash pop), then run %s/agent/setup.sh", tag, root, root)
 		}
 	}
-	if err := run(filepath.Join(root, "agent"), "./setup.sh"); err != nil {
+	if err := run(ctx, ask, filepath.Join(root, "agent"), "./setup.sh"); err != nil {
 		return dirty, fmt.Errorf("the code is %s now but building it failed; run %s/agent/setup.sh in a terminal", tag, root)
 	}
 	return dirty, nil

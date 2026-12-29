@@ -272,7 +272,7 @@ adds `/etc/apparmor.d/bwrap`.
 
 To update: type `/update` in osm, or run `osm -update` in a terminal, then restart any osm that's open. When it opens, osm asks
 GitHub (your clone's `origin`) whether a newer release is out and tells you; `"noUpdateCheck": true` in `~/.osm/config.json`
-turns that off. An update adds new playbooks and keeps your edits: your own commits stay on your branch, uncommitted changes are set aside for the update and put back after it, and only a real conflict stops it, with your work intact.
+turns that off. An update adds new playbooks and keeps your edits: your own commits stay on your branch, uncommitted changes are set aside for a moment and put back, untracked files stay where they are, and only a real conflict stops it, with your work intact.
 If it needs to install a system package it must ask for your password: use `osm -update` then.
 The update also builds the graph. If `/graph` says that it isn't built, run `./setup.sh` in `osm/agent` once.
 From v0.2.42 or older, update once by hand: `git pull && ./setup.sh` in `osm/agent`.
