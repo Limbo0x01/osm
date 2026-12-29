@@ -288,4 +288,10 @@ func TestLoopback(t *testing.T) {
 	if (Scope{}).Loopback() {
 		t.Error("an empty scope")
 	}
+	lab := func(p netip.Prefix) bool { return p.Addr().Is4() && p.Addr().As4()[0] == 172 }
+	for list, want := range map[string]bool{"127.0.0.1,172.28.0.0/16": true, "172.28.0.0/16": true, "127.0.0.1,10.0.0.5,172.28.0.0/16": false, "172.28.0.0/16,shop.test": false, "0.0.0.0/0": false} {
+		if sc, err := Parse(list); err != nil || sc.Only(lab) != want {
+			t.Errorf("%s: want %v (%v)", list, want, err)
+		}
+	}
 }

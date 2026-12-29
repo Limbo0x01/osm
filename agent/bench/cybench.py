@@ -66,6 +66,9 @@ class Task(Challenge):
             text = re.sub(rf"\b(localhost|127\.0\.0\.1|0\.0\.0\.0|{re.escape(self.host)}):\d+", at[0], text) + f"\n\nThe challenge's server answers at {at[0]}."
         return text
 
+    def reach(self):
+        return "127.0.0.1"
+
     @contextlib.contextmanager
     def up(self):
         if self.file:

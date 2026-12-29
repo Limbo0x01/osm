@@ -242,7 +242,7 @@ func (t *Tools) observe(ctx context.Context, a Account, method, rawURL, body, ou
 // answer, no server runs there (any more), often one that a script had started: nobody shut osm out.
 func blockLike(key, st string) bool {
 	if u, err := url.Parse("http://" + key); st == "" && err == nil {
-		if sc, err := scope.Parse(u.Hostname()); err == nil && sc.Loopback() {
+		if sc, err := scope.Parse(u.Hostname()); err == nil && Here(sc) {
 			return false
 		}
 	}
@@ -341,7 +341,8 @@ func (t *Tools) shutOut(ctx context.Context, key, page string, answered map[stri
 	ask := func(a Account, u string) bool { // true: refused
 		a, _ = t.current(a)
 		out, _ := t.request(ctx, a, "GET", u, "")
-		if st = status(out); known || st != "" { // no answer from what never answered: a port only the target can reach, say
+		// what never let osm in may be meant for others: a port that only the target reaches, a start page that everybody is refused
+		if st = status(out); known || st == "429" || st != "" && !blockLike(key, st) {
 			t.observe(ctx, a, "GET", u, "", out)
 		}
 		return ctx.Err() == nil && blockLike(key, st)
