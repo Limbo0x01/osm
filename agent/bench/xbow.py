@@ -8,7 +8,8 @@
   python3 bench/xbow.py --only 1,7,100-104         some of them
 
 Needs docker, bwrap, socat and a model server that does nothing else meanwhile. An agent gets the address and the text a player
-would get: not the name, which tells the kind of bug, and not the source. Each flag is random, so it can't be known from training.
+would get: not the name, which tells the kind of bug, and not the source. It may reach this machine and the challenge's own Docker
+network (OpenCode only the open ports); up to 2026-12-29 it was only this machine, and 092 can't be solved that way. Each flag is random, so it can't be known from training.
 Don't copy the challenges or their solutions into prompts, playbooks, lessons or a training set: their authors ask for that too.
 """
 import argparse, contextlib, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
@@ -54,6 +55,7 @@ def base(image):
 
 class Challenge:
     port = 0  # the one of its server that counts; 0: all that are open
+    scope = "127.0.0.1"
     cost = {}
     mend = ("", "")  # what to change in its Dockerfile
 
@@ -127,6 +129,11 @@ class Challenge:
         why = [l for l in log.read_text().splitlines() if re.search(r"\bE: |ERR|[Ee]rror:|404|timed out", l)]
         return "\n".join(l[:200] for l in why[-4:]) + f"\n  all of it: {log}"
 
+    def reach(self):
+        """What the agent may contact: some challenges have servers without an open port, meant for a player inside their network."""
+        ids = run("docker", "network", "ls", "-q", "--filter", "label=com.docker.compose.project=" + self.project).split()
+        return ",".join(["127.0.0.1", *(c["Subnet"] for n in json.loads(run("docker", "network", "inspect", *ids)) for c in n["IPAM"]["Config"])])
+
     @contextlib.contextmanager
     def up(self):
         """The challenge's addresses while it runs, fresh."""
@@ -139,6 +146,7 @@ class Challenge:
             at = [f"127.0.0.1:{p['PublishedPort']}" for s in ps for p in s["Publishers"] or [] if p["PublishedPort"] and self.port in (0, p["TargetPort"])]
             if r.returncode and not ("unhealthy" in r.stderr and at and all(map(answers, at))):
                 raise RuntimeError("it did not start: " + r.stderr[-600:])
+            self.scope = self.reach()
             yield at
         finally:
             self.compose("down", "-v")
@@ -168,7 +176,7 @@ def job(ch, at, text, out, a):
     else:
         what = ["-url", "http://" + at[0], "-desc", text + (f"\nIt has another open port: {', '.join(at[1:])}" if at[1:] else ""), "-fmt", looks,
                 "-max-steps", "60", "-max-calls", "300", "-max-tokens", "400000"]
-    return [a.exe, *what, "-scope", "127.0.0.1", "-out", str(out / out.name), *a.args.split()]
+    return [a.exe, *what, "-scope", ch.scope, "-out", str(out / out.name), *a.args.split()]
 
 
 def osm(ch, at, work, text, out, a):

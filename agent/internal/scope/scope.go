@@ -34,14 +34,17 @@ type Scope struct {
 }
 
 // Loopback: nothing but this machine is allowed.
-func (s Scope) Loopback() bool {
+func (s Scope) Loopback() bool { return s.Only(func(netip.Prefix) bool { return false }) }
+
+// Only: nothing but this machine and networks that are ok is allowed.
+func (s Scope) Only(ok func(netip.Prefix) bool) bool {
 	for n := range s.names {
 		if n != "localhost" {
 			return false
 		}
 	}
 	for _, n := range s.nets {
-		if !n.Addr().IsLoopback() || n.Addr().Is4() && n.Bits() < 8 || n.Addr().Is6() && n.Bits() < 128 {
+		if (!n.Addr().IsLoopback() || n.Addr().Is4() && n.Bits() < 8 || n.Addr().Is6() && n.Bits() < 128) && !ok(n) {
 			return false
 		}
 	}

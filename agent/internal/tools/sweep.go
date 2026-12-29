@@ -107,7 +107,7 @@ func wholeList(list string) string {
 
 // atOnce: how many requests go out at a time. Another's server gets few; on the user's own machine a slow address shouldn't hold up the rest.
 func (t *Tools) atOnce() int {
-	if t.Scope.Loopback() {
+	if Here(t.Scope) {
 		return 16
 	}
 	return 4
@@ -115,7 +115,7 @@ func (t *Tools) atOnce() int {
 
 // MayGuess: whether osm may ask this target for addresses that nothing links to. Many programs don't want it, so the user says; on the
 // user's own machine nobody minds.
-func (t *Tools) MayGuess() bool { return t.Extra != nil && t.Extra.Guess || t.Scope.Loopback() }
+func (t *Tools) MayGuess() bool { return t.Extra != nil && t.Extra.Guess || Here(t.Scope) }
 
 // commonHow tells the model of {common}, where it may be used.
 func (t *Tools) commonHow() string {

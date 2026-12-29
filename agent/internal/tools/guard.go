@@ -242,7 +242,7 @@ func (t *Tools) observe(ctx context.Context, a Account, method, rawURL, body, ou
 // answer, no server runs there (any more), often one that a script had started: nobody shut osm out.
 func blockLike(key, st string) bool {
 	if u, err := url.Parse("http://" + key); st == "" && err == nil {
-		if sc, err := scope.Parse(u.Hostname()); err == nil && sc.Loopback() {
+		if sc, err := scope.Parse(u.Hostname()); err == nil && Here(sc) {
 			return false
 		}
 	}

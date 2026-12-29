@@ -102,7 +102,7 @@ func (b Box) wildNames(argv []string) []string {
 func LabNets() (nets []netip.Prefix) {
 	all, _ := net.Interfaces()
 	for _, i := range all {
-		if i.Flags&net.FlagRunning == 0 || i.Name != "docker0" && !strings.HasPrefix(i.Name, "br-") {
+		if i.Flags&net.FlagRunning == 0 || !dockerRE.MatchString(i.Name) {
 			continue
 		}
 		as, _ := i.Addrs()
@@ -113,6 +113,22 @@ func LabNets() (nets []netip.Prefix) {
 		}
 	}
 	return nets
+}
+
+var dockerRE = regexp.MustCompile(`^(docker0|br-[0-9a-f]{12})$`) // not br-lan, which has other people's machines
+
+// Here: the scope allows nothing but this machine and containers on it. A VPN may have taken over some of a container network's
+// addresses, and those are somebody else's: the way the system would send there decides.
+func Here(sc scope.Scope) bool {
+	return sc.Only(func(p netip.Prefix) bool {
+		c, err := net.Dial("udp", netip.AddrPortFrom(p.Addr(), 9).String()) // sends nothing
+		if err != nil {
+			return false
+		}
+		defer c.Close()
+		from := c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
+		return slices.ContainsFunc(LabNets(), func(n netip.Prefix) bool { return n.Addr() == from && n.Bits() <= p.Bits() && n.Contains(p.Addr()) })
+	})
 }
 
 // checkCommand is the scope's text check. In a lab a command may name this machine's own address in a container network,

@@ -94,10 +94,14 @@ func backTask(sc scope.Scope) string {
 	for _, p := range tools.LabNets() {
 		at = append(at, p.Addr().String())
 	}
-	if len(at) == 0 || !sc.Loopback() {
+	if len(at) == 0 || !tools.Here(sc) {
 		return ""
 	}
-	return " If the app should call you: a server that your command starts on 0.0.0.0, on any port, is open to it at " + strings.Join(at, " or ") + "."
+	how := ""
+	if !sc.Loopback() {
+		how = " You may also reach the servers behind it: allowed are " + sc.String() + "."
+	}
+	return how + " If the app should call you: a server that your command starts on 0.0.0.0, on any port, is open to it at " + strings.Join(at, " or ") + "."
 }
 
 // chatMain opens the chat on the terminal: raw keys, bracketed paste, and the terminal mode restored on every way
@@ -484,7 +488,7 @@ func run() int {
 		}
 	}
 	if *review != "" && *url != "" {
-		if sc.Loopback() { // a copy on this machine is there to be attacked
+		if tools.Here(sc) { // a copy on this machine is there to be attacked
 			*allowChanges = true
 		}
 		if *serve { // one agent does both halves
@@ -573,7 +577,7 @@ func run() int {
 			Headers: cfg.Headers, Rate: cfg.Rate, Callback: cfg.Callback, OneBug: cfg.OneBug, Guess: cfg.Guess || *guess, Done: cfg.Done,
 			ReconDir: reconDir(home), ReconBase: os.Getenv("OSM_RECON_BASE")}, AllowChanges: *allowChanges}
 	tl.Plan, tl.Extra.Look, tl.Extra.NoWrites = *look, *look, (accounts != nil || app) && !*allowChanges
-	tl.Extra.Lab = len(accounts) == 0 && !*look && (*goal == "" || flagTalk.MatchString(*goal)) && sc.Loopback()
+	tl.Extra.Lab = len(accounts) == 0 && !*look && (*goal == "" || flagTalk.MatchString(*goal)) && tools.Here(sc)
 	live := tl // tries a review's claims on the lab copy
 	if app {
 		who := append(sortedKeys(accounts), "anonymous")[0]
