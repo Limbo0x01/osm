@@ -18,7 +18,7 @@ import (
 type Find struct {
 	Kind string // sink, key, call, graphql, role, flag or route
 	Text string
-	At   string // file:line, and the column in a minified line
+	At   string // file:line, of the code as Lines gives it
 	Code string // the code around it
 	For  string // call: the role that the code around it checks, as in isAdmin && <Refunds/>
 	pos  int
@@ -32,6 +32,7 @@ type def struct {
 type reader struct {
 	file, code string
 	lines      []int // where each line starts
+	more       []int // and where Lines starts another
 	defs       map[string][]def
 	consts     map[string][]def // addresses kept in a name
 	finds      []Find
@@ -40,7 +41,7 @@ type reader struct {
 
 // Read lists what is in one file, each thing once, in the order of the code.
 func Read(file, code string) []Find {
-	r := &reader{file: file, code: code, lines: []int{0}, defs: map[string][]def{}, consts: map[string][]def{}, seen: map[string]bool{}}
+	r := &reader{file: file, code: code, lines: []int{0}, more: breaks(code), defs: map[string][]def{}, consts: map[string][]def{}, seen: map[string]bool{}}
 	for i := range len(code) {
 		if code[i] == '\n' {
 			r.lines = append(r.lines, i+1)
@@ -66,10 +67,7 @@ func (r *reader) add(kind string, pos int, text string) {
 	if n < len(r.lines) {
 		to = r.lines[n] - 1
 	}
-	at := fmt.Sprintf("%s:%d", r.file, n)
-	if to-from > 1000 {
-		at += fmt.Sprintf(":%d", pos-from+1)
-	}
+	at := fmt.Sprintf("%s:%d", r.file, n+sort.SearchInts(r.more, pos+1))
 	if to-from > 300 {
 		from, to = max(from, pos-100), min(to, pos+200)
 	}

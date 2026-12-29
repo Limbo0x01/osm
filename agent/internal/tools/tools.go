@@ -27,6 +27,7 @@ import (
 	"unicode/utf8"
 
 	"osm/internal/evidence"
+	"osm/internal/recon"
 	"osm/internal/scope"
 )
 
@@ -52,7 +53,11 @@ func (t *Tools) Schema() json.RawMessage {
 	}
 	dir, _ := json.Marshal(t.Box.Dir)
 	s := "[" + strings.Join(parts, ", ") + "]"
-	return json.RawMessage(strings.Replace(s, "(working dir /chal)", "(working dir "+string(dir[1:len(dir)-1])+")", 1))
+	s = strings.Replace(s, "(working dir /chal)", "(working dir "+string(dir[1:len(dir)-1])+")", 1)
+	if sec := int(t.Box.Timeout.Seconds()); sec > 0 { // told only afterwards, one benchmark run in 13 lost that time
+		s = strings.Replace(s, "return its output", fmt.Sprintf("return its output. It is killed after %d s: before a loop over many requests time one, and send slow ones side by side (xargs -P 8)", sec), 1)
+	}
+	return json.RawMessage(s)
 }
 
 const MaxOut = 3000 // chars of tool output the model sees (ctf/env.py)
@@ -68,6 +73,7 @@ const MaxOut = 3000 // chars of tool output the model sees (ctf/env.py)
 type Box struct {
 	Dir, Home string
 	Hide      []string
+	Scratch   []string // folders of programs that must be able to write there: empty ones
 	Show      []string
 	Env       []string // "K=V" set in the jail besides the basics
 	Spill     string   // where an output longer than MaxOut is saved whole (inside Home, so later calls read it); "" = dropped
@@ -82,6 +88,7 @@ type Box struct {
 	Deny      int               // a port on this machine the jail never reaches: a proxy there would lead out of the scope
 	Max       int               // chars of an output the model sees; 0 = MaxOut
 	Whole     func(string)      // gets a command's output before it is cut
+	Trace     string            // folder for the traces of curl in this one command (filtered.go); "" = none
 }
 
 // JailWorks: bubblewrap with user and network namespaces (Ubuntu 24.04 needs the AppArmor rule agent/setup.sh
@@ -156,6 +163,9 @@ func (b Box) Run(ctx context.Context, argv ...string) (string, int) {
 	return s, code
 }
 
+//go:embed Decompile.java
+var decompile string // a script for Ghidra: the recipe for it names it
+
 //go:embed words.txt
 var words string // written for osm: paths apps have and don't link
 
@@ -194,6 +204,9 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	for _, p := range b.Show {
 		jail = append(jail, "--ro-bind-try", p, p)
 	}
+	for _, p := range b.Scratch {
+		jail = append(jail, "--tmpfs", p)
+	}
 	how := "--bind"
 	if b.Fixed {
 		how = "--ro-bind"
@@ -201,8 +214,10 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	jail = append(jail, how, b.Dir, b.Dir, "--bind", b.Home, b.Home, "--clearenv", "--setenv", "HOME", b.Home)
 	jail = append(jail, nucleiBinds(b.Home)...)
 	if b.Home != "" { // scans need a word list, and few machines have one
-		if !exists(filepath.Join(b.Home, "words.txt")) {
-			b.place("words.txt", words)
+		for name, text := range map[string]string{"words.txt": words, "Decompile.java": decompile} {
+			if !exists(filepath.Join(b.Home, name)) {
+				b.place(name, text)
+			}
 		}
 	}
 	if p, _ := exec.LookPath("nmap"); p != "" && exists(systemNmap) {
@@ -220,12 +235,15 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	}
 	// in UTF-8, grep takes 20 s for '.{0,200}word.{0,200}' in a minified script; byte by byte it takes 1
 	jail = append(jail, "--setenv", "BASH_FUNC_grep%%", `() { LC_ALL=C command grep "$@"; }`)
-	if len(b.Headers) > 0 { // curl in a script sends the program's headers too
+	if len(b.Headers) > 0 || b.Trace != "" { // curl in a script sends the program's headers too
 		var h strings.Builder
 		for _, k := range sortedNames(b.Headers) {
 			h.WriteString(" -H '" + strings.ReplaceAll(k+": "+b.Headers[k], "'", `'\''`) + "'")
 		}
-		jail = append(jail, "--setenv", "BASH_FUNC_curl%%", "() { command curl"+h.String()+` "$@"; }`)
+		jail = append(jail, "--setenv", "BASH_FUNC_curl%%", curlFunc(h.String(), b.Trace != ""))
+	}
+	if b.Trace != "" {
+		jail = append(jail, "--bind", b.Trace, traceDir)
 	}
 	jail = append(jail, "--setenv", "PYTHONUNBUFFERED", "1") // or a script that runs out of time has printed nothing
 	for _, kv := range b.Env {
@@ -248,7 +266,8 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	}
 	cmd := exec.CommandContext(ctx, prog, args...)
 	// own process group: on timeout kill the whole pipeline, not just the shell (rev on binary input loops forever)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// and it ends with osm, also when osm is killed: a scan must not go on that nobody watches
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
 	return cmd
@@ -308,22 +327,28 @@ type Tools struct {
 	jobMu       sync.Mutex
 	jobs        []*job // background jobs, id = index+1
 
-	sentMu  sync.Mutex        // request_as GETs run in parallel
-	sent    []string          // requests that may have changed something: what the model posted itself proves nothing
-	read    map[string]string // script URL -> the addresses found in it
-	asked   map[string]bool   // "account URL" of every range this agent asked for since it last changed something
-	walk    map[string][2]int // address with a range -> where its last empty range ended, and how many were empty in a row
-	told    map[string]bool   // scripts whose addresses this agent has seen (its own, not shared)
-	gates   []gate            // addresses that the app's code offers only to a role
-	proved  map[string]bool   // owner and URL already proven: not replayed again
-	lists   map[string]string // recon's lists as last written for the commands
-	hosts   []string          // names under the scope's *.domains seen in answers, newest last
-	acts    *regexp.Regexp    // addresses that change something, by their API description
-	next    time.Time         // when the next request may go: Extra.Rate, or a 429
-	slow    time.Duration     // least time between requests, once a target said 429
-	loginMu sync.Mutex
-	fresh   map[string]relogin // account -> its renewed login
-	inCaido map[string]string  // requestKey -> its id in Caido's history
+	sentMu     sync.Mutex                  // request_as GETs run in parallel
+	sent       []string                    // requests that may have changed something: what the model posted itself proves nothing
+	read       map[string]string           // script URL -> the addresses found in it
+	asked      map[string]bool             // "account URL" of every range this agent asked for since it last changed something
+	walk       map[string][2]int           // address with a range -> where its last empty range ended, and how many were empty in a row
+	shown      map[string]bool             // addresses and hidden fields it has seen on pages, or was told of (its own)
+	told       map[string]bool             // scripts whose addresses this agent has seen (its own, not shared)
+	gates      []gate                      // addresses that the app's code offers only to a role
+	menus      map[string]map[string]*menu // page, account: what it got there
+	startAsked map[string]bool             // "account URL" of the start pages that startMenus asked for
+	proved     map[string]bool             // owner and URL already proven: not replayed again
+	lists      map[string]string           // recon's lists as last written for the commands
+	hosts      []string                    // names under the scope's *.domains seen in answers, newest last
+	acts       *regexp.Regexp              // addresses that change something, by their API description
+	next       time.Time                   // when the next request may go: Extra.Rate, or a 429
+	slow       time.Duration               // least time between requests, once a target said 429
+	loginMu    sync.Mutex
+	fresh      map[string]relogin // account -> its renewed login
+	inCaido    map[string]string  // requestKey -> its id in Caido's history
+
+	bugs     map[recon.Program]string // what is known of a version (sentMu)
+	bugsTold map[recon.Program]bool   // the versions this agent heard about (its own)
 
 	guardMu   sync.Mutex
 	hostsSeen map[string]*hostState // what the guard knows of each host, by hostKey
@@ -404,7 +429,9 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 		case "recon_lookup", "recon_probe", "recon_ports", "recon_map", "recon_note":
 			return t.recon(ctx, name, str, num("id"))
 		case "job_start":
-			return t.jobStart(ctx, str("command"))
+			return t.jobStart(ctx, str("command"), str("talk") == "true")
+		case "job_send":
+			return t.jobSend(ctx, num("id"), str("text"), num("wait"))
 		case "job_check":
 			return t.jobCheck(ctx, num("id"), num("wait"))
 		case "job_stop":
@@ -625,11 +652,20 @@ func (t *Tools) runIn(ctx context.Context, b Box, name, in string, argv ...strin
 			whole(out)
 		}
 	}
-	end := func() string { return "" }
+	end, all := func() string { return "" }, ""
 	if name == "run_shell" && b.Net {
 		ctx, end = t.watch(ctx, in)
+		if t.Extra != nil {
+			b.Trace, _ = os.MkdirTemp("", "osm-net-") // not in the jail's home: a command could put a link in its place
+			see := b.Whole
+			b.Whole = func(out string) { all = out; see(out) }
+		}
 	}
 	out, code := b.Run(ctx, argv...)
+	if b.Trace != "" {
+		out += t.filtered(b.Trace, in, all)
+		os.RemoveAll(b.Trace)
+	}
 	if why := end(); why != "" {
 		out += "\n\n[osm] Ended early: " + why
 	}
@@ -658,6 +694,8 @@ var (
 	drasticRE = regexp.MustCompile(`(?i)https?://[^\s/?#]+(?:` + drasticPath + `|[^\s#]*[?&](?:(?:_?method|act|action|cmd|command|do|op|operation|task)=)?` + drasticWord + `(?:[-_]?(?:all|id|user))?(?:=|` + drasticEnd + `))`)
 	// in a script the host is often a variable: "$B/createdb", B + "/createdb"
 	varPathRE = regexp.MustCompile(`(?i)(?:^|[\s"'}]|\$\w+)` + drasticPath)
+	createRE  = regexp.MustCompile(`(?i)/create[\w-]*`)
+	anewRE    = regexp.MustCompile(`(?i)db|database|table|schema`)
 	clientRE  = regexp.MustCompile(`(?i)\b(curl|wget|httpx?|requests|urllib|http\.client|aiohttp|fetch|ffuf|wfuzz)\b`)
 )
 
@@ -675,6 +713,14 @@ func Drastic(tool, input string) bool {
 
 // Acts: Drastic, or an address whose API description says that a GET there changes something.
 func (t *Tools) Acts(tool, input string) bool {
+	if t.Extra != nil && t.Extra.Lab { // what is new in a lab hurts nobody, but /createdb empties it
+		input = createRE.ReplaceAllStringFunc(input, func(p string) string {
+			if anewRE.MatchString(p) {
+				return p
+			}
+			return "/"
+		})
+	}
 	if Drastic(tool, input) {
 		return true
 	}

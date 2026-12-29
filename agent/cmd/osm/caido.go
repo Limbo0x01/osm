@@ -299,6 +299,32 @@ func saveAbout(path string) func(server, about string) {
 	}
 }
 
+// ruleLines: the program's rules, one a line.
+func (c *chat) ruleLines() (ls []string) {
+	for _, n := range c.cfg.Notes {
+		ls = append(ls, "the agent is told: "+n)
+	}
+	for _, k := range sortedKeys(c.cfg.Headers) {
+		ls = append(ls, "every request carries "+k+": "+c.cfg.Headers[k])
+	}
+	if c.cfg.Rate > 0 {
+		ls = append(ls, fmt.Sprintf("at most %d requests a second (for scanners: %d new connections)", c.cfg.Rate, c.cfg.Rate))
+	}
+	if c.cfg.OneBug {
+		ls = append(ls, "testing of an application stops at its first proven bug")
+	}
+	if c.cfg.Guess {
+		ls = append(ls, "osm may ask for usual addresses that nothing links to")
+	}
+	for _, h := range sortedKeys(c.cfg.Done) {
+		ls = append(ls, "finished: "+h+": "+c.cfg.Done[h])
+	}
+	if cb := c.cfg.Callback; cb.Listen != "" {
+		ls = append(ls, "for SSRF proofs osm listens on "+cb.Listen+" (only while one runs), and targets call "+cmp.Or(cb.URL, "http://"+cb.Listen))
+	}
+	return ls
+}
+
 // rules shows or sets what a program asks of every request: a header that says who is testing, and a rate.
 func (c *chat) rules(arg string) {
 	verb, rest, _ := strings.Cut(arg, " ")
@@ -346,6 +372,12 @@ func (c *chat) rules(arg string) {
 		c.save(func(f *config.Config) { f.Callback = cb })
 	case "onebug":
 		c.save(func(f *config.Config) { f.OneBug = true })
+	case "guess":
+		if rest != "" && rest != "off" {
+			c.say(term.Red, "usage: /rules guess [off]")
+			return
+		}
+		c.save(func(f *config.Config) { f.Guess = rest == "" })
 	case "done": // found by hand
 		host, bug, _ := strings.Cut(rest, " ")
 		if host == "" || strings.Contains(host, "/") {
@@ -356,42 +388,22 @@ func (c *chat) rules(arg string) {
 		saveDone(c.o.CfgPath)(strings.ToLower(host), cmp.Or(bug, "found by hand"))
 	case "clear":
 		c.save(func(f *config.Config) {
-			f.Headers, f.Rate, f.Callback, f.OneBug, f.Done, f.Notes = nil, 0, tools.Callback{}, false, nil, nil
+			f.Headers, f.Rate, f.Callback, f.OneBug, f.Guess, f.Done, f.Notes = nil, 0, tools.Callback{}, false, false, nil, nil
 		})
 	default:
-		c.say(term.Red, "usage: /rules [header NAME: VALUE | rate N | note TEXT | onebug | done HOST BUG | callback IP:PORT [URL] | clear]")
+		c.say(term.Red, "usage: /rules [header NAME: VALUE | rate N | note TEXT | onebug | guess [off] | done HOST BUG | callback IP:PORT [URL] | clear]")
 		return
 	}
 	if f, err := config.Load(c.o.CfgPath); err == nil { // a hunt saves what it found there
 		c.cfg.Done = f.Done
 	}
 	c.useTarget()
-	if len(c.cfg.Headers) == 0 && c.cfg.Rate == 0 && !c.cfg.OneBug && len(c.cfg.Notes) == 0 && c.cfg.Callback == (tools.Callback{}) {
+	if len(c.cfg.Headers) == 0 && c.cfg.Rate == 0 && !c.cfg.OneBug && !c.cfg.Guess && len(c.cfg.Notes) == 0 && c.cfg.Callback == (tools.Callback{}) {
 		c.say(term.Dim, "no program rules. Many programs ask for them: /rules header X-Bug-Bounty: your-name, /rules rate 5")
 		return
 	}
-	for _, n := range c.cfg.Notes {
-		c.say(term.Plain, "  the agent is told: "+n)
-	}
-	for k, v := range c.cfg.Headers {
-		c.say(term.Plain, "  every request carries "+k+": "+v)
-	}
-	if c.cfg.Rate > 0 {
-		c.say(term.Plain, fmt.Sprintf("  at most %d requests a second (for scanners: %d new connections)", c.cfg.Rate, c.cfg.Rate))
-	}
-	if c.cfg.OneBug {
-		c.say(term.Plain, "  testing of an application stops at its first proven bug")
-	}
-	var done []string
-	for h, bug := range c.cfg.Done {
-		done = append(done, "  finished: "+h+": "+bug)
-	}
-	slices.Sort(done)
-	for _, l := range done {
-		c.say(term.Plain, l)
-	}
-	if cb := c.cfg.Callback; cb.Listen != "" {
-		c.say(term.Plain, "  for SSRF proofs osm listens on "+cb.Listen+" (only while one runs), and targets call "+cmp.Or(cb.URL, "http://"+cb.Listen))
+	for _, l := range c.ruleLines() {
+		c.say(term.Plain, "  "+l)
 	}
 	if len(c.cfg.Headers) > 0 {
 		c.say(term.Dim, "  osm and curl add it by themselves; the agent is told to pass it to other tools")

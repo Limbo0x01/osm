@@ -84,6 +84,8 @@ func Text(w io.Writer) func(Event) {
 
 type Engine struct {
 	Answer string // the last attempt's final reply
+	told   bool   // Check has said what is still open; that comes once
+	said   string // and the answer it let stand
 	Model  *model.Client
 	Tools  *tools.Tools
 	State  *blackboard.State
@@ -258,6 +260,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 	st := e.State
 	p := e.params()
 	checks, lastTotal, since := 0, 0, 0
+	said := "" // the answer that a reminder let stand
 	review := e.Tools.Extra != nil && e.Tools.Extra.Review
 	look := review || e.Tools.Extra != nil && e.Tools.Extra.Look // its report is all that comes out of it
 	keep := min(e.Cfg.Ctx/2, clearAt)
@@ -420,10 +423,12 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 				if r := e.openWork(log[from:]); r != "" {
 					e.Gate(m.Content, st.Task)
 					e.note("[agent] not finished: something worth a look is still open")
+					r, said = afterAnswer(r, m.Content)
 					msgs = append(msgs, model.Msg{Role: "user", Content: r})
 					continue
 				}
 			}
+			answer = joined(said, m.Content)
 			if !e.Cfg.Helper && investigated(st.Log()[from:]) > 0 {
 				var seen strings.Builder
 				for _, x := range msgs {
@@ -434,9 +439,9 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 				for _, x := range st.Log() {
 					seen.WriteString(x.Out + "\n")
 				}
-				e.Tools.ReconReport(m.Content, seen.String())
+				e.Tools.ReconReport(answer, seen.String())
 			}
-			return msgs, m.Content, "", st.Save()
+			return msgs, answer, "", st.Save()
 		}
 		callID := func(i int) string {
 			if i < len(m.ToolCalls) && m.ToolCalls[i].ID != "" {
@@ -491,7 +496,7 @@ func (e *Engine) Turn(ctx context.Context, msgs []model.Msg) (out []model.Msg, a
 // openWork: what a hunt, or an investigation, would leave open if it ended now; "" for nothing.
 func (e *Engine) openWork(execs []blackboard.Exec) string {
 	if investigated(execs) < reconCalls {
-		return reminder(e.State.Log())
+		return reminder(e.State.Log(), e.Tools.MayGuess())
 	}
 	ls, more := e.Tools.ReconOpen(reconWorth, 6)
 	if len(ls) == 0 {
@@ -629,7 +634,7 @@ func (e *Engine) recordCall(c tools.Call, r tools.Result, out string) string {
 		}
 	}
 	out, _ = e.Sup.After(c.Name, c.Args, out)
-	out += e.Tools.Sign(r)
+	out += e.Tools.Sign(r) + e.Tools.Bugs(c.Name, r)
 	e.emit(Event{Kind: "tool", Tool: c.Name, Args: c.Args, Out: out, Result: r})
 	return out
 }
@@ -662,11 +667,23 @@ func (e *Engine) Call(ctx context.Context, c tools.Call) string {
 
 // Check is what Turn and Run do with a final reply, for such an agent: which flags are proven, and what a hunt leaves open.
 func (e *Engine) Check(answer string) string {
+	answer, e.said = joined(e.said, answer), ""
 	e.Answer = answer
 	e.emit(Event{Kind: "answer", Text: answer})
 	n := len(e.State.Findings)
 	e.Gate(answer, e.State.Task)
 	said := "Received."
+	if e.Cfg.NoFlagCheck { // a hunt or a review: a report may call proven only what is
+		said += " osm has proven:"
+		if !slices.ContainsFunc(e.State.Findings[:n], func(v evidence.Verdict) bool { return v.OK }) {
+			said += " nothing."
+		}
+		for _, v := range e.State.Findings[:n] {
+			if v.OK {
+				said += "\n- " + v.Claim
+			}
+		}
+	}
 	for _, v := range e.State.Findings[n:] {
 		if v.OK {
 			said += fmt.Sprintf("\nAccepted: %s (seen in call %s).", v.Claim, v.ExecID)
@@ -674,11 +691,21 @@ func (e *Engine) Check(answer string) string {
 			said += fmt.Sprintf("\nNot accepted: %s %s. Don't guess: keep investigating, or say that you haven't found it.", v.Claim, v.Reason)
 		}
 	}
-	if e.hunted(e.State.Log()) {
+	if !e.told && e.hunted(e.State.Log()) {
 		if open := e.openWork(e.State.Log()); open != "" {
-			said += "\n" + open
+			e.told = true
+			open, e.said = afterAnswer(open, answer)
+			return e.saved(said + "\n" + open)
 		}
 	}
+	if e.Cfg.NoFlagCheck {
+		said += "\nThe job is over. Don't repeat the answer: a word is enough."
+	}
+	return e.saved(said)
+}
+
+// saved is said, and whether the state could not be saved.
+func (e *Engine) saved(said string) string {
 	if err := e.State.Save(); err != nil {
 		said += "\nThe state can't be saved: " + err.Error()
 	}

@@ -11,8 +11,11 @@ import (
 	"time"
 )
 
-// holes starts bench/holes.py, a shop with injections and a safe twin of each, on a free port.
-func holes(t *testing.T, args ...string) string {
+// holes starts bench/holes.py, a shop with injections and a safe twin of each.
+func holes(t *testing.T, args ...string) string { return practice(t, "holes.py", args...) }
+
+// practice starts an app of bench/ on a free port.
+func practice(t *testing.T, file string, args ...string) string {
 	needNet(t)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -20,7 +23,7 @@ func holes(t *testing.T, args ...string) string {
 	}
 	addr := l.Addr().String()
 	l.Close()
-	c := exec.Command("python3", append([]string{"../../bench/holes.py", addr[strings.LastIndex(addr, ":")+1:]}, args...)...)
+	c := exec.Command("python3", append([]string{"../../bench/" + file, addr[strings.LastIndex(addr, ":")+1:]}, args...)...)
 	var out bytes.Buffer
 	c.Stdout, c.Stderr = &out, &out
 	if err := c.Start(); err != nil {
@@ -35,7 +38,7 @@ func holes(t *testing.T, args ...string) string {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatal("the shop didn't start: ", out.String())
+	t.Fatal(file+" didn't start: ", out.String())
 	return ""
 }
 
@@ -45,6 +48,7 @@ func TestProveInjection(t *testing.T) {
 		{"sql", "/items?q=pen{{osm}}", "SQL injection: anonymous"}, {"sql", "/stock?id=1{{osm}}", "SQL injection: anonymous"},
 		{"file", "/doc?name={{osm}}", "File reading: anonymous"}, {"command", "/tools/resolve?host=localhost{{osm}}", "Command execution: anonymous"},
 		{"command", "/convert?name=terms.txt{{osm}}", "as long as osm says"},
+		{"template", "/card?name=Ann{{osm}}", "Template injection: anonymous"}, {"template", "/help?topic=orders{{osm}}", ""},
 		{"sql", "/price?id=1{{osm}}", ""}, {"file", "/help?topic={{osm}}", ""}, {"command", "/help?topic=orders{{osm}}", ""},
 	} {
 		for _, safe := range []bool{false, true} {
@@ -60,6 +64,22 @@ func TestProveInjection(t *testing.T) {
 					t.Errorf("%s: %s", x.path, r.Out)
 				}
 			})
+		}
+	}
+}
+
+func TestProveInjectionInASortOrder(t *testing.T) {
+	t.Parallel()
+	for _, safe := range []string{"open", "safe"} {
+		base := practice(t, "clinic.py", `{"a":{"id":1,"name":"alice","email":"a@mail.test","address":"1 Elm"}}`, t.TempDir(), safe)
+		tl := newTools(t, true)
+		tl.Extra = &Extra{Accounts: map[string]Account{"alice": {Headers: map[string]string{"Authorization": "Bearer a"}}}}
+		call(tl, "load", map[string]string{"name": "proofs"})
+		for path, open := range map[string]bool{"/api/doctors?sort=city{{osm}}": true, "/api/pharmacies?sort=city{{osm}}": false} {
+			r := call(tl, "prove_injection", map[string]string{"kind": "sql", "account": "alice", "url": base + path})
+			if r.Verdict == nil || r.Verdict.OK != (open && safe == "open") {
+				t.Errorf("%s, %s: %s", safe, path, r.Out)
+			}
 		}
 	}
 }
