@@ -42,11 +42,13 @@ if ! command -v pasta >/dev/null || ! PATH="$PATH:/usr/sbin:/sbin" command -v nf
 	pkg passt nftables
 fi
 
-# a clipboard tool: without one, copies only go by OSC 52, which GNOME Terminal and other VTE
-# terminals ignore, so selecting text in osm never reaches the system clipboard
+# a clipboard tool: without one, copies only go by OSC 52, which GNOME Terminal and other VTE terminals ignore. osm
+# works without it, so nothing here ends the setup
 if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && ! command -v wl-copy >/dev/null && ! command -v xclip >/dev/null && ! command -v xsel >/dev/null; then
-	echo "installing wl-clipboard and xclip (so copies reach your clipboard)"
-	pkg wl-clipboard xclip
+	if [ -t 0 ] || sudo -n true 2>/dev/null; then # /update in the chat can't ask for a password
+		echo "installing wl-clipboard and xclip (so copies reach your clipboard)"
+		(pkg wl-clipboard xclip) || true
+	fi
 fi
 
 # 2. Ubuntu 24.04+ blocks unprivileged user namespaces through AppArmor: allow them for bwrap alone

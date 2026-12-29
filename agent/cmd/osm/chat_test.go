@@ -917,6 +917,24 @@ func TestStoppedRequestIsMarked(t *testing.T) {
 	}
 }
 
+// Text highlighted earlier doesn't keep Ctrl+C from stopping the job.
+func TestCtrlCStopsWithTextHighlighted(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	t.Setenv("DISPLAY", "") // the drag copies: not to the real clipboard
+	t.Setenv("WAYLAND_DISPLAY", "")
+	r := newChat(t, "", reply("", "sleep 8"))
+	r.start()
+	r.typeKeys("count slowly\r")
+	r.waitFor(t, "esc to interrupt")
+	r.typeKeys("\x1b[<0;2;1M", "\x1b[<32;6;1M", "\x1b[<0;6;1m")
+	r.waitFor(t, "copied")
+	r.typeKeys("\x03")
+	r.waitFor(t, "stopped")
+	r.exit(t)
+}
+
 func TestResizeRedraws(t *testing.T) {
 	r := newChat(t, "")
 	resize := make(chan struct{}, 1)
@@ -2261,7 +2279,7 @@ func TestDragEndCopiesSelection(t *testing.T) {
 	scr.Bottom([]string{"> "}, 2)
 	c := &chat{o: chatOpts{Home: t.TempDir()}, scr: scr, dragging: true}
 	scr.Select(term.Pos{Line: 0, Col: 8}, term.Pos{Line: 0, Col: 12})
-	c.dragEnd()
+	c.release(13, 1)
 	if c.lastYank.Text != "found" || !strings.Contains(c.notice, "copied") {
 		t.Fatalf("drag end: yank %q notice %q", c.lastYank.Text, c.notice)
 	}
@@ -2292,5 +2310,38 @@ func TestToggleMouse(t *testing.T) {
 	}
 	if got := new(term.Decoder).Feed([]byte{0x14}); len(got) != 1 || got[0].Code != term.CtrlT {
 		t.Fatalf("Ctrl+T decodes as %v", got)
+	}
+}
+
+// A click on a link opens it when the button goes up; a drag that starts on it selects its text.
+func TestClickOpensALink(t *testing.T) {
+	var buf bytes.Buffer
+	scr := term.NewScreen(&buf, false)
+	scr.Width, scr.Height = func() int { return 60 }, func() int { return 10 }
+	scr.Print("found https://acme.test/a?id=1 here")
+	scr.Bottom([]string{"> "}, 2)
+	opened := ""
+	defer func(old func(string) error) { openBrowser = old }(openBrowser)
+	openBrowser = func(u string) error { opened = u; return nil }
+	t.Setenv("PATH", t.TempDir()) // the drag copies: not to the real clipboard
+	c := &chat{o: chatOpts{Home: t.TempDir()}, scr: scr}
+	c.clickView(7, 1)
+	c.dragTo(12, 1)
+	c.release(12, 1)
+	if _, _, sel := scr.Selection(); !sel || opened != "" {
+		t.Fatalf("drag over a link: selected %v, opened %q", sel, opened)
+	}
+	c.clickView(1, 1)
+	c.release(1, 1)
+	if opened != "" {
+		t.Fatalf("a click beside the link opened %q", opened)
+	}
+	c.clickView(9, 1)
+	if opened != "" {
+		t.Fatal("opened on the press")
+	}
+	c.release(9, 1)
+	if opened != "https://acme.test/a?id=1" || !strings.Contains(c.notice, opened) {
+		t.Fatalf("click: opened %q, notice %q", opened, c.notice)
 	}
 }

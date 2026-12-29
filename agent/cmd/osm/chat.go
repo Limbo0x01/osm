@@ -484,7 +484,7 @@ func (c *chat) prompt() (text string, ok bool) {
 			c.dragTo(k.X, k.Y)
 			continue
 		case term.DragEnd:
-			c.dragEnd()
+			c.release(k.X, k.Y)
 			c.drawPrompt()
 			continue
 		case term.WheelUp, term.WheelDn, term.PageUp, term.PageDn:
@@ -1247,7 +1247,8 @@ func (c *chat) help(name string) {
 			"  the agent can hand a sub-task to a helper with its own context, e.g. \"have a helper enumerate the subdomains\"\n"+
 			"  Alt+Enter or \\ then Enter: new line · Esc or Ctrl-C stops a job · Up/Down: history\n"+
 			"  Ctrl+F: search the conversation · Alt+Up/Down: your previous/next message\n"+
-			"  click ● to open a tool's output, right click ● copies all of it · drag to select, Ctrl+C copies, Ctrl+V pastes · Ctrl+T: terminal selection")
+			"  click a link to open it in your browser · click ● to open a tool's output, right click ● copies all of it\n"+
+			"  drag to select: letting go copies · Ctrl+V or right click pastes · Ctrl+T: terminal selection")
 	}
 }
 
@@ -1639,8 +1640,6 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 				keys, c.stopKey = nil, "input ended"
 				c.decide(false)
 				cancel()
-			case k.Code == term.CtrlC && c.copySelection():
-				// copied the highlighted text; the job keeps running
 			case k.Code == term.CtrlC || k.Code == term.Esc:
 				c.stopKey = map[bool]string{true: "Ctrl-C", false: "Esc"}[k.Code == term.CtrlC]
 				c.decide(false)
@@ -1681,7 +1680,7 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 			case k.Code == term.DragMove:
 				c.dragTo(k.X, k.Y)
 			case k.Code == term.DragEnd:
-				c.dragEnd()
+				c.release(k.X, k.Y)
 			case k.Code == term.MsgUp || k.Code == term.MsgDn:
 				c.jump(map[bool]int{true: -1, false: 1}[k.Code == term.MsgUp])
 			case k.Code == term.WheelUp, k.Code == term.WheelDn, k.Code == term.PageUp, k.Code == term.PageDn:
@@ -2469,6 +2468,21 @@ func (c *chat) navView(dir int) {
 	c.redrawView(c.sel)
 }
 
+// openBrowser opens a link in the user's default browser; a variable so tests can stand in for it.
+var openBrowser = func(url string) error {
+	for _, cmd := range [][]string{{"xdg-open", url}, {"gio", "open", url}, {"sensible-browser", url}} {
+		if path, err := exec.LookPath(cmd[0]); err == nil {
+			x := exec.Command(path, cmd[1:]...)
+			x.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // a browser started here outlives osm's terminal
+			if err = x.Start(); err == nil {
+				go x.Wait()
+			}
+			return err
+		}
+	}
+	return errors.New("no xdg-open found")
+}
+
 // clickView: a click on a view's button (● on its header, ▴ on its last line when open) toggles it; anywhere
 // else the left button starts a selection (dragging highlights, the right button copies).
 func (c *chat) clickView(x, y int) {
@@ -2483,6 +2497,28 @@ func (c *chat) clickView(x, y int) {
 		return
 	}
 	c.anchor, c.dragging = p, true
+}
+
+// release: the left button goes up. After a drag it copies the highlighted text, which stays highlighted. Without one
+// it was a click: on a link it opens the link. Not on the press, or a link could not be selected by dragging over it.
+func (c *chat) release(x, y int) {
+	was := c.dragging
+	c.dragging = false
+	p, ok := c.scr.At(x, y)
+	if _, _, sel := c.scr.Selection(); was && sel {
+		c.copied(c.scr.Yank(), "")
+		return
+	}
+	if !was || !ok || p != c.anchor {
+		return
+	}
+	if url := c.scr.LinkAt(x, y); url == "" {
+		return
+	} else if err := openBrowser(url); err != nil {
+		c.notice = "could not open the link: " + err.Error()
+	} else {
+		c.notice = "opened in your browser: " + url
+	}
 }
 
 // arrowAt: the view whose button (● on its header, ▴ on its last line when open) is at p, -1 if none.
@@ -2539,21 +2575,9 @@ func (c *chat) toggleMouse() {
 	}
 }
 
-// dragEnd: letting go of the mouse copies the highlighted text, the way selecting works in most
-// terminals. The highlight stays until Ctrl+C copies it again or a click clears it.
-func (c *chat) dragEnd() {
-	was := c.dragging
-	c.dragging = false
-	if !was {
-		return
-	}
-	if _, _, ok := c.scr.Selection(); ok {
-		c.copied(c.scr.Yank(), "") // the highlight stays, so Ctrl+C can copy it again
-	}
-}
-
-// copySelection copies the highlighted text and clears the highlight; false when nothing is
-// highlighted, so Ctrl+C falls through to its usual stop/quit meaning.
+// copySelection copies the highlighted text and clears the highlight; false when nothing is highlighted, so Ctrl+C
+// at the input line falls through to its usual meaning. While a job runs Ctrl+C only ever stops it: a highlight
+// stays for as long as nobody clicks, and letting go of the mouse has copied it already.
 func (c *chat) copySelection() bool {
 	if _, _, ok := c.scr.Selection(); !ok {
 		return false
