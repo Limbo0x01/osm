@@ -27,24 +27,24 @@ import (
 // rules and becomes the jail. (pasta can't start the jail itself: it drops a capability nesting needs.)
 // Everything stays in one process group; pasta leaves when the namespace does.
 const netScript = `pasta=$1 fwd=$2; shift 2
-exec 5>&1
+exec 5>&1 6<&0
 coproc J { exec bwrap --bind / / --dev-bind /dev /dev --unshare-user --uid 0 --gid 0 --unshare-net --cap-add ALL --die-with-parent -- bash -c '
 	nft=$1 hosts=$2 rules=$3; shift 3
 	echo $$
 	read -r go && [ "$go" = go ] || exit 125
-	exec >&5 5>&- </dev/null
+	exec >&5 5>&- <&6 6<&-
 	echo "0 0" 2>/dev/null >/proc/sys/net/ipv4/ping_group_range
 	"$nft" "$rules" || { echo "(network sandbox: the firewall rules did not load)"; exit 125; }
 	exec 7<<<"$hosts"
 	exec "$@"' holder "$@"; }
 pid=$J_PID
 read -r ns <&"${J[0]}" || { echo "(network sandbox: no network namespace)"; exit 125; }
-if ! err=$("$pasta" --config-net -q --no-map-gw -T "$fwd" -U "$fwd" "$ns" 2>&1 5>&-); then
+if ! err=$("$pasta" --config-net -q --no-map-gw -T "$fwd" -U "$fwd" "$ns" 2>&1 5>&- 6<&- </dev/null); then
 	echo "(network sandbox: pasta: $err)"
 	exit 125
 fi
 echo go >&"${J[1]}"
-exec 5>&- >/dev/null
+exec 5>&- 6<&- >/dev/null
 wait "$pid"`
 
 // netTool finds pasta or nft; nft lives in sbin, which a user's $PATH may lack.
@@ -102,7 +102,7 @@ func (b Box) wildNames(argv []string) []string {
 func LabNets() (nets []netip.Prefix) {
 	all, _ := net.Interfaces()
 	for _, i := range all {
-		if i.Flags&net.FlagRunning == 0 || i.Name != "docker0" && !strings.HasPrefix(i.Name, "br-") {
+		if i.Flags&net.FlagRunning == 0 || !dockerRE.MatchString(i.Name) {
 			continue
 		}
 		as, _ := i.Addrs()
@@ -113,6 +113,22 @@ func LabNets() (nets []netip.Prefix) {
 		}
 	}
 	return nets
+}
+
+var dockerRE = regexp.MustCompile(`^(docker0|br-[0-9a-f]{12})$`) // not br-lan, which has other people's machines
+
+// Here: the scope allows nothing but this machine and containers on it. A VPN may have taken over some of a container network's
+// addresses, and those are somebody else's: the way the system would send there decides.
+func Here(sc scope.Scope) bool {
+	return sc.Only(func(p netip.Prefix) bool {
+		c, err := net.Dial("udp", netip.AddrPortFrom(p.Addr(), 9).String()) // sends nothing
+		if err != nil {
+			return false
+		}
+		defer c.Close()
+		from := c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
+		return slices.ContainsFunc(LabNets(), func(n netip.Prefix) bool { return n.Addr() == from && n.Bits() <= p.Bits() && n.Contains(p.Addr()) })
+	})
 }
 
 // checkCommand is the scope's text check. In a lab a command may name this machine's own address in a container network,

@@ -23,7 +23,6 @@ const (
 	everyone  = "all" // request_as: every account and anonymous
 	maxSweep  = 30    // ids in one range
 	maxList   = 40    // addresses in one list
-	atOnce    = 4     // requests at a time
 	maxProofs = 6     // replayed per call
 	maxPieces = 60    // scripts read because another names them, per script tag
 	maxTags   = 24    // script tags read per page
@@ -106,6 +105,26 @@ func wholeList(list string) string {
 	return strings.Join(fs, " ")
 }
 
+// atOnce: how many requests go out at a time. Another's server gets few; on the user's own machine a slow address shouldn't hold up the rest.
+func (t *Tools) atOnce() int {
+	if Here(t.Scope) {
+		return 16
+	}
+	return 4
+}
+
+// MayGuess: whether osm may ask this target for addresses that nothing links to. Many programs don't want it, so the user says; on the
+// user's own machine nobody minds.
+func (t *Tools) MayGuess() bool { return t.Extra != nil && t.Extra.Guess || Here(t.Scope) }
+
+// commonHow tells the model of {common}, where it may be used.
+func (t *Tools) commonHow() string {
+	if !t.MayGuess() {
+		return ""
+	}
+	return " {common} at its end tries the usual unlinked staff lists: /api/{common}."
+}
+
 // expand: the URLs of one {1-20} range, of {common} or of a list; the URL itself without one.
 func expand(rawURL string) ([]string, error) {
 	if fs := strings.Fields(rawURL); len(fs) > 1 {
@@ -179,6 +198,9 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	if t.Extra.Look && len(t.accountNames()) == 0 && (rangeRE.MatchString(rawURL) || list && sameButNumbers(rawURL)) { // without own accounts every record found is a stranger's
 		return refuse("a read-only hunt never walks through ids: they are other people's records. Send one that can't exist, such as OSM-NOT-REAL-0")
 	}
+	if strings.Contains(rawURL, Common) && !t.MayGuess() {
+		return refuse("guessing addresses that nothing links to is off. Only the user can allow it for this target, with /rules guess")
+	}
 	urls, err := expand(rawURL)
 	if err != nil {
 		return refuse(err.Error())
@@ -222,7 +244,7 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	}
 	start := time.Now()
 	outs := make([][]string, len(urls))
-	slots, leak := make(chan struct{}, atOnce), atomic.Int32{} // leak: the address whose answer ends the range
+	slots, leak := make(chan struct{}, t.atOnce()), atomic.Int32{} // leak: the address whose answer ends the range
 	leak.Store(int32(len(urls)))
 	if t.Extra.OneBug { // one at a time, and no more of other people's records than show the bug
 		slots = make(chan struct{}, 1)
@@ -283,6 +305,7 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 
 	res := Result{Input: in, Ran: true}
 	var lines, samples []string
+	menus := ""
 	last, from := "", 0 // ids in a row where nobody got anything, or all got the same: one line
 	var proofs strings.Builder
 	shown, proved, most, size := map[string]bool{}, 0, maxProofs, sample
@@ -337,6 +360,11 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 		}
 		if s := t.forOthers(u, in); s != "" {
 			notes = append(notes, s)
+		} else if s := t.keptFrom(u, names, outs[i]); s != "" {
+			notes = append(notes, s)
+		}
+		if method == "GET" {
+			menus += t.seeMenus(u, names, outs[i])
 		}
 		all := strings.Join(st, ", ")
 		if m := rangeRE.FindStringSubmatchIndex(rawURL); m != nil {
@@ -370,7 +398,7 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	if headOnly {
 		cut += "\n(only headers were asked for: a 200 with JSON may be an open list. Report it, and read no more than one record, with limit=1 or the like if the API has that)"
 	}
-	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String()
+	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String() + menus
 	if len(urls) == 1 {
 		for _, out := range outs[0] {
 			res.Out += t.scripts(ctx, rawURL, out)
@@ -616,7 +644,7 @@ func (t *Tools) pieces(ctx context.Context, first *url.URL) (all []script, bad [
 	var size atomic.Int64
 	for batch := []*url.URL{first}; len(batch) > 0; {
 		got, own, miss := make([]string, len(batch)), make([][]script, len(batch)), make([]string, len(batch))
-		slots := make(chan struct{}, atOnce)
+		slots := make(chan struct{}, t.atOnce())
 		var wg sync.WaitGroup
 		for i, u := range batch {
 			wg.Add(1)

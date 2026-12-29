@@ -2,6 +2,7 @@ package js
 
 import (
 	"encoding/base64"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -139,7 +140,7 @@ func TestPlaces(t *testing.T) {
 		t.Errorf("%+v", fs)
 	}
 	fs = Read("min.js", strings.Repeat("x;", 5000)+"fetch('/api/a');"+strings.Repeat("y;", 5000))
-	if len(fs) != 1 || fs[0].At != "min.js:1:10001" || len(fs[0].Code) > 400 || !strings.Contains(fs[0].Code, "/api/a") {
+	if len(fs) != 1 || fs[0].At != "min.js:99" || len(fs[0].Code) > 400 || !strings.Contains(fs[0].Code, "/api/a") {
 		t.Errorf("%+v", fs)
 	}
 }
@@ -214,4 +215,28 @@ func TestRequestsBehindARole(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestLinesOfBuiltCode(t *testing.T) {
+	code := `var a="x;y";` + strings.Repeat(`function q(e){return e.id+";"+'it\'s;'};`, 60) + "\nshort;" + strings.Repeat(" ", 200) + ";x\nlines;\n" + strings.Repeat("a(1,`${b(\";\")};`),", 200) +
+		`document.body.innerHTML=location.hash;` + strings.Repeat("b();", 300)
+	got := strings.Split(Lines(code), "\n")
+	if strings.Join(got, "") != strings.ReplaceAll(code, "\n", "") {
+		t.Fatal("not the same code")
+	}
+	for _, l := range got {
+		if len(l) > 500 || strings.HasPrefix(l, `"+'it`) || strings.HasPrefix(l, "x") {
+			t.Errorf("%q", l)
+		}
+	}
+	for _, f := range Read("a.js", code) {
+		if f.Kind == "sink" {
+			var n int
+			if fmt.Sscanf(f.At, "a.js:%d", &n); n < 20 || !strings.Contains(got[n-1], "innerHTML=location.hash") {
+				t.Errorf("%s: %q", f.At, got[max(n-1, 0)])
+			}
+			return
+		}
+	}
+	t.Error("no sink")
 }

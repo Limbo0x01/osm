@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,6 +62,27 @@ func TestInstallToolsInstallsWhatIsMissing(t *testing.T) {
 	}
 	if _, err := wanted("naabu; rm"); err == nil {
 		t.Error("an unknown name was accepted")
+	}
+}
+
+func TestInstallToolsForCTFs(t *testing.T) {
+	_, calls := fakeHost(t, map[string]string{"go": fakeGo, "uv": "", "apt-get": "", "sudo": "", "python3": "", "gdb": ""})
+	t.Setenv("HOME", t.TempDir())
+	names, err := wanted("ctf")
+	if err != nil || !slices.Contains(names, "angr") || slices.Contains(names, "gdb") || slices.Contains(names, "naabu") {
+		t.Fatal(names, err)
+	}
+	var said strings.Builder
+	if err := box(&said).install([]string{"angr", "tshark", "zbarimg", "ROPgadget", "dalfox", "one_gadget"}); err != nil {
+		t.Error(err, said.String())
+	}
+	for _, w := range []string{"uv tool install --python 3.12 angr", "apt-get install -y tshark zbar-tools", "python3 -m pip install --user --break-system-packages ROPGadget", "go install github.com/hahwul/dalfox/v2@latest"} {
+		if !strings.Contains(calls(), w) {
+			t.Errorf("no %q in\n%s", w, calls())
+		}
+	}
+	if !strings.Contains(said.String(), "one_gadget is yours to install: sudo gem install one_gadget") {
+		t.Error(said.String())
 	}
 }
 

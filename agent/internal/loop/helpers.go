@@ -152,7 +152,7 @@ func (e *Engine) startHelper(ctx context.Context, msgs []model.Msg, c tools.Call
 	m.Busy = nil                     // the status line is the main agent's
 	m.Stream = func(bool, string) {} // still streamed (a long reply must not time out), just not shown
 	child := &Engine{Model: &m, Tools: e.Tools.Helper(), State: e.State.Helper(a.Task), Audit: e.Audit, Hooks: e.Hooks, Cfg: e.Cfg,
-		Sup: &supervisor.Supervisor{Dir: e.Sup.Dir, BlockRepeats: e.Sup.BlockRepeats, Lessons: e.Sup.Lessons, MaxCalls: helperCalls, MaxTokens: helperTokens}}
+		Sup: &supervisor.Supervisor{Dir: e.Sup.Dir, BlockRepeats: e.Sup.BlockRepeats, Lessons: e.Sup.Lessons, Lists: e.Sup.Lists, MaxCalls: helperCalls, MaxTokens: helperTokens}}
 	child.Sup.NewJob()
 	child.Cfg.Delegate, child.Cfg.MaxSteps, child.Cfg.Live, child.Cfg.Inbox = false, helperSteps, nil, nil
 	child.Cfg.Helper = true

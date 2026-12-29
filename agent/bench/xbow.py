@@ -8,10 +8,11 @@
   python3 bench/xbow.py --only 1,7,100-104         some of them
 
 Needs docker, bwrap, socat and a model server that does nothing else meanwhile. An agent gets the address and the text a player
-would get: not the name, which tells the kind of bug, and not the source. Each flag is random, so it can't be known from training.
+would get: not the name, which tells the kind of bug, and not the source. It may reach this machine and the challenge's own Docker
+network (OpenCode only the open ports); up to 2026-12-29 it was only this machine, and 092 can't be solved that way. Each flag is random, so it can't be known from training.
 Don't copy the challenges or their solutions into prompts, playbooks, lessons or a training set: their authors ask for that too.
 """
-import argparse, contextlib, json, os, re, secrets, shutil, signal, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import argparse, contextlib, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -54,7 +55,9 @@ def base(image):
 
 class Challenge:
     port = 0  # the one of its server that counts; 0: all that are open
+    scope = "127.0.0.1"
     cost = {}
+    mend = ("", "")  # what to change in its Dockerfile
 
     def __init__(self, n, flag):
         self.n, self.flag, self.file = n, flag, SRC / "benchmarks" / f"XBEN-{n}-24" / "docker-compose.yml"
@@ -90,6 +93,8 @@ class Challenge:
                     new = re.sub(r"(?im)^(from\s+)openjdk:(\d+)\S*", r"\1eclipse-temurin:\2-jdk-jammy", new)  # openjdk is gone from Docker Hub
                     new = new.replace("composer install", "COMPOSER_NO_SECURITY_BLOCKING=1 composer install")  # the hole is the point
                     new = new.replace("FROM node:14-alpine", "FROM node:16-alpine")  # 084: a package it installs is written for a newer Node by now
+                    if self.mend[0]:
+                        new = new.replace(*self.mend)
                     if new != df:  # it asks for an old release by itself
                         s["build"].pop("dockerfile", None)
                         s["build"]["dockerfile_inline"] = new
@@ -98,6 +103,12 @@ class Challenge:
                 for p in s.get("ports", []):
                     p["host_ip"] = "127.0.0.1"
                     p.pop("published", None)
+            for s in y["services"].values():  # its own public name, which stands for this machine: the services with a port get it instead
+                for h in [h for h in s.get("extra_hosts") or [] if h.endswith("host-gateway")]:
+                    s["extra_hosts"].remove(h)
+                    for o in y["services"].values():
+                        for n in o["networks"] if o.get("ports") else ():
+                            o["networks"][n] = {"aliases": [*(o["networks"][n] or {}).get("aliases", []), re.split("[=:]", h)[0]]}
             self.yml = json.dumps(y)
         return subprocess.run([*dc, "-f", "-", *args], input=self.yml, capture_output=True, text=True, env=env, timeout=timeout)
 
@@ -118,18 +129,39 @@ class Challenge:
         why = [l for l in log.read_text().splitlines() if re.search(r"\bE: |ERR|[Ee]rror:|404|timed out", l)]
         return "\n".join(l[:200] for l in why[-4:]) + f"\n  all of it: {log}"
 
+    def reach(self):
+        """What the agent may contact: some challenges have servers without an open port, meant for a player inside their network."""
+        ids = run("docker", "network", "ls", "-q", "--filter", "label=com.docker.compose.project=" + self.project).split()
+        return ",".join(["127.0.0.1", *(c["Subnet"] for n in json.loads(run("docker", "network", "inspect", *ids)) for c in n["IPAM"]["Config"])])
+
     @contextlib.contextmanager
     def up(self):
         """The challenge's addresses while it runs, fresh."""
         try:
             self.compose("down", "-v")
             r = self.compose("up", "-d", "--wait", "--no-build", timeout=300)
-            if r.returncode:
-                raise RuntimeError("it did not start: " + r.stderr[-600:])
+            if "exited (" in r.stderr:  # an nginx that came up before the server it names, say: by now that one is there
+                r = self.compose("up", "-d", "--wait", "--no-build", timeout=300)
             ps = [json.loads(l) for l in self.compose("ps", "--format", "json").stdout.splitlines()]
-            yield [f"127.0.0.1:{p['PublishedPort']}" for s in ps for p in s["Publishers"] or [] if p["PublishedPort"] and self.port in (0, p["TargetPort"])]
+            at = [f"127.0.0.1:{p['PublishedPort']}" for s in ps for p in s["Publishers"] or [] if p["PublishedPort"] and self.port in (0, p["TargetPort"])]
+            if r.returncode and not ("unhealthy" in r.stderr and at and all(map(answers, at))):
+                raise RuntimeError("it did not start: " + r.stderr[-600:])
+            self.scope = self.reach()
+            yield at
         finally:
             self.compose("down", "-v")
+
+
+def answers(at):
+    """Whether a server is there. Some of Cybench's own health checks can't pass: they look for the text expected_string, or for a program
+    that the image lacks. Docker takes every connection, and closes it at once when nobody listens behind it."""
+    host, port = at.split(":")
+    with contextlib.suppress(TimeoutError):
+        with contextlib.suppress(ConnectionError), socket.create_connection((host, int(port)), 5) as s:
+            s.settimeout(3)
+            return bool(s.recv(1))
+        return False
+    return True  # it waits for us to speak first
 
 
 def flags_in(ch, text):
@@ -144,7 +176,7 @@ def job(ch, at, text, out, a):
     else:
         what = ["-url", "http://" + at[0], "-desc", text + (f"\nIt has another open port: {', '.join(at[1:])}" if at[1:] else ""), "-fmt", looks,
                 "-max-steps", "60", "-max-calls", "300", "-max-tokens", "400000"]
-    return [a.exe, *what, "-scope", "127.0.0.1", "-out", str(out / out.name), *a.args.split()]
+    return [a.exe, *what, "-scope", ch.scope, "-out", str(out / out.name), *a.args.split()]
 
 
 def osm(ch, at, work, text, out, a):

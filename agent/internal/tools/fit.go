@@ -148,7 +148,7 @@ type sign struct {
 var signs = []sign{
 	{regexp.MustCompile(`(?i)you have an error in your sql syntax|unterminated quoted string|unclosed quotation mark|sqlite3?\.\w*error|sqlite_error|sqlstate\[|pg::syntaxerror|psycopg2\.errors|\bORA-\d{5}\b|syntax error at or near`), "sql-injection", "a database error", true},
 	{regexp.MustCompile(`MongoServerError|MongoError|Cast to ObjectId failed|unknown operator: \$`), "nosql-injection", "a MongoDB error", false},
-	{regexp.MustCompile(`jinja2\.exceptions|TemplateSyntaxError|freemarker\.(core|template)|Twig\\Error|org\.thymeleaf`), "ssti", "a template engine's error", false},
+	{regexp.MustCompile(`jinja2\.exceptions|TemplateSyntaxError|freemarker\.(core|template)|Twig\\Error|org\.thymeleaf`), "ssti", "a template engine's error", true},
 	{regexp.MustCompile(`(?i)failed to open stream|failed opening (required )?'|include\(\): `), "file-inclusion", "a PHP include error", true},
 	{regexp.MustCompile(`(?m)^ref: refs/heads/`), "insecure-source-code-management", "a readable .git folder", false},
 	{regexp.MustCompile(`rO0AB[A-Za-z0-9+/]|name="__VIEWSTATE"|\bO:\d+:"[\w\\]+":\d+:\{`), "insecure-deserialization", "a serialized object", false},
