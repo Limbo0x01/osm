@@ -2250,3 +2250,35 @@ func TestWordsAndCallsAreToldApart(t *testing.T) {
 		}
 	}
 }
+
+// A click on a link opens it when the button goes up; a drag that starts on it selects its text.
+func TestClickOpensALink(t *testing.T) {
+	var buf bytes.Buffer
+	scr := term.NewScreen(&buf, false)
+	scr.Width, scr.Height = func() int { return 60 }, func() int { return 10 }
+	scr.Print("found https://acme.test/a?id=1 here")
+	scr.Bottom([]string{"> "}, 2)
+	opened := ""
+	defer func(old func(string) error) { openBrowser = old }(openBrowser)
+	openBrowser = func(u string) error { opened = u; return nil }
+	c := &chat{o: chatOpts{Home: t.TempDir()}, scr: scr}
+	c.clickView(7, 1)
+	c.dragTo(12, 1)
+	c.release(12, 1)
+	if _, _, sel := scr.Selection(); !sel || opened != "" {
+		t.Fatalf("drag over a link: selected %v, opened %q", sel, opened)
+	}
+	c.clickView(1, 1)
+	c.release(1, 1)
+	if opened != "" {
+		t.Fatalf("a click beside the link opened %q", opened)
+	}
+	c.clickView(9, 1)
+	if opened != "" {
+		t.Fatal("opened on the press")
+	}
+	c.release(9, 1)
+	if opened != "https://acme.test/a?id=1" || !strings.Contains(c.notice, opened) {
+		t.Fatalf("click: opened %q, notice %q", opened, c.notice)
+	}
+}
