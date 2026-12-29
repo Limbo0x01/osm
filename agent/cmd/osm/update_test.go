@@ -155,9 +155,10 @@ func TestUpdateStoppedHalfway(t *testing.T) {
 			if s := git(clone, "stash", "list"); s != "" {
 				t.Errorf("left in git stash: %s", s)
 			}
-			head := strings.TrimSpace(git(clone, "rev-parse", "HEAD"))
 			git(clone, "commit", "-qam", "mine")
-			git(clone, "update-ref", "MERGE_HEAD", head)
+			git(clone, "switch", "-qc", "side", "HEAD~1")
+			git(clone, "commit", "-q", "--allow-empty", "-m", "side")
+			git(clone, "merge", "-q", "--no-commit", "--no-ff", "main")
 			if _, err := update(context.Background(), clone, "v0.2.10", w, false); err == nil || !strings.Contains(err.Error(), "finish that first") {
 				t.Errorf("updated in the middle of a merge: %v", err)
 			}
