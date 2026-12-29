@@ -2,8 +2,13 @@ package tools
 
 import (
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"osm/internal/recon"
+	"osm/internal/scope"
 )
 
 func TestWebArchives(t *testing.T) {
@@ -68,5 +73,48 @@ func TestWebArchives(t *testing.T) {
 	}
 	if t.Failed() {
 		t.Log(out)
+	}
+}
+
+func TestParamsRunsParamSpider(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho banner\necho 'https://acme.test/search?q=FUZZ'\necho 'https://dev.acme.test/item?id=FUZZ'\necho 'https://acme.test/search?q=FUZZ'\necho 'https://evil.test/x?a=FUZZ'\necho 'https://acme.test/no-params'\n"
+	if err := os.WriteFile(filepath.Join(bin, "paramspider"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	tl := world(t, "acme.test", func(string, string, url.Values, string) (int, string) { return 404, "" })
+	out := lookup(tl, "params", "acme.test").Out
+	for _, w := range []string{"2 addresses with parameters on 2 hosts", "https://dev.acme.test/item?id=FUZZ"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("no %q in %s", w, out)
+		}
+	}
+	if strings.Contains(out, "evil") || strings.Contains(out, "banner") {
+		t.Error(out)
+	}
+}
+
+// Archived addresses on hosts that never answered probing are dropped, not handed to dalfox.
+func TestParamsKeepLiveHostsOnly(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho 'https://acme.test/search?q=FUZZ'\necho 'https://dev.acme.test/item?id=FUZZ'\n"
+	if err := os.WriteFile(filepath.Join(bin, "paramspider"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	tl := world(t, "acme.test", func(string, string, url.Values, string) (int, string) { return 404, "" })
+	tl.Scope, _ = scope.Parse("acme.test,*.acme.test")
+	tl.Box.Net = true
+	tl.Extra.Recon.Record("recon_probe", "look at dev.acme.test", "probe", "ok", "dev.acme.test: https 200 \"Dev\"",
+		[]recon.Fact{{From: "acme.test", Rel: "subdomain", To: "dev.acme.test", Kind: "host", Note: `https 200 "Dev"`}})
+	out := lookup(tl, "params", "acme.test").Out
+	for _, w := range []string{"1 addresses with parameters on 1 hosts", "https://dev.acme.test/item?id=FUZZ", "1 more were on hosts that did not answer probing"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("no %q in %s", w, out)
+		}
+	}
+	if strings.Contains(out, "acme.test/search") {
+		t.Errorf("dead host kept: %s", out)
 	}
 }

@@ -479,3 +479,15 @@ func TestReportIsSavedAndChecked(t *testing.T) {
 		t.Error(err, string(b))
 	}
 }
+
+func TestSubdomainsOneToolOnly(t *testing.T) {
+	bin := t.TempDir()
+	for name, out := range map[string]string{"subfinder": "a.acme.test", "bbot": "b.acme.test", "amass": "c.acme.test"} {
+		os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho "+out+"\n"), 0o755)
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	out := lookup(world(t, "acme.test", func(string, string, url.Values, string) (int, string) { return 404, "" }), "subdomains", "acme.test subfinder").Out
+	if !strings.Contains(out, "1 subdomains of acme.test: subfinder 1") || strings.Contains(out, "b.acme.test") || strings.Contains(out, "c.acme.test") {
+		t.Error(out)
+	}
+}

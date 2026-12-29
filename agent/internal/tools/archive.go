@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os/exec"
 	"path"
 	"regexp"
 	"slices"
@@ -216,4 +217,94 @@ func (t *Tools) oldScripts(ctx context.Context, scripts map[string]archived) (fi
 	}
 	wg.Wait()
 	return slices.DeleteFunc(got, func(s script) bool { return s.code == "" })
+}
+
+// srcParams runs ParamSpider outside the sandbox, like the subdomain tools: it asks the Wayback Machine, so no
+// archive host has to enter the scope. The URLs it prints go to ~/recon-params.txt for dalfox and friends.
+func (t *Tools) srcParams(ctx context.Context, m *recon.Map, q string) answer {
+	if _, err := exec.LookPath("paramspider"); err != nil {
+		return answer{status: "failed", text: "paramspider is not installed: the user can install it with /install-tools paramspider. archive covers part of this"}
+	}
+	cmd := exec.CommandContext(ctx, "paramspider", "-d", q, "-s")
+	var out Capped
+	cmd.Stdout = &out // its banner and errors stay here: they may hold paths of the user's
+	err := cmd.Run()
+	seen, hosts := map[string]bool{}, map[string]bool{}
+	var urls []string
+	for _, l := range strings.Split(out.String(), "\n") {
+		l = strings.TrimSpace(l)
+		u, bad := url.Parse(l)
+		if bad != nil || (u.Scheme != "http" && u.Scheme != "https") || u.RawQuery == "" {
+			continue
+		}
+		h, _ := recon.Normal(u.Hostname())
+		if h != q && !strings.HasSuffix(h, "."+q) {
+			continue // only the domain asked about, whatever the archive also holds
+		}
+		names := []string{}
+		for k := range u.Query() {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		key := h + u.Path + "?" + strings.Join(names, "&") // one address per shape: values differ, the test is the same
+		if !seen[key] {
+			seen[key], hosts[h] = true, true
+			urls = append(urls, l)
+		}
+	}
+	if len(urls) == 0 {
+		if err != nil {
+			return answer{status: "failed", text: "paramspider did not run through for " + q + ". archive covers part of this"}
+		}
+		return answer{status: "empty", text: "ParamSpider found no address with parameters on " + q}
+	}
+	sort.Strings(urls)
+	// Archived addresses point at hosts that may be long dead. When probing already found the live ones,
+	// keep only theirs, so dalfox does not spend its time on hosts that answer nothing.
+	dropped := 0
+	if live := m.Lists()["urls"]; len(live) > 0 {
+		alive := map[string]bool{}
+		for _, u := range live {
+			if parsed, bad := url.Parse(u); bad == nil {
+				alive[parsed.Hostname()] = true
+			}
+		}
+		kept := urls[:0]
+		for _, u := range urls {
+			parsed, _ := url.Parse(u)
+			if alive[parsed.Hostname()] {
+				kept = append(kept, u)
+			} else {
+				dropped++
+			}
+		}
+		urls = kept
+		hosts = map[string]bool{}
+		for _, u := range urls {
+			parsed, _ := url.Parse(u)
+			hosts[parsed.Hostname()] = true
+		}
+		if len(urls) == 0 {
+			return answer{status: "empty", text: fmt.Sprintf("ParamSpider found %d addresses with parameters on %s, none on a host that answered probing. Probe more hosts first, or they are all dead", dropped, q)}
+		}
+	}
+	a := answer{status: "ok"}
+	for _, h := range sortedNames(hosts) {
+		if h != q {
+			a.name(m, q, "paramspider saw", h, "")
+		}
+	}
+	placed := ""
+	if t.Box.Home != "" && t.Box.place("recon-params.txt", strings.Join(urls, "\n")+"\n") == nil {
+		placed = " They are in ~/recon-params.txt, a line each, for dalfox file ~/recon-params.txt."
+	}
+	if dropped > 0 {
+		placed += fmt.Sprintf(" %d more were on hosts that did not answer probing and were dropped.", dropped)
+	}
+	a.text = fmt.Sprintf("ParamSpider found %d addresses with parameters on %d hosts of %s.%s\n%s",
+		len(urls), len(hosts), q, placed, strings.Join(urls[:min(len(urls), archiveSay)], "\n"))
+	if len(urls) > archiveSay {
+		a.text += fmt.Sprintf("\n… %d more", len(urls)-archiveSay)
+	}
+	return a
 }

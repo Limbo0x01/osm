@@ -55,7 +55,7 @@ func (a *answer) name(m *recon.Map, from, rel, n, note string) {
 var reconSources = map[string]func(*Tools, context.Context, *recon.Map, string) answer{
 	"asn": (*Tools).srcASN, "related": (*Tools).srcRelated, "ranges": (*Tools).srcRanges, "dns": (*Tools).srcDNS,
 	"certs": (*Tools).srcCerts, "subdomains": (*Tools).srcSubdomains, "ports": (*Tools).srcPorts,
-	"tenant": (*Tools).srcTenant, "github": (*Tools).srcGitHub, "archive": (*Tools).srcArchive,
+	"tenant": (*Tools).srcTenant, "github": (*Tools).srcGitHub, "archive": (*Tools).srcArchive, "params": (*Tools).srcParams,
 }
 
 const (
@@ -169,7 +169,23 @@ func reconOne(m *recon.Map, source, about string) (q, why string) {
 			return about, ""
 		}
 		fallthrough
-	case "subdomains", "tenant":
+	case "subdomains":
+		// "domain subfinder" asks that one tool only, for a quick list.
+		if f := strings.Fields(about); len(f) == 2 {
+			if !slices.Contains([]string{"subfinder", "bbot", "amass"}, f[1]) {
+				return "", "subdomains takes a domain, or a domain and one of subfinder, bbot, amass"
+			}
+			one, kind = recon.Normal(f[0])
+			if reconInside(one, kind) {
+				return "", reconPrivate
+			}
+			if kind != "domain" && kind != "host" {
+				return "", "subdomains takes a domain"
+			}
+			return recon.Apex(one) + " " + f[1], ""
+		}
+		fallthrough
+	case "tenant":
 		if kind != "domain" && kind != "host" {
 			return "", source + " takes a domain"
 		}
@@ -187,12 +203,12 @@ func reconOne(m *recon.Map, source, about string) (q, why string) {
 		if kind != "domain" && kind != "host" {
 			return "", "github takes a domain, a host name, or a repo from the map"
 		}
-	case "archive":
+	case "archive", "params":
 		if kind != "domain" && kind != "host" {
-			return "", "archive takes a domain or a host name"
+			return "", source + " takes a domain or a host name"
 		}
 	}
-	if source == "github" || source == "archive" {
+	if source == "github" || source == "archive" || source == "params" {
 		if _, ok := m.Get(one); !ok && !m.Ours(one) && !m.Known(recon.Apex(one)) {
 			return "", one + " is not in the map and not under a domain in it: look up certs of " + recon.Apex(one) + " first, which tells whether it exists"
 		}
@@ -908,12 +924,19 @@ func listNames(ctx context.Context, tool string, args func(domain, dir string) [
 	return sortedNames(found), err
 }
 
+var errSkipped = errors.New("not asked")
+
 // srcSubdomains asks every tool of nameTools that is installed, at the same time (Jason runs bbot beside subfinder: each
 // has sources the other lacks).
 func (t *Tools) srcSubdomains(ctx context.Context, m *recon.Map, q string) answer {
+	q, only, _ := strings.Cut(q, " ") // "domain subfinder": that tool alone
 	got, errs := make([][]string, len(nameTools)), make([]error, len(nameTools))
 	var wg sync.WaitGroup
 	for i, x := range nameTools {
+		if only != "" && x.name != only {
+			errs[i] = errSkipped
+			continue
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -925,6 +948,8 @@ func (t *Tools) srcSubdomains(ctx context.Context, m *recon.Map, q string) answe
 	var counts, absent, broken []string
 	for i, x := range nameTools {
 		switch {
+		case errors.Is(errs[i], errSkipped):
+			continue
 		case errors.Is(errs[i], exec.ErrNotFound):
 			absent = append(absent, x.name)
 			continue
