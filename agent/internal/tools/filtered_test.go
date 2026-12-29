@@ -57,6 +57,9 @@ func TestSaysWhatAFilterHid(t *testing.T) {
 	if out = run(tl, `curl -s $U/settings | grep h1`); strings.Contains(out, "[osm]") {
 		t.Errorf("said twice:\n%s", out)
 	}
+	if out = run(tl, `curl -s -H 'Host: other.test' $U/settings | grep h1`); strings.Contains(out, "[osm]") {
+		t.Errorf("said again for another name of the same server:\n%s", out)
+	}
 	for c, want := range map[string]bool{
 		`curl -s $U/settings`:                                      false, // all of it is there
 		`curl -s $U/settings | cat`:                                false,

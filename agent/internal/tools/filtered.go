@@ -47,21 +47,32 @@ var (
 	pictureRE   = regexp.MustCompile(`(?i)\.(?:css|map|png|jpe?g|svg|gif|ico|woff2?)$`)
 	digitsRE    = regexp.MustCompile(`\d+`)
 	traceLineRE = regexp.MustCompile(`^[0-9a-f]{4,}: `)
+	connectRE   = regexp.MustCompile(`^== Info: Connected to (\S+) \(.*\) port (\d+)`)
 	brokenRE    = regexp.MustCompile(`\.(\s*<|\s{2,})|(<\w+)\.`) // the trace writes a line's end as a dot
 )
 
 // got: one answer in a trace.
 type got struct {
-	at   *url.URL
-	html bool
-	body string
+	at     *url.URL
+	server string // what it was connected to: a Host header can name anything
+	html   bool
+	body   string
+}
+
+// key: the same for /order/7 and /order/8, which are one kind of page.
+func (g got) key(u *url.URL) string {
+	host := u.Host
+	if host == g.at.Host {
+		host = g.server
+	}
+	return host + digitsRE.ReplaceAllString(u.RequestURI(), "0")
 }
 
 // readTrace reads what curl's --trace-ascii wrote.
 func readTrace(r io.Reader) (all []got) {
 	in := bufio.NewScanner(r)
 	in.Buffer(nil, 1<<16)
-	var path string
+	var path, server string
 	var body strings.Builder
 	part, first := "", false
 	end := func() {
@@ -76,6 +87,9 @@ func readTrace(r io.Reader) (all []got) {
 		if p == "" {
 			part, _, _ = strings.Cut(l, ",")
 			first = true
+			if c := connectRE.FindStringSubmatch(l); c != nil {
+				server = c[1] + ":" + c[2]
+			}
 			continue
 		}
 		l = l[len(p):]
@@ -86,7 +100,7 @@ func readTrace(r io.Reader) (all []got) {
 			} else if k, v, _ := strings.Cut(l, ": "); strings.EqualFold(k, "host") && path != "" {
 				if u, err := url.Parse("http://" + v + path); err == nil {
 					end()
-					all = append(all, got{at: u})
+					all = append(all, got{at: u, server: server})
 				}
 				path = ""
 			}
@@ -124,7 +138,7 @@ func (t *Tools) filtered(dir, command, out string) string {
 		t.shown = map[string]bool{}
 	}
 	for _, p := range pages {
-		t.shown[linkKey(p.at)] = true
+		t.shown[p.key(p.at)] = true
 	}
 	var comments, fields, links []string
 	// shows: the output has it, or the model wrote it itself
@@ -138,7 +152,7 @@ func (t *Tools) filtered(dir, command, out string) string {
 			u.Host != p.at.Host && t.Scope.CheckURL(u.String()) != nil {
 			return
 		}
-		k := linkKey(u)
+		k := p.key(u)
 		if t.shown[k] {
 			return
 		}
@@ -196,9 +210,4 @@ func (t *Tools) filtered(dir, command, out string) string {
 		all, more = all[:maxHidden], fmt.Sprintf("; and %d more, read the page whole", len(all)-maxHidden)
 	}
 	return "\n\n[osm] In the pages this fetched, but not in the output above: " + strings.Join(all, "; ") + more
-}
-
-// linkKey: /order/7 and /order/8 are one kind of page.
-func linkKey(u *url.URL) string {
-	return u.Host + digitsRE.ReplaceAllString(u.RequestURI(), "0")
 }
