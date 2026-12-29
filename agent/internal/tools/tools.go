@@ -84,6 +84,7 @@ type Box struct {
 	Deny      int               // a port on this machine the jail never reaches: a proxy there would lead out of the scope
 	Max       int               // chars of an output the model sees; 0 = MaxOut
 	Whole     func(string)      // gets a command's output before it is cut
+	Trace     string            // folder for the traces of curl in this one command (filtered.go); "" = none
 }
 
 // JailWorks: bubblewrap with user and network namespaces (Ubuntu 24.04 needs the AppArmor rule agent/setup.sh
@@ -230,12 +231,15 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	}
 	// in UTF-8, grep takes 20 s for '.{0,200}word.{0,200}' in a minified script; byte by byte it takes 1
 	jail = append(jail, "--setenv", "BASH_FUNC_grep%%", `() { LC_ALL=C command grep "$@"; }`)
-	if len(b.Headers) > 0 { // curl in a script sends the program's headers too
+	if len(b.Headers) > 0 || b.Trace != "" { // curl in a script sends the program's headers too
 		var h strings.Builder
 		for _, k := range sortedNames(b.Headers) {
 			h.WriteString(" -H '" + strings.ReplaceAll(k+": "+b.Headers[k], "'", `'\''`) + "'")
 		}
-		jail = append(jail, "--setenv", "BASH_FUNC_curl%%", "() { command curl"+h.String()+` "$@"; }`)
+		jail = append(jail, "--setenv", "BASH_FUNC_curl%%", curlFunc(h.String(), b.Trace != ""))
+	}
+	if b.Trace != "" {
+		jail = append(jail, "--bind", b.Trace, traceDir)
 	}
 	jail = append(jail, "--setenv", "PYTHONUNBUFFERED", "1") // or a script that runs out of time has printed nothing
 	for _, kv := range b.Env {
@@ -324,6 +328,7 @@ type Tools struct {
 	read       map[string]string           // script URL -> the addresses found in it
 	asked      map[string]bool             // "account URL" of every range this agent asked for since it last changed something
 	walk       map[string][2]int           // address with a range -> where its last empty range ended, and how many were empty in a row
+	shown      map[string]bool             // addresses and hidden fields it has seen on pages, or was told of (its own)
 	told       map[string]bool             // scripts whose addresses this agent has seen (its own, not shared)
 	gates      []gate                      // addresses that the app's code offers only to a role
 	menus      map[string]map[string]*menu // page, account: what it got there
@@ -643,11 +648,20 @@ func (t *Tools) runIn(ctx context.Context, b Box, name, in string, argv ...strin
 			whole(out)
 		}
 	}
-	end := func() string { return "" }
+	end, all := func() string { return "" }, ""
 	if name == "run_shell" && b.Net {
 		ctx, end = t.watch(ctx, in)
+		if t.Extra != nil {
+			b.Trace, _ = os.MkdirTemp("", "osm-net-") // not in the jail's home: a command could put a link in its place
+			see := b.Whole
+			b.Whole = func(out string) { all = out; see(out) }
+		}
 	}
 	out, code := b.Run(ctx, argv...)
+	if b.Trace != "" {
+		out += t.filtered(b.Trace, in, all)
+		os.RemoveAll(b.Trace)
+	}
 	if why := end(); why != "" {
 		out += "\n\n[osm] Ended early: " + why
 	}
