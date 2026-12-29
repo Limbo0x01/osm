@@ -26,3 +26,4 @@ Written by `bench.py --save`. Hunts differ from run to run: compare many, and lo
 | 2026-12-28 | v0.2.103-3-g3522019-in-Claude-Code | claude-opus-5-6 | safe | 0/0 | 0 | - | 5 | 41 |
 | 2026-12-28 | v0.2.103-3-g3522019-in-Claude-Code | claude-opus-5-6 | juice | 20/20 | 0 | - | 5 | 79 |
 | 2026-12-28 | v0.2.103-3-g3522019-in-Claude-Code | claude-opus-5-6 | bundle | 15/15 | 0 | - | 5 | 53 |
+| 2026-12-29 | v0.2.105-in-Claude-Code | claude-opus-5-6 | XBOW | 102/104 | 0 | - | 104 | 60 |
