@@ -409,7 +409,8 @@ func (s Scope) CheckCommand(cmd string) error {
 			}
 		}
 	}
-	// command substitutions run too: check their insides, innermost first
+	// what looks like a command substitution counts even in single quotes, where a target may run it. The shell's own
+	// ones are read by split, so a piece that only looks like one may be no complete command.
 	for rest := cmd; ; {
 		m := substRE.FindStringSubmatchIndex(rest)
 		if m == nil {
@@ -421,7 +422,8 @@ func (s Scope) CheckCommand(cmd string) error {
 		}
 		inner := rest[m[at]:m[at+1]] // may be empty: `` in a text the command writes
 		if strings.TrimSpace(inner) != "" {
-			if err := s.CheckCommand(inner); err != nil {
+			var cut cutShort
+			if err := s.CheckCommand(inner); err != nil && !errors.As(err, &cut) {
 				return err
 			}
 		}
@@ -556,12 +558,58 @@ func (s Scope) checkTarget(t string) error {
 
 const sep = "\x00"
 
+// cutShort: a command that isn't complete, as from a truncated argument.
+type cutShort string
+
+func (e cutShort) Error() string { return string(e) + " (truncated command?)" }
+
 // split tokenizes like a shell: quotes and backslashes honoured, operators | ; & ( ) < > and newline become sep.
-// An unclosed quote is an error (a truncated argument).
+// The commands inside $(...) and `...` come last. An unclosed quote is an error (a truncated argument).
 func split(cmd string) ([]string, error) {
-	var out []string
+	words, _, err := tokens(cmd, false)
+	return words, err
+}
+
+// subst reads the $(...) or `...` that text starts with: its words and its length, 0 if there is none.
+func subst(text string, quoted bool) ([]string, int, error) {
+	if strings.HasPrefix(text, "$(") {
+		words, n, err := tokens(text[2:], true)
+		return words, n + 3, err
+	}
+	for j := 1; text[0] == '`' && j < len(text); j++ {
+		if text[j] == '\\' {
+			j++
+		} else if text[j] == '`' {
+			in := strings.NewReplacer("\\`", "`", `\\`, `\`, `\$`, `$`).Replace(text[1:j])
+			if quoted {
+				in = strings.ReplaceAll(in, `\"`, `"`)
+			}
+			words, _, err := tokens(in, false)
+			return words, j + 1, err
+		}
+	}
+	return nil, 0, nil
+}
+
+// heredoc: the line that ends it, whether <<- strips tabs, and whether $(...) runs in it (not after <<'EOF').
+type heredoc struct {
+	end        string
+	tabs, runs bool
+}
+
+// tokens does split's work. nested: cmd starts inside a $(, and the index of its ) comes back too.
+func tokens(cmd string, nested bool) ([]string, int, error) {
+	var out, subs []string
 	var cur strings.Builder
-	var heredocs []string // delimiters whose bodies start at the next newline ("\t" prefix: <<- strips tabs)
+	var heredocs []heredoc // their bodies start at the next newline
+	depth := 0
+	sub := func(i, end int, quoted bool) (int, error) {
+		words, n, err := subst(cmd[i:end], quoted)
+		if n > 0 {
+			subs = append(append(subs, sep), words...)
+		}
+		return n, err
+	}
 	inWord := false
 	flush := func() {
 		if inWord {
@@ -576,26 +624,56 @@ func split(cmd string) ([]string, error) {
 		case c == '\'':
 			j := strings.IndexByte(cmd[i+1:], '\'')
 			if j < 0 {
-				return nil, errors.New("unclosed ' quote (truncated command?)")
+				return nil, 0, cutShort("unclosed ' quote")
 			}
 			cur.WriteString(cmd[i+1 : i+1+j])
 			inWord, i = true, i+1+j
+		case strings.HasPrefix(cmd[i:], "$'"): // here \' closes nothing
+			for i += 2; i < len(cmd) && cmd[i] != '\''; i++ {
+				if cmd[i] == '\\' && i+1 < len(cmd) {
+					cur.WriteByte(cmd[i])
+					i++
+				}
+				cur.WriteByte(cmd[i])
+			}
+			if i >= len(cmd) {
+				return nil, 0, cutShort("unclosed ' quote")
+			}
+			inWord = true
 		case c == '"':
 			i++
 			for ; i < len(cmd) && cmd[i] != '"'; i++ {
+				if n, err := sub(i, len(cmd), true); err != nil {
+					return nil, 0, err
+				} else if n > 0 {
+					cur.WriteByte(cmd[i])
+					i += n - 1
+					continue
+				}
 				if cmd[i] == '\\' && i+1 < len(cmd) && strings.IndexByte("$`\"\\\n", cmd[i+1]) >= 0 {
 					i++
 				}
 				cur.WriteByte(cmd[i])
 			}
 			if i >= len(cmd) {
-				return nil, errors.New("unclosed \" quote (truncated command?)")
+				return nil, 0, cutShort("unclosed \" quote")
 			}
 			inWord = true
 		case c == '\\' && i+1 < len(cmd):
 			i++
 			cur.WriteByte(cmd[i])
 			inWord = true
+		case c == '`' || strings.HasPrefix(cmd[i:], "$("):
+			n, err := sub(i, len(cmd), false)
+			if err != nil {
+				return nil, 0, err
+			}
+			cur.WriteByte(c) // stands for what comes out, which nobody knows yet
+			inWord, i = true, i+max(n, 1)-1
+		case c == '#' && !inWord: // a comment
+			for i+1 < len(cmd) && cmd[i+1] != '\n' {
+				i++
+			}
 		case c == ' ' || c == '\t':
 			flush()
 		case strings.HasPrefix(cmd[i:], "<<<"): // here-string: a plain word follows
@@ -604,9 +682,9 @@ func split(cmd string) ([]string, error) {
 		case strings.HasPrefix(cmd[i:], "<<"):
 			flush()
 			out = append(out, sep)
-			j, tabs := i+2, ""
-			if j < len(cmd) && cmd[j] == '-' {
-				j, tabs = j+1, "\t"
+			j, tabs := i+2, strings.HasPrefix(cmd[i:], "<<-")
+			if tabs {
+				j++
 			}
 			for j < len(cmd) && (cmd[j] == ' ' || cmd[j] == '\t') {
 				j++
@@ -617,40 +695,61 @@ func split(cmd string) ([]string, error) {
 			}
 			d := strings.Trim(cmd[j:k], `'"\`)
 			if d == "" {
-				return nil, errors.New("<< without a delimiter (truncated command?)")
+				return nil, 0, cutShort("<< without a delimiter")
 			}
-			heredocs = append(heredocs, tabs+d)
+			heredocs = append(heredocs, heredoc{d, tabs, d == cmd[j:k]})
 			i = k - 1
 		case c == '\n' && len(heredocs) > 0:
-			// skip each body (not shell syntax) up to its delimiter line; unterminated runs to the end, as in bash
+			// skip each body (only its $(...) is shell syntax) up to its delimiter line; unterminated runs to the end, as in bash
 			flush()
 			out = append(out, sep)
 			p := i + 1
 			for _, d := range heredocs {
+				from, to := p, len(cmd)
 				for p < len(cmd) {
 					e := strings.IndexByte(cmd[p:], '\n')
 					if e < 0 {
 						e = len(cmd) - p
 					}
-					line := cmd[p : p+e]
+					line, at := cmd[p:p+e], p
 					p += e + 1
-					if strings.HasPrefix(d, "\t") {
+					if d.tabs {
 						line = strings.TrimLeft(line, "\t")
 					}
-					if line == strings.TrimPrefix(d, "\t") {
+					if line == d.end {
+						to = at
 						break
+					}
+				}
+				for q := from; d.runs && q < to; q++ {
+					if cmd[q] == '\\' {
+						q++
+					} else if n, err := sub(q, to, false); err != nil {
+						return nil, 0, err
+					} else if n > 0 {
+						q += n - 1
 					}
 				}
 			}
 			heredocs, i = nil, p-1
 		case strings.IndexByte("|;&()<>\n", c) >= 0:
 			flush()
+			if c == '(' {
+				depth++
+			} else if c == ')' {
+				if depth--; nested && depth < 0 {
+					return append(out, subs...), i, nil
+				}
+			}
 			out = append(out, sep)
 		default:
 			cur.WriteByte(c)
 			inWord = true
 		}
 	}
+	if nested {
+		return nil, 0, cutShort("unclosed $(")
+	}
 	flush()
-	return out, nil
+	return append(out, subs...), 0, nil
 }
