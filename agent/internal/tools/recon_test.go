@@ -479,3 +479,26 @@ func TestReportIsSavedAndChecked(t *testing.T) {
 		t.Error(err, string(b))
 	}
 }
+
+// A new conversation gets a fresh jail home; the lists an earlier one collected come back with the map.
+func TestRestoreReconLists(t *testing.T) {
+	m, err := recon.Open(t.TempDir(), "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Record("recon_lookup", "subdomains acme.test", "subdomains", "ok", "shop.acme.test",
+		[]recon.Fact{{From: "acme.test", Rel: "subdomain", To: "shop.acme.test", Kind: "host"}})
+	home := t.TempDir()
+	tl := &Tools{Box: Box{Home: home}, Extra: &Extra{Recon: m}}
+	tl.RestoreReconLists()
+	b, err := os.ReadFile(filepath.Join(home, "recon-names.txt"))
+	if err != nil || !strings.Contains(string(b), "shop.acme.test") {
+		t.Errorf("names not restored: %v %q", err, b)
+	}
+	if _, err := os.Stat(filepath.Join(home, "recon-hosts.csv")); err != nil {
+		t.Errorf("hosts table not restored: %v", err)
+	}
+	if said := tl.reconLists(m); said != "" {
+		t.Errorf("restored lists reported as new: %q", said)
+	}
+}

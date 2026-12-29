@@ -389,6 +389,31 @@ func (t *Tools) reconDone(m *recon.Map, tool, in, do, about, source string, a an
 	return Result{Out: out + t.reconLists(m), Input: in, Ran: a.status != "failed", Took: took}
 }
 
+// RestoreReconLists puts an open investigation's lists back in the jail's home at the start of a conversation,
+// so a new session starts with the names an earlier one collected instead of an empty home. The map itself is
+// saved under ~/.osm/recon; only these copies for commands live in the jail, and they were lost with it.
+func (t *Tools) RestoreReconLists() {
+	if t.Extra == nil || t.Extra.Recon == nil || t.Box.Home == "" {
+		return
+	}
+	m, s := t.Extra.Recon, t.shared()
+	for k, l := range m.Lists() {
+		text := strings.Join(l, "\n")
+		if text == "" {
+			continue
+		}
+		if t.Box.place("recon-"+k+".txt", text+"\n") == nil {
+			s.sentMu.Lock()
+			if s.lists == nil {
+				s.lists = map[string]string{}
+			}
+			s.lists[k] = text
+			s.sentMu.Unlock()
+		}
+	}
+	t.Box.place("recon-hosts.csv", m.Table())
+}
+
 // reconLists keeps the map's lists as files in the sandbox's home, where the programs of a command can read them, and says
 // which of them changed.
 func (t *Tools) reconLists(m *recon.Map) string {

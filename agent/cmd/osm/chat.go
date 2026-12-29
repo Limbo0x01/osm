@@ -1545,6 +1545,7 @@ func (c *chat) begin(task string) error {
 		Hooks: c.cfg.Hooks,
 		Cfg:   loop.Config{Attempts: 1, Log: c.render, Delegate: true, Live: c.startLive, Agents: tools.Agents(c.agentDir()), Inbox: c.takeAdded},
 	}
+	c.eng.Tools.RestoreReconLists()
 	if _, err := c.checkpoint(); err != nil {
 		c.say(term.Dim, "no automatic checkpoint: "+err.Error())
 	}
