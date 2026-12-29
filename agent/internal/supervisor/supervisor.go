@@ -14,11 +14,12 @@ import (
 )
 
 type Supervisor struct {
-	Dir                 string   // the challenge dir (listed in hints)
-	BlockRepeats        bool     // don't run a shell call that nearly repeats an earlier one (qwen_agent --block-repeats)
-	MaxCalls, MaxTokens int      // per task, across attempts; 0 = no cap
-	Blocked             int      // near-duplicates refused this attempt (they don't use up the step budget)
-	Lessons             []string // learned lessons as "name: description" in ~/.osm/lessons (one discovery nudge per job)
+	Dir                 string        // the challenge dir (listed in hints)
+	BlockRepeats        bool          // don't run a shell call that nearly repeats an earlier one (qwen_agent --block-repeats)
+	MaxCalls, MaxTokens int           // per task, across attempts; 0 = no cap
+	Blocked             int           // near-duplicates refused this attempt (they don't use up the step budget)
+	Lessons             []string      // learned lessons as "name: description" in ~/.osm/lessons (one discovery nudge per job)
+	Lists               func() string // the folder with word lists here, "" without one: what most whole-disk searches are after
 
 	closing       bool // only a report is still due: no call runs, no cap ends it
 	calls, tokens int
@@ -82,9 +83,11 @@ var (
 	// a lone & (not &&, 2>&1, &>); qwen_agent's `&\s*($|;|\n)` refused its own suggested "CMD 2>&1 & sleep 2; curl"
 	background = regexp.MustCompile(`(^|[^&>])&([^&>]|$)|\bnohup\b|\btimeout\s`)
 	findRoot   = regexp.MustCompile(`\bfind\s+/(\s|$)`)
-	devnull    = regexp.MustCompile(`\s*2>\s*/dev/null`)
-	headTail   = regexp.MustCompile(`\s*\|\s*(?:head|tail)(?:\s+-n?\s*\d+)?\s*($|[;|&])`)
-	echoEnd    = regexp.MustCompile(`\s*;\s*echo\s*$`)
+	// shortcut: quotes read flat, so a local bash -c 'find / ...' gets through; it ends at the time limit
+	quoted   = regexp.MustCompile(`'[^']*'|"(?:\\.|[^"\\])*"`)
+	devnull  = regexp.MustCompile(`\s*2>\s*/dev/null`)
+	headTail = regexp.MustCompile(`\s*\|\s*(?:head|tail)(?:\s+-n?\s*\d+)?\s*($|[;|&])`)
+	echoEnd  = regexp.MustCompile(`\s*;\s*echo\s*$`)
 )
 
 func command(name, args string) string {
@@ -142,9 +145,15 @@ func (s *Supervisor) Before(name, args string) string {
 		return fmt.Sprintf("(not run: nearly the same as your earlier call %.200s, whose output is above. Repeating it "+
 			"will not help. Do something different: another tool, another file, decode or transform the output you "+
 			"have, or answer if you have the flag.)", args)
-	case findRoot.MatchString(c) && !strings.Contains(c, "-maxdepth"): // a whole-disk search takes minutes and never helps
+	case findRoot.MatchString(quoted.ReplaceAllString(c, "''")) && !strings.Contains(c, "-maxdepth"): // takes minutes and never helps; in quotes it is a payload that searches the target
+		lists := ""
+		if s.Lists != nil {
+			if at := s.Lists(); at != "" {
+				lists = " Word lists are in " + at + "."
+			}
+		}
 		return fmt.Sprintf("(not run: find / searches the whole disk, which takes minutes. The files of this task are "+
-			"in the working directory %s: %s. For something else name its folder, e.g. find /etc, or add -maxdepth 3)", s.Dir, s.files())
+			"in the working directory %s: %s.%s For something else name its folder, e.g. find /etc, or add -maxdepth 3)", s.Dir, s.files(), lists)
 	case server.MatchString(c) && !background.MatchString(c): // a foreground server never exits
 		return "(not run: this starts a server that runs until killed, so the command would hang. Start it in the " +
 			"background and then query it, e.g. `CMD > server.log 2>&1 & sleep 2; curl -s 127.0.0.1:PORT/`. Often no " +

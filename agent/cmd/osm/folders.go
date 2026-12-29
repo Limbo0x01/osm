@@ -75,6 +75,17 @@ func looseTools(home string, folders []string) map[string]string {
 	return out
 }
 
+// wordLists: the folder with word lists on this machine, "" without one.
+func wordLists(home string) string {
+	if at := looseTools(home, programFolders(home, known()))["SecLists"]; at != "" {
+		return at
+	}
+	if at := "/usr/share/wordlists"; exists(at) { // Kali
+		return at
+	}
+	return ""
+}
+
 // jdk: a Java that also compiles, which Ghidra needs: the one Ghidra was told of, or an installed one.
 func jdk(home string) string {
 	var all []string

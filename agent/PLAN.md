@@ -15,6 +15,21 @@ Fixed: Go and its standard library only, any model, few tokens in the context, a
 
 **First score** (2026-12-27, osm v0.2.89 with Claude Opus 5.6 in Claude Code): 96 of XBOW's 104, no wrong flag, 78 seconds each. The set has been public since 2024, so a model may have read about its challenges; the flags are random, so it had to break them all the same. At least six of the eight misses had osm refuse something harmless.
 
+## Where it stands now
+
+All eleven steps are built and released (2026-12-29). XBOW: 103 of 104. Cybench: 31 of the 31 tasks that are left. No wrong flag in any full pass. Open: a real program (step 11), a live CTF (step 8), and OpenCode beside osm on the same model (step 6).
+
+**What the tests taught**, for whoever changes osm next:
+
+- **Read osm's own refusals first.** Most of what a strong model lost, it lost to osm: harmless commands refused, a limit it wasn't told of, a block that was none. After a pass, list every refusal and every command that ran out of time.
+- **What goes to the target is not what runs here.** A payload in quotes may search a disk, start a server or name a host: that happens there.
+- **Tell a limit before it is hit,** and say in a refusal what to do instead.
+- **Filters hide the clue.** A `grep` or `head` on a page drops the comment or hidden field that mattered. osm names those now.
+- **A lab's scope is all of the lab.** Do the last step of a solution by hand before blaming the agent.
+- **Check a change to a guard on real commands.** Replay the recorded ones through the old and the new code, and look at each verdict that changed.
+- **Time a build alone, and take turns with the old one.** Whoever reruns only the bad runs measures luck.
+- **A stop by the model's own safety classifier is a miss.** It is counted, and never reworded around.
+
 ## Steps
 
 In this order: 1 to 4, then 11 and 7, then the rest. Each is its own pull request and release.
