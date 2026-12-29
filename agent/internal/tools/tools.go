@@ -53,7 +53,11 @@ func (t *Tools) Schema() json.RawMessage {
 	}
 	dir, _ := json.Marshal(t.Box.Dir)
 	s := "[" + strings.Join(parts, ", ") + "]"
-	return json.RawMessage(strings.Replace(s, "(working dir /chal)", "(working dir "+string(dir[1:len(dir)-1])+")", 1))
+	s = strings.Replace(s, "(working dir /chal)", "(working dir "+string(dir[1:len(dir)-1])+")", 1)
+	if sec := int(t.Box.Timeout.Seconds()); sec > 0 { // told only afterwards, one benchmark run in 13 lost that time
+		s = strings.Replace(s, "return its output", fmt.Sprintf("return its output. It is killed after %d s: before a loop over many requests time one, and send slow ones side by side (xargs -P 8)", sec), 1)
+	}
+	return json.RawMessage(s)
 }
 
 const MaxOut = 3000 // chars of tool output the model sees (ctf/env.py)

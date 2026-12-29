@@ -359,7 +359,7 @@ func isDigits(s string) bool {
 // netTools: programs whose positional arguments are hosts/URLs, with their flags that take a value
 // (skipped when looking for hosts). Flags whose value IS a host (curl -x, ssh -J, nc -x) are left out on purpose.
 var netTools = map[string]string{
-	"curl": "-o -d -H -b -c -A -u -X -m -w -F -e -T -K -E -r -C -Y -y -z --output --data --data-raw --data-binary " +
+	"curl": "-o -d -D -H -b -c -A -u -X -m -w -F -e -T -K -E -r -C -Y -y -z --dump-header --output --data --data-raw --data-binary " +
 		"--data-urlencode --header --cookie --cookie-jar --user-agent --user --request --max-time --write-out " +
 		"--form --referer --upload-file --config --connect-timeout --retry",
 	"wget": "-O -o -a -U -P -t -T -i -e --header --user-agent --post-data --post-file --body-data --method " +

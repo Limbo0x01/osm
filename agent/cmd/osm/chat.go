@@ -1528,7 +1528,7 @@ func (c *chat) begin(task string) error {
 		Tools: &tools.Tools{Box: tools.Box{Dir: dir, Home: spill, Hide: hidden(c.o.Home), Scratch: scratch(c.o.Home), Show: append(shown(c.o.Home, hidden(c.o.Home)), c.extra.Skills, c.extra.Lessons), Env: jailEnv(c.o.Home), Spill: spill, Timeout: c.o.Timeout}, Scope: sc, Ask: c.allow, Watch: al.Watch, Extra: c.extra},
 		State: blackboard.New(filepath.Join(runDir, "state.json"), task, sc.String(), []string{dir}),
 		Audit: al,
-		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: jobCalls, MaxTokens: 100000},
+		Sup:   &supervisor.Supervisor{Dir: dir, MaxCalls: jobCalls, MaxTokens: 100000, Lists: func() string { return wordLists(c.o.Home) }},
 		Hooks: c.cfg.Hooks,
 		Cfg:   loop.Config{Attempts: 1, Log: c.render, Delegate: true, Live: c.startLive, Agents: tools.Agents(c.agentDir()), Inbox: c.takeAdded},
 	}

@@ -69,6 +69,7 @@ func TestCommandInScope(t *testing.T) {
 		"curl -s http://localhost:8000/ -H 'Host: evil.com'", // vhost header to an in-scope server
 		"curl -sX POST 127.0.0.1:8000/secret", "curl -s -X POST 127.0.0.1:8000/secret",
 		"curl -s -o page.html http://127.0.0.1:8000/", "wget -qO- http://127.0.0.1:8000",
+		"curl -s -D h -o b http://127.0.0.1:8000/", "curl -sD h 127.0.0.1:8000", "curl --dump-header h 127.0.0.1:8000", // h is a file
 		"nc -z 127.0.0.1 8000", "nc -lvnp 4444", "ping -c 1 localhost", "ping -c1 2130706433",
 		"python3 -m http.server 8000 > server.log 2>&1 &", "nmap -sV -p- 127.0.0.1", "nmap 127.0.0.0/8",
 		"for i in 0 1; do curl -s \"127.0.0.1:8000/api/user?id=$i\"; done",
@@ -104,7 +105,8 @@ func TestCommandOutOfScope(t *testing.T) {
 		"echo $(curl -s evil.com)", "echo `curl -s evil.com`", "bash -c 'curl evil.com'", "sh -lc \"wget evil.com\"",
 		"timeout 5 curl evil.com", "FOO=1 nice -n 5 curl evil.com", "cat <(curl -s evil.com)", "(curl evil.com)",
 		"if curl -s evil.com; then echo y; fi", "eval curl evil.com", "/usr/bin/curl evil.com",
-		"curl -XPOST evil.com",                    // -X's value is glued on, so evil.com is the URL
+		"curl -XPOST evil.com", // -X's value is glued on, so evil.com is the URL
+		"curl -D h evil.com", "curl -Dh evil.com", "curl --dump-header h evil.com", "curl -D evil.com evil.com",
 		"curl -x evil.com:3128 http://127.0.0.1/", // proxy host is a contacted host
 		"nmap 10.0.0.0/24", "nmap 127.0.0.1/0",    // CIDR must sit inside scope
 		"python3 -c \"import urllib.request as u; u.urlopen('http://evil.com')\"",

@@ -632,7 +632,7 @@ func run() int {
 		}
 	}
 	sup := &supervisor.Supervisor{Dir: absDir, BlockRepeats: *blockRepeats, MaxCalls: *maxCalls, MaxTokens: *maxTokens,
-		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons"))}
+		Lessons: lessonNames(filepath.Join(home, ".osm", "lessons")), Lists: func() string { return wordLists(home) }}
 	status, answer := st.Status, ""
 	draft, checked := "", false // a review's report before its check
 	tried, lab := st, ""        // the log of the run that proves something, and what a review's claims came to on the lab copy

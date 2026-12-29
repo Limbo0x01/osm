@@ -305,3 +305,23 @@ func TestStepsInADebuggerAreNoRepeat(t *testing.T) {
 		t.Error("the same line with the same answer three times is a repeat")
 	}
 }
+
+// In quotes it goes to the target as a payload; and who searches this disk for a word list is told where they are.
+func TestWholeDiskFindInAPayload(t *testing.T) {
+	s := newSup(t)
+	s.Lists = func() string { return "/opt/SecLists" }
+	for _, c := range []string{
+		`curl -s 127.0.0.1:8000/ping --data-urlencode 'ip=x|find / -name "note*" 2>/dev/null'`,
+		`r(){ curl -s -G 127.0.0.1:8000/up.php --data-urlencode "c=$1"; }; r "id; find / -name \"note*\" -not -path '/proc/*'"`,
+		`python3 x.py 'id; pwd' 'find / -iname "*note*"'`,
+	} {
+		if m := s.Before("run_shell", sh(c)); m != "" {
+			t.Errorf("%s\n%s", c, m)
+		}
+	}
+	for _, c := range []string{`which ffuf; find / -name 'common.txt'`, `ls -S $(find / -name '*plugin*')`, `curl -d 'a=1' 127.0.0.1:8000; find / -name 'x'`} {
+		if m := s.Before("run_shell", sh(c)); !strings.Contains(m, "whole disk") || !strings.Contains(m, "/opt/SecLists") {
+			t.Errorf("%s\n%q", c, m)
+		}
+	}
+}
