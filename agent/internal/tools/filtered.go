@@ -32,7 +32,7 @@ func curlFunc(headers string, trace bool) string {
 	if !trace {
 		return "() { " + plain + "}"
 	}
-	return `() { case " $* " in *" -v "*|*" --verbose "*|*" --trace"*) ` + plain + `;; *) command curl --trace-ascii "` + traceDir + `/$BASHPID.$RANDOM$RANDOM"` + headers + ` "$@"; ;; esac; }`
+	return `() { if [[ " $* " =~ " "(-[a-zA-Z]*v[a-zA-Z]*|--verbose|--trace[a-z-]*)" " ]]; then ` + plain + `else command curl --trace-ascii "` + traceDir + `/$BASHPID.$RANDOM$RANDOM"` + headers + ` "$@"; fi; }`
 }
 
 var (

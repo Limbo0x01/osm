@@ -75,7 +75,7 @@ func TestSaysWhatAFilterHid(t *testing.T) {
 	for c, want := range map[string]string{
 		`curl -s http://127.0.0.1:1/; echo "code $?"`:                                      "code 7",
 		`curl -sv $U/plain 2>&1 | grep -c '^> GET'`:                                        "1",
-		`curl -v $U/plain 2>&1 | grep -c Warning`:                                          "0",
+		`curl -vk $U/plain 2>&1 | grep -c Warning`:                                         "0",
 		`curl -s -w 'got %{http_code}' -o /dev/null $U/plain`:                              "got 200",
 		`sleep 9 & p=$!; curl -s $U/plain >/dev/null; [ $p = $! ] && kill $! && echo same`: "same",
 	} {
