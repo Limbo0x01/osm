@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -155,7 +156,9 @@ func update(ctx context.Context, root, tag string, w io.Writer, ask bool) (bool,
 
 // updateMain is osm -update.
 func updateMain() int {
-	ctx := context.Background()
+	// caught, so that a Ctrl+C can't end osm while your changes are set aside
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
 	root := cloneDir()
 	tag, err := newest(ctx, root, version)
 	if err == nil && tag == "" {
