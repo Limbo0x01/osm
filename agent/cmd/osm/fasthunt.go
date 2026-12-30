@@ -12,6 +12,11 @@ import (
 func (c *chat) fastHunt(arg string) {
 	domain, wishes, _ := strings.Cut(strings.TrimSpace(arg), " ")
 	domain = strings.TrimSuffix(strings.ToLower(domain), ".")
+	if domain == "" && c.line.Text() == "" && len(scopeDomains(c.cfg.Scope)) > 0 {
+		c.say(term.Yellow, "which domain? Enter takes the marked one, or type it")
+		c.line.Set("/fast-hunt ")
+		return
+	}
 	if !strings.Contains(domain, ".") {
 		c.say(term.Dim, "/fast-hunt DOMAIN [wishes], e.g. /fast-hunt acme.test only XSS (the domain must be in the scope)")
 		return

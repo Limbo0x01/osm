@@ -28,7 +28,12 @@ func TestCommandsOfferEarlierWork(t *testing.T) {
 	if s := r.fake.sent(t, 0); !strings.Contains(s, "Fast hunt on acme.test") || !strings.Contains(s, "Also: only XSS") {
 		t.Error("not the hunt on the line:", s)
 	}
-	r.typeKeys("/steps ")
+	r.typeKeys("/fast-hunt\r")
+	r.waitFor(t, "which domain?")
+	if r.fake.count() != 1 {
+		t.Error("a hunt nobody named a domain for")
+	}
+	r.typeKeys("\x15/steps ")
 	r.waitFor(t, "› 12  typed before")
 	r.typeKeys("2\r") // Enter alone sends what was typed, not the suggestion
 	r.waitFor(t, "per message: 2")

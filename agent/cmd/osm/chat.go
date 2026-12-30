@@ -1636,6 +1636,9 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 		rows, _, _ := c.typed(w - 10)
 		lines = append(lines, rows...)
 		lines[len(lines)-1] += c.scr.Style(term.Dim, map[bool]string{true: "  (queued)", false: ""}[c.queued])
+		if c.queued {
+			lines = append(lines, c.scr.Style(term.Dim, term.Cut("  waits until this is done · Backspace takes it back", w)))
+		}
 		lines = append(lines, c.pieces(w, append([]piece{c.modeBadge(), {term.Dim, c.modelName()}}, c.workspacePiece()...)...))
 		c.scr.Bottom(lines, 0)
 	}
@@ -1714,6 +1717,8 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 				c.queued = strings.TrimSpace(c.line.Text()) != ""
 			case !c.queued:
 				c.line.Handle(k)
+			case k.Code == term.Backspace:
+				c.queued = false
 			}
 			draw()
 		case <-tick.C:
@@ -2242,8 +2247,8 @@ func (c *chat) job(msg string) {
 	if ctx.Err() != nil || r.stop == "killed" || r.err != nil || r.bug != nil { // not into a job that was stopped: back to the input line
 		if left := c.takeAdded(); left != nil {
 			c.line.Set(strings.TrimSpace(strings.Join(left, "\n") + "\n" + c.line.Text()))
-			c.queued = false
 		}
+		c.queued = false
 	}
 	c.endReply() // a stopped reply's last partial line
 	c.mu.Lock()

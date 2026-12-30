@@ -6,7 +6,7 @@ header { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .4rem .8rem; 
 #look { margin-left: auto; display: flex; gap: .3rem; }
 #simple[aria-pressed=true] { background: var(--blue); border-color: var(--blue); color: var(--bg); }
 #usage, .dim, label { color: var(--dim); }
-#busy { color: var(--yellow); }
+#busy, #queued { color: var(--yellow); }
 #lost, #note { grid-column: 1 / -1; margin: 0; padding: .5rem .8rem; background: #4a1d1d; }
 #note { background: #2b230c; }
 #question p { margin: 0 0 .5rem; }

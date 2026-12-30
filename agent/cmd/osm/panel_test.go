@@ -237,8 +237,16 @@ func TestPanelAnswersQuestions(t *testing.T) {
 		return v.state.Question.ID
 	}
 	first := ask("echo one > a.txt")
-	v.do(map[string]any{"Run": "/mode yolo"}) // no command while it waits, above all not this one
-	v.until("why not", v.shows("answer the question first"))
+	for _, a := range []map[string]any{{"Run": "/mode yolo"}, {"Put": "/scope *.acme.test"}, {"Put": "any"}} { // no click while it waits: an "a" would be yes to everything
+		if code := v.do(a); code != 409 {
+			t.Error(a, code)
+		}
+	}
+	v.do(map[string]any{"Keys": "\x15\x1b[200~any\x1b[201~"}) // nor one that came just before the page knew of the question
+	time.Sleep(200 * time.Millisecond)
+	if ask("echo one > a.txt") != first || v.state.Mode != "ask" {
+		t.Error("a click answered the question")
+	}
 	v.do(map[string]any{"Answer": "n", "Ask": first})
 	second := ask("base64 -d cipher.txt; seq 101 109")
 	v.do(map[string]any{"Answer": "y", "Ask": first}) // a late click on the first
@@ -411,4 +419,38 @@ func TestGraphOfTheScope(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(reconDir(r.opts.Home), "acme.test.json")); len(b) == 0 || strings.Contains(string(b), "shop.test") {
 		t.Errorf("the scope belongs in the picture, not in the map: %s", b)
 	}
+}
+
+// A command that waits for the job is shown, can be taken back, and doesn't start because the job was stopped.
+func TestQueuedCanBeTakenBack(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	r := newChat(t, "", reply("", "sleep 20"))
+	r.start()
+	r.typeKeys("/graph\r")
+	v := r.panel(t)
+	r.typeKeys("work\r")
+	r.waitFor(t, "sleep 20")
+	waits := func(s string) {
+		v.until("waiting: "+s, func() bool { return v.state.Busy != "" && v.state.Queued == s })
+	}
+	v.do(map[string]any{"Put": "/compact"})
+	v.do(map[string]any{"Keys": "\r"})
+	waits("/compact")
+	if code := v.do(map[string]any{"Put": "/report"}); code != 409 {
+		t.Error("a click that is lost without a word:", code)
+	}
+	v.do(map[string]any{"Keys": "\x7f"})
+	waits("")
+	v.do(map[string]any{"Keys": "\r"})
+	waits("/compact")
+	v.do(map[string]any{"Keys": "\x1b"})
+	v.until("the prompt with the line on it", func() bool { return v.state.Busy == "" && v.shows("> /compact")() })
+	time.Sleep(200 * time.Millisecond)
+	if strings.Contains(r.screen(), "compacted") || strings.Contains(r.screen(), "nothing to compact") {
+		t.Error("Stop started what waited")
+	}
+	r.typeKeys("\x15")
+	r.exit(t)
 }
