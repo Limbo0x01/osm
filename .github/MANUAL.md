@@ -231,7 +231,7 @@ domains, networks, hosts and how each was found, with the leads still open, in `
 - **One program feeds the next.** osm knows how to call each installed program, and that its result goes into a file for the next one: naabu's ports into nmap
   and httpx, httpx's live servers through `jq` into nuclei. Ask in plain words: `find the live servers in hosts.txt and scan only those with nuclei`.
   What the recon tools find is there for commands too: `~/recon-names.txt`, `~/recon-targets.txt`, `~/recon-ports.txt`, `~/recon-urls.txt` and `~/recon-hosts.csv` in the
-  sandbox's home. A list of common paths for ffuf and gobuster comes with osm (`~/words.txt`).
+  sandbox's home, restored there when a conversation opens the investigation again. A list of common paths for ffuf and gobuster comes with osm (`~/words.txt`).
 - **Saved for you** in `~/.osm/recon/<target>/`: `hosts.csv` (each host with its addresses, network, page, open ports and sources, for a spreadsheet), `leads.csv`,
   lists for other programs with a line each (`names.txt`, `targets.txt`, `ports.txt`, `urls.txt`) and each run's report as `report-DATE-TIME.md`.
 - **The report is checked.** Names and addresses in it that stand in no answer are listed under it, and so are domains it would add to the scope without a
