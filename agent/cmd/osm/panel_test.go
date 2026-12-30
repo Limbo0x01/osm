@@ -225,7 +225,7 @@ func TestPanelAnswersQuestions(t *testing.T) {
 	if !tools.JailWorks() {
 		t.Skip("bubblewrap not usable here")
 	}
-	r := newChat(t, "", reply("", "echo one > a.txt"), reply("", "base64 -d cipher.txt; seq 101 109"), reply("The flag is OSM{in_the_box}", ""))
+	r := newChat(t, "", reply("", "echo one > a.txt"), reply("", "base64 -d cipher.txt; seq -f row%g 101 109"), reply("The flag is OSM{in_the_box}", ""))
 	r.start()
 	r.typeKeys("/mode ask\r", "/graph\r")
 	v := r.panel(t)
@@ -248,11 +248,11 @@ func TestPanelAnswersQuestions(t *testing.T) {
 		t.Error("a click answered the question")
 	}
 	v.do(map[string]any{"Answer": "n", "Ask": first})
-	second := ask("base64 -d cipher.txt; seq 101 109")
+	second := ask("base64 -d cipher.txt; seq -f row%g 101 109")
 	v.do(map[string]any{"Answer": "y", "Ask": first}) // a late click on the first
 	v.do(map[string]any{"Answer": "x", "Ask": second})
 	time.Sleep(300 * time.Millisecond)
-	if ask("base64 -d cipher.txt; seq 101 109") != second {
+	if ask("base64 -d cipher.txt; seq -f row%g 101 109") != second {
 		t.Error("another question")
 	}
 	v.do(map[string]any{"Answer": "y", "Ask": second})
@@ -281,16 +281,16 @@ func TestPanelAnswersQuestions(t *testing.T) {
 		t.Error(code)
 	}
 	v.until("the findings", v.shows("(proof "))
-	if v.shows("108")() {
+	if v.shows("row108")() {
 		t.Error("long output isn't folded")
 	}
 	v.mu.Lock()
 	at := slices.IndexFunc(v.hist, func(l string) bool { return strings.Contains(ansiRE.ReplaceAllString(l, ""), "● Bash(base64") })
 	v.mu.Unlock()
 	v.do(map[string]any{"Open": at})
-	v.until("the whole output", v.shows("108"))
+	v.until("the whole output", v.shows("row108"))
 	v.do(map[string]any{"Open": at})
-	v.until("the folded output", func() bool { return !v.shows("108")() })
+	v.until("the folded output", func() bool { return !v.shows("row108")() })
 	r.exit(t)
 }
 
