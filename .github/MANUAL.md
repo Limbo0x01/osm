@@ -48,7 +48,7 @@ cd osm/agent
 ```
 
 `setup.sh` installs Go, bubblewrap, prlimit, passt and nftables if they're missing. On Ubuntu 24.04 and later it also adds the AppArmor
-rule bubblewrap needs there; this affects only bubblewrap. Then it builds osm and its [graph](#the-graph) (for which it installs a C++ compiler, cmake and SQLite if they're missing), links osm as `~/.local/bin/osm` (and, if that folder is not on your `PATH`, as on Kali, in `/usr/local/bin` too, so that `osm` works at once) and
+rule bubblewrap needs there, and from 25.04 on it disables Ubuntu's stricter one; this affects only bubblewrap. Then it builds osm and its [graph](#the-graph) (for which it installs a C++ compiler, cmake and SQLite if they're missing), links osm as `~/.local/bin/osm` (and, if that folder is not on your `PATH`, as on Kali, in `/usr/local/bin` too, so that `osm` works at once) and
 copies the bundled playbooks to `~/.osm/skills` and lessons to `~/.osm/lessons`, never over one you already have. It asks for sudo only for the system-wide parts, and it is safe to run again.
 If you have Claude Code, it also adds osm there as an MCP server, once, so that Claude can [guide osm](#let-claude-code-guide-osm). To undo that: `claude mcp remove --scope user osm`.
 At the end it offers to install the programs [recon](#recon) uses (subfinder, BBOT, Amass, naabu, nmap) if you miss some. `osm -install-tools` does that later, and `osm -install-tools ctf` gets those for CTFs.
@@ -818,7 +818,7 @@ Run `/doctor` first. It checks the model server, the key, the sandbox, the kill 
 |---|---|
 | `osm: command not found` | run `./setup.sh` in `osm/agent` again and read its last lines: it says if something stopped it, and puts osm on your `PATH` |
 | `the bubblewrap jail is not usable` | run `agent/setup.sh`. On Debian with `kernel.unprivileged_userns_clone=0`: `sudo sysctl kernel.unprivileged_userns_clone=1` |
-| `network sandbox: …` | run `agent/setup.sh` again: jobs with a target need `passt` and `nftables`, and a network connection. On some Ubuntu-based systems an AppArmor profile (`bwrap-userns-restrict-patched`) strips the capability the sandbox needs to load its firewall rules; `setup.sh` disables that one profile |
+| `network sandbox: …` | run `agent/setup.sh` again: jobs with a target need `passt` and `nftables`, and a network connection. On Ubuntu 25.04 and later, and systems built on it, an AppArmor profile (`bwrap-userns-restrict`) is in the way: `setup.sh` disables it and gives bubblewrap a profile of its own, as on 24.04. It asks for your password, so run it in a terminal |
 | `blocked by scope: … is not an allowed target` | if you may test that host, add it with `/scope` (list the old ones too: it replaces the list) |
 | `Could not resolve host` or `No route to host` in a command | the host isn't in the scope: see [Scope and network](#scope-and-network) |
 | the agent says it has no network | name the target in your message, by URL, host or address |

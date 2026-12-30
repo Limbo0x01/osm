@@ -51,7 +51,25 @@ if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && ! command -v wl-copy >/dev/null 
 	fi
 fi
 
-# 2. Ubuntu 24.04+ blocks unprivileged user namespaces through AppArmor: allow them for bwrap alone
+# 2. Ubuntu 25.04+ and systems built on it ship an AppArmor profile for bwrap that takes away the capability to load firewall rules: bwrap runs, but
+# jobs with a target don't. Test the way the jail runs, and disable that profile; 2b then gives bwrap the one osm needs
+netok() { PATH="$PATH:/usr/sbin:/sbin" bwrap --ro-bind / / --dev /dev --unshare-user --uid 0 --gid 0 --unshare-net --cap-add ALL nft list ruleset >/dev/null 2>&1; }
+if ! netok; then
+	for prof in /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict-patched; do
+		off=/etc/apparmor.d/disable/${prof##*/}
+		[ -e "$prof" ] && [ ! -e "$off" ] || continue
+		if ! [ -t 0 ] && ! sudo -n true 2>/dev/null; then # /update in the chat can't ask for a password
+			echo "jobs with a target can't run yet: $prof is in the way. Run ./setup.sh in a terminal"
+			break
+		fi
+		echo "$prof keeps osm's network sandbox from loading its firewall rules: disabling it (to undo: sudo rm $off)"
+		sudo mkdir -p /etc/apparmor.d/disable
+		sudo ln -s "$prof" "$off"
+		sudo apparmor_parser -R "$prof" || true
+	done
+fi
+
+# 2b. Ubuntu 24.04+ blocks unprivileged user namespaces through AppArmor: allow them for bwrap alone
 if ! bwrap --ro-bind / / --unshare-net true 2>/dev/null; then
 	if [ -d /etc/apparmor.d ]; then
 		bw=$(readlink -f "$(command -v bwrap)")
@@ -69,22 +87,7 @@ EOF
 	fi
 	bwrap --ro-bind / / --unshare-net true || { echo "bwrap still can't run: see Troubleshooting in .github/MANUAL.md"; exit 1; }
 fi
-
-# 2b. Some Ubuntu-based systems ship an AppArmor profile that strips capabilities from bwrap's child, so the network
-# holder can't load its nftables rules even though bwrap itself runs: jobs with a target then refuse to start.
-# Test the way the holder runs, and disable that one profile (only it) when it is in the way.
-nft=$(PATH="$PATH:/usr/sbin:/sbin" command -v nft || true)
-netok() { [ -n "$nft" ] && bwrap --ro-bind / / --dev /dev --unshare-user --uid 0 --gid 0 --unshare-net --cap-add ALL "$nft" list ruleset >/dev/null 2>&1; }
-if [ -n "$nft" ] && ! netok; then
-	for prof in /etc/apparmor.d/bwrap-userns-restrict-patched /etc/apparmor.d/bwrap-userns-restrict; do
-		[ -e "$prof" ] && [ ! -e "/etc/apparmor.d/disable/$(basename "$prof")" ] || continue
-		echo "the network sandbox can't load its firewall rules; disabling $prof, which strips the capability it needs"
-		sudo mkdir -p /etc/apparmor.d/disable
-		sudo ln -sf "$prof" /etc/apparmor.d/disable/
-		sudo apparmor_parser -R "$prof" || true
-	done
-	netok || echo "warning: the network sandbox still can't load its firewall rules, so jobs with a target won't run: see Troubleshooting in .github/MANUAL.md"
-fi
+netok || echo "warning: the network sandbox can't load its firewall rules, so jobs with a target won't run: see Troubleshooting in .github/MANUAL.md"
 
 # 3. build, link onto PATH, copy the bundled playbooks and learned lessons (never over yours)
 ./build.sh

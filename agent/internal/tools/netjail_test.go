@@ -82,7 +82,7 @@ func TestNetworkJailCutsAbstractSockets(t *testing.T) {
 	tl := newTools(t, true)
 	r := call(tl, "run_shell", map[string]string{"command": `python3 -c '
 import socket
-socket.socket(socket.AF_UNIX).connect("\0osm-test-display"); print("REACHED")'`})
+socket.socket(socket.AF_UNIX).connect("\0osm-test-display"); print("REACH" + "ED")'`}) // Python 3.13+ quotes the line in its error
 	if strings.Contains(r.Out, "REACHED") || !strings.Contains(r.Out, "refused") {
 		t.Fatalf("a host abstract socket is reachable: %s", r.Out)
 	}
