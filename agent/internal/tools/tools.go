@@ -205,6 +205,33 @@ func OpenPlain(path string) (*os.File, error) {
 	return f, nil
 }
 
+var jailPath string // the user's whole $PATH, for the jail, when HostPath took folders out of osm's own
+
+// HostPath takes the folders in dirs, which commands in the jail can write, out of osm's own $PATH: an activated
+// .venv/bin in the work folder, say. A "bwrap" or "bash" put there would else be started by osm itself, outside the jail.
+// Commands in the jail keep the whole $PATH. Call it before anything is started.
+func HostPath(dirs ...string) {
+	whole := os.Getenv("PATH")
+	keep := slices.DeleteFunc(filepath.SplitList(whole), func(p string) bool {
+		if !filepath.IsAbs(p) { // "" and "." are the work folder to the shells osm starts
+			return true
+		}
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			p = r
+		}
+		return slices.ContainsFunc(dirs, func(d string) bool {
+			if r, err := filepath.EvalSymlinks(d); err == nil {
+				d = r
+			}
+			return d != "" && (p == d || strings.HasPrefix(p, d+"/"))
+		})
+	})
+	if s := strings.Join(keep, string(os.PathListSeparator)); s != whole {
+		jailPath = cmp.Or(jailPath, whole)
+		os.Setenv("PATH", s)
+	}
+}
+
 // command: argv in the jail, in its own process group, which ctx's end kills whole.
 func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	jail := []string{"--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"}
@@ -246,7 +273,11 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 		jail = append(jail, "--ro-bind-data", "7", "/etc/hosts") // the scope's names, resolved outside: there is no DNS inside
 	}
 	for _, k := range []string{"PATH", "LANG", "TERM", "USER", "LOGNAME"} { // no DISPLAY: GUI tools fail fast
-		if v := os.Getenv(k); v != "" {
+		v := os.Getenv(k)
+		if k == "PATH" && jailPath != "" {
+			v = jailPath
+		}
+		if v != "" {
 			jail = append(jail, "--setenv", k, v)
 		}
 	}
@@ -507,22 +538,31 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 		if m == "" {
 			m = "GET"
 		}
-		argv := []string{"curl", "-s", "-i", "-m", "20", "-X", m, "--url", str("url")} // ctf/env.py's curl_cmd
-		if body := str("body"); body != "" {
-			argv = append(argv, "--data-raw", body)
+		u := strings.TrimSpace(str("url"))
+		if u != "" && !schemeRE.MatchString(u) {
+			u = "http://" + u // what curl makes of it; said here, so that every check below reads the address that is asked for
 		}
-		in := strings.Replace(strings.Join(argv, " "), " --url ", " ", 1) // --url: never a flag to curl, also if the check below fails one day
-		if err := t.Scope.CheckURL(str("url")); err != nil {
+		// -q: no .curlrc, which the model's commands could plant. --url: never a flag. --proto: gopher:// and its like
+		// send any bytes, so a "GET" there could be a POST
+		argv := []string{"curl", "-q", "-s", "-i", "-m", "20", "-X", m, "--proto", "=http,https", "--url", u}
+		in := "curl -s -i -m 20 -X " + m + " " + u // ctf/env.py's curl_cmd
+		if body := str("body"); body != "" {
+			argv, in = append(argv, "--data-raw", body), in+" --data-raw "+body
+		}
+		if err := t.Scope.CheckURL(u); err != nil {
 			return t.scopeBlocked(in, err)
 		}
-		if t.Extra != nil && t.Extra.NoWrites && writes(strings.ToUpper(m), str("url"), str("body")) {
+		if l := strings.ToLower(u); !strings.HasPrefix(l, "http://") && !strings.HasPrefix(l, "https://") {
+			return Result{Out: "(not run: http_request sends http and https only)", Input: in}
+		}
+		if t.Extra != nil && t.Extra.NoWrites && writes(strings.ToUpper(m), u, str("body")) {
 			return noWrite(in)
 		}
 		b, start, whole := t.box(), time.Now(), ""
 		b.Whole = func(out string) {
 			whole = out
-			t.record(ctx, Account{}, m, str("url"), str("body"), out, time.Since(start))
-			t.observe(ctx, Account{}, m, str("url"), str("body"), out)
+			t.record(ctx, Account{}, m, u, str("body"), out, time.Since(start))
+			t.observe(ctx, Account{}, m, u, str("body"), out)
 		}
 		if ct := bodyType(str("body")); ct != formType { // curl's own
 			argv = append(argv, "-H", "Content-Type: "+ct)
@@ -530,7 +570,7 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 		argv = append(argv, "-g") // one approved address is one request: no [1-20] or {a,b} ranges of curl's own
 		r := t.runIn(ctx, b, name, in, append(argv, t.programHeaders()...)...)
 		if m == "GET" && r.Exit == 0 && t.Extra != nil {
-			r.Out += t.scripts(ctx, str("url"), whole)
+			r.Out += t.scripts(ctx, u, whole)
 		}
 		return r
 	}
@@ -706,6 +746,8 @@ const (
 	// a part of the path that starts with such a word, or ends with one: /createdb, /users/delete_all, /db-reset
 	drasticPath = `/(?:[^\s?#"']*/)?(?:` + drasticWord + `[^\s/]*|[^\s/?#"']*[-_]` + drasticWord + drasticEnd + `)`
 )
+
+var schemeRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 
 var (
 	// and in the query: ?action=delete, ?delete=7

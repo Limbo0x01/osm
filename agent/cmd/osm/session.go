@@ -168,7 +168,7 @@ func (c *chat) export(file string) {
 func (c *chat) copyAnswer() {
 	for i := len(c.msgs) - 1; i >= 0; i-- {
 		if m := c.msgs[i]; m.Role == "assistant" && strings.TrimSpace(m.Content) != "" {
-			c.copied(c.scr.Copy(strings.TrimSpace(m.Content)), "the last answer, ")
+			c.copied(c.scr.Copy(term.Clean(strings.TrimSpace(m.Content))), "the last answer, ")
 			c.say(term.Dim, c.notice)
 			return
 		}
@@ -277,11 +277,20 @@ func (c *chat) doctor() {
 }
 
 // newFile writes a file in the folder osm was started in, owner-only (it may hold flags and keys), never over another.
+// The agent can write in that folder too: a link it left there must not lead out of it.
 func (c *chat) newFile(file, text string) error {
-	if !filepath.IsAbs(file) {
+	const how = os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	var f *os.File
+	var err error
+	if filepath.IsAbs(file) {
+		f, err = os.OpenFile(file, how, 0o600)
+	} else if dir, e := os.OpenRoot(c.o.Cwd); e != nil {
+		err = e
+	} else {
+		f, err = dir.OpenFile(file, how, 0o600)
+		dir.Close()
 		file = filepath.Join(c.o.Cwd, file)
 	}
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, os.ErrExist) {
 		return errors.New(file + " exists: give another name")
 	}
