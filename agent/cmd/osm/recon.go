@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"osm/internal/graph"
+	"osm/internal/recon"
 	"osm/internal/scope"
 	"osm/internal/term"
 	"osm/internal/tools"
@@ -58,6 +59,7 @@ func (c *chat) recon(arg string) {
 		c.say(term.Red, err.Error())
 		return
 	}
+	c.show(target)
 	if ms := missing(true); len(ms) > 0 {
 		c.say(term.Yellow, "recon finds less without "+strings.Join(ms, ", ")+": /install-tools installs them")
 	}
@@ -113,6 +115,9 @@ func (c *chat) graph(target string) {
 	} else if !named && !c.steer && c.extra.Recon != nil {
 		target = c.extra.Recon.Target
 	}
+	if target == "" {
+		target = c.scopeTarget()
+	}
 	first := c.panel == nil
 	if first {
 		if err := c.openPanel(); err != nil {
@@ -133,6 +138,43 @@ func (c *chat) graph(target string) {
 		c.say(term.Yellow, "osm runs on a server: first run this on your own computer and leave it open\n  "+t)
 	}
 	c.say(term.Dim, "whoever has this address can do there what you can do here: keep it to yourself. /graph closes it")
+}
+
+// scopeTarget is whose map to show when nobody named one: of what the scope names, the one worked on last, else the first,
+// which gets a map. "" when the scope is only this machine.
+func (c *chat) scopeTarget() string {
+	in := recon.OfScope(c.cfg.Scope)
+	if len(in) == 0 {
+		return ""
+	}
+	for _, it := range worked(c.o.Home) {
+		if slices.ContainsFunc(in, func(a *recon.Asset) bool { return strings.EqualFold(a.Name, it.Value) }) {
+			return it.Value
+		}
+	}
+	if _, err := recon.Open(reconDir(c.o.Home), in[0].Name); err != nil {
+		return ""
+	}
+	return in[0].Name
+}
+
+// show puts target's graph in the open panel, unless it is there. "": what the scope names, when the graph there is of
+// something outside it.
+func (c *chat) show(target string) {
+	if c.panel == nil || c.noGraph != nil && strings.EqualFold(c.graphOf, graph.Test) {
+		return
+	}
+	if target == "" {
+		if sc, err := scope.Parse(c.cfg.Scope); err != nil || c.noGraph != nil && inScope(sc, "", c.graphOf) {
+			return
+		}
+		target = c.scopeTarget()
+	}
+	if target == "" || c.noGraph != nil && strings.EqualFold(target, c.graphOf) {
+		return
+	}
+	c.closeGraph()
+	c.openGraph(target, c.panel.window)
 }
 
 // openGraph opens the graph of a target's map in the panel, and with window in one of its own.

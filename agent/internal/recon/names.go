@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 var (
@@ -50,6 +51,22 @@ func Apex(host string) string {
 		n = 3
 	}
 	return strings.Join(p[max(0, len(p)-n):], ".")
+}
+
+// OfScope: what a scope names, as assets nobody has looked at. This machine and what is left out (!host) are none.
+func OfScope(list string) (out []*Asset) {
+	for _, s := range strings.Fields(strings.ReplaceAll(list, ",", " ")) {
+		name, kind := Normal(s)
+		if p, err := netip.ParsePrefix(name); err == nil && p.Addr().IsLoopback() {
+			continue
+		} else if a, err := netip.ParseAddr(name); err == nil && a.IsLoopback() {
+			continue
+		}
+		if kind != "" && !slices.ContainsFunc(out, func(a *Asset) bool { return a.Name == name }) {
+			out = append(out, &Asset{Kind: kind, Name: name, Own: Seed, Why: "in the scope", Sources: []string{"scope"}, Seen: time.Now().UTC()})
+		}
+	}
+	return out
 }
 
 // Provider: a network or a zone where everybody's things live, so being there says nothing about whose it is.

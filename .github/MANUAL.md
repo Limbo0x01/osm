@@ -279,7 +279,7 @@ On a server, osm also prints the `ssh -L` command that brings the page to your o
 
 ### The graph
 
-`/graph acme.test` puts the recon map of a target in that page, as a picture that grows while the agent works. It opens during a job too, `/graph` alone with the target of that job. You can start the agent's next job from it.
+`/graph acme.test` puts the recon map of a target in that page, as a picture that grows while the agent works. It opens during a job too, `/graph` alone with the target of that job. Before any work it shows what your [`/scope`](#commands) names; it follows when you change the scope or start a hunt on another target. You can start the agent's next job from it.
 
 **1. Have a map.** `/recon acme.test` makes one. A target in your `/scope` that you name in a message gets one too.
 
