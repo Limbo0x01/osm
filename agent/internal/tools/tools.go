@@ -507,11 +507,11 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 		if m == "" {
 			m = "GET"
 		}
-		argv := []string{"curl", "-s", "-i", "-m", "20", "-X", m, str("url")} // ctf/env.py's curl_cmd
+		argv := []string{"curl", "-s", "-i", "-m", "20", "-X", m, "--url", str("url")} // ctf/env.py's curl_cmd
 		if body := str("body"); body != "" {
 			argv = append(argv, "--data-raw", body)
 		}
-		in := strings.Join(argv, " ")
+		in := strings.Replace(strings.Join(argv, " "), " --url ", " ", 1) // --url: never a flag to curl, also if the check below fails one day
 		if err := t.Scope.CheckURL(str("url")); err != nil {
 			return t.scopeBlocked(in, err)
 		}

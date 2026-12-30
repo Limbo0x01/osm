@@ -154,10 +154,20 @@ func (t *Tools) readFile(path string, offset, limit int) Result {
 // prefixed marks every line of s with p (an edit's - and + lines, for the user's approval).
 func prefixed(s, p string) string { return p + strings.ReplaceAll(s, "\n", "\n"+p) }
 
-// put writes a file, but not in the work folder's .git, which is read-only in the jail too (Box.command). It asks the
-// opened file where it is: a link to there may have been put in the way a moment ago.
+const gitFixed = "(.git is read-only here)"
+
+// inGit: p, as resolve gave it, lies in the folder's .git, which is read-only in the jail too (Box.command).
+func inGit(p string) bool { return p == ".git" || strings.HasPrefix(p, ".git/") }
+
+// put writes a file, but not in .git. resolve's path was checked before; this asks the opened file where it is: a
+// link to there may have been put in the way a moment ago. What it made there itself, it takes away again.
+// shortcut: empty folders that writeFile made through such a late link stay; git doesn't mind them
 func (t *Tools) put(dir *os.Root, p, text string) error {
-	f, err := dir.OpenFile(p, os.O_WRONLY|os.O_CREATE|syscall.O_NONBLOCK, 0o644)
+	f, err := dir.OpenFile(p, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+	made := errors.Is(err, fs.ErrNotExist)
+	if made {
+		f, err = dir.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	}
 	if err != nil {
 		return err
 	}
@@ -167,6 +177,9 @@ func (t *Tools) put(dir *os.Root, p, text string) error {
 		return err
 	}
 	if git := filepath.Join(dir.Name(), ".git"); at == git || strings.HasPrefix(at, git+"/") {
+		if made {
+			dir.Remove(p)
+		}
 		return errors.New(".git is read-only here")
 	}
 	if err := f.Truncate(0); err != nil {
@@ -184,6 +197,9 @@ func (t *Tools) editFile(ctx context.Context, path, old, new string) Result {
 		return Result{Out: outside, Input: path}
 	}
 	defer dir.Close()
+	if inGit(p) {
+		return Result{Out: gitFixed, Input: path}
+	}
 	if old == "" {
 		return Result{Out: "(old is empty: use write to create a file)", Input: path}
 	}
@@ -215,6 +231,9 @@ func (t *Tools) writeFile(ctx context.Context, path, content string) Result {
 		return Result{Out: outside, Input: path}
 	}
 	defer dir.Close()
+	if inGit(p) {
+		return Result{Out: gitFixed, Input: path}
+	}
 	in := fmt.Sprintf("write %s (%d lines)\n%s", path, len(strings.Split(strings.TrimSuffix(content, "\n"), "\n")), content)
 	if r, ok := t.allowed(ctx, "write", in); !ok {
 		return r
