@@ -28,6 +28,8 @@ if ! command -v go >/dev/null; then
 	else pkg go
 	fi
 fi
+# the Go that go.mod names comes over https, and a bare server or container has no certificates to check that with
+[ -e /etc/ssl/certs/ca-certificates.crt ] || [ -e /etc/pki/tls/certs/ca-bundle.crt ] || [ -e /etc/ssl/cert.pem ] || pkg ca-certificates
 v=$(go env GOVERSION) v=${v#go1.} v=${v%%[!0-9]*}
 [ "${v:-0}" -ge 21 ] || { echo "Go here is too old ($(go version)): install 1.21 or newer from https://go.dev/dl/, then run this again"; exit 1; }
 

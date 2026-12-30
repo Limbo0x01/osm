@@ -29,13 +29,30 @@ func TestGitFolderIsReadOnly(t *testing.T) {
 	if r := tl.editFile(ctx, "conf", "[core]", "[core]\n\tfsmonitor = x"); !strings.Contains(r.Out, "read-only") {
 		t.Errorf("edit: %q", r.Out)
 	}
-	tl.Ask = func(context.Context, string, string) bool { // a job puts the link there while the user is asked
-		return os.Symlink(".git/config", filepath.Join(tl.Box.Dir, "late")) == nil
+	tl.Ask = func(context.Context, string, string) bool {
+		t.Error("asked about a write that is refused")
+		return true
 	}
-	if r := tl.writeFile(ctx, "late", "[core]\n\tfsmonitor = x\n"); !strings.Contains(r.Out, "read-only") {
-		t.Errorf("write through a late link: %q", r.Out)
+	for _, p := range []string{".git/index.lock", ".git/refs/heads/x/y"} { // an index.lock left there stops the user's own git
+		if r := tl.writeFile(ctx, p, "x"); !strings.Contains(r.Out, "read-only") || exists(filepath.Join(tl.Box.Dir, filepath.Dir(p))) != (p == ".git/index.lock") || exists(filepath.Join(tl.Box.Dir, p)) {
+			t.Errorf("write %s: %q, or it left something", p, r.Out)
+		}
+	}
+	for late, to := range map[string]string{"late": ".git/config", "late2": ".git/index.lock", "late3/pre-push": ".git/hooks"} {
+		top, _, _ := strings.Cut(late, "/")
+		tl.Ask = func(context.Context, string, string) bool { // a job puts the link there while the user is asked
+			return os.Symlink(to, filepath.Join(tl.Box.Dir, top)) == nil
+		}
+		if r := tl.writeFile(ctx, late, "[core]\n\tfsmonitor = x\n"); strings.HasPrefix(r.Out, "wrote") {
+			t.Errorf("write through a late link to %s: %q", to, r.Out)
+		}
 	}
 	tl.Ask = nil
+	for _, p := range []string{".git/index.lock", ".git/hooks/pre-push"} {
+		if exists(filepath.Join(tl.Box.Dir, p)) {
+			t.Errorf("a refused write left %s", p)
+		}
+	}
 	if b, err := os.ReadFile(filepath.Join(tl.Box.Dir, ".git/config")); err != nil || !strings.Contains(string(b), "[core]") || strings.Contains(string(b), "fsmonitor") {
 		t.Errorf("the settings changed: %q %v", b, err)
 	}
