@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -30,10 +31,10 @@ const (
 var errOutside = errors.New(outside)
 
 // resolve: p (relative to the work folder) with its symlinks resolved, if it lies in the work folder or the jail
-// home. A path's missing tail is kept as is (write creates it); a link that doesn't resolve is refused.
-// shortcut: check-then-open race against the model's own jailed commands swapping a symlink; upgrade with openat2
-// RESOLVE_BENEATH if it matters.
-func (t *Tools) resolve(p string) (string, error) {
+// home: that folder, opened, and the path in it. A path's missing tail is kept as is (write creates it); a link that doesn't
+// resolve is refused. The model's own jailed commands may put a link there afterwards, while the user is still asked:
+// what goes through the os.Root can't leave the folder even then.
+func (t *Tools) resolve(p string) (*os.Root, string, error) {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(t.Box.Dir, p)
 	}
@@ -44,20 +45,22 @@ func (t *Tools) resolve(p string) (string, error) {
 			break
 		}
 		if _, err := os.Lstat(q); err == nil { // exists but doesn't resolve: a dangling link could point anywhere
-			return "", errOutside
+			return nil, "", errOutside
 		}
 		parent := filepath.Dir(q)
 		if parent == q {
-			return "", errOutside
+			return nil, "", errOutside
 		}
 		q, rest = parent, filepath.Join(filepath.Base(q), rest)
 	}
 	for _, root := range []string{t.Box.Dir, t.Box.Home} {
 		if r, err := filepath.EvalSymlinks(root); err == nil && root != "" && (q == r || strings.HasPrefix(q, r+"/")) {
-			return q, nil
+			in, _ := filepath.Rel(r, q)
+			dir, err := os.OpenRoot(r)
+			return dir, in, err
 		}
 	}
-	return "", errOutside
+	return nil, "", errOutside
 }
 
 // rel names p for the model: relative to the work folder when inside it.
@@ -96,11 +99,12 @@ func readLine(r *bufio.Reader) (string, bool) {
 }
 
 func (t *Tools) readFile(path string, offset, limit int) Result {
-	p, err := t.resolve(path)
+	dir, p, err := t.resolve(path)
 	if err != nil {
 		return Result{Out: outside, Input: path}
 	}
-	f, err := os.Open(p)
+	defer dir.Close()
+	f, err := dir.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0) // or a pipe makes it wait forever
 	if err != nil {
 		return Result{Out: fmt.Sprintf("(cannot read %s: %v)", path, cause(err)), Input: path}
 	}
@@ -108,6 +112,9 @@ func (t *Tools) readFile(path string, offset, limit int) Result {
 	st, err := f.Stat()
 	if err == nil && st.IsDir() {
 		return Result{Out: "(a folder: use glob)", Input: path}
+	}
+	if err != nil || !st.Mode().IsRegular() {
+		return Result{Out: "(not a plain file)", Input: path}
 	}
 	br := bufio.NewReaderSize(f, 64<<10)
 	if head, _ := br.Peek(8192); bytes.IndexByte(head, 0) >= 0 {
@@ -148,17 +155,20 @@ func (t *Tools) readFile(path string, offset, limit int) Result {
 func prefixed(s, p string) string { return p + strings.ReplaceAll(s, "\n", "\n"+p) }
 
 func (t *Tools) editFile(ctx context.Context, path, old, new string) Result {
-	p, err := t.resolve(path)
+	dir, p, err := t.resolve(path)
 	if err != nil {
 		return Result{Out: outside, Input: path}
 	}
+	defer dir.Close()
 	if old == "" {
 		return Result{Out: "(old is empty: use write to create a file)", Input: path}
 	}
-	if st, err := os.Stat(p); err == nil && st.Size() > maxEdit {
+	if st, err := dir.Stat(p); err == nil && !st.Mode().IsRegular() {
+		return Result{Out: "(not a plain file)", Input: path}
+	} else if err == nil && st.Size() > maxEdit {
 		return Result{Out: fmt.Sprintf("(%s is over 10 MB: edit it with run_shell)", path), Input: path}
 	}
-	b, err := os.ReadFile(p)
+	b, err := dir.ReadFile(p)
 	if err != nil {
 		return Result{Out: fmt.Sprintf("(cannot read %s: %v)", path, cause(err)), Input: path}
 	}
@@ -169,24 +179,25 @@ func (t *Tools) editFile(ctx context.Context, path, old, new string) Result {
 	if r, ok := t.allowed(ctx, "edit", in); !ok {
 		return r
 	}
-	if err := os.WriteFile(p, []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
+	if err := dir.WriteFile(p, []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
 		return Result{Out: fmt.Sprintf("(cannot write %s: %v)", path, cause(err)), Input: in}
 	}
 	return Result{Out: "edited " + path, Input: in}
 }
 
 func (t *Tools) writeFile(ctx context.Context, path, content string) Result {
-	p, err := t.resolve(path)
+	dir, p, err := t.resolve(path)
 	if err != nil {
 		return Result{Out: outside, Input: path}
 	}
+	defer dir.Close()
 	in := fmt.Sprintf("write %s (%d lines)\n%s", path, len(strings.Split(strings.TrimSuffix(content, "\n"), "\n")), content)
 	if r, ok := t.allowed(ctx, "write", in); !ok {
 		return r
 	}
-	err = os.MkdirAll(filepath.Dir(p), 0o755)
+	err = dir.MkdirAll(filepath.Dir(p), 0o755)
 	if err == nil {
-		err = os.WriteFile(p, []byte(content), 0o644)
+		err = dir.WriteFile(p, []byte(content), 0o644)
 	}
 	if err != nil {
 		return Result{Out: fmt.Sprintf("(cannot write %s: %v)", path, cause(err)), Input: in}
@@ -203,19 +214,21 @@ func (t *Tools) grepFiles(pattern, path string) Result {
 	if err != nil {
 		return Result{Out: "(bad pattern: " + err.Error() + ")", Input: in}
 	}
-	root, err := t.resolve(cmp.Or(path, "."))
+	dir, from, err := t.resolve(cmp.Or(path, "."))
 	if err != nil {
 		return Result{Out: outside, Input: in}
 	}
+	defer dir.Close()
 	var hits []string
-	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	filepath.WalkDir(filepath.Join(dir.Name(), from), func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() { // folders, links, devices
 			return nil
 		}
 		if info, err := d.Info(); err != nil || info.Size() > maxGrep {
 			return nil
 		}
-		b, err := os.ReadFile(p)
+		in, _ := filepath.Rel(dir.Name(), p)
+		b, err := dir.ReadFile(in)
 		if err != nil || bytes.IndexByte(b[:min(len(b), 8192)], 0) >= 0 {
 			return nil
 		}

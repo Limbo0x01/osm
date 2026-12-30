@@ -221,7 +221,7 @@ func (e *Engine) keep(x blackboard.Exec) string {
 		return ""
 	}
 	f := filepath.Join(e.Tools.Box.Spill, x.ID+".txt")
-	if _, err := os.Stat(f); err != nil && os.WriteFile(f, []byte(x.Out), 0o600) != nil {
+	if st, err := os.Lstat(f); (err != nil || !st.Mode().IsRegular()) && tools.Place(e.Tools.Box.Spill, x.ID+".txt", x.Out) != nil {
 		return ""
 	}
 	return f

@@ -33,7 +33,7 @@ Everything in detail. The [README](README.md) has the short version: setup, resu
 ## Requirements
 
 - **Linux.** The sandbox is [bubblewrap](https://github.com/containers/bubblewrap), which is Linux-only.
-- **Go 1.22 or newer** to build it. `setup.sh` installs your distribution's if there is none; if that one is older, get it from [go.dev/dl](https://go.dev/dl/).
+- **Go 1.21 or newer** to build it; it fetches the exact version osm needs by itself. `setup.sh` installs your distribution's if there is none; if that one is older, get it from [go.dev/dl](https://go.dev/dl/).
 - **A model that can call tools**: an API key for a hosted model, or a model server on your machine (see below).
 - The tools you want the agent to use (curl, nmap, ffuf, sqlmap, nuclei, python3, …). It uses whatever is
   installed on your machine.

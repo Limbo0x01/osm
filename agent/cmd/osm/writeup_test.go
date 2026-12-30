@@ -37,10 +37,17 @@ func TestWriteupIsSaved(t *testing.T) {
 	if !tools.JailWorks() {
 		t.Skip("bubblewrap not usable here")
 	}
-	r := newChat(t, "", reply("", "cat cipher.txt"), reply("answer-ok", ""), reply("# Report\nthe steps", ""))
+	r := newChat(t, "", reply("", "cat cipher.txt"), reply("answer-ok", ""), reply("# Report\nthe steps", ""), reply("# Report\nthe steps", ""))
 	r.start()
 	r.typeKeys("look at the cipher\r")
 	r.waitFor(t, "answer-ok")
+	host := filepath.Join(t.TempDir(), "bashrc")
+	os.Symlink(host, filepath.Join(r.opts.Cwd, "link.md")) // the agent left it
+	r.typeKeys("/writeup link.md\r")
+	r.waitFor(t, "escapes")
+	if _, err := os.Stat(host); err == nil {
+		t.Fatal("the writeup went through a link, out of the work folder")
+	}
 	r.typeKeys("/writeup r.md\r")
 	r.waitFor(t, "saved ")
 	time.Sleep(100 * time.Millisecond)

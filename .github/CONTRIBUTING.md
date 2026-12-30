@@ -16,7 +16,7 @@ cd osm/agent && ./setup.sh        # bubblewrap, build, ~/.local/bin/osm
 gofmt -l . ; go vet ./... && go test -race -count=1 ./...
 ```
 
-You need Linux and Go 1.22+. Without a working bubblewrap, the sandbox tests skip themselves, so run `./setup.sh`
+You need Linux and Go 1.21+ (it fetches the version `agent/go.mod` names). Without a working bubblewrap, the sandbox tests skip themselves, so run `./setup.sh`
 once before you trust a green test run.
 
 ## House rules

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"syscall"
 
 	"osm/internal/term"
 )
@@ -49,55 +50,67 @@ func snapshot(dir, dest string) error {
 
 // copyTree copies src over dst. What it writes is never followed: anything but a folder already at a path is
 // removed first, so a link the agent planted cannot send a write out of the folder, and a read-only file is
-// replaced, not opened. Folders get their owner's rwx so their files can be written (challenge folders are often
-// read-only).
+// replaced, not opened. A job may still run and swap in a link meanwhile: the os.Roots keep it all in the two folders.
+// Folders get their owner's rwx so their files can be written (challenge folders are often read-only).
 func copyTree(src, dst string) error {
-	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		return err
+	}
+	from, err := os.OpenRoot(src)
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	to, err := os.OpenRoot(dst)
+	if err != nil {
+		return err
+	}
+	defer to.Close()
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error { // not from.FS(): it refuses names that aren't UTF-8
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(src, p)
-		to := filepath.Join(dst, rel)
+		p, _ = filepath.Rel(src, p)
 		info, err := d.Info()
 		if err != nil {
 			return err
 		}
-		if old, err := os.Lstat(to); err == nil && (!old.IsDir() || !d.IsDir()) {
-			if err := os.RemoveAll(to); err != nil {
+		if old, err := to.Lstat(p); err == nil && (!old.IsDir() || !d.IsDir()) {
+			if err := to.RemoveAll(p); err != nil {
 				return err
 			}
 		}
 		switch {
 		case d.IsDir():
-			if err := os.MkdirAll(to, 0o700); err != nil {
+			if err := to.MkdirAll(p, 0o700); err != nil {
 				return err
 			}
-			return os.Chmod(to, info.Mode().Perm()|0o700)
+			return to.Chmod(p, info.Mode().Perm()|0o700)
 		case d.Type()&fs.ModeSymlink != 0:
-			l, err := os.Readlink(p)
+			l, err := from.Readlink(p)
 			if err != nil {
 				return err
 			}
-			return os.Symlink(l, to)
+			return to.Symlink(l, p)
 		case d.Type().IsRegular():
-			return copyFile(p, to, info.Mode().Perm())
+			return copyFile(from, to, p, info.Mode().Perm())
 		}
 		return nil // fifos, sockets, devices: not copied
 	})
 }
 
-func copyFile(from, to string, mode fs.FileMode) error {
-	in, err := os.Open(from)
+func copyFile(from, to *os.Root, p string, mode fs.FileMode) error {
+	in, err := from.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0) // it may have become a pipe
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	out, err := to.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}
 	_, err = io.Copy(out, in)
-	return errors.Join(err, out.Close(), os.Chmod(to, mode))
+	return errors.Join(err, out.Chmod(mode), out.Close())
 }
 
 // restore puts dir back as src holds it, then removes what src lacks; removed counts the topmost entries removed.
@@ -105,14 +118,19 @@ func restore(src, dir string) (removed int, err error) {
 	if err := copyTree(src, dir); err != nil {
 		return 0, err
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
 	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == dir {
 			return err
 		}
-		rel, _ := filepath.Rel(dir, p)
-		if _, err := os.Lstat(filepath.Join(src, rel)); errors.Is(err, fs.ErrNotExist) {
+		p, _ = filepath.Rel(dir, p)
+		if _, err := os.Lstat(filepath.Join(src, p)); errors.Is(err, fs.ErrNotExist) {
 			removed++
-			if err := os.RemoveAll(p); err != nil {
+			if err := root.RemoveAll(p); err != nil {
 				return err
 			}
 			if d.IsDir() {

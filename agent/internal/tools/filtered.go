@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 )
 
 // The model pipes most pages through grep or sed before it reads them, and what it cuts out it never misses. So curl in a
@@ -123,13 +122,11 @@ func (t *Tools) filtered(dir, command, out string) string {
 	files, _ := os.ReadDir(dir)
 	var pages []got
 	for _, e := range files[:min(len(files), maxTraces)] {
-		f, err := os.OpenFile(filepath.Join(dir, e.Name()), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		f, err := OpenPlain(filepath.Join(dir, e.Name()))
 		if err != nil {
 			continue
 		}
-		if st, err := f.Stat(); err == nil && st.Mode().IsRegular() {
-			pages = append(pages, readTrace(io.LimitReader(f, maxTrace))...)
-		}
+		pages = append(pages, readTrace(io.LimitReader(f, maxTrace))...)
 		f.Close()
 	}
 	t.sentMu.Lock()

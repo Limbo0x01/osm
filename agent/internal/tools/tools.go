@@ -174,21 +174,35 @@ const systemNmap = "/usr/bin/nmap"
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// place puts a file into the jail's home from outside. A command may have left a link under that name, to have osm write
+// Place puts a file into dir, the jail's home, from outside. A command may have left a link under that name, to have osm write
 // somewhere else: a rename replaces a link and never follows it.
-func (b Box) place(name, text string) error {
-	f, err := os.CreateTemp(b.Home, ".osm-*")
+func Place(dir, name, text string) error {
+	f, err := os.CreateTemp(dir, ".osm-*")
 	if err != nil {
 		return err
 	}
 	_, err = f.WriteString(text)
 	if err = errors.Join(err, f.Close()); err == nil {
-		err = os.Rename(f.Name(), filepath.Join(b.Home, name))
+		err = os.Rename(f.Name(), filepath.Join(dir, name))
 	}
 	if err != nil {
 		os.Remove(f.Name())
 	}
 	return err
+}
+
+// OpenPlain opens a file in a folder the jail can write, for reading. A command may have put a link there, to have osm read
+// what the jail hides, or a pipe, to make it wait forever: only a plain file is opened.
+func OpenPlain(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return nil, errors.New("not a plain file")
+	}
+	return f, nil
 }
 
 // command: argv in the jail, in its own process group, which ctx's end kills whole.
@@ -216,7 +230,7 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	if b.Home != "" { // scans need a word list, and few machines have one
 		for name, text := range map[string]string{"words.txt": words, "Decompile.java": decompile} {
 			if !exists(filepath.Join(b.Home, name)) {
-				b.place(name, text)
+				Place(b.Home, name, text)
 			}
 		}
 	}
@@ -676,9 +690,10 @@ func (t *Tools) runIn(ctx context.Context, b Box, name, in string, argv ...strin
 var readOnlyCmds = map[string][]string{
 	"ls": nil, "cat": nil, "head": nil, "tail": nil, "strings": nil, "grep": nil, "wc": nil, "stat": nil, "pwd": nil,
 	"echo": nil, "cd": nil, "base64": nil, "base32": nil, "sha256sum": nil, "sha1sum": nil, "md5sum": nil, "od": nil,
-	"hexdump": nil, "tr": nil, "cut": nil, "rev": nil, "readelf": nil, "objdump": nil, "nm": nil, "diff": nil, "cmp": nil,
+	"hexdump": nil, "tr": nil, "cut": nil, "rev": nil, "readelf": nil, "objdump": nil, "diff": nil, "cmp": nil,
 	"id": nil, "uname": nil, "true": nil, "which": nil, "du": nil, "jq": nil, "sort": nil, "uniq": nil,
 	"file": {"-C", "--compile"},
+	"nm":   {"--plugin"}, // it loads a library, and so runs code
 	"find": {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"},
 }
 
@@ -820,7 +835,7 @@ func (t *Tools) Independent(c Call) bool {
 var noErrors = regexp.MustCompile(`\s2>(/dev/null|&1)(\s|[;|]|$)`)
 
 // plainShell takes the quotes away: what stood inside them stays part of its word, with the characters that mean something
-// to a shell as "_". ok is false for what it doesn't follow: $, backquotes, comments, more lines, an open quote.
+// to a shell as "_", so a * that is left is one the shell expands. ok is false for what it doesn't follow: $, backquotes, comments, more lines, an open quote.
 func plainShell(in string) (out string, ok bool) {
 	var b strings.Builder
 	quote := rune(0)
@@ -848,7 +863,7 @@ func plainShell(in string) (out string, ok bool) {
 		case r == '#' && !text:
 			return "", false
 		}
-		if text && (unicode.IsSpace(r) || strings.ContainsRune("<>|;&(){}", r)) {
+		if text && (unicode.IsSpace(r) || strings.ContainsRune("<>|;&(){}*?[", r)) {
 			r = '_'
 		}
 		b.WriteRune(r)
@@ -882,6 +897,11 @@ func readOnlyShell(input string) bool {
 		f := strings.Fields(seg)
 		if len(f) == 0 {
 			continue
+		}
+		if banned := readOnlyCmds[f[0]]; (banned != nil || readArgs[f[0]] != nil || f[0] == "sed") && slices.ContainsFunc(f[1:], func(a string) bool {
+			return strings.ContainsAny(a[:1], "*?[") || a[0] == '-' && strings.ContainsAny(a, "*?[") || f[0] == "nm" && a[0] == '@'
+		}) { // a file may be named "-oX", and then it is a flag; nm reads more flags from @FILE
+			return false
 		}
 		if f[0] == "sed" { // only sed -n 10,20p FILE: its other commands can write files and run programs
 			if len(f) < 3 || f[1] != "-n" || !linesRE.MatchString(f[2]) || slices.ContainsFunc(f[3:], func(a string) bool { return a[0] == '-' }) {

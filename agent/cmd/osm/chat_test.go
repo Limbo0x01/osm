@@ -1203,6 +1203,21 @@ func TestOSMmdJoinsTheSystemMessage(t *testing.T) {
 	}
 }
 
+// The agent can write to the work folder: a link it leaves as OSM.md must not show the model what the jail hides.
+func TestOSMmdIsNoLink(t *testing.T) {
+	r := newChat(t, "", reply("bonjour", ""))
+	host := filepath.Join(t.TempDir(), "id_rsa")
+	os.WriteFile(host, []byte("SECRET"), 0o600)
+	os.Symlink(host, filepath.Join(r.opts.Cwd, "OSM.md"))
+	r.start()
+	r.typeKeys("hi\r")
+	r.waitFor(t, "bonjour")
+	r.exit(t)
+	if strings.Contains(r.fake.sent(t, 0), "SECRET") || !strings.Contains(r.screen(), "OSM.md was not loaded") {
+		t.Fatal("OSM.md was read through a link, or the user isn't told")
+	}
+}
+
 func TestModesAskBeforeRunning(t *testing.T) {
 	if !tools.JailWorks() {
 		t.Skip("bubblewrap not usable here")

@@ -20,6 +20,7 @@ pkg() {
 
 # Go builds osm. Kali and most others come without it, and go.dev's own lands off the PATH
 PATH="$PATH:/usr/local/go/bin"
+export GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" # Debian and Fedora turn off that go fetches the version go.mod names
 if ! command -v go >/dev/null; then
 	echo "installing Go"
 	if command -v apt-get >/dev/null; then pkg golang-go
@@ -28,7 +29,7 @@ if ! command -v go >/dev/null; then
 	fi
 fi
 v=$(go env GOVERSION) v=${v#go1.} v=${v%%[!0-9]*}
-[ "${v:-0}" -ge 22 ] || { echo "Go here is too old ($(go version)): install 1.22 or newer from https://go.dev/dl/, then run this again"; exit 1; }
+[ "${v:-0}" -ge 21 ] || { echo "Go here is too old ($(go version)): install 1.21 or newer from https://go.dev/dl/, then run this again"; exit 1; }
 
 # 1. bubblewrap (the jail) and prlimit (its memory and file-size limits)
 if ! command -v bwrap >/dev/null || ! command -v prlimit >/dev/null; then
