@@ -22,7 +22,7 @@ func TestTypedLettersDontAnswerAQuestion(t *testing.T) {
 	r.start()
 	r.typeKeys("/mode ask\r")
 	r.waitFor(t, "mode: ask")
-	r.typeKeys("write a file\r")
+	r.typeKeys("write a file\r", "and ") // typing on, as the job starts
 	r.waitFor(t, "[ run ]  [ skip ]  [ always ]")
 	r.typeKeys("try a", "ny way") // y and a among them
 	time.Sleep(200 * time.Millisecond)
@@ -33,9 +33,25 @@ func TestTypedLettersDontAnswerAQuestion(t *testing.T) {
 	}
 	r.typeKeys("n") // after a pause: an answer
 	r.waitFor(t, "declined-ok")
+	r.waitFor(t, "done in")
+	r.typeKeys("\x7f\x7f\x7f\x7f") // the message begun
 	r.exit(t)
 	if out := r.transcript(); strings.Contains(out, "yolo") || strings.Count(out, "✗ skipped") != 1 {
 		t.Fatalf("want the one question skipped, and the mode kept:\n%s", out)
+	}
+}
+
+// Who wasn't typing answers at once, however fast.
+func TestAKeyAnswersAtOnceWhenNothingWasTyped(t *testing.T) {
+	c, _ := uiChat(t)
+	c.o.Quiet = time.Hour
+	c.typedAt = time.Now().Add(-4 * time.Hour)
+	if c.question(); c.early() {
+		t.Error("the first key was held back")
+	}
+	c.typedAt = time.Now()
+	if c.question(); !c.early() || !c.early() {
+		t.Error("a key of the message being typed would answer")
 	}
 }
 

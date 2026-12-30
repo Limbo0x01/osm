@@ -200,7 +200,8 @@ type chat struct {
 	askTool  string                      // what the pending question is about
 	askText  string                      // the call it asks for, whole
 	askNo    int                         // which question it is: a click in the panel answers only the one it shows
-	askAt    time.Time                   // when it was asked, or the last key that came too early (early)
+	askAt    time.Time                   // when it was asked of someone who was typing, or the last key that came too early (early)
+	typedAt  time.Time                   // the last letter typed during a job
 	changes  bool                        // request_as may change things on the target without asking, for this conversation
 	answer   chan bool                   // the pending call's answer channel, nil when none
 	eng      *loop.Engine                // nil until the conversation's first job
@@ -1220,7 +1221,7 @@ func (c *chat) yesNo(question string) bool {
 	defer c.inMenu(question)()
 	draw := func() { c.scr.Bottom([]string{c.scr.Style(term.Cyan, question)}, 0) }
 	draw()
-	c.askAt = time.Now()
+	c.question()
 	for k := range c.keys {
 		switch {
 		case k.Code == term.Rune && c.early():
@@ -1656,9 +1657,12 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 	for {
 		select {
 		case c.answer = <-c.asks:
-			c.askAt = time.Now()
+			c.question()
 			draw()
 		case k, ok := <-keys:
+			if k.Code == term.Rune && c.answer == nil {
+				c.typedAt = time.Now()
+			}
 			switch {
 			case !ok:
 				keys, c.stopKey = nil, "input ended"
@@ -1869,6 +1873,15 @@ func (c *chat) buttons(chosen string) string {
 		keys = "y / n"
 	}
 	return b.String() + c.scr.Style(term.Dim, keys)
+}
+
+// question: one is on the screen. Someone who was typing a moment ago hasn't seen it yet (early); for anyone
+// else a key answers at once.
+func (c *chat) question() {
+	c.askAt = time.Time{}
+	if now := time.Now(); now.Sub(c.typedAt) < 3*c.o.Quiet {
+		c.askAt = now
+	}
 }
 
 // early: this key belongs to a message the user was typing when the question came, not to the question: an "a" in
