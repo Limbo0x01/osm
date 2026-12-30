@@ -8,33 +8,42 @@
 <header>
   <b id="version">osm</b>
   <button id="all" title="Ctrl+K">Commands</button>
-  <button data-run="/models" id="model" title="pick another model"></button>
-  <label>mode <select id="mode"></select></label>
-  <label>think <select id="think"></select></label>
-  <label id="spaces">workspace <select id="workspace"></select></label>
+  <button data-run="/models" id="model" class="extra" title="pick another model"></button>
+  <label class="extra">mode <select id="mode"></select></label>
+  <label class="extra">think <select id="think"></select></label>
+  <label id="spaces" class="extra">workspace <select id="workspace"></select></label>
   <span id="busy" role="status"></span>
   <button id="stop" class="bad" hidden>Stop</button>
-  <span id="usage"></span>
+  <span id="usage" class="extra"></span>
+  <span id="look">
+    <button id="less" title="smaller text" aria-label="smaller text">A−</button>
+    <button id="more" title="bigger text" aria-label="bigger text">A+</button>
+    <button id="simple" aria-pressed="false" title="hide what a hunt rarely needs">Simple</button>
+  </span>
 </header>
 <p id="lost" role="alert" hidden>osm doesn't answer here. If it was closed, /graph in the terminal opens a new panel, at a new address.</p>
 <p id="note" role="status" hidden></p>
 <main>
   <section id="question" role="alertdialog" aria-label="osm asks" hidden></section>
   <div id="map" hidden><iframe id="graph" title="the graph of the map"></iframe></div>
+  <div id="across" class="bar" role="separator" aria-orientation="horizontal" aria-label="height of the graph" tabindex="0" title="drag, or the arrow keys; a double click puts it back" hidden></div>
   <div id="console">
     <div id="hist" role="log" aria-label="what osm printed"></div>
     <div id="block"></div>
     <textarea id="keys" rows="1" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="osm's input line. Every key goes to osm, also Tab and the arrows; Shift+Tab leaves it"></textarea>
   </div>
 </main>
+<div id="down" class="bar" role="separator" aria-orientation="vertical" aria-label="width of the side" tabindex="0" title="drag, or the arrow keys; a double click puts it back"></div>
 <aside>
   <section id="next"></section>
   <section id="findings"></section>
   <section id="work"></section>
   <section id="tasks"></section>
-  <section id="targets"></section>
-  <section id="limits"></section>
-  <section id="files"></section>
+  <section id="scope"></section>
+  <section id="targets" class="extra"></section>
+  <section id="rules" class="extra"></section>
+  <section id="accounts" class="extra"></section>
+  <section id="files" class="extra"></section>
 </aside>
 <dialog id="palette" aria-label="All commands">
   <form method="dialog"><input id="search" type="search" placeholder="find a command" aria-label="find a command"><button>Close</button></form>
