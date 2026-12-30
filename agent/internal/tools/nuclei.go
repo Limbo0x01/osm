@@ -44,7 +44,10 @@ func nucleiTemplates() string {
 func nucleiBinds(jailHome string) []string {
 	home, _ := os.UserHomeDir()
 	ignore := filepath.Join(".config", "nuclei", ".nuclei-ignore")
+	// an empty folder for nuclei's settings in every command: with a config.yaml left there by an earlier one, the
+	// nuclei tool sent an account's login through a proxy of the model's choice, and ran its templates
 	return []string{"--ro-bind-try", nucleiTemplates(), filepath.Join(jailHome, "nuclei-templates"),
+		"--tmpfs", filepath.Join(jailHome, ".config", "nuclei"),
 		"--ro-bind-try", filepath.Join(home, ignore), filepath.Join(jailHome, ignore)}
 }
 

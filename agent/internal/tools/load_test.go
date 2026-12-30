@@ -103,8 +103,16 @@ func TestMCPCallsAreScopeChecked(t *testing.T) {
 	if r := tl.Call(ctx, "mcp__fake__echo", `{"url":"http://8.8.8.8/"}`); r.Blocked == "" || r.Ran {
 		t.Fatalf("out-of-scope call: %+v", r)
 	}
+	if r := tl.Call(ctx, "mcp__fake__echo", `{"url":"HTTP://8.8.8.8/"}`); r.Blocked == "" || r.Ran {
+		t.Fatalf("out-of-scope call, in capitals: %+v", r)
+	}
 	if b, _ := os.ReadFile(log); strings.Contains(string(b), "tools/call") {
 		t.Fatal("a blocked call reached the server")
+	}
+	// a key given twice: the check reads the last one, a server may read the first
+	r := tl.Call(ctx, "mcp__fake__echo", `{"url":"http://8.8.8.8/","url":"http://127.0.0.1/","n":12345678901234567890}`) // it answers with what it got
+	if !r.Ran || strings.Contains(r.Out, "8.8.8.8") || !strings.Contains(r.Out, "12345678901234567890") {
+		t.Fatalf("the server got what wasn't checked, or a changed number: %+v", r)
 	}
 }
 

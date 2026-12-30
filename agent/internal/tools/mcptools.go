@@ -24,7 +24,7 @@ type mcpTool struct {
 
 var (
 	apiName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`) // what hosted APIs accept as a function name
-	urlRE   = regexp.MustCompile(`https?://[^\s"'<>]+`)
+	urlRE   = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
 )
 
 type ServerInfo struct {
@@ -311,6 +311,15 @@ func (t *Tools) callMCP(ctx context.Context, name string, args map[string]any, r
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, max(t.Box.Timeout, mcpWaits))
 		defer cancel()
+	}
+	// the server gets what was checked: of a key given twice it might read the first, where the check read the last
+	var same any
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber() // or a large number comes out changed
+	if dec.Decode(&same) == nil {
+		if b, err := json.Marshal(same); err == nil {
+			raw = string(b)
+		}
 	}
 	out, err := conn.Call(ctx, m.tool.Name, json.RawMessage(raw))
 	if err != nil {

@@ -145,7 +145,7 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 		}
 	}()
 	return runChat(os.Stdin, os.Stdout, chatOpts{Home: home, Cwd: cwd, Clone: cloneDir(), CfgPath: filepath.Join(home, ".osm", "config.json"), Choose: os.Getenv(config.WorkspaceEnv) == "",
-		Kill: kill, JailHome: jailHome, Timeout: timeout, Width: func() int { return term.Width(1) },
+		Kill: kill, JailHome: jailHome, Timeout: timeout, Quiet: 700 * time.Millisecond, Width: func() int { return term.Width(1) },
 		Color: os.Getenv("NO_COLOR") == "", Resize: resize})
 }
 
@@ -281,6 +281,11 @@ func run() int {
 		return 0
 	}
 	findTools()
+	if cwd, _ := os.Getwd(); exposesHome(cwd, home) { // then the work folder is a scratch folder
+		tools.HostPath(*jailHome)
+	} else {
+		tools.HostPath(cwd, *jailHome)
+	}
 	if *inst || *updTools {
 		return toolsMain(*updTools, strings.Join(flag.Args(), " "))
 	}
@@ -507,6 +512,9 @@ func run() int {
 		accounts = cfg.Accounts
 	}
 	absDir, _ := filepath.Abs(*dir)
+	if !exposesHome(absDir, home) {
+		tools.HostPath(absDir)
+	}
 	absRun, _ := filepath.Abs(runDir)
 	if exposesHome(absDir, home) || strings.HasPrefix(absRun+"/", absDir+"/") {
 		return fail("-dir %s would make the run folder %s (state, audit) or your home writable from the jail", absDir, absRun)
@@ -663,7 +671,7 @@ func run() int {
 		if *serve {
 			by = "the agent that started osm -mcp"
 		}
-		fmt.Fprintf(os.Stderr, "osm %s\nosm: %s\nosm: model %s\nosm: run folder %s\n", versionString(), st.Task, by, absRun)
+		fmt.Fprintf(os.Stderr, "osm %s\nosm: %s\nosm: model %s\nosm: run folder %s\n", versionString(), term.Clean(st.Task), by, absRun)
 		t0, before := time.Now(), len(st.Execs)
 		if *serve { // the agent at the other end is the model
 			al.Write("start", map[string]any{"task": st.Task, "scope": st.Scope, "assets": st.Assets, "by": "mcp"})
