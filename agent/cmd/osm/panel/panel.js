@@ -24,6 +24,39 @@ const note = text => { $("note").textContent = text; $("note").hidden = !text; }
 const run = line => { send({ Run: line }); keys.focus(); };
 const put = line => { send({ Keys: "\x15" }); send({ Keys: line }); keys.focus(); };
 
+// How the user wants the page to look. In a cookie: the next page has another port, and what localStorage keeps goes with the port.
+const look = { simple: false, size: 100, side: 0, map: 0, shut: [] };
+try { // whatever else runs on this computer can write that cookie: only take what makes sense
+  const was = JSON.parse(decodeURIComponent(/(?:^|; )osm-look=([^;]*)/.exec(document.cookie)[1]));
+  const within = (v, low, high, or) => v >= low && v <= high ? +v : or;
+  Object.assign(look, { simple: was.simple === true, size: within(was.size, 70, 180, 100), side: within(was.side, 12, 70, 0), map: within(was.map, 10, 85, 0), shut: was.shut.filter(n => typeof n === "string") });
+} catch { /* none yet */ }
+const keep = () => { document.cookie = "osm-look=" + encodeURIComponent(JSON.stringify(look)) + "; path=/; max-age=31536000; SameSite=Strict"; };
+function dress() {
+  const root = document.documentElement;
+  root.classList.toggle("simple", look.simple);
+  $("simple").ariaPressed = String(look.simple);
+  root.style.fontSize = look.size + "%";
+  for (const [name, percent] of [["--side", look.side], ["--map", look.map]]) percent ? root.style.setProperty(name, percent + (name === "--side" ? "vw" : "%")) : root.style.removeProperty(name);
+}
+const change = (what, value) => { look[what] = value; dress(); keep(); };
+$("simple").onclick = () => change("simple", !look.simple);
+$("less").onclick = () => change("size", Math.max(70, look.size - 10));
+$("more").onclick = () => change("size", Math.min(180, look.size + 10));
+// A bar between two parts: drag it, or use the arrow keys. at: the share of the page that a pointer there asks for.
+function bar(id, what, low, high, now, at, keysOf) {
+  const b = $(id), set = v => change(what, Math.round(Math.min(high, Math.max(low, v)) * 10) / 10);
+  b.onpointerdown = e => { e.preventDefault(); b.setPointerCapture(e.pointerId); document.body.classList.add("dragging"); };
+  b.onpointermove = e => { if (b.hasPointerCapture(e.pointerId)) set(at(e)); };
+  b.onlostpointercapture = () => document.body.classList.remove("dragging");
+  b.ondblclick = () => change(what, 0);
+  b.onkeydown = e => { const d = keysOf[e.key]; if (d) { e.preventDefault(); set(now() + d); } };
+}
+const main = document.querySelector("main"), side = document.querySelector("aside");
+bar("down", "side", 12, 70, () => side.offsetWidth * 100 / innerWidth, e => (innerWidth - e.clientX) * 100 / innerWidth, { ArrowLeft: 2, ArrowRight: -2 });
+bar("across", "map", 10, 85, () => $("map").offsetHeight * 100 / main.offsetHeight, e => (e.clientY - $("map").getBoundingClientRect().top) * 100 / main.offsetHeight, { ArrowUp: -4, ArrowDown: 4 });
+dress();
+
 // The console: osm's own screen, and its keyboard.
 const keys = $("keys"), hist = $("hist"), box = $("console");
 const named = { Enter: "\r", Escape: "\x1b", Backspace: "\x7f", Tab: "\t", ArrowUp: "\x1b[A", ArrowDown: "\x1b[B", ArrowRight: "\x1b[C", ArrowLeft: "\x1b[D", Home: "\x1b[H", End: "\x1b[F", Delete: "\x1b[3~" };
@@ -105,7 +138,16 @@ function part(id, data, draw) {
   if (at >= 0) $(id).querySelectorAll("button,select")[at]?.focus();
 }
 const button = (text, click, className = "") => el("button", { textContent: text, onclick: click, className });
-const head = (text, ...buttons) => el("h2", {}, el("span", {}, text), ...buttons);
+const head = (text, ...buttons) => {
+  const name = text.replace(/ on .*/, ""), title = el("button", { className: "fold", title: "fold", onclick: () => {
+    const shut = look.shut.includes(name);
+    look.shut = shut ? look.shut.filter(n => n !== name) : [...look.shut, name];
+    title.ariaExpanded = String(shut);
+    keep();
+  } }, text);
+  title.ariaExpanded = String(!look.shut.includes(name));
+  return el("h2", {}, title, ...buttons);
+};
 const list = (items, row, none) => items?.length ? el("ul", {}, ...items.map(row)) : el("p", { className: "dim" }, none);
 const item = (text, small, ...rest) => el("li", {}, el("div", {}, text, small ? el("small", {}, small) : ""), ...rest);
 
@@ -137,7 +179,7 @@ function update(s) {
 
   if ($("graph").dataset.of !== s.Target) {
     $("graph").dataset.of = s.Target;
-    $("map").hidden = !s.Target;
+    $("map").hidden = $("across").hidden = !s.Target;
     if (s.Target) $("graph").src = "graph/?" + Date.now(); // another map at the same address
     else $("graph").removeAttribute("src");
   }
@@ -158,10 +200,9 @@ function update(s) {
     ...(hs ?? []).map(h => item(`${h.ID} ${h.Name}`, h.State, button("Look", () => run("/agents " + h.ID)), h.Running ? button("Stop", () => run("/agents stop " + h.ID), "bad") : "")),
     ...(js ?? []).map(j => item(`job ${j.ID}: ${j.Name}`, j.State, j.Running ? button("Stop", () => run("/jobs stop " + j.ID), "bad") : "")))]);
   part("tasks", s.Tasks, ts => ts?.length ? [head("Tasks"), list(ts, t => item((t.done ? "☑ " : "☐ ") + t.text))] : []);
-  part("limits", [s.Scope, s.Rules, s.Accounts], ([scope, rules, accounts]) => [
-    head("Scope", button("Change", () => put("/scope " + (scope ?? []).join(" ")))), list(scope, h => item(h), "empty: osm may touch nothing"),
-    head("Rules", button("Add", () => put("/rules "))), list(rules, r => item(r), "none. Many programs ask for a header or a rate"),
-    head("Test accounts", button("Add", () => put("/accounts add "))), list(accounts, a => item(a), "none. Two of them prove access bugs")]);
+  part("scope", s.Scope, scope => [head("Scope", button("Change", () => put("/scope " + (scope ?? []).join(" ")))), list(scope, h => item(h), "empty: osm may touch nothing")]);
+  part("rules", s.Rules, rules => [head("Rules", button("Add", () => put("/rules "))), list(rules, r => item(r), "none. Many programs ask for a header or a rate")]);
+  part("accounts", s.Accounts, accounts => [head("Test accounts", button("Add", () => put("/accounts add "))), list(accounts, a => item(a), "none. Two of them prove access bugs")]);
   part("files", s.Files, fs => fs?.length ? [head("Files"), list(fs, f => item(f))] : []);
 }
 async function proof(id) {

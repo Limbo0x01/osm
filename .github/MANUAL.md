@@ -272,6 +272,9 @@ One-shot: `osm -recon acme.test`, with `-scope` to allow looking at hosts. The m
 - **Allow or deny** what osm asks about. A click answers only the question you see.
 - **Findings** come with the evidence that proves them, and a button for the report.
 - Helpers and background jobs each have a **Stop**. Scope, rules, accounts, mode, thinking and model are there to change.
+- **Make it yours:** **Simple** hides what a hunt rarely needs (model, mode, thinking, workspace, tokens, targets, rules, accounts, files); all of it still works
+  from the console. Drag the bars between the parts to make them bigger or smaller (a double click puts one back), click a title to fold its part, and
+  **A−** and **A+** change the size of the text. Your browser remembers it for the next page.
 
 Your scope and `/mode` count for every click, as in the terminal. The page is only on this computer (127.0.0.1), behind an address with a secret in it. Whoever has
 that address can do what you can do in the terminal, `!` commands too, so don't share it. `/graph` again closes the page, and the next one gets a new address.
