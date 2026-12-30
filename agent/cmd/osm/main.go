@@ -613,7 +613,6 @@ func run() int {
 			return fail("-recon: %v", err)
 		}
 	}
-	tl.RestoreReconLists()
 	ask := st.Task
 	var hows []string
 	if *review == "" || *url == "" {

@@ -65,6 +65,12 @@ func (t *Tools) Offer(ctx context.Context, task string) string {
 	if s := t.offerMemory(task); s != "" && whole == "" { // recon shows the whole map
 		how = append(how, s)
 	}
+	if x := t.Extra; x != nil && x.Recon != nil && x.Recon.Count() > 0 { // a new conversation's home is empty: what earlier ones found goes back into it
+		t.scopeRecon()
+		if s := t.reconLists(x.Recon); s != "" {
+			how = append(how, strings.TrimSpace(s))
+		}
+	}
 	if s := t.offerProofs(ctx, task); s != "" {
 		how = append(how, s)
 	}

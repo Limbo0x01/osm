@@ -480,25 +480,33 @@ func TestReportIsSavedAndChecked(t *testing.T) {
 	}
 }
 
-// A new conversation gets a fresh jail home; the lists an earlier one collected come back with the map.
+// A new conversation gets a fresh jail home; the lists an earlier one collected come back with the map, whichever way it opens.
 func TestRestoreReconLists(t *testing.T) {
-	m, err := recon.Open(t.TempDir(), "acme.test")
+	dir := t.TempDir()
+	m, err := recon.Open(dir, "acme.test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Record("recon_lookup", "subdomains acme.test", "subdomains", "ok", "shop.acme.test",
-		[]recon.Fact{{From: "acme.test", Rel: "subdomain", To: "shop.acme.test", Kind: "host"}})
-	home := t.TempDir()
-	tl := &Tools{Box: Box{Home: home}, Extra: &Extra{Recon: m}}
-	tl.RestoreReconLists()
-	b, err := os.ReadFile(filepath.Join(home, "recon-names.txt"))
-	if err != nil || !strings.Contains(string(b), "shop.acme.test") {
-		t.Errorf("names not restored: %v %q", err, b)
+	m.Record("recon_probe", "look at shop.acme.test", "probe", "ok", "shop.acme.test: https 200",
+		[]recon.Fact{{From: "acme.test", Rel: "subdomain", To: "shop.acme.test", Kind: "host", Note: `https 200 "Shop"`}})
+	if err := m.Save(); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(home, "recon-hosts.csv")); err != nil {
-		t.Errorf("hosts table not restored: %v", err)
-	}
-	if said := tl.reconLists(m); said != "" {
-		t.Errorf("restored lists reported as new: %q", said)
+	for _, task := range []string{"test the login of https://shop.acme.test", "list the subdomains of acme.test"} {
+		tl := newFiles(t)
+		tl.Extra = &Extra{ReconDir: dir}
+		tl.Scope, _ = scope.Parse("*.acme.test")
+		tl.Box.Net = true
+		if how := tl.Offer(context.Background(), task); !strings.Contains(how, "~/recon-names.txt") {
+			t.Errorf("%q: the model isn't told: %s", task, how)
+		}
+		for file, want := range map[string]string{"recon-names.txt": "shop.acme.test", "recon-urls.txt": "https://shop.acme.test/", "recon-hosts.csv": "shop.acme.test,host,yes,yes"} {
+			if b, err := os.ReadFile(filepath.Join(tl.Box.Home, file)); err != nil || !strings.Contains(string(b), want) {
+				t.Errorf("%q: %s not restored: %v %q", task, file, err, b)
+			}
+		}
+		if again := tl.Offer(context.Background(), task); strings.Contains(again, "~/recon-names.txt") {
+			t.Errorf("%q: told twice: %s", task, again)
+		}
 	}
 }
