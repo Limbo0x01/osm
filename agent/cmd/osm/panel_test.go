@@ -358,3 +358,28 @@ func TestPanelsNextSteps(t *testing.T) {
 		t.Error("steps without a map:", s)
 	}
 }
+
+// /graph opens during a job, without a name on the map that job works on, and again closes it.
+func TestGraphDuringAJob(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	t.Setenv("DISPLAY", "") // no window
+	r := newChat(t, "", reply("", "sleep 5"), reply("job-over", ""))
+	r.start()
+	r.typeKeys("/recon acme.test\r")
+	r.waitFor(t, "sleep 5")
+	time.Sleep(300 * time.Millisecond) // the reply is in, the command runs
+	r.typeKeys("/graph\r")
+	v := r.panel(t)
+	if s := r.screen(); !strings.Contains(s, "the graph of acme.test is open") && !strings.Contains(s, "the graph isn't built yet") {
+		t.Error("not the job's map")
+	}
+	r.typeKeys("/graph\r")
+	v.until("its end", func() bool { return v.over })
+	if strings.Contains(r.screen(), "job-over") {
+		t.Error("it waited for the job")
+	}
+	r.waitFor(t, "done in")
+	r.exit(t)
+}

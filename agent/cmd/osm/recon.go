@@ -108,7 +108,9 @@ func (c *chat) graph(target string) {
 	}
 	c.closeGraph()
 	named := target != ""
-	if !named && c.extra.Recon != nil {
+	if t := c.worksOn.Load(); !named && c.steer && t != nil { // the map itself is the job's now
+		target = *t
+	} else if !named && !c.steer && c.extra.Recon != nil {
 		target = c.extra.Recon.Target
 	}
 	first := c.panel == nil
@@ -149,7 +151,7 @@ func (c *chat) openGraph(target string, window bool) bool {
 	h := g.Handler()
 	p.graph.Store(&h)
 	p.window, c.noGraph, c.graphOf = g.Window, g.Close, target
-	if !test && (c.extra.Recon == nil || c.extra.Recon == c.viewed) { // so that what the agent does from now on shows up there
+	if !test && !c.steer && (c.extra.Recon == nil || c.extra.Recon == c.viewed) { // so that what the agent does from now on shows up there
 		if c.extra.OpenRecon(target) == nil {
 			c.viewed = c.extra.Recon
 		}
@@ -260,8 +262,18 @@ func (c *chat) wished(k term.Key) (start bool) {
 	return false
 }
 
+// shareTarget notes whose map the job works on, for a /graph during it. Only the job calls it, or the key loop before one.
+func (c *chat) shareTarget() {
+	if m := c.extra.Recon; m != nil {
+		c.worksOn.Store(&m.Target)
+	} else {
+		c.worksOn.Store(nil)
+	}
+}
+
 // tellGraph shows on an open graph what a call works on, while it runs.
 func (c *chat) tellGraph(name, args string) func(tools.Result) {
+	c.shareTarget()
 	end := c.atWork.Begin(c.extra.Recon, name, args)
 	return func(r tools.Result) { end(r.Out) }
 }
