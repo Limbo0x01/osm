@@ -83,7 +83,12 @@ func (t *Tools) reconLookup(ctx context.Context, m *recon.Map, source, about str
 		return t.refuse(in, why)
 	}
 	in = source + " " + q
-	if s, ok := m.Earlier("recon_lookup", in); ok {
+	s, ok := m.Earlier("recon_lookup", in)
+	if ok && source == "archive" && s.Status == "ok" { // its files went with the conversation that asked
+		_, err := os.Stat(filepath.Join(t.Box.Spill, "js", "archive-"+q))
+		ok = err == nil
+	}
+	if ok {
 		return Result{Input: in, Out: fmt.Sprintf("(asked already today, step %d, %s) ", s.ID, s.Status) + t.Box.Limit(s.Out, 0)}
 	}
 	start := time.Now()
@@ -113,7 +118,11 @@ func (t *Tools) reconLookup(ctx context.Context, m *recon.Map, source, about str
 	if source == "asn" && recon.Alike(m.Target, q) { // the target's name in another spelling
 		m.Close("asn", m.Target, a.status, "asked as "+q, 0)
 	}
-	return t.reconDone(m, "recon_lookup", in, source, about, source, a, time.Since(start))
+	do := source
+	if source == "subdomains" && strings.Contains(q, " ") { // one tool's quick list: the lead to ask them all stays open
+		do = ""
+	}
+	return t.reconDone(m, "recon_lookup", in, do, about, source, a, time.Since(start))
 }
 
 // reconQuestion: what goes to the service for about, what of it doesn't, or why nothing does.
@@ -169,7 +178,23 @@ func reconOne(m *recon.Map, source, about string) (q, why string) {
 			return about, ""
 		}
 		fallthrough
-	case "subdomains", "tenant":
+	case "subdomains":
+		// "domain subfinder" asks that one tool only, for a quick list.
+		if f := strings.Fields(about); len(f) == 2 {
+			if !slices.Contains([]string{"subfinder", "bbot", "amass"}, f[1]) {
+				return "", "subdomains takes a domain, or a domain and one of subfinder, bbot, amass"
+			}
+			one, kind = recon.Normal(f[0])
+			if reconInside(one, kind) {
+				return "", reconPrivate
+			}
+			if kind != "domain" && kind != "host" {
+				return "", "subdomains takes a domain"
+			}
+			return recon.Apex(one) + " " + f[1], ""
+		}
+		fallthrough
+	case "tenant":
 		if kind != "domain" && kind != "host" {
 			return "", source + " takes a domain"
 		}
@@ -908,12 +933,19 @@ func listNames(ctx context.Context, tool string, args func(domain, dir string) [
 	return sortedNames(found), err
 }
 
+var errSkipped = errors.New("not asked")
+
 // srcSubdomains asks every tool of nameTools that is installed, at the same time (Jason runs bbot beside subfinder: each
 // has sources the other lacks).
 func (t *Tools) srcSubdomains(ctx context.Context, m *recon.Map, q string) answer {
+	q, only, _ := strings.Cut(q, " ") // "domain subfinder": that tool alone
 	got, errs := make([][]string, len(nameTools)), make([]error, len(nameTools))
 	var wg sync.WaitGroup
 	for i, x := range nameTools {
+		if only != "" && x.name != only {
+			errs[i] = errSkipped
+			continue
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -925,6 +957,8 @@ func (t *Tools) srcSubdomains(ctx context.Context, m *recon.Map, q string) answe
 	var counts, absent, broken []string
 	for i, x := range nameTools {
 		switch {
+		case errors.Is(errs[i], errSkipped):
+			continue
 		case errors.Is(errs[i], exec.ErrNotFound):
 			absent = append(absent, x.name)
 			continue

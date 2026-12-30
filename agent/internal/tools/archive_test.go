@@ -2,8 +2,13 @@ package tools
 
 import (
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"osm/internal/recon"
+	"osm/internal/scope"
 )
 
 func TestWebArchives(t *testing.T) {
@@ -18,6 +23,8 @@ func TestWebArchives(t *testing.T) {
 				["https://acme.test/blog/hello","20190101000000"],
 				["https://acme.test/api/users/4711/export?format=pdf&token=S3cretS3cret","20200101000000"],
 				["https://acme.test/api/users/4712/export?lang=en","20200101000000"],
+				["https://acme.test/find?zq=a","20200101000000"],
+				["https://acme.test/find?zq=b&a1=1&a2=1&a3=1&a4=1&a5=1&a6=1&a7=1&a8=1&%27x=1","20200101000000"],
 				["https://acme.test/reset/bob@mail.test","20200101000000"],
 				["https://old.acme.test:443/backup/site.sql","20180101000000"],
 				["https://acme.test/logo.png","20180101000000"],
@@ -40,8 +47,9 @@ func TestWebArchives(t *testing.T) {
 		}
 		return 404, `{"message":"No Captures found"}`
 	})
+	tl.Box.Spill = tl.Box.Home // as in osm: the jail writes its files there
 	out := lookup(tl, "archive", "acme.test").Out
-	for _, want := range []string{"4 different addresses on 2 hosts", "\nold.acme.test/backup/site.sql\n", "first:\nacme.test/api/users/{id}/export?format&lang&token\n", "acme.test/reset/{id}\n",
+	for _, want := range []string{"5 different addresses on 2 hosts", "\nold.acme.test/backup/site.sql\n", "first:\nacme.test/api/users/{id}/export?format&lang&token\n", "acme.test/reset/{id}\n",
 		"/internal/refunds/{id}  DELETE", "Common Crawl did not answer"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("lacks %q", want)
@@ -52,12 +60,31 @@ func TestWebArchives(t *testing.T) {
 			t.Errorf("says %q", no)
 		}
 	}
+	list := func(q string) string {
+		b, _ := os.ReadFile(filepath.Join(tl.Box.Spill, "js", "archive-"+q, "osm-params.txt"))
+		return string(b)
+	}
+	if got, want := list("acme.test"), "https://acme.test/api/users/4712/export?format=1&lang=1&token=1\nhttps://acme.test/find?zq=1&a1=1&a2=1&a3=1&a4=1&a5=1&a6=1&a7=1\n"; got != want {
+		t.Errorf("for sqlmap and dalfox: %q, want %q", got, want)
+	}
 	if !tl.Extra.Recon.Ours("old.acme.test") {
 		t.Error("the host isn't in the map")
 	}
 	delete(down, "index.commoncrawl.org")
 	if r := lookup(tl, "archive", "old.acme.test"); !strings.Contains(r.Out, "old.acme.test/admin.php?page") || strings.Contains(r.Out, "acme.test/other") {
 		t.Error(r.Out)
+	}
+	if got := list("old.acme.test"); got != "http://old.acme.test/admin.php?page=1\n" {
+		t.Errorf("%q", got)
+	}
+	// the next conversation, after a look at the hosts: only what answered, there where it answered
+	tl.Scope, _ = scope.Parse("*.acme.test")
+	tl.Box.Net = true
+	tl.Extra.Recon.Record("recon_probe", "look at old.acme.test", "probe", "ok", "old.acme.test: https 200",
+		[]recon.Fact{{From: "acme.test", Rel: "subdomain", To: "old.acme.test", Kind: "host", Note: `https 200 "Old"`}})
+	os.RemoveAll(filepath.Join(tl.Box.Spill, "js"))
+	if r := lookup(tl, "archive", "old.acme.test"); list("old.acme.test") != "https://old.acme.test/admin.php?page=1\n" || !strings.Contains(r.Out, "only on hosts that answered") {
+		t.Errorf("%q %s", list("old.acme.test"), r.Out)
 	}
 	if r := lookup(tl, "archive", "stranger.test"); r.Ran || !strings.Contains(r.Out, "not in the map") {
 		t.Error(r.Out)

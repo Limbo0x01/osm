@@ -340,7 +340,7 @@ func TestSignsOfAPage(t *testing.T) {
 func TestAWishForReconOpensTheMap(t *testing.T) {
 	tl := newFiles(t)
 	tl.Extra = &Extra{ReconDir: t.TempDir()}
-	for _, s := range []string{"read recon.txt", "do recon on 10.0.0.5", "do recon on box.htb", "fix acme.test/login"} {
+	for _, s := range []string{"read recon.txt", "do recon on 10.0.0.5", "do recon on box.htb", "fix acme.test/login", "count the lines of ~/recon-names.txt for acme.test"} {
 		if how := tl.Offer(context.Background(), s); how != "" || tl.Extra.Recon != nil {
 			t.Errorf("%q: %q", s, how)
 		}
@@ -508,5 +508,24 @@ func TestRestoreReconLists(t *testing.T) {
 		if again := tl.Offer(context.Background(), task); strings.Contains(again, "~/recon-names.txt") {
 			t.Errorf("%q: told twice: %s", task, again)
 		}
+	}
+}
+
+func TestSubdomainsOneToolOnly(t *testing.T) {
+	bin := t.TempDir()
+	for name, out := range map[string]string{"subfinder": "a.acme.test", "bbot": "b.acme.test", "amass": "c.acme.test"} {
+		os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho "+out+"\n"), 0o755)
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	tl := world(t, "acme.test", func(string, string, url.Values, string) (int, string) { return 404, "" })
+	out := lookup(tl, "subdomains", "acme.test subfinder").Out
+	if !strings.Contains(out, "1 subdomains of acme.test: subfinder 1") || strings.Contains(out, "b.acme.test") || strings.Contains(out, "c.acme.test") {
+		t.Error(out)
+	}
+	if v := tl.Extra.Recon.View(4000); !strings.Contains(v, "subdomains acme.test") {
+		t.Error("the quick list closed the lead for the full one: " + v)
+	}
+	if out := lookup(tl, "subdomains", "acme.test nmap"); out.Ran || !strings.Contains(out.Out, "one of subfinder, bbot, amass") {
+		t.Error(out.Out)
 	}
 }

@@ -28,7 +28,7 @@ const (
 )
 
 // reconTalk: a wish for recon. With a target in it, osm opens that target's map.
-var reconTalk = regexp.MustCompile(`(?i)\brecon(naissance)?\b|\battack surface\b|\b(find|map|enumerate|discover|list)\b.{0,40}\b(subdomains?|assets|infrastructure)\b`)
+var reconTalk = regexp.MustCompile(`(?i)\brecon(naissance)?(?:[^-\w]|$)|\battack surface\b|\b(find|map|enumerate|discover|list)\b.{0,40}\b(subdomains?|assets|infrastructure)\b`)
 
 const reconHow = "This is an investigation, not a scan. osm keeps its map: what is known, how, and the open leads, best first. " +
 	"Work in rounds. Look at what the last answers changed, say in a sentence what you now suppose and what is missing, then take the " +
@@ -46,7 +46,7 @@ const reconHow = "This is an investigation, not a scan. osm keeps its map: what 
 	"A narrower question, such as which subdomains are alive, ends as soon as it is answered: give that answer, and name the other leads in a line.\n" +
 	"Your last message is the report, whole. Hosts the user asked for stand there a line each, full name and full address, never \".11\": osm saves it (.md) beside its tables (.csv) and lists (.txt). Write no report file yourself."
 
-var wholeTalk = regexp.MustCompile(`(?i)\brecon(naissance)?\b|\battack surface\b`)
+var wholeTalk = regexp.MustCompile(`(?i)\brecon(naissance)?(?:[^-\w]|$)|\battack surface\b`)
 
 // OpenRecon opens target's map for this session.
 func (x *Extra) OpenRecon(target string) error {
