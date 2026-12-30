@@ -480,6 +480,37 @@ func TestReportIsSavedAndChecked(t *testing.T) {
 	}
 }
 
+// A new conversation gets a fresh jail home; the lists an earlier one collected come back with the map, whichever way it opens.
+func TestRestoreReconLists(t *testing.T) {
+	dir := t.TempDir()
+	m, err := recon.Open(dir, "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Record("recon_probe", "look at shop.acme.test", "probe", "ok", "shop.acme.test: https 200",
+		[]recon.Fact{{From: "acme.test", Rel: "subdomain", To: "shop.acme.test", Kind: "host", Note: `https 200 "Shop"`}})
+	if err := m.Save(); err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []string{"test the login of https://shop.acme.test", "list the subdomains of acme.test"} {
+		tl := newFiles(t)
+		tl.Extra = &Extra{ReconDir: dir}
+		tl.Scope, _ = scope.Parse("*.acme.test")
+		tl.Box.Net = true
+		if how := tl.Offer(context.Background(), task); !strings.Contains(how, "~/recon-names.txt") {
+			t.Errorf("%q: the model isn't told: %s", task, how)
+		}
+		for file, want := range map[string]string{"recon-names.txt": "shop.acme.test", "recon-urls.txt": "https://shop.acme.test/", "recon-hosts.csv": "shop.acme.test,host,yes,yes"} {
+			if b, err := os.ReadFile(filepath.Join(tl.Box.Home, file)); err != nil || !strings.Contains(string(b), want) {
+				t.Errorf("%q: %s not restored: %v %q", task, file, err, b)
+			}
+		}
+		if again := tl.Offer(context.Background(), task); strings.Contains(again, "~/recon-names.txt") {
+			t.Errorf("%q: told twice: %s", task, again)
+		}
+	}
+}
+
 func TestSubdomainsOneToolOnly(t *testing.T) {
 	bin := t.TempDir()
 	for name, out := range map[string]string{"subfinder": "a.acme.test", "bbot": "b.acme.test", "amass": "c.acme.test"} {
