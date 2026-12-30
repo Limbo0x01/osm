@@ -56,6 +56,7 @@ type panelView struct {
 	Helpers, Jobs               []panelWork
 	Target                      string // whose graph is open
 	Busy                        string // what the running job does, "" when osm waits for the user
+	Queued                      string // the input line that is sent when the job is done
 	Used, Window, In, Out       int    // tokens
 	Question                    *panelQuestion
 	Menu                        bool // a menu or a question has the keys: command lines have to wait
@@ -144,6 +145,9 @@ func (c *chat) publish(busy bool) {
 		if c.step > 0 {
 			v.Busy += fmt.Sprintf(", step %d", c.step)
 		}
+		if c.queued {
+			v.Queued = c.line.Text()
+		}
 	}
 	c.mu.Unlock()
 	c.sideMu.Lock()
@@ -212,6 +216,7 @@ func (p *panel) do(w http.ResponseWriter, r *http.Request) {
 	var a struct {
 		Keys   string // as a terminal sends them
 		Run    string // a command line
+		Put    string // text for the input line, in place of what is there. As one paste: letters would answer a question
 		Start  string // a next step: its job, kind and name, with tabs between them
 		Answer string // y, n or a, to question Ask
 		Ask    int
@@ -229,6 +234,8 @@ func (p *panel) do(w http.ResponseWriter, r *http.Request) {
 		ks = slices.DeleteFunc(d.Feed([]byte(a.Keys)), func(k term.Key) bool { return k.Code == term.LightBg })
 	case strings.HasPrefix(a.Run, "/") && !strings.ContainsFunc(a.Run, unicode.IsControl):
 		ks = []term.Key{{Code: term.Run, Text: a.Run}}
+	case a.Put != "" && !strings.ContainsFunc(a.Put, unicode.IsControl):
+		ks = []term.Key{{Code: term.CtrlU}, {Code: term.Paste, Text: a.Put}}
 	case a.Start != "":
 		ks = []term.Key{{Code: term.Start, Text: a.Start}}
 	case len(a.Answer) == 1:
@@ -240,7 +247,14 @@ func (p *panel) do(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "that is nothing osm knows", http.StatusBadRequest)
 		return
 	}
-	if v := p.view.Load(); v.Menu && (a.Run != "" || a.Start != "") {
+	click := a.Run != "" || a.Start != "" || a.Put != ""
+	if v := p.view.Load(); click && v.Question != nil {
+		http.Error(w, "osm asks something: answer that first", http.StatusConflict)
+		return
+	} else if a.Put != "" && v.Queued != "" {
+		http.Error(w, v.Queued+" waits already: cancel it first", http.StatusConflict)
+		return
+	} else if click && v.Menu {
 		http.Error(w, "osm waits for an answer in the console first (Esc leaves it)", http.StatusConflict)
 		return
 	}

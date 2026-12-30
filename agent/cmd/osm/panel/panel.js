@@ -22,7 +22,7 @@ async function send(what) {
 }
 const note = text => { $("note").textContent = text; $("note").hidden = !text; };
 const run = line => { send({ Run: line }); keys.focus(); };
-const put = line => { send({ Keys: "\x15" }); send({ Keys: line }); keys.focus(); };
+const put = line => { send({ Put: line }); keys.focus(); };
 
 // How the user wants the page to look. In a cookie: the next page has another port, and what localStorage keeps goes with the port.
 const look = { simple: false, size: 100, side: 0, map: 0, shut: [] };
@@ -50,6 +50,7 @@ function bar(id, what, low, high, now, at, keysOf) {
   b.onpointermove = e => { if (b.hasPointerCapture(e.pointerId)) set(at(e)); };
   b.onlostpointercapture = () => document.body.classList.remove("dragging");
   b.ondblclick = () => change(what, 0);
+  b.onfocus = b.onkeyup = () => { b.ariaValueNow = Math.round(now()); b.ariaValueMin = low; b.ariaValueMax = high; };
   b.onkeydown = e => { const d = keysOf[e.key]; if (d) { e.preventDefault(); set(now() + d); } };
 }
 const main = document.querySelector("main"), side = document.querySelector("aside");
@@ -174,6 +175,8 @@ function update(s) {
   if (!s.Workspace) $("workspace").selectedIndex = -1;
   $("busy").textContent = s.Busy;
   $("stop").hidden = !s.Busy;
+  $("queued").hidden = !s.Queued;
+  part("queued", s.Queued, q => q ? [`then: ${q.length > 60 ? q.slice(0, 60) + "…" : q} `, button("Cancel", () => { send({ Keys: "\x7f" }); keys.focus(); })] : []);
   $("usage").textContent = (s.Window ? `context ${Math.round(s.Used * 100 / s.Window)}% of ${kilo(s.Window)} · ` : "") + `${kilo(s.In)} tokens in, ${kilo(s.Out)} out`;
   document.title = (s.Question ? "● osm asks" : s.Busy ? "… osm" : "osm") + (s.Target ? " · " + s.Target : "");
 
@@ -200,7 +203,12 @@ function update(s) {
     ...(hs ?? []).map(h => item(`${h.ID} ${h.Name}`, h.State, button("Look", () => run("/agents " + h.ID)), h.Running ? button("Stop", () => run("/agents stop " + h.ID), "bad") : "")),
     ...(js ?? []).map(j => item(`job ${j.ID}: ${j.Name}`, j.State, j.Running ? button("Stop", () => run("/jobs stop " + j.ID), "bad") : "")))]);
   part("tasks", s.Tasks, ts => ts?.length ? [head("Tasks"), list(ts, t => item((t.done ? "☑ " : "☐ ") + t.text))] : []);
-  part("scope", s.Scope, scope => [head("Scope", button("Change", () => put("/scope " + (scope ?? []).join(" ")))), list(scope, h => item(h), "empty: osm may touch nothing")]);
+  part("scope", s.Scope, scope => {
+    const here = (scope ?? []).every(h => /^(127\.|::1|localhost$)/.test(h));
+    return [head("Scope", here ? button("Set scope", () => put("/scope "), "good") : button("Change", () => put("/scope " + scope.join(" ")))),
+      here ? el("p", { className: "dim" }, "osm may touch only this computer so far. Set the domains that you may test.")
+        : list(scope, h => item(h, "", /^(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)*\.[a-z][a-z0-9-]*$/i.test(h) ? button("Hunt", () => put("/fast-hunt " + h.replace(/^\*\./, "")), "good") : ""))];
+  });
   part("rules", s.Rules, rules => [head("Rules", button("Add", () => put("/rules "))), list(rules, r => item(r), "none. Many programs ask for a header or a rate")]);
   part("accounts", s.Accounts, accounts => [head("Test accounts", button("Add", () => put("/accounts add "))), list(accounts, a => item(a), "none. Two of them prove access bugs")]);
   part("files", s.Files, fs => fs?.length ? [head("Files"), list(fs, f => item(f))] : []);
@@ -214,7 +222,7 @@ async function proof(id) {
   $("proof").showModal();
 }
 const next = n => part("next", n, () => [head(n.On ? "Next steps on " + n.On : "Next steps"),
-  list(n.Steps, s => item(s.Task, s.Why, button("Start", () => { send({ Start: s.Do }); keys.focus(); }, "good")), n.On ? "Nothing stands out here." : "They come from a target's map: open one below, or start with /recon.")]);
+  list(n.Steps, s => item(s.Task, s.Why, button("Start", () => { send({ Start: s.Do }); keys.focus(); }, "good")), n.On ? "Nothing stands out here." : "They come from a target's map: set a scope, or start with /recon.")]);
 const targets = ts => part("targets", ts, () => [head("Targets", button("Recon", () => put("/recon "))),
   list(ts, t => item(t.Label, t.Detail, button("Map", () => { if (state.Target !== t.Value) run("/graph " + t.Value); })), "None yet: /recon maps what belongs to one.")]);
 
@@ -229,6 +237,7 @@ function palette() {
   }));
 }
 $("search").oninput = palette;
+$("search").onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("list").querySelector(".name")?.click(); } };
 $("all").onclick = () => { $("search").value = ""; palette(); $("palette").showModal(); };
 addEventListener("keydown", e => { if (e.ctrlKey && e.key === "k" && !document.querySelector("dialog[open]")) { e.preventDefault(); $("all").click(); } });
 

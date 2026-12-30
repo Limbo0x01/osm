@@ -267,12 +267,14 @@ One-shot: `osm -recon acme.test`, with `-scope` to allow looking at hosts. The m
 - **The console is osm's own screen.** Every command, menu and question of the terminal is there, and Tab, the arrows and paste work as usual. A click on a
   `●` opens the whole output. Both stay in step, so you can type in either.
 - **Commands** (`Ctrl+K`) lists every command with its options. A click puts it on the input line, and Enter runs it.
+- **Scope** comes first. **Hunt** beside a domain puts `/fast-hunt` with it on the input line, and Enter starts it.
 - **Next steps** are the best things to do next, and why: live hosts that nobody has tested, addresses that only a script names, open leads. Click a node in the
   graph and they are about that node. **Start** starts one.
-- **Allow or deny** what osm asks about. A click answers only the question you see.
+- **Allow or deny** what osm asks about. A click answers only the question you see, and no other button works until you did.
 - **Findings** come with the evidence that proves them, and a button for the report.
+- A command that has to wait for the running job is shown at the top, with **Cancel** (Backspace in the terminal). **Stop** doesn't start it.
 - Helpers and background jobs each have a **Stop**. Scope, rules, accounts, mode, thinking and model are there to change.
-- **Make it yours:** **Simple** hides what a hunt rarely needs (model, mode, thinking, workspace, tokens, targets, rules, accounts, files); all of it still works
+- **Make it yours:** **Simple** hides what a hunt rarely needs (model, thinking, workspace, tokens, targets, rules, accounts, files); all of it still works
   from the console. Drag the bars between the parts to make them bigger or smaller (a double click puts one back), click a title to fold its part, and
   **A−** and **A+** change the size of the text. Your browser remembers it for the next page.
 
