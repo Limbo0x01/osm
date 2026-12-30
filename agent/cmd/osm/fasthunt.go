@@ -8,63 +8,40 @@ import (
 	"osm/internal/term"
 )
 
-// /fast-hunt DOMAIN: the quick chain in one command — subfinder alone for subdomains, which of them answer,
-// ParamSpider's parameter addresses, then a tool per bug class on those parameters instead of hand-testing.
+// fastHunt is /fast-hunt DOMAIN [wishes]: a quick pass with tools, where /recon investigates.
 func (c *chat) fastHunt(arg string) {
-	f := strings.Fields(arg)
-	if len(f) == 0 {
-		c.say(term.Dim, "/fast-hunt DOMAIN, e.g. /fast-hunt acme.test (the domain must be in the scope)")
-		return
-	}
-	// Leading domain-like words are targets, hunted one after another; the rest is wishes.
-	var domains []string
-	for len(f) > 0 && strings.Contains(f[0], ".") {
-		domains = append(domains, strings.TrimSuffix(strings.ToLower(f[0]), "."))
-		f = f[1:]
-	}
-	if len(domains) == 0 {
-		c.say(term.Dim, "/fast-hunt DOMAIN, e.g. /fast-hunt acme.test (the domain must be in the scope)")
+	domain, wishes, _ := strings.Cut(strings.TrimSpace(arg), " ")
+	domain = strings.TrimSuffix(strings.ToLower(domain), ".")
+	if !strings.Contains(domain, ".") {
+		c.say(term.Dim, "/fast-hunt DOMAIN [wishes], e.g. /fast-hunt acme.test only XSS (the domain must be in the scope)")
 		return
 	}
 	sc, err := scope.Parse(c.cfg.Scope)
-	for _, domain := range domains {
-		if err != nil || sc.CheckURL("https://"+domain+"/") != nil && sc.CheckURL("https://www."+domain+"/") != nil {
-			c.say(term.Red, fmt.Sprintf("%s is outside the scope %s (/scope %s *.%s to allow it)", domain, c.cfg.Scope, domain, domain))
-			return
-		}
+	if err != nil || sc.CheckURL("https://"+domain+"/") != nil && sc.CheckURL("https://www."+domain+"/") != nil {
+		c.say(term.Red, fmt.Sprintf("%s is outside the scope %s (/scope %s *.%s to allow it)", domain, c.cfg.Scope, domain, domain))
+		return
 	}
-	if err := c.extra.OpenRecon(domains[0]); err != nil {
+	if err := c.extra.OpenRecon(domain); err != nil {
 		c.say(term.Red, err.Error())
 		return
 	}
-	if ms := missing(true); len(ms) > 0 {
-		c.say(term.Yellow, "fast-hunt finds less without "+strings.Join(ms, ", ")+": /install-tools installs them")
-	}
-	c.steps = max(c.steps, 40*len(domains))
-	c.job(fastHuntTask(domains, strings.Join(f, " ")))
+	defer func(n int) { c.steps = n }(c.steps) // the user's /steps holds again afterwards
+	c.steps = max(c.steps, reconSteps)
+	c.job(fastHuntTask(domain, strings.TrimSpace(wishes)))
 }
 
-func fastHuntTask(domains []string, wishes string) string {
-	var t string
-	for _, domain := range domains {
-		t += fmt.Sprintf(`Fast hunt on %s, in this order, staying inside the scope:
-1. Subdomains, quick: recon_lookup subdomains with "%s subfinder" so only subfinder runs.
-2. Alive hosts: probe what it found (recon_probe, or httpx on ~/recon-names.txt) and keep the ones that answer, most interesting first (login, admin, test, dev, staging, api, jenkins, grafana).
-3. Parameters: recon_lookup params %s, which leaves the archived addresses with parameters in ~/recon-params.txt. Keep only addresses on alive hosts.
-4. Test those parameters with tools, not by hand, one bug class at a time:
-   - XSS: dalfox file ~/recon-params.txt --only-poc r,v --silence, then prove a hit with prove_xss.
-   - SQL injection: sqlmap on the likeliest addresses (id-like parameters first), --batch, and prove_injection where it fits.
-   - SSRF and open redirect: parameters that take a URL or path (url, redirect, next, callback, file, path), proved with prove_callback or a redirect to a host you control in the scope.
-   - LFI/path traversal and command injection: file-like parameters, proved with prove_injection.
-   - IDOR: numeric ids, only with the test accounts if any are set.
-   - nuclei on the alive hosts for known issues.
-5. Keep the request rate reasonable, do not brute force credentials, and stop at proof: no dumping data, no changing anything.
-Report each confirmed bug with its proof, then a short list of what was tested and found clean.
-`, domain, domain, domain)
-	}
-	if len(domains) > 1 {
-		t = fmt.Sprintf("Fast hunt on %d targets, one after another, finishing each before the next: %s.\n\n", len(domains), strings.Join(domains, ", ")) + t
-	}
+func fastHuntTask(domain, wishes string) string {
+	t := fmt.Sprintf(`Fast hunt on %[1]s: a quick pass with tools, no full investigation. Stay in the scope and go in this order.
+1. recon_lookup (get it with load) subdomains "%[1]s subfinder", then recon_probe what is in the scope, the most telling names first: login, admin, api, dev, test, staging.
+2. recon_lookup archive %[1]s. Its osm-params.txt lists old addresses with parameters on the hosts that answered, the best first.
+3. Test, one kind of bug at a time, the likeliest addresses first:
+   - known issues: the nuclei tool on the live hosts.
+   - SQL injection, commands, templates, reading files: prove_injection.
+   - XSS: prove_xss where a value comes back in the page. If dalfox is installed, for up to 10 more: it sends about 750 requests for each address, so in the background with job_start: head osm-params.txt | dalfox pipe --only-poc r,v --silence --no-color --skip-mining-all --skip-bav --worker 1 --delay 100. Prove its hits with prove_xss.
+   - SSRF: prove_callback on parameters that take an address or a path. Open redirect: the same parameters; curl -sI shows where Location leads.
+   - access control on addresses with ids, if there are test accounts.
+4. No guessing of passwords, no copying of data, nothing that changes something. Stop at the proof.
+Report each proven bug with its proof, then in a few lines what was tested and what was left out.`, domain)
 	if wishes != "" {
 		t += "\nAlso: " + wishes
 	}

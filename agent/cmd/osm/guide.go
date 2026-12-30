@@ -19,8 +19,6 @@ var recipes = []struct{ name, how string }{
 	{"nuclei", "load nuclei and call the nuclei tool with the addresses, or nuclei -silent -nc -duc -l urls.txt -tags tech -o found.txt (tags: tech, exposure, misconfig, cve, a product). No other template path is needed"},
 	{"ffuf", "ffuf -s -ac -u URL/FUZZ -w ~/words.txt gives the paths that exist, a line each. Then open each with curl, and follow its links"},
 	{"gobuster", "gobuster dir -q -u URL -w ~/words.txt gives path and status"},
-	{"paramspider", "recon_lookup params DOMAIN runs paramspider for you and leaves the addresses with parameters in ~/recon-params.txt"},
-	{"dalfox", "dalfox file ~/recon-params.txt --only-poc r,v --silence tests those parameter URLs for XSS; prefer it over testing parameters by hand, then prove a hit with prove_xss"},
 	{"sqlmap", "sqlmap -u 'URL?id=1' --batch --tables, then the same with -T TABLE --dump; it remembers what it found"},
 }
 

@@ -55,7 +55,7 @@ func (a *answer) name(m *recon.Map, from, rel, n, note string) {
 var reconSources = map[string]func(*Tools, context.Context, *recon.Map, string) answer{
 	"asn": (*Tools).srcASN, "related": (*Tools).srcRelated, "ranges": (*Tools).srcRanges, "dns": (*Tools).srcDNS,
 	"certs": (*Tools).srcCerts, "subdomains": (*Tools).srcSubdomains, "ports": (*Tools).srcPorts,
-	"tenant": (*Tools).srcTenant, "github": (*Tools).srcGitHub, "archive": (*Tools).srcArchive, "params": (*Tools).srcParams,
+	"tenant": (*Tools).srcTenant, "github": (*Tools).srcGitHub, "archive": (*Tools).srcArchive,
 }
 
 const (
@@ -83,7 +83,12 @@ func (t *Tools) reconLookup(ctx context.Context, m *recon.Map, source, about str
 		return t.refuse(in, why)
 	}
 	in = source + " " + q
-	if s, ok := m.Earlier("recon_lookup", in); ok {
+	s, ok := m.Earlier("recon_lookup", in)
+	if ok && source == "archive" && s.Status == "ok" { // its files went with the conversation that asked
+		_, err := os.Stat(filepath.Join(t.Box.Spill, "js", "archive-"+q))
+		ok = err == nil
+	}
+	if ok {
 		return Result{Input: in, Out: fmt.Sprintf("(asked already today, step %d, %s) ", s.ID, s.Status) + t.Box.Limit(s.Out, 0)}
 	}
 	start := time.Now()
@@ -113,7 +118,11 @@ func (t *Tools) reconLookup(ctx context.Context, m *recon.Map, source, about str
 	if source == "asn" && recon.Alike(m.Target, q) { // the target's name in another spelling
 		m.Close("asn", m.Target, a.status, "asked as "+q, 0)
 	}
-	return t.reconDone(m, "recon_lookup", in, source, about, source, a, time.Since(start))
+	do := source
+	if source == "subdomains" && strings.Contains(q, " ") { // one tool's quick list: the lead to ask them all stays open
+		do = ""
+	}
+	return t.reconDone(m, "recon_lookup", in, do, about, source, a, time.Since(start))
 }
 
 // reconQuestion: what goes to the service for about, what of it doesn't, or why nothing does.
@@ -203,12 +212,12 @@ func reconOne(m *recon.Map, source, about string) (q, why string) {
 		if kind != "domain" && kind != "host" {
 			return "", "github takes a domain, a host name, or a repo from the map"
 		}
-	case "archive", "params":
+	case "archive":
 		if kind != "domain" && kind != "host" {
-			return "", source + " takes a domain or a host name"
+			return "", "archive takes a domain or a host name"
 		}
 	}
-	if source == "github" || source == "archive" || source == "params" {
+	if source == "github" || source == "archive" {
 		if _, ok := m.Get(one); !ok && !m.Ours(one) && !m.Known(recon.Apex(one)) {
 			return "", one + " is not in the map and not under a domain in it: look up certs of " + recon.Apex(one) + " first, which tells whether it exists"
 		}

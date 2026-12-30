@@ -215,7 +215,7 @@ services from outside the sandbox, or run a tool yourself with `!`. Then put the
 ```
 /recon acme.test              # or "Acme Corp", or AS64500
 /recon                        # the map so far
-/fast-hunt acme.test          # subdomains, live hosts, parameters, then a tool per bug class
+/fast-hunt acme.test          # no investigation: live hosts, old addresses with parameters, then a tool per kind of bug
 ```
 
 osm investigates what belongs to a target: it looks something up, asks what the answer changes, and follows the lead that tells it most. A mail
@@ -672,7 +672,7 @@ typo.
 | `/goal <text>`, `/goal max N`, `/goal resume` | [work in rounds until the goal is reached](#goals); the most rounds it may take; go on with one that stopped |
 | `/think [level]`, `/steps [N]` | reasoning effort; tool steps per message |
 | `/recon [target]` | map what belongs to a domain, AS number or "company" from public sources; bare: the map so far |
-| `/fast-hunt DOMAIN...` | the quick chain per target: subfinder subdomains, live hosts, ParamSpider parameters on the live ones, then dalfox, sqlmap, nuclei and the prove tools |
+| `/fast-hunt DOMAIN [wishes]` | a quick hunt instead of an investigation: live hosts, old addresses with parameters from the web archives, then nuclei, dalfox (if installed) and the proofs |
 | `/graph [target]` | [osm in your browser](#osm-in-the-browser), with the map as a [live graph](#the-graph); again: closes it |
 | `/accounts` | your test accounts on the target: `add`, `from`, `private`, `renew`, `forget` |
 | `/rules` | what the program asks for: a header, a request rate; where targets can call osm back |

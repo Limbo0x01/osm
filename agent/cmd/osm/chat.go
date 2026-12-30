@@ -59,7 +59,7 @@ var commands = []term.Item{
 	{Label: "/compact", Detail: "keep what was said, drop tool output and thinking (no tokens)"},
 	{Label: "/goal", Detail: "[max N | TEXT]  work in rounds until the goal is reached"},
 	{Label: "/ctf", Detail: "[URL] [description]  solve the challenge in this folder, or at URL"},
-	{Label: "/fast-hunt", Detail: "DOMAIN [wishes]  quick chain: subfinder subdomains, alive hosts, parameters, then a tool per bug class on them"},
+	{Label: "/fast-hunt", Detail: "DOMAIN [wishes]  a quick hunt with a tool for each kind of bug"},
 	{Label: "/recon", Detail: "[TARGET] [wishes]  map what belongs to a domain, AS number or \"company\" from public sources; bare: the map so far"},
 	{Label: "/graph", Detail: "[TARGET]  osm in the browser, with a target's recon map as a live graph; again: closes it"},
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},

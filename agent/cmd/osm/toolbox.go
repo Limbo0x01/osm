@@ -44,8 +44,6 @@ var programs = []program{
 	{"ffuf", "github.com/ffuf/ffuf/v2", "", false, "in commands"},
 	{"gobuster", "github.com/OJ/gobuster/v3", "", false, "in commands"},
 	{"sqlmap", "", "", false, "in commands"},
-	{"paramspider", "", "", true, "recon_lookup params: archived URLs with parameters"},
-	{"dalfox", "github.com/hahwul/dalfox/v2", "", false, "in commands: XSS on parameter URLs"},
 	{"nc", "", "", false, "in commands"},
 	{"jq", "", "", false, "in commands"},
 	{"git", "", "", false, "in commands"},
@@ -123,17 +121,6 @@ func (p program) version(path string) string {
 	defer cancel()
 	out, _ := quiet(exec.CommandContext(ctx, path, "--version")).Output()
 	return versionRE.FindString(string(out))
-}
-
-// pythonTool: installed with uv or pipx, like bbot.
-func pythonTool(name string) bool { return name == "bbot" || name == "paramspider" }
-
-// pythonSource: what uv/pipx install; paramspider is not on PyPI, so it comes from its repo.
-func pythonSource(name string) string {
-	if name == "paramspider" {
-		return "git+https://github.com/devanshbatham/ParamSpider.git"
-	}
-	return name
 }
 
 // toolbox does the work of /install-tools and /update-tools.
@@ -235,9 +222,9 @@ func (b *toolbox) pythonProgram(name string) {
 	b.say(term.Dim, "  installing "+name)
 	err := errors.New("it needs uv or pipx")
 	if has("uv") {
-		err = b.run(nil, "uv", "tool", "install", "--python", "3.12", pythonSource(name))
+		err = b.run(nil, "uv", "tool", "install", "--python", "3.12", name)
 	} else if has("pipx") {
-		err = b.run(nil, "pipx", "install", pythonSource(name))
+		err = b.run(nil, "pipx", "install", name)
 	}
 	if err != nil {
 		b.fail(name + " didn't install: " + err.Error())
@@ -279,7 +266,7 @@ func (b *toolbox) install(names []string) error {
 	var sys []string
 	want := func(n string) bool { return slices.Contains(names, n) }
 	for _, p := range programs {
-		if want(p.name) && p.mod == "" && !pythonTool(p.name) && p.name != browserName {
+		if want(p.name) && p.mod == "" && p.name != "bbot" && p.name != browserName {
 			sys = append(sys, p.name)
 		}
 	}
@@ -291,7 +278,7 @@ func (b *toolbox) install(names []string) error {
 			sys = append(sys, "gcc")
 		}
 	}
-	if (want("bbot") || want("paramspider")) && !has("uv") && !has("pipx") {
+	if want("bbot") && !has("uv") && !has("pipx") {
 		sys = append(sys, "pipx")
 	}
 	b.system(sys)
@@ -305,8 +292,8 @@ func (b *toolbox) install(names []string) error {
 			b.fail(p.name + " needs Go: https://go.dev/dl/")
 		case p.mod != "":
 			b.goInstall(p, "latest")
-		case pythonTool(p.name):
-			b.pythonProgram(p.name)
+		case p.name == "bbot":
+			b.pythonProgram("bbot")
 		case p.name == browserName:
 			b.fail("Chrome or Chromium: install it yourself, https://www.google.com/chrome (Ubuntu's snap package can't run in the sandbox)")
 		}
@@ -331,17 +318,17 @@ func (b *toolbox) update() error {
 		}
 		real, _ := filepath.EvalSymlinks(path)
 		switch {
-		case pythonTool(p.name):
+		case p.name == "bbot":
 			var err error
 			switch before := p.version(path); {
 			case strings.Contains(real, "/uv/tools/"):
-				err = b.run(nil, "uv", "tool", "upgrade", p.name)
+				err = b.run(nil, "uv", "tool", "upgrade", "bbot")
 				b.changed(p, before, err)
 			case strings.Contains(real, "/pipx/"):
-				err = b.run(nil, "pipx", "upgrade", p.name)
+				err = b.run(nil, "pipx", "upgrade", "bbot")
 				b.changed(p, before, err)
 			default:
-				b.say(term.Dim, "  - "+p.name+": installed another way ("+path+"), left as it is")
+				b.say(term.Dim, "  - bbot: installed another way ("+path+"), left as it is")
 			}
 		case p.mod == "":
 			sys = append(sys, p.name)
@@ -531,7 +518,7 @@ func (c *chat) showTools() {
 	for _, g := range tools.Groups() {
 		c.say(term.Plain, fmt.Sprintf("  %-10s %s", g[0], g[1]))
 	}
-	c.say(term.Dim, "The model loads a group when it needs one. Its commands run in the sandbox and reach only the scope, so subfinder, bbot, amass and paramspider work through recon_lookup alone.")
+	c.say(term.Dim, "The model loads a group when it needs one. Its commands run in the sandbox and reach only the scope, so subfinder, bbot and amass work through /recon alone.")
 	if len(c.extra.MCP) > 0 {
 		c.say(term.Plain, "  mcp        "+strings.Join(sortedKeys(c.extra.MCP), ", ")+" (/mcp)")
 	}

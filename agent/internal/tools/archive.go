@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os/exec"
 	"path"
 	"regexp"
 	"slices"
@@ -28,6 +27,7 @@ var (
 	valueRE   = regexp.MustCompile(`^(\d+|[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}|[0-9a-fA-F]{16,}|.*(@|%40).*)$`)
 	publicRE  = regexp.MustCompile(`(?i)/\.well-known/|/i18n/|/locales?/|/feeds?/|/(?:atom|feed|rss|index|sitemap[\w-]*|browserconfig)\.xml$|/(?:manifest|search_index)\.json$`) // files every site shows
 	leftRE    = regexp.MustCompile(`(?i)\.(sql|bak|old|orig|save|swp|zip|tar|t?gz|7z|rar|env|log|conf|config|ini|ya?ml|json|xml|db|sqlite|pem|key|csv|xlsx?|map|jar|war)$`)
+	nameRE    = regexp.MustCompile(`^[\w.-]+$`)
 	oldJSRE   = regexp.MustCompile(`(?i)\.m?js$`)
 	buildRE   = regexp.MustCompile(`[.-][0-9a-zA-Z_]*\d[0-9a-zA-Z_]*(?:\.|$)`) // the hash in main.4f1c.js
 	commonLib = regexp.MustCompile(`(?i)jquery|bootstrap|modernizr|polyfill|analytics|gtm|recaptcha|wp-includes`)
@@ -98,7 +98,13 @@ func (t *Tools) srcArchive(ctx context.Context, m *recon.Map, q string) answer {
 		}
 	}
 	a := answer{status: "ok"}
-	hosts, params, scripts := map[string]bool{}, map[string]map[string]bool{}, map[string]archived{}
+	hosts, params, scripts, tests := map[string]bool{}, map[string]map[string]int{}, map[string]archived{}, map[string]string{}
+	live := map[string]string{} // host: where it answered
+	for _, l := range m.Lists()["urls"] {
+		if u, err := url.Parse(l); err == nil && !strings.HasPrefix(live[u.Hostname()], "https:") {
+			live[u.Hostname()] = strings.TrimSuffix(l, "/")
+		}
+	}
 	for _, x := range append(got[0], got[1]...) {
 		u, err := url.Parse(x.url)
 		if err != nil {
@@ -119,10 +125,10 @@ func (t *Tools) srcArchive(ctx context.Context, m *recon.Map, q string) answer {
 		if assetRE.MatchString(u.Path) && !leftRE.MatchString(u.Path) && !strings.HasSuffix(strings.ToLower(u.Path), "html") {
 			continue
 		}
-		parts := strings.Split(u.EscapedPath(), "/")
+		parts, plain := strings.Split(u.EscapedPath(), "/"), true
 		for i, p := range parts {
 			if valueRE.MatchString(p) || len(p) > 20 && strings.ContainsAny(p, "0123456789") {
-				parts[i] = "{id}"
+				parts[i], plain = "{id}", plain && strings.Trim(p, "0123456789") == ""
 			}
 		}
 		if publicRE.MatchString(u.Path) {
@@ -130,12 +136,15 @@ func (t *Tools) srcArchive(ctx context.Context, m *recon.Map, q string) answer {
 		}
 		k := h + strings.Join(parts, "/")
 		if params[k] == nil {
-			params[k] = map[string]bool{}
+			params[k] = map[string]int{}
 		}
 		for n := range u.Query() {
 			if len(n) < 40 && !valueRE.MatchString(n) {
-				params[k][n] = true
+				params[k][n]++
 			}
+		}
+		if at := cmp.Or(live[h], u.Scheme+"://"+u.Host); plain && (len(live) == 0 || live[h] != "") {
+			tests[k] = at + u.EscapedPath()
 		}
 	}
 	if len(hosts) == 0 {
@@ -170,10 +179,19 @@ func (t *Tools) srcArchive(ctx context.Context, m *recon.Map, q string) answer {
 		return n
 	}
 	sort.SliceStable(lines, func(i, j int) bool { return weight(lines[i]) > weight(lines[j]) })
+	var forTools []string // the values are gone: they may be somebody's
+	for _, l := range lines {
+		k, _, _ := strings.Cut(l, "?")
+		names := slices.DeleteFunc(sortedNames(params[k]), func(n string) bool { return !nameRE.MatchString(n) })
+		sort.SliceStable(names, func(i, j int) bool { return params[k][names[i]] > params[k][names[j]] })
+		if names = names[:min(len(names), 8)]; len(names) > 0 && tests[k] != "" { // others' scans leave many made-up names, once each
+			forTools = append(forTools, tests[k]+"?"+strings.Join(names, "=1&")+"=1")
+		}
+	}
 	old := t.oldScripts(ctx, scripts)
 	found := readAll(old)
 	all := "Addresses:\n" + strings.Join(lines, "\n") + "\n\nFiles:\n" + strings.Join(files, "\n") + "\n" + jsText(found, "")
-	dir := t.keepJS(ctx, "archive-"+q, append(slices.Clip(old), script{name: "osm-found.txt", code: all}))
+	dir := t.keepJS(ctx, "archive-"+q, append(slices.Clip(old), script{name: "osm-found.txt", code: all}, script{name: "osm-params.txt", code: strings.Join(forTools, "\n") + "\n"}))
 	rest := cmp.Or(dir, "the archives") + "/osm-found.txt"
 	say := func(title string, l []string, most int) {
 		if len(l) == 0 {
@@ -192,6 +210,13 @@ func (t *Tools) srcArchive(ctx context.Context, m *recon.Map, q string) answer {
 	}
 	if dir != "" {
 		a.text += "\nThe old scripts and the whole list are in " + dir + "."
+		if len(forTools) > 0 {
+			a.text += fmt.Sprintf(" osm-params.txt there has %d addresses with parameters for sqlmap -m or dalfox, best first", len(forTools))
+			if len(live) > 0 {
+				a.text += ", only on hosts that answered recon_probe"
+			}
+			a.text += "."
+		}
 	}
 	a.text += note
 	return a
@@ -217,94 +242,4 @@ func (t *Tools) oldScripts(ctx context.Context, scripts map[string]archived) (fi
 	}
 	wg.Wait()
 	return slices.DeleteFunc(got, func(s script) bool { return s.code == "" })
-}
-
-// srcParams runs ParamSpider outside the sandbox, like the subdomain tools: it asks the Wayback Machine, so no
-// archive host has to enter the scope. The URLs it prints go to ~/recon-params.txt for dalfox and friends.
-func (t *Tools) srcParams(ctx context.Context, m *recon.Map, q string) answer {
-	if _, err := exec.LookPath("paramspider"); err != nil {
-		return answer{status: "failed", text: "paramspider is not installed: the user can install it with /install-tools paramspider. archive covers part of this"}
-	}
-	cmd := exec.CommandContext(ctx, "paramspider", "-d", q, "-s")
-	var out Capped
-	cmd.Stdout = &out // its banner and errors stay here: they may hold paths of the user's
-	err := cmd.Run()
-	seen, hosts := map[string]bool{}, map[string]bool{}
-	var urls []string
-	for _, l := range strings.Split(out.String(), "\n") {
-		l = strings.TrimSpace(l)
-		u, bad := url.Parse(l)
-		if bad != nil || (u.Scheme != "http" && u.Scheme != "https") || u.RawQuery == "" {
-			continue
-		}
-		h, _ := recon.Normal(u.Hostname())
-		if h != q && !strings.HasSuffix(h, "."+q) {
-			continue // only the domain asked about, whatever the archive also holds
-		}
-		names := []string{}
-		for k := range u.Query() {
-			names = append(names, k)
-		}
-		sort.Strings(names)
-		key := h + u.Path + "?" + strings.Join(names, "&") // one address per shape: values differ, the test is the same
-		if !seen[key] {
-			seen[key], hosts[h] = true, true
-			urls = append(urls, l)
-		}
-	}
-	if len(urls) == 0 {
-		if err != nil {
-			return answer{status: "failed", text: "paramspider did not run through for " + q + ". archive covers part of this"}
-		}
-		return answer{status: "empty", text: "ParamSpider found no address with parameters on " + q}
-	}
-	sort.Strings(urls)
-	// Archived addresses point at hosts that may be long dead. When probing already found the live ones,
-	// keep only theirs, so dalfox does not spend its time on hosts that answer nothing.
-	dropped := 0
-	if live := m.Lists()["urls"]; len(live) > 0 {
-		alive := map[string]bool{}
-		for _, u := range live {
-			if parsed, bad := url.Parse(u); bad == nil {
-				alive[parsed.Hostname()] = true
-			}
-		}
-		kept := urls[:0]
-		for _, u := range urls {
-			parsed, _ := url.Parse(u)
-			if alive[parsed.Hostname()] {
-				kept = append(kept, u)
-			} else {
-				dropped++
-			}
-		}
-		urls = kept
-		hosts = map[string]bool{}
-		for _, u := range urls {
-			parsed, _ := url.Parse(u)
-			hosts[parsed.Hostname()] = true
-		}
-		if len(urls) == 0 {
-			return answer{status: "empty", text: fmt.Sprintf("ParamSpider found %d addresses with parameters on %s, none on a host that answered probing. Probe more hosts first, or they are all dead", dropped, q)}
-		}
-	}
-	a := answer{status: "ok"}
-	for _, h := range sortedNames(hosts) {
-		if h != q {
-			a.name(m, q, "paramspider saw", h, "")
-		}
-	}
-	placed := ""
-	if t.Box.Home != "" && t.Box.place("recon-params.txt", strings.Join(urls, "\n")+"\n") == nil {
-		placed = " They are in ~/recon-params.txt, a line each, for dalfox file ~/recon-params.txt."
-	}
-	if dropped > 0 {
-		placed += fmt.Sprintf(" %d more were on hosts that did not answer probing and were dropped.", dropped)
-	}
-	a.text = fmt.Sprintf("ParamSpider found %d addresses with parameters on %d hosts of %s.%s\n%s",
-		len(urls), len(hosts), q, placed, strings.Join(urls[:min(len(urls), archiveSay)], "\n"))
-	if len(urls) > archiveSay {
-		a.text += fmt.Sprintf("\n… %d more", len(urls)-archiveSay)
-	}
-	return a
 }
