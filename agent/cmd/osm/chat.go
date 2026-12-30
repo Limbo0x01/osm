@@ -174,15 +174,17 @@ var urlRE = regexp.MustCompile(`https?://[^\s'"<>]+`)
 
 // chat is one interactive session. Nothing reaches the model and no run folder exists until the first job.
 type chat struct {
-	o    chatOpts
-	cfg  *config.Config
-	scr  *term.Screen
-	keys chan term.Key
-	kmu  sync.Mutex // guards shut (the reader closed keys at end of input) for the resize sends
-	shut bool
-	line term.Line
-	cmds term.List
-	maps *term.List // while the input is "/graph ...": the targets worked on
+	o      chatOpts
+	cfg    *config.Config
+	scr    *term.Screen
+	keys   chan term.Key
+	kmu    sync.Mutex // guards shut (the reader closed keys at end of input) for the resize sends
+	shut   bool
+	line   term.Line
+	cmds   term.List
+	past   *term.List // while the input is "/word ...": what can follow, from the work so far
+	pastOf string     // the command that list is for
+	picked bool       // the arrows chose in it
 
 	msgs []model.Msg // the conversation
 	run  string      // its run folder ("" until the first job)
@@ -494,21 +496,23 @@ func (c *chat) prompt() (text string, ok bool) {
 			c.drawPrompt()
 			continue
 		}
-		if l, sel := c.suggestion(); sel != nil && l == c.maps {
-			name := strings.TrimSpace(strings.TrimPrefix(c.line.Text(), "/graph "))
-			whole := slices.ContainsFunc(l.Items, func(it term.Item) bool { return strings.EqualFold(it.Value, name) })
+		if l, sel := c.suggestion(); sel != nil && l == c.past {
+			cmd, arg, _ := strings.Cut(c.line.Text(), " ")
+			arg = strings.TrimSpace(arg)
+			whole := slices.ContainsFunc(l.Items, func(it term.Item) bool { return strings.EqualFold(it.Value, arg) })
 			switch {
 			case whole: // typed in full, or recalled from history: as it is
 			case k.Code == term.Up, k.Code == term.Down:
 				l.Handle(k)
+				c.picked = true
 				c.drawPrompt()
 				continue
-			case k.Code == term.Tab:
-				c.line.Set("/graph " + sel.Value)
+			case k.Code == term.Enter && cmd == "/graph":
+				c.line.Set(cmd + " " + sel.Value)
+			case k.Code == term.Tab, k.Code == term.Enter && (c.picked || arg == "" && cmd == "/fast-hunt"): // seen on the line first; the next Enter sends it
+				c.line.Set(cmd + " " + sel.Value)
 				c.drawPrompt()
 				continue
-			case k.Code == term.Enter:
-				c.line.Set("/graph " + sel.Value)
 			}
 		} else if sel != nil {
 			switch k.Code {
@@ -657,23 +661,24 @@ func (c *chat) typed(w int) (rows []string, row, col int) {
 	return rows, row, col
 }
 
-// suggestion: while the input is a "/word" with no space yet, the highlighted matching command; after "/graph ", the
-// highlighted matching target. And the list it is from.
+// suggestion: while the input is a "/word" with no space yet, the highlighted matching command; after that, the
+// highlighted match from the work so far. And the list it is from.
 func (c *chat) suggestion() (*term.List, *term.Item) {
 	t := c.line.Text()
-	if name, ok := strings.CutPrefix(t, "/graph "); ok && !strings.Contains(name, "\n") {
-		name = strings.TrimSpace(name)
-		if c.maps == nil { // read once, not at every key
-			c.maps = &term.List{Items: c.investigations()}
-			c.maps.Start()
+	if cmd, arg, ok := strings.Cut(t, " "); ok && isCommand(cmd) && !strings.Contains(arg, "\n") {
+		arg = strings.TrimSpace(arg)
+		if c.past == nil || c.pastOf != cmd { // read once, not at every key
+			c.past, c.pastOf, c.picked = &term.List{Items: c.earlier(cmp.Or(aliases[cmd], cmd))}, cmd, false
+			c.past.Start()
 		}
-		if c.maps.Filter.Text() != name {
-			c.maps.Filter.Set(name)
-			c.maps.Start()
+		if c.past.Filter.Text() != arg {
+			c.past.Filter.Set(arg)
+			c.past.Start()
+			c.picked = false
 		}
-		return c.maps, c.maps.Selected()
+		return c.past, c.past.Selected()
 	}
-	c.maps = nil
+	c.past = nil
 	if !strings.HasPrefix(t, "/") || strings.ContainsAny(t, " \n") {
 		return nil, nil
 	}

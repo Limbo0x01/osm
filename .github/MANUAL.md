@@ -701,7 +701,7 @@ Names from other agents work too: `/reset` `/model` `/config` `/usage` `/todos` 
 | | |
 |---|---|
 | Enter · Alt+Enter | send · new line |
-| Tab | complete a command |
+| Tab | complete a command; after it, what you used before: `/fast-hunt ` and `/recon ` list the domains of your scope and earlier targets, `/workspace ` your workspaces, others what you typed after them. ↑ ↓ choose. Commands that can hold keys (`/accounts`, `/rules`, `/connect`, `/mcp`) list nothing |
 | Esc or Ctrl+C | stop the job; at the input line Ctrl+C copies highlighted text |
 | Ctrl+V | paste into the input line |
 | ↑ ↓ | your earlier messages |
