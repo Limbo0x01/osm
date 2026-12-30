@@ -59,6 +59,7 @@ type Screen struct {
 	off   int      // display rows scrolled up from the live tail; 0 = following new output
 	a, b  Pos      // selection anchor and head
 	sel   bool     // a selection is showing
+	took  string   // what Yank copied of it: the block under a selection changes
 	rows  []rowRef // the window's rows on screen now, top first (mouse mapping)
 	top   int      // the screen row the block starts on now
 	rev   uint64   // counts what Shot shows
@@ -382,7 +383,8 @@ func (s *Screen) render() {
 
 // drawBlock draws the block from row s.top, clears what is under it, and parks the cursor on its first line.
 func (s *Screen) drawBlock(b *strings.Builder, h int) {
-	for k, l := range s.block {
+	for k := range s.block {
+		l := s.marked(inBlock + k - len(s.block))
 		fmt.Fprintf(b, "\x1b[%d;1H\x1b[2K%s", s.top+k, l)
 	}
 	if r := s.top + len(s.block); r <= h {
@@ -392,7 +394,7 @@ func (s *Screen) drawBlock(b *strings.Builder, h int) {
 		for r := 1; r <= h; r++ {
 			l := ""
 			if r <= len(s.side) {
-				l = s.side[r-1]
+				l = s.marked(inSide + r - 1)
 			}
 			fmt.Fprintf(b, "\x1b[%d;%dH\x1b[K%s %s\x1b[0m", r, w+2, s.Style(Dim, "│"), l)
 		}
@@ -473,7 +475,40 @@ func DispRows(l string, w int) int { return rowCount(l, max(w, 1)) }
 // plain is a hist line's text without escapes, as runes.
 func plain(l string) []rune { return []rune(stripANSI([]string{l})[0]) }
 
-// At maps a 1-based terminal cell to the history: ok=false off the window's rows (the block, empty rows).
+// A Pos on the block has a Line under inBlock, counted from the block's end (more history or a taller block doesn't move
+// it); one on the side panel has inSide and its row.
+const inBlock, inSide = 1 << 30, 1 << 28
+
+func sideLine(i int) bool { return i >= inSide && i < inSide<<1 }
+
+// Together: one selection can hold both. The side panel is beside the rest, not after it.
+func Together(a, b Pos) bool { return sideLine(a.Line) == sideLine(b.Line) }
+
+// line is the styled line a Pos.Line names, "" when it is gone. Caller holds s.mu.
+func (s *Screen) line(i int) string {
+	from := s.hist
+	if sideLine(i) {
+		from, i = s.side, i-inSide
+	} else if i >= inBlock/2 {
+		from, i = s.block, i-inBlock+len(s.block)
+	}
+	if i < 0 || i >= len(from) {
+		return ""
+	}
+	return from[i]
+}
+
+// marked is a line of the block or the side panel with its selected part reversed. Caller holds s.mu.
+func (s *Screen) marked(i int) string {
+	l := s.line(i)
+	if sa, sb := s.selIn(i); sa >= 0 {
+		rows, _ := layout(l, math.MaxInt, sa, sb)
+		return rows[0]
+	}
+	return l
+}
+
+// At maps a 1-based terminal cell to what is there: the history, the block or the side panel. ok=false on empty rows.
 // Past a row's text it is the row's end.
 func (s *Screen) At(x, y int) (Pos, bool) {
 	s.mu.Lock()
@@ -483,11 +518,23 @@ func (s *Screen) At(x, y int) (Pos, bool) {
 
 // at is At with s.mu held.
 func (s *Screen) at(x, y int) (Pos, bool) {
-	if y < 1 || y > len(s.rows) || x > s.size[0] { // off the history's rows, or on the side panel
+	ref := rowRef{0, 0, math.MaxInt}
+	switch w := s.size[0]; {
+	case y < 1:
+		return Pos{}, false
+	case x > w:
+		if s.Full == nil || s.Full() <= w+2 || y > len(s.side) {
+			return Pos{}, false
+		}
+		ref.line, x = inSide+y-1, x-w-3 // after "│ "
+	case y <= len(s.rows):
+		ref = s.rows[y-1]
+	case y >= s.top && y < s.top+len(s.block):
+		ref.line = inBlock + y - s.top - len(s.block)
+	default:
 		return Pos{}, false
 	}
-	ref := s.rows[y-1]
-	rs := plain(s.hist[ref.line])
+	rs := plain(s.line(ref.line))
 	col := 0
 	for k := ref.start; k < min(ref.end, len(rs)); k++ {
 		rw := RuneWidth(rs[k])
@@ -513,7 +560,7 @@ func (s *Screen) LinkAt(x, y int) string {
 	if !ok {
 		return ""
 	}
-	line := string(plain(s.hist[p.Line]))
+	line := string(plain(s.line(p.Line)))
 	for _, m := range linkRE.FindAllStringIndex(line, -1) {
 		url := strings.TrimRight(line[m[0]:m[1]], ".,;:!?")
 		for len(url) > 0 && strings.ContainsRune(")]}", rune(url[len(url)-1])) &&
@@ -528,6 +575,13 @@ func (s *Screen) LinkAt(x, y int) string {
 	return ""
 }
 
+// Rows is how many rows can be selected: the history's and the block's.
+func (s *Screen) Rows() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.top + len(s.block) - 1
+}
+
 // ContentRows is how many window rows show history now (rows 1..n; the block starts under them).
 func (s *Screen) ContentRows() int {
 	s.mu.Lock()
@@ -539,7 +593,7 @@ func (s *Screen) ContentRows() int {
 func (s *Screen) Select(a, b Pos) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.a, s.b, s.sel = a, b, a != b
+	s.a, s.b, s.sel, s.took = a, b, a != b, ""
 	s.render()
 }
 
@@ -604,12 +658,18 @@ func (s *Screen) Yank() YankResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lo, hi, ok := s.span()
-	if !ok || len(s.hist) == 0 {
+	if !ok {
 		return YankResult{}
 	}
+	if s.took != "" {
+		return s.copy(s.took)
+	}
 	var parts []string
-	for i := lo.Line; i <= min(hi.Line, len(s.hist)-1); i++ {
-		rs := plain(s.hist[i])
+	for i := lo.Line; i <= hi.Line; i++ {
+		if i >= len(s.hist) && i < inSide { // from the history on to the block
+			i = inBlock - len(s.block)
+		}
+		rs := plain(s.line(i))
 		a, b := 0, len(rs)
 		if i == lo.Line {
 			a = min(lo.Col, len(rs))
@@ -619,7 +679,8 @@ func (s *Screen) Yank() YankResult {
 		}
 		parts = append(parts, string(rs[a:max(a, b)]))
 	}
-	return s.copy(strings.Join(parts, "\n"))
+	s.took = strings.Join(parts, "\n")
+	return s.copy(s.took)
 }
 
 // Copy puts text on the clipboards the way Yank does (a whole tool view, not only what is on screen).

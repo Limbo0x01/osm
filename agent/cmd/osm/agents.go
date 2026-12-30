@@ -24,7 +24,7 @@ func (c *chat) answersNow(text string) bool {
 	case "/agents":
 		return true
 	case "/help", "/status", "/cost", "/context", "/tasks", "/findings", "/jobs", "/copy", "/clip", "/doctor", "/skills", "/tools",
-		"/think", "/steps", "/btw":
+		"/think", "/steps", "/btw", "/graph":
 		return c.steer
 	case "/mode": // plan mode is settled when a job starts
 		return c.steer && arg != "plan" && c.mode != "plan"

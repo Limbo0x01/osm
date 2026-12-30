@@ -192,6 +192,40 @@ func TestSelectionIsCharacters(t *testing.T) {
 	}
 }
 
+// The input line and the status line can be highlighted too, on their own or with the history above, while they change.
+func TestSelectionHoldsTheBlock(t *testing.T) {
+	var buf bytes.Buffer
+	s := sized(&buf, 40, 10)
+	t.Setenv("PATH", t.TempDir())
+	s.Print("one", "two")
+	s.Bottom([]string{"> hi", "YOLO · model"}, 0)
+	from, _ := s.At(2, 2)
+	to, ok := s.At(4, 4)
+	if !ok || s.Rows() != 4 {
+		t.Fatal("the status line can't be reached", to, s.Rows())
+	}
+	s.Select(from, to)
+	if !strings.Contains(buf.String(), "\x1b[7mYOLO\x1b[27m · model") {
+		t.Errorf("highlight: %q", buf.String())
+	}
+	s.Print("three")
+	s.Bottom([]string{"working", "> hi", "YOLO · model"}, 0) // the block grew, and the line stays the same one
+	if r := s.Yank(); r.Text != "wo\nthree\nworking\n> hi\nYOLO" {
+		t.Errorf("copied %q", r.Text)
+	}
+	s.Select(to, Pos{to.Line, to.Col - 3})
+	if r := s.Yank(); r.Text != "YOLO" {
+		t.Errorf("copied %q", r.Text)
+	}
+	s.Bottom([]string{"> hi", "copied 4 characters"}, 0)
+	if r := s.Yank(); r.Text != "YOLO" {
+		t.Errorf("the note about the copy was copied: %q", r.Text)
+	}
+	if _, ok := s.At(1, 8); ok {
+		t.Error("an empty row holds nothing")
+	}
+}
+
 // Expanding a view keeps the clicked line on its row; collapsing brings the window back.
 func TestSpliceKeepsTheClickedRow(t *testing.T) {
 	var buf bytes.Buffer
@@ -402,9 +436,17 @@ func TestSidePanel(t *testing.T) {
 	if []rune(g[0])[39] != 'x' || []rune(g[0])[40] != ' ' || !strings.HasPrefix(g[1], "xxxxx ") {
 		t.Errorf("the history should wrap at 40: %q / %q", g[0], g[1])
 	}
-	if _, ok := s.At(45, 1); ok {
+	p, ok := s.At(43, 1)
+	if q, _ := s.At(44, 2); !ok || Together(p, Pos{0, 0}) || !Together(p, q) {
 		t.Error("a click on the panel hit the history")
+	} else if s.Select(p, q); !strings.Contains(buf.String(), "\x1b[7mTasks 1/2") {
+		t.Error("the panel's text isn't highlighted")
 	}
+	t.Setenv("PATH", t.TempDir())
+	if r := s.Yank(); r.Text != "Tasks 1/2\n☐" {
+		t.Errorf("copied from the panel: %q", r.Text)
+	}
+	s.ClearSelection()
 	buf.Reset()
 	full = 40
 	s.Print("y")

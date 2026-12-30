@@ -209,6 +209,7 @@ type chat struct {
 	viewed   *recon.Map                  // the investigation that /graph opened, not the user or the agent
 	atWork   graph.Live                  // tells the graph what the agent does
 	shared   atomic.Pointer[scope.Scope] // the scope, for the graph
+	worksOn  atomic.Pointer[string]      // the target of the job's map
 	news     string                      // what commands changed: the model gets it with the next message (tell)
 	net      bool                        // the jail has network: the conversation named an in-scope target
 	effort   string                      // off|low|medium|high|xhigh
@@ -2214,6 +2215,7 @@ func (c *chat) job(msg string) {
 		g.Rounds = rounds
 	}
 	c.again.sent = sent
+	c.shareTarget()
 	go func() {
 		defer close(done)
 		defer func() { // a bug must not leave the terminal raw: report it, keep the session
@@ -2565,8 +2567,8 @@ func (c *chat) dragTo(x, y int) {
 	if !c.dragging {
 		return
 	}
-	y = min(max(y, 1), c.scr.ContentRows())
-	if p, ok := c.scr.At(x, y); ok {
+	y = min(max(y, 1), c.scr.Rows())
+	if p, ok := c.scr.At(x, y); ok && term.Together(c.anchor, p) {
 		c.scr.Select(c.anchor, p)
 	}
 }
