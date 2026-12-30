@@ -47,6 +47,7 @@ func TestURLOutOfScope(t *testing.T) {
 	s := ctf(t)
 	for _, u := range []string{
 		"", "   ", "http://", "http:///x", // empty / truncated
+		"-K@127.0.0.1", "-ox@localhost", // a flag of curl's
 		"http://127.0.0.1.evil.com/", "http://localhost.evil.com/", "http://0x7f000001.evil.com/", // lookalikes
 		"http://127.0.0.1@evil.com/",               // userinfo trick: real host is evil.com
 		"http://3232235777/", "http://0xc0a80101/", // 192.168.1.1 in decimal / hex

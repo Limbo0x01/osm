@@ -692,7 +692,7 @@ var readOnlyCmds = map[string][]string{
 	"echo": nil, "cd": nil, "base64": nil, "base32": nil, "sha256sum": nil, "sha1sum": nil, "md5sum": nil, "od": nil,
 	"hexdump": nil, "tr": nil, "cut": nil, "rev": nil, "readelf": nil, "objdump": nil, "diff": nil, "cmp": nil,
 	"id": nil, "uname": nil, "true": nil, "which": nil, "du": nil, "jq": nil, "sort": nil, "uniq": nil,
-	"file": {"-C", "--compile"},
+	"file": nil,
 	"nm":   {"--plugin"}, // it loads a library, and so runs code
 	"find": {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"},
 }
@@ -871,10 +871,11 @@ func plainShell(in string) (out string, ok bool) {
 	return b.String(), quote == 0
 }
 
-// readArgs: what these may get, as each has a way to write a file: sort -o (and --compress-program runs one), uniq IN OUT.
+// readArgs: what these may get, as each has a way to write a file: sort -o (and --compress-program runs one), uniq IN OUT, file -C.
 var readArgs = map[string]*regexp.Regexp{
 	"sort": regexp.MustCompile(`^(-[bcdfghimnrsuzCMRV]+|-k[\d,.]*[bdfgiMhnrRV]*|-t.?|[^-].*)$`),
 	"uniq": regexp.MustCompile(`^-[cdiuz]+$`),
+	"file": regexp.MustCompile(`^(-[bhikLNnprsvzZ0]+|--(brief|mime|mime-type|mime-encoding|extension|keep-going|dereference|uncompress)|[^-].*)$`),
 }
 
 var linesRE = regexp.MustCompile(`^\d+(,\d+)?p$`)
