@@ -154,6 +154,30 @@ func (t *Tools) readFile(path string, offset, limit int) Result {
 // prefixed marks every line of s with p (an edit's - and + lines, for the user's approval).
 func prefixed(s, p string) string { return p + strings.ReplaceAll(s, "\n", "\n"+p) }
 
+// put writes a file, but not in the work folder's .git, which is read-only in the jail too (Box.command). It asks the
+// opened file where it is: a link to there may have been put in the way a moment ago.
+func (t *Tools) put(dir *os.Root, p, text string) error {
+	f, err := dir.OpenFile(p, os.O_WRONLY|os.O_CREATE|syscall.O_NONBLOCK, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	at, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", f.Fd()))
+	if err != nil {
+		return err
+	}
+	if git := filepath.Join(dir.Name(), ".git"); at == git || strings.HasPrefix(at, git+"/") {
+		return errors.New(".git is read-only here")
+	}
+	if err := f.Truncate(0); err != nil {
+		return err
+	}
+	if _, err = f.WriteString(text); err != nil {
+		return err
+	}
+	return f.Close()
+}
+
 func (t *Tools) editFile(ctx context.Context, path, old, new string) Result {
 	dir, p, err := t.resolve(path)
 	if err != nil {
@@ -179,7 +203,7 @@ func (t *Tools) editFile(ctx context.Context, path, old, new string) Result {
 	if r, ok := t.allowed(ctx, "edit", in); !ok {
 		return r
 	}
-	if err := dir.WriteFile(p, []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
+	if err := t.put(dir, p, strings.Replace(string(b), old, new, 1)); err != nil {
 		return Result{Out: fmt.Sprintf("(cannot write %s: %v)", path, cause(err)), Input: in}
 	}
 	return Result{Out: "edited " + path, Input: in}
@@ -197,7 +221,7 @@ func (t *Tools) writeFile(ctx context.Context, path, content string) Result {
 	}
 	err = dir.MkdirAll(filepath.Dir(p), 0o755)
 	if err == nil {
-		err = dir.WriteFile(p, []byte(content), 0o644)
+		err = t.put(dir, p, content)
 	}
 	if err != nil {
 		return Result{Out: fmt.Sprintf("(cannot write %s: %v)", path, cause(err)), Input: in}

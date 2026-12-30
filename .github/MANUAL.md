@@ -783,6 +783,9 @@ osm only reads the database, never CVEDeck's settings, and ships none of this da
 - **Files.** Every command runs in bubblewrap: the whole filesystem is read-only, and your home folder, `/media`,
   `/mnt` and `/run` are hidden (except the folders on your `PATH` and those your tools there are installed in, so they still work; these stay read-only). The agent can write
   only to the work folder and its own scratch home, a fresh one per conversation (`~/.osm_ctf_home/out/<time>`). `/tmp` is private.
+  If the work folder is a git repository, its `.git` is read-only: a hook or setting left there would run outside the sandbox at your
+  next git command. So the agent can look at the history and clone it, but not commit, stage or switch branches; do that yourself, with `!git …`.
+  Repositories in folders below, and one the agent makes itself, are not protected: look before you use git in those.
 - **Environment.** Commands start with a clean environment, so your API keys aren't in it. They can't reach your
   terminal, to read your keys or write escape codes to it (a program the model types into gets one of its own), and they can't see your other processes.
 - **Limits.** Each command gets 4 GB of memory, 2 GB per file, and a 60 s timeout (`-timeout`). Long scans go to

@@ -225,7 +225,10 @@ func (b Box) command(ctx context.Context, argv ...string) *exec.Cmd {
 	if b.Fixed {
 		how = "--ro-bind"
 	}
-	jail = append(jail, how, b.Dir, b.Dir, "--bind", b.Home, b.Home, "--clearenv", "--setenv", "HOME", b.Home)
+	// .git whole: a hook, a setting, a commondir or a repository in the index runs code at the user's next git command.
+	// shortcut: only the work folder's own .git, if it is there and no link; go through the tree when people work above their repositories
+	git := filepath.Join(b.Dir, ".git")
+	jail = append(jail, how, b.Dir, b.Dir, "--ro-bind-try", git, git, "--bind", b.Home, b.Home, "--clearenv", "--setenv", "HOME", b.Home)
 	jail = append(jail, nucleiBinds(b.Home)...)
 	if b.Home != "" { // scans need a word list, and few machines have one
 		for name, text := range map[string]string{"words.txt": words, "Decompile.java": decompile} {
