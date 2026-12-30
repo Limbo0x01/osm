@@ -82,7 +82,8 @@ func (t *Tools) jobStart(ctx context.Context, command string, talk bool) Result 
 	defer t.jobMu.Unlock()
 	id := len(t.jobs) + 1
 	log := filepath.Join(t.Box.Spill, fmt.Sprintf("job-%d.log", id))
-	f, err := os.OpenFile(log, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	os.Remove(log) // a command may have left a link there: O_EXCL follows none
+	f, err := os.OpenFile(log, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 	if err != nil {
 		return Result{Out: "(job not started: " + cause(err).Error() + ")", Input: command}
 	}
@@ -201,7 +202,7 @@ const quiet = 300 * time.Millisecond // so long without output, and a program is
 // answer: what the job wrote since the last answer, once it stops writing or ends.
 func (j *job) answer(ctx context.Context, wait time.Duration) string {
 	size := func() int64 {
-		if st, err := os.Stat(j.log); err == nil {
+		if st, err := os.Lstat(j.log); err == nil {
 			return st.Size()
 		}
 		return 0
@@ -215,7 +216,7 @@ func (j *job) answer(ctx context.Context, wait time.Duration) string {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	f, err := os.Open(j.log)
+	f, err := OpenPlain(j.log)
 	if err != nil {
 		return ""
 	}
@@ -234,7 +235,7 @@ var escapes = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x
 
 // tailLines: the last n lines of a file, read from its last 64 KB (a log can grow to gigabytes).
 func tailLines(path string, n int) string {
-	f, err := os.Open(path)
+	f, err := OpenPlain(path)
 	if err != nil {
 		return ""
 	}

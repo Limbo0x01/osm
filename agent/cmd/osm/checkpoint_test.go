@@ -13,6 +13,8 @@ func TestSnapshotAndRestore(t *testing.T) {
 	dir, dest := t.TempDir(), filepath.Join(t.TempDir(), "cp")
 	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one"), 0o755)
 	os.Symlink("a.txt", filepath.Join(dir, "l"))
+	os.MkdirAll(filepath.Join(dir, "\xff"), 0o755) // challenge folders have such names
+	os.WriteFile(filepath.Join(dir, "\xff", "\xfe"), []byte("odd"), 0o644)
 	if err := snapshot(dir, dest); err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +31,9 @@ func TestSnapshotAndRestore(t *testing.T) {
 	st, _ := os.Stat(filepath.Join(dir, "a.txt"))
 	if string(b) != "one" || st.Mode().Perm() != 0o755 {
 		t.Fatalf("a.txt %q %v", b, st.Mode())
+	}
+	if b, _ := os.ReadFile(filepath.Join(dest, "\xff", "\xfe")); string(b) != "odd" {
+		t.Fatalf("a name that isn't UTF-8: %q", b)
 	}
 	if l, err := os.Readlink(filepath.Join(dir, "l")); err != nil || l != "a.txt" {
 		t.Fatalf("link %q %v", l, err)

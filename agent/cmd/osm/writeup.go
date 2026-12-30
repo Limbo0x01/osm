@@ -94,10 +94,16 @@ func (c *chat) writeup(file string) {
 		return
 	}
 	path := cmp.Or(file, "writeup-"+time.Now().Format("20060102-1504")+".md")
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(c.eng.Tools.Box.Dir, path)
+	if filepath.IsAbs(path) {
+		err = os.WriteFile(path, []byte(text+"\n"), 0o644)
+	} else if dir, e := os.OpenRoot(c.eng.Tools.Box.Dir); e != nil {
+		err = e
+	} else { // the agent can write there too: a link it left must not lead out of the folder
+		err = dir.WriteFile(path, []byte(text+"\n"), 0o644)
+		dir.Close()
+		path = filepath.Join(dir.Name(), path)
 	}
-	if err := os.WriteFile(path, []byte(text+"\n"), 0o644); err != nil {
+	if err != nil {
 		c.say(term.Red, err.Error())
 		return
 	}

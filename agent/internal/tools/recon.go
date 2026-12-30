@@ -403,7 +403,7 @@ func (t *Tools) reconLists(m *recon.Map) string {
 			t.see(text)
 		}
 		s.sentMu.Lock()
-		if text != s.lists[k] && t.Box.place("recon-"+k+".txt", text+"\n") == nil {
+		if text != s.lists[k] && Place(t.Box.Home, "recon-"+k+".txt", text+"\n") == nil {
 			if s.lists == nil {
 				s.lists = map[string]string{}
 			}
@@ -415,7 +415,7 @@ func (t *Tools) reconLists(m *recon.Map) string {
 	if len(said) == 0 {
 		return ""
 	}
-	t.Box.place("recon-hosts.csv", m.Table())
+	Place(t.Box.Home, "recon-hosts.csv", m.Table())
 	return "\nLists for your commands, a line each: " + strings.Join(said, ", ") + ". As a table: ~/recon-hosts.csv"
 }
 

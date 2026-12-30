@@ -32,6 +32,26 @@ func TestJobRunsPastTheCommandTimeout(t *testing.T) {
 	}
 }
 
+// Jailed commands can write to the folder of the logs: a link there must not have osm write or read a file of the user's.
+func TestJobLogIsNoWayOutOfTheJail(t *testing.T) {
+	tl, ctx, host := newJobs(t), context.Background(), filepath.Join(t.TempDir(), "bashrc")
+	os.WriteFile(host, []byte("SECRET"), 0o600)
+	log := filepath.Join(tl.Box.Spill, "job-1.log")
+	os.Symlink(host, log)
+	tl.Call(ctx, "job_start", `{"command":"echo evil"}`)
+	if r := tl.Call(ctx, "job_check", `{"id":1,"wait":5}`); !strings.Contains(r.Out, "evil") {
+		t.Errorf("check: %q", r.Out)
+	}
+	if b, _ := os.ReadFile(host); string(b) != "SECRET" {
+		t.Fatalf("the log went through the link: %q", b)
+	}
+	os.Remove(log)
+	os.Symlink(host, log)
+	if r := tl.Call(ctx, "job_check", `{"id":1}`); strings.Contains(r.Out, "SECRET") {
+		t.Fatalf("job_check read through the link: %q", r.Out)
+	}
+}
+
 func TestJobStopKillsIt(t *testing.T) {
 	tl, ctx := newJobs(t), context.Background()
 	tl.Call(ctx, "job_start", `{"command":"sleep 60"}`)

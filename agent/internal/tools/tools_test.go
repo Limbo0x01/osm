@@ -351,7 +351,7 @@ func TestPlaceFollowsNoLink(t *testing.T) {
 	b, mine := Box{Home: t.TempDir()}, filepath.Join(t.TempDir(), "mine")
 	os.WriteFile(mine, []byte("mine"), 0o644)
 	os.Symlink(mine, filepath.Join(b.Home, "words.txt"))
-	if err := b.place("words.txt", "new"); err != nil {
+	if err := Place(b.Home, "words.txt", "new"); err != nil {
 		t.Fatal(err)
 	}
 	if old, _ := os.ReadFile(mine); string(old) != "mine" {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"unicode/utf8"
 )
@@ -32,6 +33,41 @@ func TestPathsStayInTheWorkFolder(t *testing.T) {
 	os.WriteFile(filepath.Join(tl.Box.Home, "out.txt"), []byte("spilled\n"), 0o600)
 	if r := tl.readFile(filepath.Join(tl.Box.Home, "out.txt"), 0, 0); !strings.Contains(r.Out, "1\tspilled") || !r.Ran {
 		t.Errorf("jail home read: %+v", r)
+	}
+}
+
+// A job of the model's own can put a link in a file's place while the user is asked about the call.
+func TestFileToolsDontFollowALinkPutThereLate(t *testing.T) {
+	tl, host, ctx := newFiles(t), filepath.Join(t.TempDir(), "bashrc"), context.Background()
+	os.WriteFile(host, []byte("mine"), 0o600)
+	p := filepath.Join(tl.Box.Dir, "a.txt")
+	tl.Ask = func(context.Context, string, string) bool {
+		os.Remove(p)
+		return os.Symlink(host, p) == nil
+	}
+	for name, call := range map[string]func() Result{
+		"write": func() Result { return tl.writeFile(ctx, "a.txt", "evil") },
+		"edit":  func() Result { return tl.editFile(ctx, "a.txt", "x", "evil") },
+	} {
+		os.Remove(p)
+		os.WriteFile(p, []byte("x"), 0o600)
+		if r := call(); !strings.HasPrefix(r.Out, "(cannot write") {
+			t.Errorf("%s: %q", name, r.Out)
+		}
+		if b, _ := os.ReadFile(host); string(b) != "mine" {
+			t.Fatalf("%s went through the link: %q", name, b)
+		}
+	}
+}
+
+func TestReadDoesNotWaitForAPipe(t *testing.T) {
+	tl := newFiles(t)
+	syscall.Mkfifo(filepath.Join(tl.Box.Dir, "pipe"), 0o600)
+	if r := tl.readFile("pipe", 0, 0); r.Out != "(not a plain file)" {
+		t.Errorf("read: %q", r.Out)
+	}
+	if r := tl.editFile(context.Background(), "pipe", "a", "b"); r.Out != "(not a plain file)" {
+		t.Errorf("edit: %q", r.Out)
 	}
 }
 
@@ -187,6 +223,20 @@ func TestReadOnly(t *testing.T) {
 		"find . {-delete,-print}":                                false,
 		"find . $'\\x2ddelete'":                                  false,
 		"ls\nrm a":                                               false,
+		"file -bi a b":                                           true,
+		"file --mime-type a":                                     true,
+		"file -bC -m m":                                          false,
+		"file -Cm m":                                             false,
+		"nm -D a | head":                                         true,
+		"nm --plugin ./x.so a":                                   false,
+		"nm --plug ./x.so a":                                     false,
+		"nm @opts a":                                             false,
+		"cat *.txt | wc -l":                                      true,  // cat has no flag that writes
+		"sort *":                                                 false, // a file named -oX
+		"file *":                                                 false,
+		"find *":                                                 false,
+		"sed -n 5p *":                                            false,
+		"find . -name '*.txt' -o -name \"[ab]?\"":                true,
 	} {
 		if got := tl.ReadOnly("run_shell", cmd); got != want {
 			t.Errorf("ReadOnly(%q) = %v, want %v", cmd, got, want)

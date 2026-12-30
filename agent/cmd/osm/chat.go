@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -1455,10 +1456,15 @@ func (c *chat) ask(question string, mask bool) (answer string, ok bool) {
 func (c *chat) system() model.Msg {
 	content := identity + "\n" + guide(c.o.Home, c.cfg.Scope, c.modelName()) + rulesNote(c.cfg.Target)
 	if c.workDir(filepath.Join(c.o.Home, ".osm", "runs", "x")) == c.o.Cwd {
-		if b, err := os.ReadFile(filepath.Join(c.o.Cwd, "OSM.md")); err == nil && len(b) > 0 {
-			notes := strings.ToValidUTF8(string(b[:min(len(b), 4096)]), "")
-			content += "\n\nProject instructions (OSM.md):\n" + notes
-			c.say(term.Dim, fmt.Sprintf("loaded OSM.md (%d chars)", len(notes)))
+		if f, err := tools.OpenPlain(filepath.Join(c.o.Cwd, "OSM.md")); err == nil { // a link there could show the model any file of yours
+			b, _ := io.ReadAll(io.LimitReader(f, 4096))
+			f.Close()
+			if notes := strings.ToValidUTF8(string(b), ""); notes != "" {
+				content += "\n\nProject instructions (OSM.md):\n" + notes
+				c.say(term.Dim, fmt.Sprintf("loaded OSM.md (%d chars)", len(notes)))
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			c.say(term.Yellow, "OSM.md was not loaded: it is a link, or can't be read")
 		}
 	}
 	return model.Msg{Role: "system", Content: content}

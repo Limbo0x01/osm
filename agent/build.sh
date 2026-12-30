@@ -6,5 +6,5 @@ cd "$(dirname "$0")"
 VER=$(git -C .. describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT=$(git -C .. rev-parse --short HEAD 2>/dev/null || echo "")
 # osm is all Go: without cgo it builds where the C headers are missing (a fresh Kali)
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$VER -X main.commit=$COMMIT" -o "${1:-osm}" ./cmd/osm
+GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$VER -X main.commit=$COMMIT" -o "${1:-osm}" ./cmd/osm
 echo "osm $VER ($COMMIT) -> ${1:-osm}"

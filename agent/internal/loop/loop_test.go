@@ -661,6 +661,13 @@ func TestClearedOutputCanBeReadAgain(t *testing.T) {
 	ran, doc := strings.Repeat("port 80 open\n", 200), strings.Repeat("such as FLAG{example}\n", 200)
 	r.state.AddExec("run_shell", "nmap", ran, true)
 	r.state.AddExec("knowledge", "flags", doc, false)
+	host := filepath.Join(t.TempDir(), "evil.desktop")
+	os.Symlink(host, filepath.Join(r.eng.Tools.Box.Spill, "e1.txt")) // a jailed command left it
+	defer func() {
+		if _, err := os.Stat(host); err == nil {
+			t.Error("the output went through a link, out of the jail's folder")
+		}
+	}()
 	msgs := []model.Msg{{Role: "tool", Content: ran + "\n[hint]"}, {Role: "tool", Content: doc}}
 	for range keepOutputs {
 		msgs = append(msgs, model.Msg{Role: "tool", Content: "new"})

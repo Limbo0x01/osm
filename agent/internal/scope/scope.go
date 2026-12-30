@@ -251,6 +251,9 @@ func (s Scope) CheckURL(raw string) error {
 	if raw == "" {
 		return errors.New("empty URL")
 	}
+	if raw[0] == '-' { // curl would read "-Kfile@127.0.0.1" as a flag
+		return fmt.Errorf("%q is a flag, not a URL", raw)
+	}
 	h, err := hostOf(raw)
 	if err != nil {
 		return err
