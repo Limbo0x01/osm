@@ -213,6 +213,9 @@ var jailPath string // the user's whole $PATH, for the jail, when HostPath took 
 func HostPath(dirs ...string) {
 	whole := os.Getenv("PATH")
 	keep := slices.DeleteFunc(filepath.SplitList(whole), func(p string) bool {
+		if !filepath.IsAbs(p) { // "" and "." are the work folder to the shells osm starts
+			return true
+		}
 		if r, err := filepath.EvalSymlinks(p); err == nil {
 			p = r
 		}

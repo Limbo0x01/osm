@@ -43,7 +43,7 @@ type chatOpts struct {
 	Home, Cwd, CfgPath, Kill, JailHome string
 	Clone                              string // the git clone osm was built in, for updates; "" = none
 	Timeout                            time.Duration
-	Quiet                              time.Duration // keys this soon after a question, or after each other, don't answer it
+	Quiet                              time.Duration // a key this soon after a question doesn't answer it (early)
 	Width                              func() int
 	Color                              bool
 	Resize                             <-chan struct{} // the window changed size (SIGWINCH)
@@ -200,8 +200,7 @@ type chat struct {
 	askTool  string                      // what the pending question is about
 	askText  string                      // the call it asks for, whole
 	askNo    int                         // which question it is: a click in the panel answers only the one it shows
-	askAt    time.Time                   // when it was asked of someone who was typing, or the last key that came too early (early)
-	typedAt  time.Time                   // the last letter typed during a job
+	askAt    time.Time                   // when it was asked, or the last letter since that is no answer (early)
 	changes  bool                        // request_as may change things on the target without asking, for this conversation
 	answer   chan bool                   // the pending call's answer channel, nil when none
 	eng      *loop.Engine                // nil until the conversation's first job
@@ -1221,10 +1220,10 @@ func (c *chat) yesNo(question string) bool {
 	defer c.inMenu(question)()
 	draw := func() { c.scr.Bottom([]string{c.scr.Style(term.Cyan, question)}, 0) }
 	draw()
-	c.question()
+	c.askAt = time.Now()
 	for k := range c.keys {
 		switch {
-		case k.Code == term.Rune && c.early():
+		case k.Code == term.Rune && c.early(k.Rune):
 		case k.Code == term.Rune && (k.Rune == 'y' || k.Rune == 'Y'):
 			c.say(term.Dim, question+" y")
 			return true
@@ -1657,12 +1656,9 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 	for {
 		select {
 		case c.answer = <-c.asks:
-			c.question()
+			c.askAt = time.Now()
 			draw()
 		case k, ok := <-keys:
-			if k.Code == term.Rune && c.answer == nil {
-				c.typedAt = time.Now()
-			}
 			switch {
 			case !ok:
 				keys, c.stopKey = nil, "input ended"
@@ -1686,7 +1682,7 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 				}
 			case k.Code == term.Open:
 				c.openAt(k.X)
-			case c.answer != nil && k.Code == term.Rune && c.early():
+			case c.answer != nil && k.Code == term.Rune && c.early(k.Rune):
 			case c.answer != nil && k.Code == term.Rune && strings.ContainsRune("yna", k.Rune):
 				c.answerWith(k.Rune)
 			case c.answer != nil && k.Code == term.Click && c.buttonAt(k.X, k.Y) != 0:
@@ -1875,24 +1871,16 @@ func (c *chat) buttons(chosen string) string {
 	return b.String() + c.scr.Style(term.Dim, keys)
 }
 
-// question: one is on the screen. Someone who was typing a moment ago hasn't seen it yet (early); for anyone
-// else a key answers at once.
-func (c *chat) question() {
-	c.askAt = time.Time{}
-	if now := time.Now(); now.Sub(c.typedAt) < 3*c.o.Quiet {
-		c.askAt = now
-	}
-}
-
-// early: this key belongs to a message the user was typing when the question came, not to the question: an "a" in
-// it would turn the questions off. Every such key starts the wait again, so only a key after a pause answers.
-func (c *chat) early() bool {
+// early: this key doesn't answer the question on the screen. The user may be typing the next message and not have
+// seen it: an "a" in "try another way" would turn the questions off. So no key answers in the first moment, nor
+// right after a letter that is no answer. A y pressed too soon needs pressing again.
+func (c *chat) early(r rune) bool {
 	now := time.Now()
-	if now.Sub(c.askAt) >= c.o.Quiet {
-		return false
+	if !strings.ContainsRune("ynaYN", r) {
+		c.askAt = now
+		return true
 	}
-	c.askAt = now
-	return true
+	return now.Sub(c.askAt) < c.o.Quiet
 }
 
 // answerWith applies y, n or a (a key or a button): the call runs or not, the buttons become the choice.

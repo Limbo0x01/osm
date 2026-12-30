@@ -12,46 +12,47 @@ import (
 	"osm/internal/tools"
 )
 
-// The user is typing the next message when the question comes: its letters must not answer it, nor turn the questions off.
+// The user starts typing the next message as the question comes: its letters must not answer it, nor turn the questions off.
 func TestTypedLettersDontAnswerAQuestion(t *testing.T) {
 	if !tools.JailWorks() {
 		t.Skip("bubblewrap not usable here")
 	}
 	r := newChat(t, "", reply("", "echo x > made.txt"), reply("declined-ok", ""))
-	r.opts.Quiet = 400 * time.Millisecond
+	r.opts.Quiet = 2 * time.Second
 	r.start()
 	r.typeKeys("/mode ask\r")
 	r.waitFor(t, "mode: ask")
-	r.typeKeys("write a file\r", "and ") // typing on, as the job starts
+	r.typeKeys("write a file\r")
 	r.waitFor(t, "[ run ]  [ skip ]  [ always ]")
-	r.typeKeys("try a", "ny way") // y and a among them
-	time.Sleep(200 * time.Millisecond)
+	r.typeKeys("a", "nd try a", "ny way") // "a" first: always
+	time.Sleep(300 * time.Millisecond)
 	r.typeKeys("ya") // still typing
-	time.Sleep(600 * time.Millisecond)
-	if _, err := os.Stat(filepath.Join(r.opts.Cwd, "made.txt")); err == nil || strings.Contains(r.screen(), "✓ ran") {
+	time.Sleep(300 * time.Millisecond)
+	if _, err := os.Stat(filepath.Join(r.opts.Cwd, "made.txt")); err == nil || strings.Contains(r.screen(), "✓ ran") || strings.Contains(r.screen(), "skipped") {
 		t.Fatal("a letter of the message answered the question")
 	}
+	time.Sleep(3 * time.Second)
 	r.typeKeys("n") // after a pause: an answer
 	r.waitFor(t, "declined-ok")
-	r.waitFor(t, "done in")
-	r.typeKeys("\x7f\x7f\x7f\x7f") // the message begun
 	r.exit(t)
 	if out := r.transcript(); strings.Contains(out, "yolo") || strings.Count(out, "✗ skipped") != 1 {
 		t.Fatalf("want the one question skipped, and the mode kept:\n%s", out)
 	}
 }
 
-// Who wasn't typing answers at once, however fast.
-func TestAKeyAnswersAtOnceWhenNothingWasTyped(t *testing.T) {
+func TestEarlyKeys(t *testing.T) {
 	c, _ := uiChat(t)
 	c.o.Quiet = time.Hour
-	c.typedAt = time.Now().Add(-4 * time.Hour)
-	if c.question(); c.early() {
-		t.Error("the first key was held back")
+	c.askAt = time.Now()
+	if !c.early('y') || !c.early('a') {
+		t.Error("a key answered as the question came")
 	}
-	c.typedAt = time.Now()
-	if c.question(); !c.early() || !c.early() {
-		t.Error("a key of the message being typed would answer")
+	c.askAt = time.Now().Add(-2 * time.Hour)
+	if c.early('y') {
+		t.Error("a key after a pause was held back")
+	}
+	if !c.early('t') || !c.early('y') {
+		t.Error("a y after another letter answered")
 	}
 }
 

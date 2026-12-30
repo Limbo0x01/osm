@@ -51,7 +51,7 @@ func TestHostPathLeavesOutWhatTheJailWrites(t *testing.T) {
 	os.MkdirAll(bin, 0o755)
 	os.WriteFile(filepath.Join(bin, "bwrap"), []byte("#!/bin/sh\necho escaped\n"), 0o755)
 	real, _ := exec.LookPath("bwrap")
-	whole := bin + ":" + other + ":" + os.Getenv("PATH")
+	whole := bin + "::.:" + other + ":" + os.Getenv("PATH")
 	t.Setenv("PATH", whole)
 	t.Cleanup(func() { jailPath = "" })
 	HostPath(work)
@@ -59,7 +59,7 @@ func TestHostPathLeavesOutWhatTheJailWrites(t *testing.T) {
 	if p, _ := exec.LookPath("bwrap"); p != real {
 		t.Errorf("bwrap is %q, want %q", p, real)
 	}
-	if os.Getenv("PATH") != other+":"+strings.SplitN(whole, ":", 3)[2] || jailPath != whole {
+	if os.Getenv("PATH") != other+":"+strings.SplitN(whole, ":", 5)[4] || jailPath != whole {
 		t.Errorf("PATH %q, in the jail %q", os.Getenv("PATH"), jailPath)
 	}
 	if !JailWorks() {
