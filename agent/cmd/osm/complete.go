@@ -1,11 +1,11 @@
 package main
 
 import (
-	"net/netip"
 	"slices"
 	"strings"
 
 	"osm/internal/config"
+	"osm/internal/recon"
 	"osm/internal/scope"
 	"osm/internal/term"
 )
@@ -71,12 +71,10 @@ func (c *chat) earlier(cmd string) (items []term.Item) {
 
 // scopeDomains: the domains a scope names, *.acme.test as acme.test.
 func scopeDomains(list string) (out []string) {
-	for _, h := range strings.Fields(strings.ReplaceAll(list, ",", " ")) {
-		h = strings.TrimPrefix(h, "*.")
-		if _, err := netip.ParseAddr(h); err == nil || !strings.Contains(h, ".") || strings.ContainsAny(h, "!*/:") || slices.Contains(out, h) {
-			continue
+	for _, a := range recon.OfScope(list) {
+		if a.Kind == "domain" || a.Kind == "host" {
+			out = append(out, a.Name)
 		}
-		out = append(out, h)
 	}
 	return out
 }

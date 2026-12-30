@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -498,5 +499,22 @@ func TestTunnel(t *testing.T) {
 		if got := Tunnel(page); !strings.Contains(got, c.want) || (c.want == "") != (got == "") {
 			t.Errorf("%+v: %q", c, got)
 		}
+	}
+}
+
+// The scope's hosts are in the picture before anybody looked at them, and what the map knows of them wins.
+func TestWithScope(t *testing.T) {
+	m, err := recon.Open(t.TempDir(), "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withScope(m, "acme.test,*.acme.test,app.acme.test,api.shop.test,192.0.2.0/24,!blog.acme.test,127.0.0.0/8,::1,localhost")
+	got := []string{}
+	for _, a := range m.Assets {
+		got = append(got, a.Kind+" "+a.Name+" "+a.Own+" "+a.Why)
+	}
+	want := []string{"domain acme.test seed you named it", "host app.acme.test seed in the scope", "host api.shop.test seed in the scope", "range 192.0.2.0/24 seed in the scope", "domain shop.test maybe "}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q", got)
 	}
 }

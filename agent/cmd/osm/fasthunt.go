@@ -25,6 +25,7 @@ func (c *chat) fastHunt(arg string) {
 		c.say(term.Red, err.Error())
 		return
 	}
+	c.show(domain)
 	defer func(n int) { c.steps = n }(c.steps) // the user's /steps holds again afterwards
 	c.steps = max(c.steps, reconSteps)
 	c.job(fastHuntTask(domain, strings.TrimSpace(wishes)))

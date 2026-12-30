@@ -230,6 +230,28 @@ type Chat struct {
 	Picked func(kind, name string)
 }
 
+// withScope adds what the scope names to a map that is only shown, never saved: there is something to see before any work.
+func withScope(m *recon.Map, list string) {
+	have := map[string]bool{}
+	for _, a := range m.Assets {
+		have[a.Name] = true
+	}
+	add := func(a *recon.Asset) {
+		if !have[a.Name] {
+			have[a.Name], m.Assets = true, append(m.Assets, a)
+		}
+	}
+	all := recon.OfScope(list)
+	for _, a := range all {
+		add(a)
+	}
+	for _, a := range all { // a host hangs on its domain, whether that is in the scope or not
+		if a.Kind == "host" {
+			add(&recon.Asset{Kind: "domain", Name: recon.Apex(a.Name), Own: recon.Maybe, Sources: []string{"name"}, Seen: a.Seen})
+		}
+	}
+}
+
 // watch sends what is new in the map's file whenever recon has saved it, and passes the user's wishes on. since: the last visit.
 func watch(ctx context.Context, c *conn, file string, since time.Time, chat Chat) {
 	producer, seq := newProducer(), uint64(0)
@@ -240,10 +262,18 @@ func watch(ctx context.Context, c *conn, file string, since time.Time, chat Chat
 	var size int64
 	var left [][]byte // not acknowledged yet
 	for {
+		var in func(string) bool
+		if chat.Scope != nil {
+			var list string
+			if list, in = chat.Scope(); list != scope {
+				scope, marked, seen = list, false, time.Time{} // it has nodes of its own: the map is read again
+			}
+		}
 		if st, err := os.Stat(file); err == nil && len(left) == 0 && (!st.ModTime().Equal(seen) || st.Size() != size) {
 			var now recon.Map
 			if b, err := os.ReadFile(file); err == nil && json.Unmarshal(b, &now) == nil {
 				seen, size, m, marked = st.ModTime(), st.Size(), &now, false
+				withScope(m, scope)
 				for _, f := range d.frames(m) {
 					seq++
 					left = append(left, f.bytes(producer, seq))
@@ -258,13 +288,6 @@ func watch(ctx context.Context, c *conn, file string, since time.Time, chat Chat
 			left = left[1:] // done; or refused, and sending it again can't help
 		}
 		if m != nil && len(left) == 0 {
-			var in func(string) bool
-			if chat.Scope != nil {
-				var list string
-				if list, in = chat.Scope(); list != scope {
-					scope, marked = list, false
-				}
-			}
 			if !c.open() { // perhaps another engine, which knows none
 				d.marked, marked = map[string]string{}, false
 			}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -179,7 +180,7 @@ func TestPanelIsTheTerminal(t *testing.T) {
 		url, host, origin string
 		want              int
 	}{{v.url, "", "", 200}, {v.url + "panel.js", "", root, 200}, {v.url, "evil.test", "", 403}, {v.url, "", "http://evil.test", 403}, {v.url, "", "null", 403},
-		{root + "/", "", "", 404}, {root + "/events", "", "", 404}, {v.url + "graph/", "", "", 404}, {v.url + "evidence?id=e1", "", "", 404}} {
+		{root + "/", "", "", 404}, {root + "/events", "", "", 404}, {v.url + "evidence?id=e1", "", "", 404}} {
 		q, _ := http.NewRequest("GET", c.url, nil)
 		if q.Host = c.host; c.origin != "" {
 			q.Header.Set("Origin", c.origin)
@@ -209,6 +210,9 @@ func TestPanelWithoutAMap(t *testing.T) {
 	}
 	r.typeKeys("/graph\r")
 	v := r.panel(t)
+	if res, err := http.Get(v.url + "graph/"); err != nil || res.StatusCode != 404 { // the scope is only this machine
+		t.Error("a graph of nothing", err)
+	}
 	v.do(map[string]any{"Run": "/graph nobody.test"}) // from the page: it stays
 	v.until("why not", v.shows("> /graph nobody.test"))
 	v.do(map[string]any{"Run": "/steps 7"})
@@ -382,4 +386,29 @@ func TestGraphDuringAJob(t *testing.T) {
 	}
 	r.waitFor(t, "done in")
 	r.exit(t)
+}
+
+// With a scope there is a graph before any work, and it goes with the scope and with the hunt.
+func TestGraphOfTheScope(t *testing.T) {
+	t.Setenv("DISPLAY", "") // no window
+	if _, err := exec.LookPath("osm-graph"); err != nil {
+		t.Skip("osm-graph is not in the PATH")
+	}
+	r := newChat(t, "", reply("nothing there", ""))
+	r.start()
+	r.typeKeys("/graph\r") // only this machine: a page without a graph
+	v := r.panel(t)
+	r.typeKeys("/scope 127.0.0.1 *.acme.test shop.test\r")
+	on := func(target string) func() bool { return func() bool { return v.state.Target == target } }
+	v.until("the first domain of the scope", on("acme.test"))
+	r.typeKeys("/scope *.acme.test shop.test new.test\r")
+	r.typeKeys("/fast-hunt shop.test\r")
+	v.until("the hunt's", on("shop.test"))
+	r.waitFor(t, "done in")
+	r.typeKeys("/scope other.test\r")
+	v.until("the new scope's", on("other.test"))
+	r.exit(t)
+	if b, _ := os.ReadFile(filepath.Join(reconDir(r.opts.Home), "acme.test.json")); len(b) == 0 || strings.Contains(string(b), "shop.test") {
+		t.Errorf("the scope belongs in the picture, not in the map: %s", b)
+	}
 }

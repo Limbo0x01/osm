@@ -227,6 +227,7 @@ func (c *chat) setScope(list string) {
 	c.shareScope()
 	c.tell("The user set osm's scope to " + c.cfg.Scope)
 	c.say(term.Dim, "scope: "+c.cfg.Scope)
+	c.show("")
 }
 
 // accountFrom makes an account of the login in a request the user sent while browsing.

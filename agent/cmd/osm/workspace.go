@@ -144,6 +144,7 @@ func (c *chat) openWorkspace(name string) error {
 	c.shareScope()
 	c.say(term.Green, "workspace "+name)
 	c.say(term.Dim, "scope: "+c.cfg.Scope)
+	c.show("")
 	return nil
 }
 
