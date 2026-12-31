@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -268,6 +269,9 @@ func TestEngineOfAnotherOsm(t *testing.T) {
 		t.Fatal(err)
 	}
 	number := binary.LittleEndian.AppendUint32(nil, sceneMagic)
+	if !bytes.Contains(b, number) && runtime.GOARCH != "amd64" {
+		t.Skip("only x86-64 code holds the number as four bytes in a row")
+	}
 	if !bytes.Contains(b, number) {
 		t.Fatal("sceneMagic isn't the engine's kSceneMagic")
 	}

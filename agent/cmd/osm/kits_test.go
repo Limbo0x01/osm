@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +99,9 @@ func TestKits(t *testing.T) {
 			}
 			switch k.name {
 			case "patchelf": // it says nothing: the program must still run
+				if runtime.GOARCH != "amd64" {
+					t.Skip("the recipe names x86-64's loader")
+				}
 				line, want = line+"; ./chal < in.txt", "bob"
 			case "jadx":
 				line += " | xargs cat"

@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")"
 # root on a small server often has no sudo, and needs none
 [ "$(id -u)" != 0 ] || command -v sudo >/dev/null || sudo() { [ "$1" != -n ] || shift; "$@"; }
-[ "$(uname -s)" = Linux ] || { echo "osm needs Linux: the agent's commands run in a bubblewrap jail"; exit 1; }
+[ "$(uname -s)" = Linux ] || { echo "osm needs Linux: the agent's commands run in a bubblewrap jail. On a Mac it runs in a small Linux VM: see \"On macOS\" in .github/MANUAL.md"; exit 1; }
 trap '[ $? = 0 ] || echo "osm is NOT installed yet: see the message above, then run ./setup.sh again"' EXIT
 
 # pkg NAMES...: install packages. A fresh or old system's package list is often stale: update it and try once more
