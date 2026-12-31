@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"osm/internal/term"
 )
@@ -39,8 +40,8 @@ var homeTools = map[string]struct {
 	"seccomp-tools": {"", gem("seccomp-tools", "1.7.1")},
 	"zsteg":         {"", gem("zsteg", "0.2.14")},
 	"pwndbg": {"", func(b *toolbox, dir string) error {
-		return b.unpack(dir, "https://github.com/pwndbg/pwndbg/releases/download/2026.10.28/pwndbg_2026.10.28_"+arch("x86_64", "arm64")+"-portable.tar.xz",
-			arch("17049a23ba8cbcf4780c4bc9b4aeb519f2801ceabe7304b55d3d622acca03b8c", "e9be66991de166f6f48b7a63ebb7d43092891c9a65f3a62e436957e7a85002b3"))
+		return errors.Join(b.unpack(dir, "https://github.com/pwndbg/pwndbg/releases/download/2026.10.28/pwndbg_2026.10.28_"+arch("x86_64", "arm64")+"-portable.tar.xz",
+			arch("17049a23ba8cbcf4780c4bc9b4aeb519f2801ceabe7304b55d3d622acca03b8c", "e9be66991de166f6f48b7a63ebb7d43092891c9a65f3a62e436957e7a85002b3")), b.starter("pwndbg", filepath.Join(dir, "bin/pwndbg")))
 	}},
 	"ghidra": {"570 MB", func(b *toolbox, dir string) error {
 		return b.unpack(dir, "https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip",
@@ -176,8 +177,30 @@ func (b *toolbox) starter(words ...string) error {
 
 const starterMark = "# made by osm: /ctf-tools"
 
-// fetch gets a file with this SHA-256, or none.
-func (b *toolbox) fetch(url, sum, to string) error {
+// fetch gets a file with this SHA-256, or none. A network that fails for a moment gets two more tries.
+func (b *toolbox) fetch(url, sum, to string) (err error) {
+	for try := range 3 {
+		if try > 0 {
+			b.say(term.Dim, "  once more: "+err.Error())
+			select {
+			case <-b.ctx.Done():
+				return b.ctx.Err()
+			case <-time.After(time.Duration(try) * retryWait):
+			}
+		}
+		if err = b.fetchOnce(url, sum, to); err == nil || errors.Is(err, errOtherFile) {
+			break
+		}
+	}
+	return err
+}
+
+var (
+	errOtherFile = errors.New("what came isn't the file osm knows (its SHA-256 differs)")
+	retryWait    = 5 * time.Second
+)
+
+func (b *toolbox) fetchOnce(url, sum, to string) error {
 	req, err := http.NewRequestWithContext(b.ctx, "GET", url, nil)
 	if err != nil {
 		return err
@@ -197,7 +220,7 @@ func (b *toolbox) fetch(url, sum, to string) error {
 	h := sha256.New()
 	_, err = io.Copy(io.MultiWriter(f, h), r.Body)
 	if err = errors.Join(err, f.Close()); err == nil && fmt.Sprintf("%x", h.Sum(nil)) != sum {
-		err = errors.New("what came isn't the file osm knows (its SHA-256 differs)")
+		err = errOtherFile
 	}
 	if err != nil {
 		os.Remove(to)

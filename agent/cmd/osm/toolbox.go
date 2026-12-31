@@ -254,6 +254,7 @@ func (b *toolbox) installKits(names []string) {
 		}
 	}
 	b.system(sys)
+	var piped []string
 	for _, k := range kits {
 		how, what, _ := strings.Cut(k.from, " ")
 		if !slices.Contains(names, k.name) || b.ctx.Err() != nil {
@@ -271,10 +272,14 @@ func (b *toolbox) installKits(names []string) {
 		case "python":
 			b.pythonProgram(what)
 		case "pip": // scripts import it
+			if slices.Contains(piped, what) { // two programs of one package
+				continue
+			}
+			piped = append(piped, what)
 			if err := b.pip(what); err != nil {
-				b.fail(what + " didn't install: " + err.Error())
+				b.fail(k.name + " didn't install: " + err.Error())
 			} else {
-				b.ok(what)
+				b.ok(k.name)
 			}
 		case "go":
 			b.goInstall(program{name: k.name, mod: what}, "latest")
@@ -282,8 +287,9 @@ func (b *toolbox) installKits(names []string) {
 	}
 }
 
+// pip installs for the user's own python3. what: packages; capstone stays below 6, which breaks binwalk.
 func (b *toolbox) pip(what string) error {
-	return b.run(nil, "python3", "-m", "pip", "install", "--user", "--break-system-packages", what)
+	return b.run(nil, "python3", append([]string{"-m", "pip", "install", "--user", "--break-system-packages"}, strings.Fields(what)...)...)
 }
 
 // install installs the named programs, over what is there if named one by one.

@@ -189,9 +189,10 @@ func pickFlag(found []evidence.Verdict, format string) (flag, proof string, reje
 }
 
 // jailEnv: python finds pip --user packages through PYTHONUSERBASE, since HOME in the jail is the jail's. It can't keep what it compiled
-// there, so it would warn about the same old regular expressions each time. .NET otherwise makes a file of 2 TB, past the jail's limit.
+// there, so it would warn about the same old regular expressions each time. .NET otherwise makes a file of 2 TB, past the jail's limit;
+// OpenBLAS (numpy, SageMath) takes memory for each processor, past the limit too.
 func jailEnv(home string) []string {
-	return []string{"PYTHONUSERBASE=" + filepath.Join(home, ".local"), "PYTHONWARNINGS=ignore::SyntaxWarning", "DOTNET_EnableWriteXorExecute=0", "NO_COLOR=1"}
+	return []string{"PYTHONUSERBASE=" + filepath.Join(home, ".local"), "PYTHONWARNINGS=ignore::SyntaxWarning", "DOTNET_EnableWriteXorExecute=0", "NO_COLOR=1", "OPENBLAS_NUM_THREADS=4"}
 }
 
 // exposesHome: dir is /, your home, or a folder above it. As the jail's writable folder it would cover the hidden

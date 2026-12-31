@@ -16,11 +16,11 @@ import (
 // from: how /ctf-tools gets it: a system package, a Python program or package, a Go module, or "home": see homeTools.
 // Without how, it is for the user: it needs the internet, which commands of the model don't have.
 var kits = []struct{ name, books, how, gives, from string }{
-	{"checksec", "ctf-pwn", "checksec --file=./chal", "the protections", "pip pwntools"},
+	{"checksec", "ctf-pwn", "checksec --file=./chal", "the protections", "pip pwntools capstone<6"},
 	{"gdb", "ctf-pwn ctf-reverse", "gdb -q -batch -nx -ex 'break gets' -ex run -ex bt -ex 'info registers' -ex 'x/8gx $rsp' ./chal < in.txt", "state at a breakpoint", "system gdb"},
 	{"pwndbg", "ctf-pwn", "{pwndbg} -q -batch -nx -ex 'break gets' -ex run -ex vmmap -ex 'telescope $rsp 8' ./chal < in.txt", "the same with pwndbg: also heap, bins, canary, got", "home"},
-	{"pwn", "ctf-pwn", "python3 -c \"from pwn import *; context.binary = e = ELF('./chal', checksec=False); p = process('./chal'); p.sendlineafter(b'name? ', b'A' * 72 + p64(ROP(e).find_gadget(['ret'])[0]) + p64(e.sym.win)); p.recvuntil(b'A'); p.sendline(b'id'); print(p.recvall(timeout=2))\"", "pwntools: the parts of an exploit script; the lone ret aligns the stack, and without recvuntil the program could read the shell's input too. remote(HOST, PORT) instead of process, fmtstr_payload, shellcraft; pwn cyclic 200 > in.txt, then pwn cyclic -l 0x6161616c is the offset", "pip pwntools"},
-	{"ROPgadget", "ctf-pwn", "ROPgadget --binary ./chal > gadgets.txt; grep -E ' : pop r[a-z0-9]+ ; ret$' gadgets.txt", "gadgets", "pip ROPGadget"},
+	{"pwn", "ctf-pwn", "python3 -c \"from pwn import *; context.binary = e = ELF('./chal', checksec=False); p = process('./chal'); p.sendlineafter(b'name? ', b'A' * 72 + p64(ROP(e).find_gadget(['ret'])[0]) + p64(e.sym.win)); p.recvuntil(b'A'); p.sendline(b'id'); print(p.recvall(timeout=2))\"", "pwntools: the parts of an exploit script; the lone ret aligns the stack, and without recvuntil the program could read the shell's input too. remote(HOST, PORT) instead of process, fmtstr_payload, shellcraft; pwn cyclic 200 > in.txt, then pwn cyclic -l 0x6161616c is the offset", "pip pwntools capstone<6"},
+	{"ROPgadget", "ctf-pwn", "ROPgadget --binary ./chal > gadgets.txt; grep -E ' : pop r[a-z0-9]+ ; ret$' gadgets.txt", "gadgets", "pip ROPGadget capstone<6"},
 	{"ropper", "ctf-pwn", "ropper --nocolor -f ./chal --search 'pop r?p' 2>/dev/null", "gadgets by pattern", "python ropper"},
 	{"one_gadget", "ctf-pwn", "one_gadget ./libc.so.6", "addresses in a libc that give a shell, with their conditions", "home"},
 	{"patchelf", "ctf-pwn", "patchelf --set-interpreter $PWD/ld-linux-x86-64.so.2 --set-rpath $PWD ./chal", "runs it with the libc of the challenge", "system patchelf"},
@@ -43,7 +43,7 @@ var kits = []struct{ name, books, how, gives, from string }{
 	{"john", "ctf-crypto ctf-forensics", "john --format=crypt --wordlist=./words ./shadow 2>/dev/null; john --show ./shadow", "passwords of a shadow file", "system john"},
 	{"SecLists", "ctf-crypto ctf-web ctf-forensics jwt", "tar xOf {at}/Passwords/Leaked-Databases/rockyou.txt.tar.gz > ~/rockyou.txt", "the rockyou list; more lists stand beside its folder", "home"},
 	{"jwt_tool", "jwt ctf-web", "T=$(cat ./token.txt); jwt_tool -b $T >/dev/null; jwt_tool -b $T -X a", "forged tokens: a is alg none; -X k -pk public.pem confuses keys. The first call only writes its settings", "home"},
-	{"dalfox", "xss", "dalfox url 'http://127.0.0.1:8000/?q=1' --silence --no-color", "reflected XSS; confirm it with prove_xss", "go github.com/hahwul/dalfox/v2"},
+	{"dalfox", "xss ctf-web", "dalfox url 'http://127.0.0.1:8000/?q=1' --silence --no-color", "reflected XSS; confirm it with prove_xss", "go github.com/hahwul/dalfox/v2"},
 	{"binwalk", "ctf-forensics ctf-misc ctf-malware", "binwalk -e ./file.bin; find _file.bin.extracted -type f", "files in a file", "system binwalk"},
 	{"foremost", "ctf-forensics", "foremost -Q -i ./file.bin -o carved; ls -R carved", "files carved from an image or a dump", "system foremost"},
 	{"tshark", "ctf-forensics ctf-misc ctf-malware", "tshark -r ./cap.pcap -q -z io,phs; tshark -r ./cap.pcap -q -z follow,tcp,ascii,0", "what is in a capture, and its first conversation; -Y http.request -T fields -e http.file_data picks fields, --export-objects http,DIR files", "system tshark"},

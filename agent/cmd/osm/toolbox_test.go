@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"osm/internal/term"
 )
@@ -205,12 +206,21 @@ func TestDownloadsAreCheckedAndUnpacked(t *testing.T) {
 	f, _ := w.CreateHeader(h)
 	f.Write([]byte("#!/bin/sh\n"))
 	w.Close()
-	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { rw.Write(z.Bytes()) }))
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		if asked++; asked == 1 { // a hiccup
+			rw.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		rw.Write(z.Bytes())
+	}))
 	defer srv.Close()
+	defer func(d time.Duration) { retryWait = d }(retryWait)
+	retryWait = time.Millisecond
 	var said strings.Builder
 	b, dir := box(&said), t.TempDir()
-	if err := b.unpack(dir, srv.URL+"/x.zip", strings.Repeat("0", 64)); err == nil || !strings.Contains(err.Error(), "SHA-256") || exists(filepath.Join(dir, "bin")) {
-		t.Error(err)
+	if err := b.unpack(dir, srv.URL+"/x.zip", strings.Repeat("0", 64)); err == nil || !strings.Contains(err.Error(), "SHA-256") || exists(filepath.Join(dir, "bin")) || asked != 2 {
+		t.Error(err, asked) // again after the hiccup, not after a wrong file
 	}
 	if err := b.unpack(dir, srv.URL+"/x.zip", fmt.Sprintf("%x", sha256.Sum256(z.Bytes()))); err != nil {
 		t.Fatal(err)
