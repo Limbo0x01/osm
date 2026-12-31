@@ -231,6 +231,7 @@ type Chat struct {
 	Do    func(job, kind, name string)                      // the user wants this done with this node. Its name comes from the target
 	// Picked: the user clicked this node in the page, or none.
 	Picked func(kind, name string)
+	Took   func(target string) // the empty graph took in this target's map: show that one
 }
 
 // withScope adds what the scope names to a map that is only shown, never saved: there is something to see before any work.
@@ -356,11 +357,12 @@ var testNodes = 1_000_000 // and five times as many edges
 // Graph is an open graph: the engine runs, and what recon finds goes there.
 type Graph struct {
 	Window bool   // it is open in a window of its own too
-	dir    string // of the map, and its target: "" for the made-up one, which is no file
+	dir    string // of the map, "" for the made-up one, which is no file; and its target, "" for the empty one
 	target string
 	scope  func() (list string, in func(target string) bool) // the chat's, nil without one
 	out    *conn
 	picked func(kind, name string)
+	took   func(target string)
 	close  func()
 	mu     sync.Mutex
 	pick   string // kind, tab, name of the node the viewer picked last
@@ -370,10 +372,10 @@ type Graph struct {
 func (g *Graph) Close() { g.close() }
 
 // Open opens the graph of target, whose map lies in dir: as a page (Handler), and with window in one of its own too, if
-// graph-view lies beside osm and there is a screen.
+// graph-view lies beside osm and there is a screen. Without a target it is empty, until a map is taken in.
 func Open(dir, target string, chat Chat, window bool) (*Graph, error) {
 	file, test := recon.Path(dir, target), strings.EqualFold(target, Test)
-	if _, err := os.Stat(file); err != nil && !test {
+	if _, err := os.Stat(file); err != nil && !test && target != "" {
 		return nil, fmt.Errorf("there is no investigation of %s yet: /recon %s starts one", target, target)
 	}
 	home := folder(file)
@@ -381,14 +383,14 @@ func Open(dir, target string, chat Chat, window bool) (*Graph, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &Graph{out: &conn{path: filepath.Join(home, "sock")}, picked: chat.Picked}
+	g := &Graph{out: &conn{path: filepath.Join(home, "sock")}, picked: chat.Picked, took: chat.Took}
 	if !test {
 		g.dir, g.target, g.scope = dir, target, chat.Scope
 	}
 	in := &conn{path: filepath.Join(home, "sock")}
 	ctx, cancel := context.WithCancel(context.Background())
 	visit := func() {}
-	if !test {
+	if !test && target != "" {
 		seen := filepath.Join(home, "visited") // its time is that of the last visit
 		var since time.Time
 		if st, err := os.Stat(seen); err == nil {
@@ -422,7 +424,7 @@ func Open(dir, target string, chat Chat, window bool) (*Graph, error) {
 		g.out.close()
 		in.close()
 		stop()
-		if test { // unless another osm shows it too
+		if test || target == "" { // unless another osm shows it too
 			if runs, _ := speaks(filepath.Join(home, "sock")); !runs {
 				os.RemoveAll(home)
 			}
@@ -520,6 +522,11 @@ func (g *Graph) Handler() http.Handler {
 	mux.HandleFunc("GET /endpoints", g.endpoints)
 	mux.HandleFunc("GET /export", g.export)
 	mux.HandleFunc("POST /import", g.takeIn)
+	mux.HandleFunc("GET /import", func(w http.ResponseWriter, r *http.Request) { // what the page says about it when it opens
+		if g.dir != "" && g.target == "" {
+			fmt.Fprint(w, "This graph is empty. Import takes in a map that another osm exported (.json). Or name a target: /scope, or /recon.")
+		}
+	})
 	return mux
 }
 
@@ -555,7 +562,7 @@ func (g *Graph) endpoints(w http.ResponseWriter, r *http.Request) {
 // Secrets are masked in each: a file like this is made to leave this machine.
 func (g *Graph) export(w http.ResponseWriter, r *http.Request) {
 	if g.target == "" {
-		http.Error(w, "the made-up graph is no file", http.StatusNotFound)
+		http.Error(w, "there is no map to export", http.StatusNotFound)
 		return
 	}
 	file := recon.Path(g.dir, g.target)
@@ -593,16 +600,20 @@ const maxBurp = 2 << 30 // bytes of a file of Burp that are read
 // Burp saved as XML. The
 // answer says what came in.
 func (g *Graph) takeIn(w http.ResponseWriter, r *http.Request) {
-	if g.target == "" {
+	if g.dir == "" {
 		http.Error(w, "the made-up graph takes nothing in", http.StatusNotFound)
 		return
 	}
-	m, err := recon.Open(g.dir, g.target)
 	body := bufio.NewReader(r.Body)
 	if first, _ := body.Peek(3); string(first) == "\ufeff" { // the mark some editors and exports put in front
 		body.Discard(3)
 	}
 	first, _ := body.Peek(72)
+	if g.target == "" {
+		g.takeFirst(w, body, first, r.URL.Query().Get("name"))
+		return
+	}
+	m, err := recon.Open(g.dir, g.target)
 	var in func(string) bool
 	if g.scope != nil {
 		_, in = g.scope()
@@ -643,6 +654,39 @@ func (g *Graph) takeIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fmt.Fprintln(w, said)
+}
+
+// takeFirst takes a map into the empty graph: it becomes the map of the target that the file is about.
+func (g *Graph) takeFirst(w http.ResponseWriter, body io.Reader, first []byte, name string) {
+	var target, said string
+	var err error
+	if _, project := recon.BurpUsed(first); project || bytes.HasPrefix(bytes.TrimSpace(first), []byte("<")) {
+		err = errors.New("a file of Burp doesn't say whose hosts are the target's: name them with /scope first, then import it")
+	} else {
+		var b []byte
+		var m *recon.Map
+		if b, err = io.ReadAll(io.LimitReader(body, recon.MaxShare+1)); err == nil {
+			target, err = recon.Of(b)
+		}
+		if err == nil && strings.EqualFold(target, Test) {
+			err = errors.New("that is the name of the made-up graph")
+		}
+		if err == nil {
+			m, err = recon.Open(g.dir, target)
+		}
+		if err == nil {
+			target = m.Target
+			said, err = m.Import(b, name)
+		}
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	fmt.Fprintln(w, said)
+	if g.took != nil {
+		g.took(target)
+	}
 }
 
 // pickedIn reads from a scene which node its viewer has picked, "" for none; not ok: the scene doesn't say. The places are

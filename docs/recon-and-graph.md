@@ -172,6 +172,9 @@ has all four; of osm's own requests and crawls the page is listed, without its q
 - **Export** gives the map as a file: for another osm (`.json`), as a report to read (`.md`), or as a table of hosts (`.csv`).
   Tokens, cookies and passwords are masked, and of a request only its address and status go along, never what it sent or got back.
   Masking can miss a secret that looks like ordinary text: read a file before you send it.
+- **Start from a colleague's map:** in a new workspace (`/workspace new acme`) without a target, `/graph` opens an empty graph. Import the
+  `.json` there and it becomes the map of the target it is about. The workspace remembers it, so the next `/graph` shows it again. Your scope
+  stays as it is: name what the agent may touch with `/scope`. For a file of Burp set `/scope` first, since it doesn't say which hosts are the target's.
 - **Import** takes in the `.json` that another osm exported, so two people can work on one target. New hosts, pages and notes
   appear in the graph at once. osm treats the file as somebody else's word: a note comes in as "imported from …" and never as
   proven, your own notes stay, and your [scope](hunting.md#scope-and-network) is not changed, so nothing new gets contacted because a file names it.

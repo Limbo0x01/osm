@@ -17,6 +17,7 @@ import (
 // the first workspace is made, it is a part of config.json.
 type Target struct {
 	Scope    string                   `json:"scope,omitempty"`
+	Map      string                   `json:"map,omitempty"`       // whose map came in through Import, before the scope named anything
 	Accounts map[string]tools.Account `json:"accounts,omitempty"`  // test accounts on the target (/accounts)
 	Headers  map[string]string        `json:"headers,omitempty"`   // sent with every request, as the program asks (/rules)
 	Rate     int                      `json:"rate,omitempty"`      // requests a second the program allows; 0 = no limit (/rules)

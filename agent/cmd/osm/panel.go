@@ -136,7 +136,7 @@ func (c *chat) publish(busy bool) {
 	v := &panelView{Version: versionString(), Model: c.modelName(), Mode: c.mode, Think: c.effort, Workspace: c.cfg.Open(), Workspaces: config.Workspaces(c.o.CfgPath),
 		Scope: strings.Fields(strings.ReplaceAll(c.cfg.Scope, ",", " ")), Accounts: sortedKeys(c.cfg.Accounts), Rules: c.ruleLines()}
 	if c.noGraph != nil {
-		v.Target = c.graphOf
+		v.Target = cmp.Or(c.graphOf, "empty graph")
 	}
 	c.mu.Lock()
 	v.Used, v.Window, v.In, v.Out = c.used, c.win, c.spent.in, c.spent.out

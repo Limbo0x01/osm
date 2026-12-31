@@ -63,7 +63,7 @@ var commands = []term.Item{
 	{Label: "/ctf", Detail: "[URL] [description]  solve the challenge in this folder, or at URL"},
 	{Label: "/fast-hunt", Detail: "DOMAIN [wishes]  a quick hunt with a tool for each kind of bug"},
 	{Label: "/recon", Detail: "[TARGET] [wishes]  map what belongs to a domain, AS number or \"company\" from public sources; bare: the map so far"},
-	{Label: "/graph", Detail: "[TARGET]  osm in the browser, with a target's recon map as a live graph; again: closes it"},
+	{Label: "/graph", Detail: "[TARGET]  osm in the browser, with a target's map as a live graph, or an empty one; again: closes it"},
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
 	{Label: "/scope", Detail: "[TARGETS | file PATH]  hosts and networks the agent may touch (replaces the list; !HOST leaves one out)"},
