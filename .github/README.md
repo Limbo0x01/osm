@@ -14,19 +14,29 @@
   <a href="https://github.com/Limbo0x01/osm/tags"><img src="https://img.shields.io/github/v/tag/Limbo0x01/osm?sort=semver&label=version&color=3fb950" alt="version"></a>
   <a href="https://github.com/Limbo0x01/osm/stargazers"><img src="https://img.shields.io/github/stars/Limbo0x01/osm?color=e3b341" alt="GitHub stars"></a>
   <a href="../LICENSE"><img src="https://img.shields.io/github/license/Limbo0x01/osm?color=blue" alt="MIT license"></a>
+  <a href="https://x.com/limbo0x01"><img src="https://img.shields.io/badge/X-%40limbo0x01-000000?logo=x&logoColor=white" alt="X: @limbo0x01"></a>
   <img src="https://img.shields.io/github/go-mod/go-version/Limbo0x01/osm?filename=agent%2Fgo.mod&logo=go&logoColor=white" alt="Go version">
   <img src="https://img.shields.io/badge/Go%20modules-0-3fb950" alt="0 Go module dependencies">
   <img src="https://img.shields.io/badge/platform-Linux%20%C2%B7%20macOS%20(VM)-lightgrey?logo=linux&logoColor=white" alt="Linux, and macOS in a VM">
+  <a href="https://discord.gg/rFfeKeVQJa"><img src="https://img.shields.io/discord/1351655291527364650?label=Discord&logo=discord&logoColor=white&color=5865F2" alt="Discord"></a>
 </p>
 
 <p align="center">
-  <a href="#setup"><b>Setup</b></a> ·
+  <a href="#setup"><b>Quick start</b></a> ·
+  <a href="../docs/getting-started.md#install">Install guide</a> ·
+  <a href="#what-it-looks-like">Screenshots</a> ·
+  <a href="#how-a-hunt-goes">How it works</a> ·
   <a href="#what-it-can-prove">What it proves</a> ·
   <a href="#results">Results</a> ·
-  <a href="#what-it-looks-like">What it looks like</a> ·
-  <a href="#safety">Safety</a> ·
+  <a href="../docs/reference.md#where-things-live">Configuration</a> ·
+  <a href="#safety">Security</a> ·
   <a href="../docs/README.md"><b>Manual</b></a> ·
   <a href="../CONTRIBUTING.md">Contribute</a>
+</p>
+
+<p align="center">
+  <a href="https://discord.gg/rFfeKeVQJa"><img src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join us on Discord"></a>
+  <a href="https://x.com/limbo0x01"><img src="https://img.shields.io/badge/Follow%20me%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" alt="Follow me on X"></a>
 </p>
 
 <p align="center">
