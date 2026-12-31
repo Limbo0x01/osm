@@ -400,6 +400,18 @@ Only `I`, `E` and `D` in the menu of a host? Then it isn't in your `/scope`.
 You can also ask the agent about the map in plain words: what else shares an address or certificate, what else runs the same software as a host with a
 finding, which live hosts nobody has tested, and which are gone.
 
+**7. Share it, or take in a colleague's.** The page has two buttons, top right.
+
+- **Export** gives the map as a file: for another osm (`.json`), as a report to read (`.md`), or as a table of hosts (`.csv`).
+  Tokens, cookies and passwords are masked, and of a request only its address and status go along, never what it sent or got back.
+  Masking can miss a secret that looks like ordinary text: read a file before you send it.
+- **Import** takes in the `.json` that another osm exported, so two people can work on one target. New hosts, pages and notes
+  appear in the graph at once. osm treats the file as somebody else's word: a note comes in as "imported from …" and never as
+  proven, your own notes stay, and your [scope](#scope-and-network) is not changed, so nothing new gets contacted because a file names it.
+  A job that is running picks it up the next time it saves its map.
+
+The graph's own window has no such buttons: use the page.
+
 ### Prove access bugs with two test accounts
 
 Give osm two accounts you own on the target. It then sends requests as either one, and proves when one can read the

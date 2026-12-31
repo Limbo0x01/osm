@@ -30,11 +30,28 @@ var (
 	hostRE = regexp.MustCompile(`\b(?:[a-z0-9-]+\.)+[a-z]{2,}(:\d+)?`)
 )
 
+// Secrets masks only what gives access: tokens, cookies, passwords, keys. Hosts and addresses stay, so the text still
+// says where. For what stays about one target, such as a recon map given to a colleague.
+func Secrets(s string) string { return values(shapes(s)) }
+
+func shapes(s string) string {
+	s = jwtRE.ReplaceAllString(s, "JWT")
+	return keyRE.ReplaceAllString(s, "[masked]")
+}
+
+func values(s string) string {
+	s = cookieRE.ReplaceAllString(s, "${1}name=VALUE; other=VALUE")
+	s = bearerRE.ReplaceAllString(s, "${1}TOKEN")
+	s = basicRE.ReplaceAllString(s, "${1}CREDENTIALS")
+	s = userRE.ReplaceAllString(s, "${1}${2} CREDENTIALS")
+	s = fieldRE.ReplaceAllString(s, "${1}VALUE")
+	return kvRE.ReplaceAllString(s, "${1}=VALUE")
+}
+
 // Redact generalizes one record string for a lesson: hosts, ports stay, values go. Deterministic,
 // so the model never sees a secret either (the prompt is already redacted).
 func Redact(s string) string {
-	s = jwtRE.ReplaceAllString(s, "JWT")
-	s = keyRE.ReplaceAllString(s, "[masked]")
+	s = shapes(s)
 	s = urlRE.ReplaceAllStringFunc(s, func(u string) string {
 		// scheme://user@host:port/path?query -> scheme://HOST:port/path?query
 		rest := u[strings.Index(u, "://")+3:]
@@ -53,12 +70,7 @@ func Redact(s string) string {
 		}
 		return u[:strings.Index(u, "://")+3] + auth + tail
 	})
-	s = cookieRE.ReplaceAllString(s, "${1}name=VALUE; other=VALUE")
-	s = bearerRE.ReplaceAllString(s, "${1}TOKEN")
-	s = basicRE.ReplaceAllString(s, "${1}CREDENTIALS")
-	s = userRE.ReplaceAllString(s, "${1}${2} CREDENTIALS")
-	s = fieldRE.ReplaceAllString(s, "${1}VALUE")
-	s = kvRE.ReplaceAllString(s, "${1}=VALUE")
+	s = values(s)
 	s = flagRE.ReplaceAllString(s, "${1}{...}")
 	s = uuidRE.ReplaceAllString(s, "UUID") // before pairRE: a UUID is a UUID, not a value
 	s = ipRE.ReplaceAllString(s, "IP")
