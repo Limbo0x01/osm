@@ -104,7 +104,7 @@ The model doesn't decide what counts as a bug. osm checks the evidence itself:
 | **CTF flags** | the flag stands in a command's real output |
 
 It looks for other bugs too, with **94 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …), and reports them as leads for you
-to confirm. It also searches CVEs and public exploits offline and knows how to use 50 and more CTF tools: [what osm knows](../docs/tools.md#what-osm-knows).
+to confirm. It also searches CVEs and public exploits offline and knows how to use more than 50 CTF tools: [what osm knows](../docs/tools.md#what-osm-knows).
 
 ## Results
 
