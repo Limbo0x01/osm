@@ -226,3 +226,34 @@ func TestPlacesForAProofAreListed(t *testing.T) {
 		}
 	}
 }
+
+func TestLadderURLs(t *testing.T) {
+	got := ladderURLs("https://acme.test/search?q=<script>{{osm}}</script>&page=2")
+	if len(got) != len(xssLadder)-1 {
+		t.Fatalf("ladder = %d urls, want %d (model's shape skipped)", len(got), len(xssLadder)-1)
+	}
+	for _, u := range got {
+		if !strings.Contains(u, "page=2") || strings.Contains(u, "%3Cscript%3E%7B%7Bosm%7D%7D%3C%2Fscript%3E") && strings.Contains(u, "q=%3Cscript") {
+			t.Errorf("bad ladder url %s", u)
+		}
+	}
+	// first retry is img onerror, context breaks are present
+	if !strings.Contains(got[0], "onerror") {
+		t.Errorf("first retry = %s, want img onerror", got[0])
+	}
+	joined := strings.Join(got, "\n")
+	for _, want := range []string{"svg", "details", "ontoggle", "onmouseover"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("ladder missing %s", want)
+		}
+	}
+	// dedupe / no marker in a parameter
+	if ladderURLs("https://acme.test/search?q=hello") != nil {
+		t.Error("no marker: want nil")
+	}
+	// fragment marker
+	frag := ladderURLs("https://acme.test/page#<script>{{osm}}</script>")
+	if len(frag) == 0 {
+		t.Error("fragment ladder empty")
+	}
+}
