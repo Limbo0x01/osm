@@ -129,7 +129,7 @@ func pagesOf(s recon.Step) []string {
 	switch s.Tool {
 	case "http_request", "request_as", "run_shell":
 		return urlRE.FindAllString(s.Input, 50)
-	case "crawl":
+	case "crawl", recon.Burp:
 		return urlRE.FindAllString(s.Input+"\n"+s.Out, 300)
 	}
 	return nil

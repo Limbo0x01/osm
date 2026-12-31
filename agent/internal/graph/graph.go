@@ -4,6 +4,7 @@
 package graph
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"embed"
@@ -356,6 +357,7 @@ type Graph struct {
 	Window bool   // it is open in a window of its own too
 	dir    string // of the map, and its target: "" for the made-up one, which is no file
 	target string
+	scope  func() (list string, in func(target string) bool) // the chat's, nil without one
 	out    *conn
 	picked func(kind, name string)
 	close  func()
@@ -378,7 +380,7 @@ func Open(dir, target string, chat Chat, window bool) (*Graph, error) {
 	}
 	g := &Graph{out: &conn{path: filepath.Join(home, "sock")}, picked: chat.Picked}
 	if !test {
-		g.dir, g.target = dir, target
+		g.dir, g.target, g.scope = dir, target, chat.Scope
 	}
 	in := &conn{path: filepath.Join(home, "sock")}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -554,21 +556,32 @@ func (g *Graph) export(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
-// takeIn adds a file the user picked in the page to the map: another osm's export. The answer says what came in.
+const maxBurp = 2 << 30 // bytes of Burp's XML that are read
+
+// takeIn adds a file the user picked in the page to the map: another osm's export, or items that Burp saved as XML. The
+// answer says what came in.
 func (g *Graph) takeIn(w http.ResponseWriter, r *http.Request) {
 	if g.target == "" {
 		http.Error(w, "the made-up graph takes nothing in", http.StatusNotFound)
 		return
 	}
-	b, err := io.ReadAll(io.LimitReader(r.Body, recon.MaxShare+1))
-	if err != nil {
-		http.Error(w, "the file didn't arrive whole", http.StatusBadRequest)
-		return
-	}
 	m, err := recon.Open(g.dir, g.target)
+	body := bufio.NewReader(r.Body)
+	first, _ := body.Peek(1)
 	var said string
-	if err == nil {
-		said, err = m.Import(b, r.URL.Query().Get("name"))
+	switch {
+	case err != nil:
+	case string(first) == "<": // Burp's XML: read item by item, such a file has every response in it
+		var in func(string) bool
+		if g.scope != nil {
+			_, in = g.scope()
+		}
+		said, err = m.ImportBurp(io.LimitReader(body, maxBurp), in)
+	default:
+		var b []byte
+		if b, err = io.ReadAll(io.LimitReader(body, recon.MaxShare+1)); err == nil {
+			said, err = m.Import(b, r.URL.Query().Get("name"))
+		}
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

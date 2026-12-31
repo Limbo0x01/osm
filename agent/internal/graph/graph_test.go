@@ -571,3 +571,37 @@ func TestThePageExportsAndImports(t *testing.T) {
 		t.Error(code)
 	}
 }
+
+func TestThePageTakesInBurpsItems(t *testing.T) {
+	dir := t.TempDir()
+	m, err := recon.Open(dir, "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &Graph{dir: dir, target: "acme.test", scope: func() (string, func(string) bool) {
+		return "app.acme.test", func(h string) bool { return h == "app.acme.test" }
+	}}
+	file := `<?xml version="1.0"?><items burpVersion="2026.1"><item><url><![CDATA[https://app.acme.test/api/users?id=7]]></url><method><![CDATA[GET]]></method>` +
+		`<request base64="false"><![CDATA[Cookie: sid=SECRET]]></request><status>200</status><mimetype>JSON</mimetype></item>` +
+		`<item><url><![CDATA[https://cdn.other.test/x.js]]></url><method><![CDATA[GET]]></method><status>200</status></item></items>`
+	w := httptest.NewRecorder()
+	g.Handler().ServeHTTP(w, httptest.NewRequest("POST", "/import?name=acme.xml", strings.NewReader(file)))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "imported from Burp: 1 addresses on 1 hosts; left out 1 hosts that are not in your scope (cdn.other.test)") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if m, _ = recon.Open(dir, "acme.test"); !m.Known("app.acme.test") || m.Known("cdn.other.test") {
+		t.Error("the host in the scope must be in the map, the other one not")
+	}
+	b, _ := os.ReadFile(m.File())
+	if strings.Contains(string(b), "SECRET") {
+		t.Error("the session came into the map")
+	}
+	// and its addresses hang on the host in the graph
+	var pages []string
+	for _, s := range m.Steps {
+		pages = append(pages, pagesOf(s)...)
+	}
+	if !slices.Contains(pages, "https://app.acme.test/api/users?id=") {
+		t.Error("pages:", pages)
+	}
+}

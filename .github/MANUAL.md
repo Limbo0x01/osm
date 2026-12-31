@@ -409,6 +409,12 @@ finding, which live hosts nobody has tested, and which are gone.
   appear in the graph at once. osm treats the file as somebody else's word: a note comes in as "imported from …" and never as
   proven, your own notes stay, and your [scope](#scope-and-network) is not changed, so nothing new gets contacted because a file names it.
   A job that is running picks it up the next time it saves its map.
+- **Import also takes what Burp Suite saw**, so the agent goes on where you stopped in Burp. In Burp, select the hosts in
+  *Target → Site map* (or rows in *Proxy → HTTP history*), right-click, **Save selected items**, and give that `.xml` to Import.
+  Burp's project file (`.burp`) itself can't be read: its format is not public. Of each item osm takes the method, the address
+  without the values of its parameters, the status and the type. Requests and responses are not read into the map: they hold
+  your sessions. Only hosts in your scope come in, and the answer names the ones left out. Such a host shows as live with its
+  pages, but not as tested: for the agent it is work still to do. To use a Burp that is running, connect it with `/mcp`.
 
 The graph's own window has no such buttons: use the page.
 
