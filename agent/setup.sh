@@ -148,7 +148,7 @@ if ! command -v cmake >/dev/null || ! command -v make >/dev/null || ! has sqlite
 		fi
 	fi
 fi
-if ! ./dashbaord/build.sh; then
+if ! ./dashboard/build.sh; then
 	rm -f osm-graph graph-view # an older engine doesn't fit the new osm
 	echo "osm is ready, but without /graph: run $PWD/setup.sh in a terminal to add it (it needs a C++20 compiler, cmake and SQLite)"
 fi

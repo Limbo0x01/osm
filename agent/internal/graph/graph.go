@@ -1,5 +1,5 @@
 // Package graph shows an investigation as a graph in the browser, while it goes on or afterwards. The graph itself is
-// kept and laid out by the engine, a program of its own (dashbaord/engine). This package starts it, feeds it from the
+// kept and laid out by the engine, a program of its own (dashboard/engine). This package starts it, feeds it from the
 // file that recon saves, and serves the page. Recon neither needs nor knows it.
 package graph
 
@@ -42,7 +42,7 @@ const (
 	kindEvents, kindAsk, kindLive, kindMark, kindWish = 1, 3, 4, 5, 6
 	kindDone, kindAnswer, kindScene, kindFail         = 0x81, 0x82, 0x83, 0xff
 
-	sceneMagic = 0x0953474f // kSceneMagic in dashbaord/engine/src/scene.hpp
+	sceneMagic = 0x0953474f // kSceneMagic in dashboard/engine/src/scene.hpp
 
 	askSize  = 88
 	maxFind  = 64 // bytes of text to find may follow
@@ -646,7 +646,7 @@ func (g *Graph) takeIn(w http.ResponseWriter, r *http.Request) {
 }
 
 // pickedIn reads from a scene which node its viewer has picked, "" for none; not ok: the scene doesn't say. The places are
-// those of SceneHead in dashbaord/engine/src/scene.hpp.
+// those of SceneHead in dashboard/engine/src/scene.hpp.
 func pickedIn(b []byte) (kind, name string, ok bool) {
 	const head, spot, line, word = 200, 16, 24, 16
 	if len(b) < head {

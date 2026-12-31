@@ -14,7 +14,7 @@ import (
 	"osm/internal/recon"
 )
 
-// An event frame, as dashbaord/docs/PROTOCOL.md describes it.
+// An event frame, as dashboard/docs/PROTOCOL.md describes it.
 const (
 	opNode, opEdge, opProp, opScan, opEvidence, opEdgeType = 1, 2, 3, 4, 5, 7
 

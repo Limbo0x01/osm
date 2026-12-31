@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Mark says how things stand with an asset. The graph shows it, so the values are those of dashbaord/engine/src/scene.hpp.
+// Mark says how things stand with an asset. The graph shows it, so the values are those of dashboard/engine/src/scene.hpp.
 type Mark uint16
 
 const (

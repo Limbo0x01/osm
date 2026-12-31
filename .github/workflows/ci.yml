@@ -49,7 +49,7 @@ jobs:
         sanitize: ["", "address,undefined", "thread"]
     defaults:
       run:
-        working-directory: agent/dashbaord/engine
+        working-directory: agent/dashboard/engine
     steps:
       - uses: actions/checkout@v7
         with:

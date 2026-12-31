@@ -246,7 +246,7 @@ func (p *panel) pick(kind, name string) {
 // A node's name comes from the target: only what can be nothing but an address goes on the input line.
 var plainAddress = regexp.MustCompile(`^[A-Za-z0-9_\[][A-Za-z0-9._~:/%@+=,?&\[\]-]{0,300}$`)
 
-// jobs has the words for each of kJobs in dashbaord/engine/src/scene.hpp. quiet: the target sees nothing of it.
+// jobs has the words for each of kJobs in dashboard/engine/src/scene.hpp. quiet: the target sees nothing of it.
 var jobs = map[string]struct {
 	task  string
 	quiet bool

@@ -112,7 +112,7 @@ func TestGraphAsksForATest(t *testing.T) {
 
 // Every job in the graph's menu has its words here, and both agree on which send the target nothing. One job replaces another.
 func TestGraphJobs(t *testing.T) {
-	src, err := os.ReadFile("../../dashbaord/engine/src/scene.hpp")
+	src, err := os.ReadFile("../../dashboard/engine/src/scene.hpp")
 	if err != nil {
 		t.Fatal(err)
 	}
