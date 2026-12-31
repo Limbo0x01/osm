@@ -13,7 +13,7 @@ $('file').onchange = async () => {
   const f = $('file').files[0];
   $('file').value = '';
   if (!f) return;
-  if (f.size > 16 << 20 && !/\.xml$/i.test(f.name)) return say('that map is larger than 16 MB', true);
+  if (f.size > 16 << 20 && !/\.(xml|burp)$/i.test(f.name)) return say('that map is larger than 16 MB', true);
   say('taking in ' + f.name + ' …');
   try {
     const r = await fetch('import?name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
