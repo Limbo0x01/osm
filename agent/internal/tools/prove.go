@@ -359,9 +359,7 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 		if left != "" {
 			v.Reason += ". The page then wanted to go to " + left + ": the app may keep its login in the browser's storage, where osm can only give it a bearer token that it reads by a name with token or jwt in it"
 		}
-		if strings.Contains(page, script) {
-			v.Reason += ". It is in the page as sent, so look at what surrounds it, and at Content-Security-Policy"
-		}
+		v.Reason += reflectionHint(page, script, viewURL, body)
 	}
 	head := "NOT PROVEN: " + v.Reason
 	if v.OK {
