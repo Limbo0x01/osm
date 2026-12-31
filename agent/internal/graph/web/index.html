@@ -15,6 +15,8 @@
 #io button:hover,#io button:focus-visible,#menu a:hover,#menu a:focus-visible{background:#1e293b;border-color:#93c5fd;outline:none}
 #menu{flex-basis:100%;display:flex;flex-direction:column;gap:4px;background:#05070d;border:1px solid #475569;border-radius:4px;padding:6px}
 #menu[hidden]{display:none}#menu small{color:#cbd5e1;font-size:13px}
+#own{flex-basis:100%;background:#05070df2;border:1px solid #475569;border-radius:4px;padding:8px;max-height:60vh;overflow:auto}
+#own[hidden]{display:none}#own p{margin:0 0 6px}#own label{display:block;padding:2px 0;word-break:break-all;cursor:pointer}#own small{color:#cbd5e1}#own button{margin-top:6px}
 #said{flex-basis:100%;text-align:right;color:#cbd5e1;background:#05070dcc}#said.bad{color:#fca5a5}</style>
 <canvas id="c" role="img" aria-label="Graph of what recon found. Arrow keys move, plus and minus zoom, F shows everything, C copies the name of the node you clicked, a right click that of the node under the mouse, and opens a menu: A double click opens the node alone in a new tab. S shows only that node and what is around it, T asks osm to test it, H hides it, Delete deletes it from the graph, A shows all, Z undoes, M turns animation off or on, G changes to the look of a 16-bit game or back. Slash finds nodes by a part of their name, N goes to the next match. 1 shows only findings, 2 only live hosts, 3 only what is in scope, 4 only what is new. W colors hosts by the work done on them."></canvas>
 <div id="io">
@@ -29,6 +31,7 @@
 </div>
 <input id="file" type="file" accept=".json,.xml,.burp,application/json,text/xml" hidden aria-label="A map that another osm exported, Burp's project file, or items that Burp saved as XML">
 <div id="said" role="status"></div>
+<form id="own" hidden></form>
 <div id="eps" hidden>
 <h2 id="eph"></h2>
 <input id="q" type="search" placeholder="filter: a part of a path, a method or a status" aria-label="Filter the endpoints">

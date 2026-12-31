@@ -708,3 +708,35 @@ func TestThePageTakesInBurpsItems(t *testing.T) {
 		t.Error("pages:", pages)
 	}
 }
+
+// Burp's file in an empty graph: the user says whose hosts are the target's, and those come in with their pages.
+func TestBurpInAnEmptyGraph(t *testing.T) {
+	dir, took := t.TempDir(), ""
+	g := &Graph{dir: dir, took: func(s string) { took = s }, scope: func() (string, func(string) bool) { return "127.0.0.1", func(string) bool { return false } }}
+	item := func(u string) string {
+		return "<item><url>" + u + "</url><method>GET</method><status>200</status></item>"
+	}
+	file := "<items>" + item("https://fonts.googleapis.com/a") + item("https://fonts.googleapis.com/b") + item("https://fonts.googleapis.com/c") +
+		item("https://app.acme.test/x") + item("https://www.acme.test/y") + item("http://10.0.0.5/z") + item("https://shop.other.test/") + "</items>"
+	post := func(own string) (int, string) {
+		w := httptest.NewRecorder()
+		g.Handler().ServeHTTP(w, httptest.NewRequest("POST", "/import?name=a.xml"+own, strings.NewReader(file)))
+		return w.Code, strings.TrimSpace(w.Body.String())
+	}
+	if code, said := post(""); code != 409 || said != `[{"Name":"acme.test","Items":2},{"Name":"10.0.0.5","Items":1},{"Name":"other.test","Items":1},{"Name":"googleapis.com","Items":3}]` {
+		t.Fatal(code, said)
+	}
+	if code, _ := post("&own=../x"); code != 400 {
+		t.Error("a name that is none:", code)
+	}
+	if left, _ := os.ReadDir(dir); len(left) > 0 || took != "" {
+		t.Error("asking left something behind:", left, took)
+	}
+	if code, said := post("&own=acme.test&own=10.0.0.5"); code != 200 || !strings.Contains(said, "3 addresses on 3 hosts; 2 hosts are not in your scope") || took != "acme.test" {
+		t.Fatal(code, said, took)
+	}
+	m, err := recon.Open(dir, "acme.test")
+	if err != nil || !m.Ours("app.acme.test") || !m.Ours("10.0.0.5") || m.Known("shop.other.test") || m.Known("fonts.googleapis.com") {
+		t.Error("whose is whose:", err, m.View(2000))
+	}
+}

@@ -82,7 +82,7 @@ func (f *burpProject) ref(v field) uint64 {
 		return 0
 	}
 	p := binary.BigEndian.Uint64(f.d[v.at:])
-	if p < burpHead || p+8 > uint64(len(f.d)) {
+	if p < burpHead || p > uint64(len(f.d))-8 { // p+8 could start at 0 again
 		return 0
 	}
 	return p
