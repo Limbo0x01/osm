@@ -415,14 +415,17 @@ finding, which live hosts nobody has tested, and which are gone.
   another version. If it finds nothing in yours, or the file is larger, select the hosts in
   *Target → Site map* (or rows in *Proxy → HTTP history*) in Burp, right-click, **Save selected items**, and give that `.xml`
   to Import. From a project file also requests you deleted in Burp can come in. Of each item osm takes the method, the address
-  without the values of its parameters, the status and the type. Requests and responses are not read into the map: they hold
+  without the values of its parameters, the status and the type. An address that is too long with the names of its
+  parameters comes in by its page alone. Requests and responses are not read into the map: they hold
   your sessions. Only hosts in your scope come in with their pages. A host that is not in your scope comes in by its name alone and
   shows dark, as somebody else's: nothing works on it, and the answer names such hosts. Such a host shows as live with its
   pages, but not as tested: for the agent it is work still to do. What Burp's
   scanner reports about a host in your scope comes in too, from the project file or from the XML of *Report selected issues*:
   each kind of issue becomes an open lead on its host ("Burp reports: … Burp's word, not proven: check it"), the most severe
   first, at most 15 for a host. It is no finding until osm has proven it itself, and a line of Burp's file is no proof of
-  it. The graph does not draw leads: ask the agent what is open. What Burp rates as Information is left out.
+  it. In the graph each kind of
+  issue is one see-through orange node, "Burp reports: …", joined to the hosts it is said of; it turns solid when osm has
+  shown it, and dark when every lead about it is closed. What Burp rates as Information is left out.
   To use a Burp that is running, connect it with `/mcp`.
 
 The graph's own window has no such buttons: use the page.

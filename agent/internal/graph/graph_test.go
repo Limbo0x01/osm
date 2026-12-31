@@ -151,6 +151,53 @@ func TestFeedGivesEndpointsOfScripts(t *testing.T) {
 	}
 }
 
+// What Burp reports hangs on its hosts as one see-through node of a kind; it is no finding, and dark once nobody holds it.
+func TestFeedShowsWhatBurpReports(t *testing.T) {
+	m, err := recon.Open(t.TempDir(), "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := func(h string) bool { return strings.HasSuffix(h, "acme.test") }
+	report := `<issues><issue><type>1049088</type><host>https://app.acme.test</host><path>/a</path><severity>High</severity><confidence>Firm</confidence></issue>` +
+		`<issue><type>1049088</type><host>https://api.acme.test</host><path>/b</path><severity>High</severity><confidence>Firm</confidence></issue></issues>`
+	if _, err := m.ImportBurp(strings.NewReader(report), in); err != nil {
+		t.Fatal(err)
+	}
+	look := func() (nodes []record, hosts []string) {
+		for _, f := range (&feed{given: map[string]string{}}).frames(m) {
+			for _, r := range f.recs {
+				if f.strs[r.aType] == "security_finding" {
+					t.Error("what Burp reports is shown as a finding")
+				}
+				if r.op == opNode && f.strs[r.a] == "Burp reports: SQL injection" && f.strs[r.aType] == "vulnerability" {
+					nodes = append(nodes, r)
+				}
+				if r.op == opEdge && f.strs[r.b] == "Burp reports: SQL injection" {
+					hosts = append(hosts, f.strs[r.a])
+				}
+			}
+		}
+		return nodes, hosts
+	}
+	nodes, hosts := look()
+	if slices.Sort(hosts); len(nodes) != 1 || nodes[0].state != hypothesis || nodes[0].status != active || strings.Join(hosts, " ") != "api.acme.test app.acme.test" {
+		t.Fatalf("nodes %+v on %v", nodes, hosts)
+	}
+	if m.Marks(time.Time{}, in)["app.acme.test"]&recon.Finding != 0 {
+		t.Error("the host counts as one with a finding")
+	}
+	for _, l := range m.Leads {
+		if l.Reported() != "" {
+			if err := m.Judge(l.ID, "no", "", "the parameter is not used in a query"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if nodes, _ = look(); len(nodes) != 1 || nodes[0].status != refuted {
+		t.Errorf("every lead is closed: %+v", nodes)
+	}
+}
+
 // A host hangs on the name above it, also on one that no source gave; what isn't theirs stays refuted.
 func TestFeedFollowsNames(t *testing.T) {
 	m, err := recon.Open(t.TempDir(), "acme.test")
