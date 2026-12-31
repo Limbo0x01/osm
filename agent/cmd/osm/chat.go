@@ -95,7 +95,8 @@ var commands = []term.Item{
 	{Label: "/caido", Detail: "[connect | scope | off]  your Caido proxy: the agent reads your history there, its requests show up in it"},
 	{Label: "/mcp", Detail: "[add rea | add NAME URL|COMMAND]  MCP servers (REA, Burp, IDA, ...)"},
 	{Label: "/tools", Detail: "the programs and tools the agent can use: installed, missing, version"},
-	{Label: "/install-tools", Detail: "[all | ctf | NAME... | exploitdb [FOLDER]]  install what recon misses (all, ctf: the others in /tools; exploitdb: public exploits)"},
+	{Label: "/install-tools", Detail: "[all | NAME... | exploitdb [FOLDER]]  install what recon misses (all: the others in /tools; exploitdb: public exploits)"},
+	{Label: "/ctf-tools", Detail: "[CATEGORY...]  programs for CTFs: shows them, installs the missing"},
 	{Label: "/update-tools", Detail: "bring those programs to their newest version (in a terminal: osm -update-tools)"},
 	{Label: "/update", Detail: "install the newest version of osm (in a terminal: osm -update)"},
 	{Label: "/help", Detail: "list the commands"},
@@ -117,6 +118,7 @@ var examples = map[string]string{
 	"/tools":         "e.g. a port scan finds nothing: /tools shows if naabu and nmap are there",
 	"/update-tools":  "e.g. once a month: /update-tools",
 	"/install-tools": "e.g. /tools shows naabu missing: /install-tools",
+	"/ctf-tools":     "e.g. a CTF this weekend: /ctf-tools (only some of it: /ctf-tools pwn crypto)",
 	"/doctor":        "e.g. every job fails at once: /doctor says what is missing",
 	"/status":        "e.g. which model and scope am I on: /status",
 	"/cost":          "e.g. on a paid API after a long hunt: /cost",
@@ -843,6 +845,8 @@ func (c *chat) command(text string) bool {
 		c.showTools()
 	case "/install-tools":
 		c.installTools(false, arg)
+	case "/ctf-tools":
+		c.installTools(false, "ctf "+arg)
 	case "/update-tools":
 		c.installTools(true, "")
 	case "/update":

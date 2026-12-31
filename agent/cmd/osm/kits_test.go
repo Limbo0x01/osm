@@ -47,6 +47,20 @@ def pkt(src, dst, sp, dp, flags, seq, ack, data=b''):
 a, z = (10, 0, 0, 1), (10, 0, 0, 2)
 open('cap.pcap', 'wb').write(struct.pack('<IHHIIII', 0xa1b2c3d4, 2, 4, 0, 0, 65535, 1) + pkt(a, z, 4000, 80, 2, 1, 0) + pkt(z, a, 80, 4000, 18, 1, 2)
     + pkt(a, z, 4000, 80, 24, 2, 2, b'POST /login HTTP/1.1\r\nHost: t\r\nContent-Length: 16\r\n\r\nuser=a&pass=blue'))
+cap = open('cap.pcap', 'rb').read()
+open('broken.pcap', 'wb').write(b'\0\0\0\0' + cap[4:])
+import math, wave
+w = wave.open('tone.wav', 'wb'); w.setparams((1, 2, 8000, 0, 'NONE', '')); w.writeframes(b''.join(struct.pack('<h', int(9000 * math.sin(i / 3))) for i in range(8000))); w.close()
+s = b(b'{"admin":false}') + b'.' + b(struct.pack('>I', 1700000000))
+k = hmac.new(b'secret', b'cookie-session', hashlib.sha1).digest()
+open('cookie.txt', 'wb').write(s + b'.' + b(hmac.new(k, s, hashlib.sha1).digest()))
+open('macro.vba', 'w').write('Attribute VB_Name = "M"\nSub AutoOpen()\n  Shell "calc.exe"\nEnd Sub\n')
+boot = bytes.fromhex('31c08ed8be1a7cbaf803ac84c07403eeebf8ba0406b80020eff4') + b'booted fine\r\n\0'
+part = struct.pack('<B3sB3sII', 128, b'\1\1\0', 131, b'\5\5\5', 2048, 2048)
+open('boot.img', 'wb').write(boot.ljust(446, b'\0') + part.ljust(64, b'\0') + b'\x55\xaa' + bytes(4096 * 512))
+open('emulate.py', 'w').write("from qiling import Qiling\nql = Qiling(['./chal-arm'], '/')\nql.run()\n")
+open('script.py', 'w').write('import importlib\nfor m in "pwn Crypto z3 sympy gmpy2 hashpumpy fpylll py_ecc ecdsa requests httpx yara pefile capstone r2pipe keystone unicorn elftools scapy PIL numpy matplotlib shodan uncompyle6 lief dns dnslib segno dissect.cobaltstrike Evtx scipy librosa sklearn cv2 bson impacket brotli exrex stegano heatshrink2".split():\n    importlib.import_module(m)\nprint("all there")\n')
+open('model.py', 'w').write('import torch, transformers, safetensors, sklearn, scipy, PIL, numpy\nprint("sum", int(torch.ones(6).sum()))\n')
 try:
     from PIL import Image
     Image.effect_noise((200, 200), 60).convert('RGB').save('pic.jpg', quality=90)
@@ -55,6 +69,8 @@ except ImportError:
 P
 echo 'under the picture' > note.txt; steghide embed -q -cf pic.jpg -ef note.txt -p orange -f 2>/dev/null
 qrencode -o qr.png 'scan me' 2>/dev/null
+mkdir -p files && echo hi > files/secret.txt && PATH=$PATH:/usr/sbin:/sbin mke2fs -q -d files disk.img 512k 2>/dev/null
+convert -background white -fill black -pointsize 48 label:'HELLO THERE' text.png 2>/dev/null
 cp $(find /usr/lib/dotnet /usr/share/dotnet -name NuGet.Packaging.Core.dll 2>/dev/null | head -1) app.dll 2>/dev/null
 mkdir -p src/smali
 printf '<?xml version="1.0"?><manifest xmlns:android="http://schemas.android.com/apk/res/android" package="t.app"><application android:label="t"/></manifest>' > src/AndroidManifest.xml
@@ -70,6 +86,9 @@ var tried = map[string]string{
 	"sage": "274177 * 67280421310721", "hashcat": "5f4dcc3b5aa765d61d8327deb882cf99:password", "SecLists": "123456", "jwt_tool": "eyJhbGciOiJub25l", "dalfox": "POC",
 	"binwalk": "_file.bin.extracted/", "foremost": "png", "tshark": "pass=blue", "exiftool": "JPEG", "zsteg": "the hidden words", "stegseek": "under the picture", "steghide": "under the picture", "vol": "Banner",
 	"jadx": "open sesame", "apktool": "open sesame", "ilspycmd": "NuGet", "zbarimg": "scan me",
+	"objdump": "gets", "strace": `read(0, "bob`, "gdb-multiarch": "pc  ", "qemu-system-x86_64": "booted fine", "RsaCtfTool": "BEGIN RSA PRIVATE KEY", "crypto-attacks": "(239, 379, 5)", "ctf-python": "all there", "qltool": "hello from arm",
+	"flask-unsign": "secret", "ysoserial": "rO0AB", "PayloadsAllTheThings": "{{", "fls": "secret.txt", "testdisk": "Linux", "pcapfix": "", "pngcheck": "IHDR", "ffmpeg": "codec_name=pcm_s16le", "convert": "red.png PNG 64x64",
+	"tesseract": "HELLO", "qrencode": "", "olevba": "AutoOpen", "ctf-torch": "sum 6",
 }
 
 func TestKits(t *testing.T) {
@@ -79,6 +98,9 @@ func TestKits(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	hide, loose := hidden(home), looseTools(home, programFolders(home, known()))
 	for _, k := range kits {
+		if k.how == "" { // for the user: the sandbox has no internet
+			continue
+		}
 		want, ok := tried[k.name]
 		if !ok {
 			t.Errorf("%s: a recipe nobody tried", k.name)
@@ -92,7 +114,7 @@ func TestKits(t *testing.T) {
 			t.Parallel()
 			box := tools.Box{Dir: t.TempDir(), Home: t.TempDir(), Hide: hide, Show: shown(home, hide), Scratch: scratch(home), Env: jailEnv(home), Timeout: 2 * time.Minute}
 			box.Run(context.Background(), "bash", "-c", makeSamples)
-			for from, made := range map[string]string{"jadx": "app.apk", "apktool": "app.apk", "ilspycmd": "app.dll", "zbarimg": "qr.png", "steghide": "pic.jpg", "stegseek": "pic.jpg", "exiftool": "pic.jpg", "wasm2wat": "m.wasm", "upx": "packed-upx"} {
+			for from, made := range map[string]string{"jadx": "app.apk", "apktool": "app.apk", "ilspycmd": "app.dll", "zbarimg": "qr.png", "steghide": "pic.jpg", "stegseek": "pic.jpg", "exiftool": "pic.jpg", "wasm2wat": "m.wasm", "upx": "packed-upx", "fls": "disk.img", "tesseract": "text.png", "gdb": "chal", "objdump": "chal", "strace": "chal"} {
 				if from == k.name && !exists(filepath.Join(box.Dir, made)) {
 					t.Skip("nothing here makes a " + made)
 				}
@@ -103,6 +125,10 @@ func TestKits(t *testing.T) {
 					t.Skip("the recipe names x86-64's loader")
 				}
 				line, want = line+"; ./chal < in.txt", "bob"
+			case "pcapfix":
+				line, want = line+"; ls", "fixed_broken.pcap"
+			case "qrencode":
+				line, want = line+"; ls", "code.png"
 			case "jadx":
 				line += " | xargs cat"
 			case "apktool":

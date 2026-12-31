@@ -170,5 +170,5 @@ if [ -n "$new" ]; then
 	echo "ready, from your next terminal on: $rc now puts ~/.local/bin on your PATH. To use osm in this one, first run:"
 	echo '  export PATH="$HOME/.local/bin:$PATH"'
 else
-	echo "ready: cd into a work folder and run osm"
+	echo "ready: cd into a work folder and run osm (for CTFs, osm -ctf-tools installs the programs)"
 fi
