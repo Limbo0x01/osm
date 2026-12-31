@@ -48,6 +48,7 @@ type Screen struct {
 	mu    sync.Mutex
 	w     io.Writer
 	color bool
+	title string            // of the tab, as last set (Title)
 	pal   *strings.Replacer // the light palette once the terminal says its background is light
 	side  []string          // the side panel's lines (SetSide)
 	block []string
@@ -82,6 +83,17 @@ func (s *Screen) Open() {
 	io.WriteString(s.w, "\x1b[?1049h\x1b[H\x1b[2J")
 	if s.color {
 		io.WriteString(s.w, "\x1b]11;?\x1b\\") // what's the background? The answer comes as a key: LightBg
+		io.WriteString(s.w, "\x1b[22;0t")      // keep the tab's title, for Close
+	}
+}
+
+// Title names the terminal's tab or window. The text is cleaned: it can hold what a user pasted.
+func (s *Screen) Title(t string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t = Cut(strings.Join(strings.Fields(Clean(t)), " "), 60); s.color && t != s.title {
+		s.title = t
+		io.WriteString(s.w, "\x1b]0;"+t+"\x1b\\")
 	}
 }
 
@@ -161,6 +173,9 @@ func (s *Screen) Close() {
 	defer s.mu.Unlock()
 	var b strings.Builder
 	b.WriteString("\x1b[?1049l")
+	if s.color {
+		b.WriteString("\x1b[23;0t") // the tab's title as it was
+	}
 	for _, l := range s.hist {
 		b.WriteString(l + "\x1b[0m\n")
 	}

@@ -478,3 +478,18 @@ func TestLinkAt(t *testing.T) {
 		t.Errorf("parenthesized: %q", got)
 	}
 }
+
+func TestTitleNamesTheTabOnceAndCannotSendEscapes(t *testing.T) {
+	var b bytes.Buffer
+	s := NewScreen(&b, true)
+	s.Title("● find\nthe \x1b]52;c;AAAA\x07 bug")
+	s.Title("● find\nthe \x1b]52;c;AAAA\x07 bug")
+	if got, want := b.String(), "\x1b]0;● find the ?]52;c;AAAA? bug\x1b\\"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	b.Reset()
+	NewScreen(&b, false).Title("x") // no terminal: nothing is written
+	if b.Len() != 0 {
+		t.Errorf("got %q", b.String())
+	}
+}

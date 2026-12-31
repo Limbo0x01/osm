@@ -128,8 +128,16 @@ func (c *chat) closePanel() {
 	}
 }
 
-// publish shows an open panel how things stand. Only the key loop calls it.
+// publish shows the terminal's tab and an open panel how things stand. Only the key loop calls it.
 func (c *chat) publish(busy bool) {
+	name := "osm"
+	for _, m := range c.msgs { // a chat is called by its first request, as in /resume
+		if m.Role == "user" {
+			name = m.Content
+			break
+		}
+	}
+	c.scr.Title(map[bool]string{true: "● ", false: "○ "}[busy] + name) // the tab shows whether osm works or waits for the user
 	if c.panel == nil {
 		return
 	}
