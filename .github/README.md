@@ -45,6 +45,7 @@ keeps going, inside a sandbox that reaches only your scope.
 ## Setup
 
 You need Linux (Kali, Ubuntu, Debian, Fedora, Arch) and a model that can call tools: an API key, or a model server on your own machine.
+On a Mac, osm runs in a small Linux VM: [a few commands](MANUAL.md#on-macos).
 
 **1. Install.** `setup.sh` gets what is missing, builds osm and puts it on your `PATH`. It is safe to run again.
 

@@ -10,7 +10,14 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: test, os: ubuntu-24.04 }
+          - { name: test-arm64, os: ubuntu-24.04-arm } # what a Mac's Linux VM runs
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
       run:

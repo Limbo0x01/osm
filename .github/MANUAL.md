@@ -32,7 +32,7 @@ Everything in detail. The [README](README.md) has the short version: setup, resu
 
 ## Requirements
 
-- **Linux.** The sandbox is [bubblewrap](https://github.com/containers/bubblewrap), which is Linux-only.
+- **Linux.** The sandbox is [bubblewrap](https://github.com/containers/bubblewrap), which is Linux-only. On a Mac, osm runs in a small Linux VM: see [On macOS](#on-macos).
 - **Go 1.21 or newer** to build it; it fetches the exact version osm needs by itself. `setup.sh` installs your distribution's if there is none; if that one is older, get it from [go.dev/dl](https://go.dev/dl/).
 - **A model that can call tools**: an API key for a hosted model, or a model server on your machine (see below).
 - The tools you want the agent to use (curl, nmap, ffuf, sqlmap, nuclei, python3, …). It uses whatever is
@@ -75,6 +75,31 @@ turns that off. An update adds new playbooks and keeps your edits: your own comm
 If it needs to install a system package it must ask for your password: use `osm -update` then.
 The update also builds the graph. If `/graph` says that it isn't built, run `./setup.sh` in `osm/agent` once.
 From v0.2.42 or older, update once by hand: `git pull && ./setup.sh` in `osm/agent`.
+
+### On macOS
+
+The sandbox needs Linux, so on a Mac osm runs in a small Linux VM made with [Lima](https://lima-vm.io). The VM sees one folder of
+your Mac, `~/osm-work`, and nothing else.
+
+```sh
+brew install lima
+mkdir -p ~/osm-work
+limactl start --name=osm --cpus=4 --memory=4 --containerd=none --mount-only ~/osm-work:w template:ubuntu-24.04
+limactl shell osm        # a shell in the VM. There, once:
+git clone https://github.com/Limbo0x01/osm.git ~/osm && ~/osm/agent/setup.sh
+```
+
+After that, from the Mac: `cd ~/osm-work && limactl shell osm osm`. Everything else in this manual then works as on Linux.
+
+- **Keep `--mount-only`.** Without it Lima shares your whole home folder with the VM, read-only, and the agent's commands could read it.
+- **A model server on the Mac** (Ollama, LM Studio) is at `host.lima.internal` from the VM, for example
+  `http://host.lima.internal:11434/v1`. osm doesn't find it there by itself: in `/connect`, pick `other` and give that address.
+- **Claude Code on the Mac** can guide the osm in the VM: `claude mcp add --scope user osm -- limactl shell osm osm -mcp`.
+- **Copies** reach the Mac's clipboard in terminals that allow OSC 52 (iTerm2, kitty, WezTerm, Ghostty). In others, the last copy is in
+  `~/.osm/clipboard.txt` in the VM.
+- `limactl stop osm` stops the VM, `limactl start osm` starts it again, `limactl delete osm` removes it. Your work folder stays.
+
+This way is new. It is checked in a Lima VM on Linux, not yet on many Macs: please [open an issue](https://github.com/Limbo0x01/osm/issues) if a step fails on yours.
 
 ## Pick a model
 
@@ -854,7 +879,7 @@ It misses things, so a quiet hunt doesn't mean there is no bug. Read the evidenc
 **Can I use it on HackerOne, Bugcrowd or Intigriti programs?** Only where the program's rules allow automated tools and AI. Set the scope,
 the header and the request rate the program asks for with [`/scope` and `/rules`](#scope-and-network).
 
-**Does it run on Windows or macOS?** No. The sandbox needs Linux.
+**Does it run on Windows or macOS?** On macOS in a small Linux VM: see [On macOS](#on-macos). On Windows it is not tested; WSL 2 is Linux, so it may work there.
 
 ## How well it finds access bugs
 
