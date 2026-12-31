@@ -210,9 +210,6 @@ func TestPanelWithoutAMap(t *testing.T) {
 	}
 	r.typeKeys("/graph\r")
 	v := r.panel(t)
-	if res, err := http.Get(v.url + "graph/"); err != nil || res.StatusCode != 404 { // the scope is only this machine
-		t.Error("a graph of nothing", err)
-	}
 	v.do(map[string]any{"Run": "/graph nobody.test"}) // from the page: it stays
 	v.until("why not", v.shows("> /graph nobody.test"))
 	v.do(map[string]any{"Run": "/steps 7"})
@@ -418,6 +415,75 @@ func TestGraphOfTheScope(t *testing.T) {
 	r.exit(t)
 	if b, _ := os.ReadFile(filepath.Join(reconDir(r.opts.Home), "acme.test.json")); len(b) == 0 || strings.Contains(string(b), "shop.test") {
 		t.Errorf("the scope belongs in the picture, not in the map: %s", b)
+	}
+}
+
+// A workspace without a target: its graph is empty, takes in a colleague's map, and is that target's from then on.
+func TestEmptyGraphTakesAMap(t *testing.T) {
+	t.Setenv("DISPLAY", "") // no window
+	t.Setenv(config.WorkspaceEnv, "")
+	if _, err := exec.LookPath("osm-graph"); err != nil {
+		t.Skip("osm-graph is not in the PATH")
+	}
+	ann := t.TempDir()
+	m, err := recon.Open(ann, "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Record("recon_probe", "a.acme.test", "recon_probe", "ok", "HTTP/2 200", []recon.Fact{{To: "a.acme.test", Kind: "host"}})
+	file, err := m.Share(func(s string) string { return s })
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/workspace new one\r")
+	r.waitFor(t, "workspace one")
+	r.typeKeys("/graph\r")
+	v := r.panel(t)
+	on := func(target string) func() bool { return func() bool { return v.state.Target == target } }
+	v.until("an empty graph", on("empty graph"))
+	ask := func(method, body string) (int, string) {
+		req, _ := http.NewRequest(method, v.url+"graph/import?name=ann.json", strings.NewReader(body))
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	if code, said := ask("GET", ""); code != 200 || !strings.Contains(said, "This graph is empty") {
+		t.Error("the page doesn't say what to do:", code, said)
+	}
+	for body, want := range map[string]string{"<items></items>": "/scope first", `{"target":"x.test"}`: "no map of osm", `{"target":"test-your-pc","assets":[{"kind":"org","name":"x"}]}`: "made-up",
+		`{"target":"a\n/yolo","assets":[{"kind":"org","name":"x"}]}`: "names no target"} {
+		if code, said := ask("POST", body); code != 400 || !strings.Contains(said, want) {
+			t.Errorf("%s: %d %s", body, code, said)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(reconDir(r.opts.Home), "*.json")); len(left) > 0 {
+		t.Error("a refused file left a map:", left)
+	}
+	if code, said := ask("POST", string(file)); code != 200 || !strings.Contains(said, "imported from ann.json: 1 new assets") {
+		t.Fatal(code, said)
+	}
+	v.until("the imported map", on("acme.test"))
+	r.waitFor(t, "the scope is still only this machine")
+	if code, said := ask("GET", ""); code != 200 || said != "" {
+		t.Error("a graph with something in it calls itself empty:", said)
+	}
+	r.typeKeys("/workspace new two\r")
+	v.until("the next workspace starts empty", on("empty graph"))
+	r.typeKeys("/workspace one\r")
+	v.until("the first one remembers", on("acme.test"))
+	r.typeKeys("/scope shop.acme.test\r")
+	r.waitFor(t, "scope: shop.acme.test")
+	r.typeKeys("/graph\r")
+	r.waitFor(t, "the panel is closed")
+	r.exit(t)
+	if left, _ := filepath.Glob(filepath.Join(reconDir(r.opts.Home), "*.json")); len(left) != 1 || filepath.Base(left[0]) != "acme.test.json" {
+		t.Error("a scope inside the imported target got a map of its own:", left)
 	}
 }
 

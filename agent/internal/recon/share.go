@@ -130,19 +130,40 @@ func plain(s string, most int) string {
 
 func word(s string, most int) string { return strings.Join(strings.Fields(plain(s, most)), " ") }
 
+// shared reads a file that Share wrote, and says no to what is none.
+func shared(b []byte) (*Map, error) {
+	if len(b) > MaxShare {
+		return nil, errors.New("that file is too large for a map")
+	}
+	var o Map
+	if err := json.Unmarshal(b, &o); err != nil || len(o.Assets) == 0 {
+		return nil, errors.New("that is no map of osm: export one from the graph of another osm")
+	}
+	if len(o.Assets) > maxAssets || len(o.Steps) > maxSteps || len(o.Links) > 4*maxAssets || len(o.Leads) > maxAssets || len(o.Memory) > maxAssets || len(o.Code) > maxAssets {
+		return nil, errors.New("that map is too large to take in")
+	}
+	return &o, nil
+}
+
+// Of says whose map the file is, for one that is taken in where no target is named yet.
+func Of(b []byte) (string, error) {
+	o, err := shared(b)
+	if err != nil {
+		return "", err
+	}
+	if o.Target == "" || o.Target != word(o.Target, 100) {
+		return "", errors.New("that map names no target")
+	}
+	return o.Target, nil
+}
+
 // Import takes in a map that somebody else's osm wrote, and saves. from says who, for the notes. Nothing in the file is
 // trusted: names must be names, texts are cut and cleaned, what its writer called proven is no proof here, an asset the
 // writer named is not one the user named, and the scope stays the user's. It says what came in.
 func (m *Map) Import(b []byte, from string) (string, error) {
-	if len(b) > MaxShare {
-		return "", errors.New("that file is too large for a map")
-	}
-	var o Map
-	if err := json.Unmarshal(b, &o); err != nil || len(o.Assets) == 0 {
-		return "", errors.New("that is no map of osm: export one from the graph of another osm")
-	}
-	if len(o.Assets) > maxAssets || len(o.Steps) > maxSteps || len(o.Links) > 4*maxAssets || len(o.Leads) > maxAssets || len(o.Memory) > maxAssets || len(o.Code) > maxAssets {
-		return "", errors.New("that map is too large to take in")
+	o, err := shared(b)
+	if err != nil {
+		return "", err
 	}
 	from = cmp.Or(strings.Trim(fromRE.ReplaceAllString(plain(from, 40), "-"), "-."), "a file")
 	source := "import " + from
@@ -231,7 +252,7 @@ func (m *Map) Import(b []byte, from string) (string, error) {
 	}
 	o.Code = code
 	assetsWas, stepsWas, notesWas := len(m.Assets), len(m.Steps), len(m.Memory)
-	m.merge(&o)
+	m.merge(o)
 	said := fmt.Sprintf("imported from %s: %d new assets, %d steps and %d notes", from, len(m.Assets)-assetsWas, len(m.Steps)-stepsWas, max(0, len(m.Memory)-notesWas))
 	m.mu.Unlock()
 	return said, m.Save()

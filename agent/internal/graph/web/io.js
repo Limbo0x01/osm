@@ -23,6 +23,8 @@ $('file').onchange = async () => {
   }
 };
 
+fetch('import').then(r => r.text()).then(t => t && !$('said').textContent && say(t)).catch(() => {}); // what an empty graph is for
+
 // The endpoints of the host that is picked in the graph: asked again while the list is open, so a click on another host shows its own.
 let rows = [], host = '', timer = 0;
 const list = () => {

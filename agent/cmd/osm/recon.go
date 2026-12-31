@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"osm/internal/config"
 	"osm/internal/graph"
 	"osm/internal/recon"
 	"osm/internal/scope"
@@ -100,8 +101,8 @@ func (c *chat) investigations() []term.Item {
 	return items
 }
 
-// graph opens the panel in the browser, with the graph of a target's map in it (without a target: of the one worked on, if
-// any), or shows another map in the open panel. Asked for what is open already, it closes the panel.
+// graph opens the panel in the browser, with the graph of a target's map in it (without a target: of the one worked on, or an
+// empty one that a map can be imported into), or shows another map in the open panel. Asked for what is open already, it closes the panel.
 func (c *chat) graph(target string) {
 	if c.panel != nil && (target == "" || c.noGraph != nil && strings.EqualFold(target, c.graphOf)) {
 		c.closePanel()
@@ -126,7 +127,7 @@ func (c *chat) graph(target string) {
 		}
 	}
 	p := c.panel
-	if target != "" && !c.openGraph(target, first || p.window) && first && named { // without a map it is a panel still
+	if !c.openGraph(target, first || p.window) && first && named { // without a map it is a panel still
 		c.closePanel()
 		return
 	}
@@ -141,9 +142,18 @@ func (c *chat) graph(target string) {
 }
 
 // scopeTarget is whose map to show when nobody named one: of what the scope names, the one worked on last, else the first,
-// which gets a map. "" when the scope is only this machine.
+// which gets a map. The map that was imported into this workspace goes first, unless the scope is about something else.
+// "" when the scope is only this machine and nothing was imported.
 func (c *chat) scopeTarget() string {
 	in := recon.OfScope(c.cfg.Scope)
+	if t := c.cfg.Map; t != "" {
+		if _, err := os.Stat(recon.Path(reconDir(c.o.Home), t)); err == nil {
+			m, err := recon.Open(reconDir(c.o.Home), t)
+			if len(in) == 0 || err == nil && slices.ContainsFunc(in, func(a *recon.Asset) bool { return m.Known(a.Name) || m.Known(recon.Apex(a.Name)) }) {
+				return t
+			}
+		}
+	}
 	if len(in) == 0 {
 		return ""
 	}
@@ -170,11 +180,23 @@ func (c *chat) show(target string) {
 		}
 		target = c.scopeTarget()
 	}
-	if target == "" || c.noGraph != nil && strings.EqualFold(target, c.graphOf) {
+	if c.noGraph != nil && (target == "" || strings.EqualFold(target, c.graphOf)) {
 		return
 	}
 	c.closeGraph()
 	c.openGraph(target, c.panel.window)
+}
+
+// took: the empty graph took in target's map. It is this workspace's from now on.
+func (c *chat) took(target string) {
+	c.save(func(cfg *config.Config) { cfg.Map = target })
+	if c.panel == nil || c.noGraph == nil || c.graphOf != "" {
+		return
+	}
+	c.closeGraph()
+	if c.openGraph(target, c.panel.window) && len(recon.OfScope(c.cfg.Scope)) == 0 {
+		c.say(term.Yellow, "the scope is still only this machine: /scope names what the agent may touch")
+	}
 }
 
 // openGraph opens the graph of a target's map in the panel, and with window in one of its own.
@@ -185,7 +207,7 @@ func (c *chat) openGraph(target string, window bool) bool {
 	}
 	c.shareScope()
 	p := c.panel
-	g, err := graph.Open(reconDir(c.o.Home), target, graph.Chat{Scope: c.scopeNow, Do: c.wish, Picked: p.pick}, window)
+	g, err := graph.Open(reconDir(c.o.Home), target, graph.Chat{Scope: c.scopeNow, Do: c.wish, Picked: p.pick, Took: func(t string) { c.wish("import", "", t) }}, window)
 	if err != nil {
 		c.say(term.Red, err.Error())
 		return false
@@ -193,6 +215,10 @@ func (c *chat) openGraph(target string, window bool) bool {
 	h := g.Handler()
 	p.graph.Store(&h)
 	p.window, c.noGraph, c.graphOf = g.Window, g.Close, target
+	if target == "" {
+		c.say(term.Plain, "the graph is empty: Import, at its top right, takes in a map that another osm exported. Or name a target: /scope, or /recon")
+		return true
+	}
 	if !test && !c.steer && (c.extra.Recon == nil || c.extra.Recon == c.viewed) { // so that what the agent does from now on shows up there
 		if c.extra.OpenRecon(target) == nil {
 			c.viewed = c.extra.Recon
@@ -280,6 +306,10 @@ func leadTask(id, target string) string {
 func (c *chat) wished(k term.Key) (start bool) {
 	job, rest, _ := strings.Cut(k.Text, "\t")
 	kind, name, _ := strings.Cut(rest, "\t")
+	if job == "import" {
+		c.took(name)
+		return false
+	}
 	do, known := jobs[job]
 	if _, err := strconv.Atoi(name); job == "lead" && k.Code == term.Start && err == nil && c.noGraph != nil {
 		do.task, do.quiet, known = leadTask("%s", strings.ReplaceAll(c.graphOf, "%", "%%")), true, true // its calls are checked one by one
