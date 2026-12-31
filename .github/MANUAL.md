@@ -411,8 +411,8 @@ finding, which live hosts nobody has tested, and which are gone.
   A job that is running picks it up the next time it saves its map.
 - **Import also takes what Burp Suite saw**, so the agent goes on where you stopped in Burp. Give Import the project file
   (`.burp`, up to 2 GB in use; close the project in Burp first, so the file is whole). Its format is not public: osm reads the
-  site map and the proxy history as far as project files of 2025 and 2026 showed their layout, and says so if yours is of a
-  newer one. If it finds nothing in yours, or the file is larger, select the hosts in
+  site map and the proxy history as far as project files of 2025 and 2026 showed their layout, and says so if yours is of
+  another version. If it finds nothing in yours, or the file is larger, select the hosts in
   *Target → Site map* (or rows in *Proxy → HTTP history*) in Burp, right-click, **Save selected items**, and give that `.xml`
   to Import. From a project file also requests you deleted in Burp can come in. Of each item osm takes the method, the address
   without the values of its parameters, the status and the type. Requests and responses are not read into the map: they hold

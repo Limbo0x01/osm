@@ -194,7 +194,7 @@ func (m *Map) ImportBurpFile(b []byte, in func(string) bool) (string, error) {
 	}
 	said, err := in2.save()
 	if v := b[12:14]; v[0] != 0 || v[1] != 0xd4 {
-		said += fmt.Sprintf("; the format of this file (version %x) is newer than the ones osm was checked with, so compare it with what Burp shows", v)
+		said += fmt.Sprintf("; the format of this file (version %x) is another than the one osm was checked with, so compare it with what Burp shows", v)
 	}
 	return said, err
 }
