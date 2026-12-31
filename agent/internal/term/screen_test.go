@@ -493,3 +493,31 @@ func TestTitleNamesTheTabOnceAndCannotSendEscapes(t *testing.T) {
 		t.Errorf("got %q", b.String())
 	}
 }
+
+func TestAttentionCallsOnlyAUserWhoLeft(t *testing.T) {
+	t.Setenv("PATH", "") // no tool for the desktop: the terminal's own notification
+	var b bytes.Buffer
+	s := NewScreen(&b, true)
+	s.Attention("is done") // the terminal never said where the user looks
+	s.Focus(true)
+	s.Attention("is done")
+	if b.Len() != 0 {
+		t.Fatalf("called a user who is here: %q", b.String())
+	}
+	s.Focus(false)
+	s.Attention("is done: find\x1b]0;x\x07 it")
+	if got, want := b.String(), "\a\x1b]9;osm: is done: find?]0;x? it\x1b\\"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	b.Reset()
+	plain := NewScreen(&b, false)
+	plain.Focus(false)
+	plain.Attention("x")
+	if b.Len() != 0 {
+		t.Errorf("no terminal, and yet %q", b.String())
+	}
+	var d Decoder
+	if ks := d.Feed([]byte("a\x1b[O\x1b[Ib")); len(ks) != 4 || ks[1].Code != FocusOut || ks[2].Code != FocusIn {
+		t.Errorf("keys: %+v", ks)
+	}
+}

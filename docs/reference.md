@@ -59,7 +59,9 @@ Names from other agents work too: `/reset` `/model` `/config` `/usage` `/todos` 
 | wheel · PageUp/PageDown | scroll |
 | Ctrl+D | quit |
 
-The terminal's tab is named after the chat's first request, with `●` in front while osm works and `○` while it waits for you.
+The terminal's tab is named after the chat's first request, with a mark in front: `●` osm works, `◆` it asks you
+before it goes on, `○` it waits for your next request. When it asks or is done while you are in another window, it
+rings the terminal's bell and sends a desktop notification (`notify-send`, or the terminal's own over SSH).
 
 ## Where things live
 

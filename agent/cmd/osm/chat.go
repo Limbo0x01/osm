@@ -384,6 +384,10 @@ func (c *chat) read(in io.Reader, done <-chan struct{}) {
 				c.scr.Light()
 				continue
 			}
+			if k.Code == term.FocusIn || k.Code == term.FocusOut {
+				c.scr.Focus(k.Code == term.FocusIn)
+				continue
+			}
 			select {
 			case c.keys <- k:
 			case <-done:
@@ -1661,6 +1665,7 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 		select {
 		case c.answer = <-c.asks:
 			c.askAt = time.Now()
+			c.scr.Attention("asks you before it goes on: " + c.name())
 			draw()
 		case k, ok := <-keys:
 			switch {
@@ -2279,6 +2284,7 @@ func (c *chat) job(msg string) {
 		c.queued = false
 	}
 	c.endReply() // a stopped reply's last partial line
+	c.scr.Attention("is done: " + c.name())
 	c.mu.Lock()
 	c.say(term.Dim, fmt.Sprintf("done in %.1fs · %d step%s", time.Since(t0).Seconds(), c.step, map[bool]string{true: "s"}[c.step != 1]))
 	c.mu.Unlock()

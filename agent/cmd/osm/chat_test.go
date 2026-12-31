@@ -2360,3 +2360,40 @@ func TestClickOpensALink(t *testing.T) {
 		t.Fatalf("click: opened %q, notice %q", opened, c.notice)
 	}
 }
+
+// The tab's title says what the chat is about and how it stands, and a user who left the window is called.
+func TestTheTabShowsTheChatAndCallsAUserWhoLeft(t *testing.T) {
+	if !tools.JailWorks() {
+		t.Skip("bubblewrap not usable here")
+	}
+	t.Setenv("SSH_CONNECTION", "test") // no notification on the desktop of whoever runs the tests
+	r := newChat(t, "", reply("", "echo 1 > one.txt"), reply("made-it", ""), reply("second-answer", ""))
+	r.opts.Color = true
+	r.start()
+	raw := func(s string) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); !strings.Contains(r.out.String(), s); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("never wrote %q", s)
+			}
+		}
+	}
+	raw("\x1b]0;○ osm\x1b\\")
+	r.typeKeys("/mode ask\r")
+	r.waitFor(t, "mode: ask")
+	r.typeKeys("\x1b[O", "make a file\r") // the user leaves the window: no key, nothing typed
+	raw("\x1b]0;◆ make a file\x1b\\")     // the first request names the chat while it is still worked on
+	raw("\a\x1b]9;osm: asks you before it goes on: make a file\x1b\\")
+	r.typeKeys("y")
+	raw("\x1b]0;● make a file\x1b\\")
+	raw("\a\x1b]9;osm: is done: make a file\x1b\\")
+	raw("\x1b]0;○ make a file\x1b\\")
+	n := strings.Count(r.out.String(), "\a")
+	r.typeKeys("\x1b[I", "again\r") // back at the window: no call
+	r.waitFor(t, "second-answer")
+	raw("\x1b]0;○ make a file\x1b\\")
+	r.exit(t)
+	if got := strings.Count(r.out.String(), "\a"); got != n {
+		t.Errorf("%d calls for a user who looks at osm", got-n)
+	}
+}

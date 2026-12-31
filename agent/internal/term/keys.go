@@ -38,6 +38,8 @@ const (
 	CtrlV   // paste the clipboard into the input line
 	MsgUp   // Alt+Up or Ctrl+Up: to your previous message
 	MsgDn   // Alt+Down or Ctrl+Down: to your next message
+	FocusIn // the terminal's window got the focus, FocusOut: it lost it (mode 1004)
+	FocusOut
 	LightBg // the terminal answered Open's query: its background is light (Screen.Light)
 	Paste
 	Newline  // Alt+Enter: a line break inside the input
@@ -231,6 +233,10 @@ func csi(params string, final byte) Key {
 		return Key{Code: Right}
 	case 'D':
 		return Key{Code: Left}
+	case 'I':
+		return Key{Code: FocusIn}
+	case 'O':
+		return Key{Code: FocusOut}
 	case 'H':
 		return Key{Code: Home}
 	case 'F':

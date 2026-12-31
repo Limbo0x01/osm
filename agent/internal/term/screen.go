@@ -49,6 +49,7 @@ type Screen struct {
 	w     io.Writer
 	color bool
 	title string            // of the tab, as last set (Title)
+	away  bool              // the terminal said that the user looks elsewhere (Focus)
 	pal   *strings.Replacer // the light palette once the terminal says its background is light
 	side  []string          // the side panel's lines (SetSide)
 	block []string
@@ -83,7 +84,6 @@ func (s *Screen) Open() {
 	io.WriteString(s.w, "\x1b[?1049h\x1b[H\x1b[2J")
 	if s.color {
 		io.WriteString(s.w, "\x1b]11;?\x1b\\") // what's the background? The answer comes as a key: LightBg
-		io.WriteString(s.w, "\x1b[22;0t")      // keep the tab's title, for Close
 	}
 }
 
@@ -152,6 +152,32 @@ func (s *Screen) Shot(last Shot) (Shot, bool) {
 	return now, true
 }
 
+// Focus notes what the terminal reports: the user came to its window or left it.
+func (s *Screen) Focus(in bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.away = !in
+}
+
+// Attention calls a user who looks elsewhere: the bell, which marks the tab or the window, and a notification on
+// the desktop. Nothing when they look at osm, or when the terminal never said where they look.
+func (s *Screen) Attention(text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.color || !s.away {
+		return
+	}
+	text = Cut(strings.Join(strings.Fields(Clean(text)), " "), 120)
+	io.WriteString(s.w, "\a")
+	if tool, err := exec.LookPath("notify-send"); err == nil && os.Getenv("SSH_CONNECTION") == "" {
+		if cmd := exec.Command(tool, "-a", "osm", "--", "osm", text); cmd.Start() == nil {
+			go cmd.Wait()
+		}
+		return
+	}
+	io.WriteString(s.w, "\x1b]9;osm: "+text+"\x1b\\") // far away or no such tool: the terminal's own notification, where it has one
+}
+
 // Light switches to the light palette and redraws; lines printed before change too, as they are written out.
 func (s *Screen) Light() {
 	s.mu.Lock()
@@ -173,9 +199,6 @@ func (s *Screen) Close() {
 	defer s.mu.Unlock()
 	var b strings.Builder
 	b.WriteString("\x1b[?1049l")
-	if s.color {
-		b.WriteString("\x1b[23;0t") // the tab's title as it was
-	}
 	for _, l := range s.hist {
 		b.WriteString(l + "\x1b[0m\n")
 	}

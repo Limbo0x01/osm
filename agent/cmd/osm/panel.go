@@ -128,16 +128,25 @@ func (c *chat) closePanel() {
 	}
 }
 
-// publish shows the terminal's tab and an open panel how things stand. Only the key loop calls it.
-func (c *chat) publish(busy bool) {
-	name := "osm"
-	for _, m := range c.msgs { // a chat is called by its first request, as in /resume
+// name: a chat is called by its first request, as in /resume; "osm" before there is one.
+func (c *chat) name() string {
+	for _, m := range c.msgs {
 		if m.Role == "user" {
-			name = m.Content
-			break
+			return m.Content
 		}
 	}
-	c.scr.Title(map[bool]string{true: "● ", false: "○ "}[busy] + name) // the tab shows whether osm works or waits for the user
+	return cmp.Or(c.again.msg, "osm") // the first request is in c.msgs only once it is answered
+}
+
+// publish shows the terminal's tab and an open panel how things stand. Only the key loop calls it.
+func (c *chat) publish(busy bool) {
+	mark := "○ " // the tab shows whether osm works, asks or waits for the next request
+	if c.answer != nil {
+		mark = "◆ "
+	} else if busy {
+		mark = "● "
+	}
+	c.scr.Title(mark + c.name())
 	if c.panel == nil {
 		return
 	}
@@ -239,7 +248,9 @@ func (p *panel) do(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 	case a.Keys != "":
 		var d term.Decoder
-		ks = slices.DeleteFunc(d.Feed([]byte(a.Keys)), func(k term.Key) bool { return k.Code == term.LightBg })
+		ks = slices.DeleteFunc(d.Feed([]byte(a.Keys)), func(k term.Key) bool {
+			return k.Code == term.LightBg || k.Code == term.FocusIn || k.Code == term.FocusOut
+		})
 	case strings.HasPrefix(a.Run, "/") && !strings.ContainsFunc(a.Run, unicode.IsControl):
 		ks = []term.Key{{Code: term.Run, Text: a.Run}}
 	case a.Put != "" && !strings.ContainsFunc(a.Put, unicode.IsControl):
