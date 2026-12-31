@@ -753,6 +753,64 @@ func (r *reader) sinks() {
 			r.goes(m[0], m[1], a[0])
 		}
 	}
+	r.proto()
+}
+
+var (
+	// Deep merge/extend helpers: a __proto__ or constructor.prototype key in a chosen source walks into Object.prototype.
+	mergeRE      = regexp.MustCompile(`(?:\b_|\blodash|\bdeepmerge|\bmergeDeep|\bdeepExtend|\bassignDeep|\bdeepAssign)\s*\.\s*(merge|mergeWith|defaultsDeep|extend|assign)\s*\(|\b(deepmerge|mergeDeep|deepExtend|assignDeep|deepAssign|defaultsDeep)\s*\(|(?:^|[^\w$.])(merge|extend)\s*\(`)
+	extendRE     = regexp.MustCompile(`(?:\$|jQuery)\s*\.\s*extend\s*\(`)
+	setRE2       = regexp.MustCompile(`(?:\b_|\blodash)\s*\.\s*(set|setWith)\s*\(|\b(setWith)\s*\(`)
+	assignRE     = regexp.MustCompile(`\bObject\s*\.\s*assign\s*\(`)
+	bracketRE    = regexp.MustCompile(`\[([^\[\]]{1,120})\]\s*(?:\[[^\[\]]{1,120}\]\s*)?\+?=[^=>]`)
+	protoGuardRE = regexp.MustCompile(`["'\x60]__proto__["'\x60]|["'\x60]constructor["'\x60]\s*\)?\s*(?:===|!==|==|!=|\.includes|\.indexOf)|delete\s+[\w$.]+\[?["'\x60]?__proto__`)
+)
+
+// proto: chosen data deep-merged, path-set, or used as a key, where a __proto__ key can pollute every object.
+func (r *reader) proto() {
+	guarded := func(pos int) bool {
+		return protoGuardRE.MatchString(r.code[max(0, pos-500):pos])
+	}
+	lead := func(pos int, from, how string) {
+		if from != "" && !guarded(pos) {
+			r.add("sink", pos, from+" is "+how+": a __proto__ or constructor.prototype key can pollute Object.prototype for every object (prototype pollution)")
+		}
+	}
+	// sources are the arguments after the target; for $.extend(true, target, source) only the deep form counts.
+	for _, m := range mergeRE.FindAllStringIndex(r.code, -1) {
+		a := args(r.code, m[1]-1)
+		for _, src := range a[min(1, len(a)):] {
+			lead(m[0], r.chosen(src, m[1]), "deep-merged")
+		}
+	}
+	for _, m := range extendRE.FindAllStringIndex(r.code, -1) {
+		a := args(r.code, m[1]-1)
+		if len(a) > 2 && strings.TrimSpace(a[0]) == "true" {
+			for _, src := range a[2:] {
+				lead(m[0], r.chosen(src, m[1]), "deep-merged with $.extend(true, …)")
+			}
+		}
+	}
+	for _, m := range setRE2.FindAllStringIndex(r.code, -1) {
+		if a := args(r.code, m[1]-1); len(a) > 1 {
+			lead(m[0], r.chosen(a[1], m[1]), "used as the path of a set")
+		}
+	}
+	for _, m := range assignRE.FindAllStringIndex(r.code, -1) {
+		a := args(r.code, m[1]-1)
+		for _, src := range a[min(1, len(a)):] {
+			if strings.Contains(src, "JSON.parse(") {
+				lead(m[0], r.chosen(src, m[1]), "parsed and Object.assign-ed")
+			}
+		}
+	}
+	for _, m := range bracketRE.FindAllStringSubmatchIndex(r.code, -1) {
+		key := r.code[m[2]:m[3]]
+		if strings.ContainsAny(key, "\"'`") && !strings.Contains(key, "+") && !strings.Contains(key, "${") {
+			continue // a fixed key: obj["x"] = …
+		}
+		lead(m[0], r.chosen(key, m[0]), "used as an object key") // at the bracket: follow() reads cfg[k] = as destructuring k
+	}
 }
 
 // goes: a page that opens an address somebody else chose. Only its start decides which site that is.

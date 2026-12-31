@@ -240,3 +240,31 @@ func TestLinesOfBuiltCode(t *testing.T) {
 	}
 	t.Error("no sink")
 }
+
+func TestPrototypePollution(t *testing.T) {
+	for name, c := range map[string]struct {
+		code string
+		want bool
+	}{
+		"lodash merge of parsed hash": {`const o = JSON.parse(decodeURIComponent(location.hash.slice(1))); _.merge({}, defaults, o);`, true},
+		"deepmerge of a parameter":    {`const p = new URLSearchParams(location.search); deepmerge(cfg, JSON.parse(p.get("cfg")));`, true},
+		"jquery deep extend":          {`$.extend(true, {}, JSON.parse(location.hash.slice(1)));`, true},
+		"jquery shallow extend":       {`$.extend({}, JSON.parse(location.hash.slice(1)));`, false},
+		"bare merge":                  {`merge(cfg, JSON.parse(new URLSearchParams(location.search).get("x")));`, true},
+		"set with a chosen path":      {`const k = new URLSearchParams(location.search).get("k"); _.set(cfg, k, 1);`, true},
+		"setWith a chosen path":       {`setWith(cfg, location.hash.slice(1), 1, Object);`, true},
+		"object assign parsed":        {`Object.assign(cfg, JSON.parse(location.hash.slice(1)));`, true},
+		"object assign fixed":         {`Object.assign(cfg, {theme: "dark"});`, false},
+		"json parse alone":            {`const o = JSON.parse(location.hash.slice(1)); show(o.name);`, false},
+		"merge of constants":          {`_.merge({}, {a: 1}, {b: 2});`, false},
+		"bracket key chosen":          {`const k = new URLSearchParams(location.search).get("k"); cfg[k] = 1;`, true},
+		"bracket key fixed":           {`cfg["theme"] = location.hash;`, false},
+		"guarded merge":               {`const o = JSON.parse(location.hash.slice(1)); if ("__proto__" in o) throw 0; _.merge({}, o);`, false},
+		"message merged":              {`window.addEventListener("message", (ev) => { _.merge(cfg, ev.data); });`, true},
+	} {
+		got := strings.Join(texts("sink", Read("acme.test.js", c.code)), "\n")
+		if has := strings.Contains(got, "prototype pollution"); has != c.want {
+			t.Errorf("%s: pollution lead %v, want %v:\n%s", name, has, c.want, got)
+		}
+	}
+}
