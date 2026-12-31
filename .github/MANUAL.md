@@ -97,6 +97,8 @@ After that, from the Mac: `cd ~/osm-work && limactl shell osm osm`. Everything e
 - **Claude Code on the Mac** can guide the osm in the VM: `claude mcp add --scope user osm -- limactl shell osm osm -mcp`.
 - **Copies** reach the Mac's clipboard in terminals that allow OSC 52 (iTerm2, kitty, WezTerm, Ghostty). In others, the last copy is in
   `~/.osm/clipboard.txt` in the VM.
+- **Programs built for Intel**, as most CTF binaries are, don't run in the VM of an Apple Silicon Mac by themselves. Add `--rosetta` to
+  `limactl start`, or install `qemu-user` in the VM.
 - `limactl stop osm` stops the VM, `limactl start osm` starts it again, `limactl delete osm` removes it. Your work folder stays.
 
 This way is new. It is checked in a Lima VM on Linux, not yet on many Macs: please [open an issue](https://github.com/Limbo0x01/osm/issues) if a step fails on yours.
