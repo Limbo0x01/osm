@@ -353,9 +353,7 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 		v.Reason = "the browser ended up at " + where + ": a redirect, or a login that isn't accepted"
 	default:
 		v.Reason = "the page loaded in a browser and the script didn't run" + refused + ". osm doesn't click: one that needs a click is a lead for the user to check by hand"
-		if p := strings.ToLower(viewURL + body); strings.Contains(p, "<script") || strings.Contains(p, "%3cscript") {
-			v.Reason += ". A <script> that another script puts into the page never runs: try <img src=x onerror={{osm}}>"
-		}
+		v.Reason += xssHint(viewURL, body, page)
 		if left != "" {
 			v.Reason += ". The page then wanted to go to " + left + ": the app may keep its login in the browser's storage, where osm can only give it a bearer token that it reads by a name with token or jwt in it"
 		}
@@ -374,6 +372,23 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 		}
 	}
 	return Result{Out: t.maskLogins(head + "\n\n" + strings.TrimSpace(text)), Input: in, Ran: true, Took: time.Since(start), Verdict: &v}
+}
+
+// xssHint suggests the next payload shape from where the last one landed. A script another script
+// puts into the page (innerHTML, document.write of a JSON string) never runs as a <script>: it needs
+// an event handler, or to break out of the script/JSON context it was reflected into first.
+func xssHint(viewURL, body, page string) string {
+	p := strings.ToLower(viewURL + body)
+	page = strings.ToLower(page)
+	switch {
+	case strings.Contains(page, "document.write") || strings.Contains(page, "json.stringify"):
+		return ". The value reaches the page through a script (document.write/JSON), so a plain <script> stays trapped in that context: " +
+			"break out of it with </script><script>{{osm}}</script> or </script><svg onload={{osm}}>, and if it lands inside a quoted string try '\";{{osm}};//"
+	case strings.Contains(p, "<script") || strings.Contains(p, "%3cscript"):
+		return ". A <script> that another script puts into the page never runs: try <img src=x onerror={{osm}}>, " +
+			"and if the value is reflected inside a script or JSON string, break out first with </script><script>{{osm}}</script>"
+	}
+	return ""
 }
 
 func origin(rawURL string) string {

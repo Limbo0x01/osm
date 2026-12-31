@@ -22,6 +22,24 @@ func needBrowser(t *testing.T) {
 	}
 }
 
+func TestXSSHint(t *testing.T) {
+	// Reflected through document.write of a JSON string on an invented target: the hint must
+	// offer context-breaking payloads, not only an event handler.
+	hint := xssHint("https://acme.test/search?q2=<script>{{osm}}</script>", "",
+		"<script>document.write(JSON.stringify({query:q2}))</script>")
+	for _, want := range []string{"</script><script>{{osm}}</script>", "</script><svg onload={{osm}}>", "'\";{{osm}};//"} {
+		if !strings.Contains(hint, want) {
+			t.Errorf("hint %q missing %q", hint, want)
+		}
+	}
+	if hint := xssHint("https://acme.test/?q=<script>{{osm}}</script>", "", "<p>hi</p>"); !strings.Contains(hint, "onerror={{osm}}") {
+		t.Errorf("script hint = %q", hint)
+	}
+	if hint := xssHint("https://acme.test/?q={{osm}}", "", "<p>hi</p>"); hint != "" {
+		t.Errorf("plain hint = %q, want empty", hint)
+	}
+}
+
 func TestProveXSS(t *testing.T) {
 	t.Parallel()
 	needBrowser(t)
