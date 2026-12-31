@@ -50,6 +50,14 @@ func bare(text string) string {
 	return strings.Join(out, " ")
 }
 
+// reduce leaves of a step what may travel in a file: a lookup in public sources whole, of anything else only its
+// addresses and the status. What a request sent and what came back hold cookies and logins.
+func (s *Step) reduce() {
+	if !strings.HasPrefix(s.Tool, "recon_") {
+		s.Input, s.Out = bare(s.Input+"\n"+s.Out), codeRE.FindString(s.Out)+downRE.FindString(s.Out)
+	}
+}
+
 // Share is the map as a file for another osm. What a request sent and what came back stay here, cookies and logins are in
 // there: of such a step only its addresses and the status go along. mask runs over every other text and takes out secrets.
 func (m *Map) Share(mask func(string) string) ([]byte, error) {
@@ -70,11 +78,8 @@ func (m *Map) Share(mask func(string) string) ([]byte, error) {
 	}
 	for i := range o.Steps {
 		s := &o.Steps[i]
-		if strings.HasPrefix(s.Tool, "recon_") { // lookups in public sources, and which hosts answer
-			s.Input, s.Out = mask(s.Input), mask(s.Out)
-			continue
-		}
-		s.Input, s.Out = mask(bare(s.Input+"\n"+s.Out)), codeRE.FindString(s.Out)+downRE.FindString(s.Out)
+		s.reduce()
+		s.Input, s.Out = mask(s.Input), mask(s.Out)
 	}
 	for _, a := range o.Assets {
 		a.Why = mask(a.Why)
@@ -160,7 +165,11 @@ func (m *Map) Import(b []byte, from string) (string, error) {
 		for i := range a.Notes {
 			a.Notes[i] = word(a.Notes[i], 300)
 		}
-		a.Notes = a.Notes[:min(len(a.Notes), 12)]
+		a.Notes = a.Notes[:min(len(a.Notes), 11)]
+		if mine := m.idx[a.Name]; mine != nil && mine.Own != a.Own { // whose it is stays the user's call: theirs is a note
+			a.Notes = append(a.Notes, word(source+" says whose: "+a.Own+". "+a.Why, 300))
+			a.Own, a.Why = mine.Own, mine.Why
+		}
 		a.Sources = []string{source}
 		known[a.Name] = true
 		assets = append(assets, a)
@@ -173,6 +182,7 @@ func (m *Map) Import(b []byte, from string) (string, error) {
 	o.Steps = slices.DeleteFunc(o.Steps, func(s Step) bool { return !stepTool.MatchString(s.Tool) })
 	for i := range o.Steps {
 		s := &o.Steps[i]
+		s.reduce() // as Share wrote it; a file made by hand gets no more in
 		s.Input, s.Out, s.Status = plain(s.Input, 2000), plain(s.Out, maxOut), word(s.Status, 10)
 	}
 	o.Leads = slices.DeleteFunc(o.Leads, func(l *Lead) bool {
@@ -182,6 +192,9 @@ func (m *Map) Import(b []byte, from string) (string, error) {
 		l.About, l.Why, l.Result, l.Proof = word(l.About, 200), word(l.Why, 500), word(l.Result, 500), word(l.Proof, 500)
 		l.By, l.Score = source, max(0, min(100, l.Score))
 	}
+	o.Leads = slices.DeleteFunc(o.Leads, func(l *Lead) bool { // a lead of the user's is closed by the user's own work only
+		return slices.ContainsFunc(m.Leads, func(x *Lead) bool { return x.Do == l.Do && x.About == l.About })
+	})
 	oldest := map[string]time.Time{} // of the user's own conclusions: theirs come first when only three are kept
 	for _, n := range m.Memory {
 		if t, ok := oldest[n.About]; !n.Proven && (!ok || n.Time.Before(t)) {
