@@ -456,11 +456,18 @@ func TestEmptyGraphTakesAMap(t *testing.T) {
 	if code, said := ask("GET", ""); code != 200 || !strings.Contains(said, "This graph is empty") {
 		t.Error("the page doesn't say what to do:", code, said)
 	}
-	for body, want := range map[string]string{"<items></items>": "/scope first", `{"target":"x.test"}`: "no map of osm", `{"target":"test-your-pc","assets":[{"kind":"org","name":"x"}]}`: "made-up",
+	for body, want := range map[string]string{"<items></items>": "no items", `{"target":"x.test"}`: "no map of osm", `{"target":"test-your-pc","assets":[{"kind":"org","name":"x"}]}`: "made-up",
 		`{"target":"a\n/yolo","assets":[{"kind":"org","name":"x"}]}`: "names no target"} {
 		if code, said := ask("POST", body); code != 400 || !strings.Contains(said, want) {
 			t.Errorf("%s: %d %s", body, code, said)
 		}
+	}
+	burp, err := os.ReadFile("../../internal/recon/testdata/acme.burp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, said := ask("POST", string(burp)); code != 409 || !strings.Contains(said, `{"Name":"acme.test","Items":`) {
+		t.Error("whose hosts are in Burp's file:", code, said)
 	}
 	if left, _ := filepath.Glob(filepath.Join(reconDir(r.opts.Home), "*.json")); len(left) > 0 {
 		t.Error("a refused file left a map:", left)

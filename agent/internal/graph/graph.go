@@ -6,6 +6,7 @@ package graph
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"embed"
@@ -25,6 +26,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -524,7 +526,7 @@ func (g *Graph) Handler() http.Handler {
 	mux.HandleFunc("POST /import", g.takeIn)
 	mux.HandleFunc("GET /import", func(w http.ResponseWriter, r *http.Request) { // what the page says about it when it opens
 		if g.dir != "" && g.target == "" {
-			fmt.Fprint(w, "This graph is empty. Import takes in a map that another osm exported (.json). Or name a target: /scope, or /recon.")
+			fmt.Fprint(w, "This graph is empty. Import takes in a map that another osm exported (.json), or what Burp saw (.burp, .xml). Or name a target: /scope, or /recon.")
 		}
 	})
 	return mux
@@ -610,7 +612,7 @@ func (g *Graph) takeIn(w http.ResponseWriter, r *http.Request) {
 	}
 	first, _ := body.Peek(72)
 	if g.target == "" {
-		g.takeFirst(w, body, first, r.URL.Query().Get("name"))
+		g.takeFirst(w, body, first, r.URL.Query())
 		return
 	}
 	m, err := recon.Open(g.dir, g.target)
@@ -619,30 +621,10 @@ func (g *Graph) takeIn(w http.ResponseWriter, r *http.Request) {
 		_, in = g.scope()
 	}
 	var said string
-	switch used, project := recon.BurpUsed(first); {
+	switch {
 	case err != nil:
-	case project && used > maxBurp:
-		err = errors.New("that project file is too large: in Burp, select the items, right-click, \"Save selected items\", and import that file")
-	case project: // Burp's project file: its places are read here and there, so it goes to a file of its own for that long
-		var f *os.File
-		if f, err = os.CreateTemp(g.dir, "burp-*"); err != nil {
-			break
-		}
-		os.Remove(f.Name()) // it holds sessions: gone with the last reader, whatever happens
-		var b []byte
-		if _, err = io.CopyN(f, body, used); err == nil {
-			b, err = syscall.Mmap(int(f.Fd()), 0, int(used), syscall.PROT_READ, syscall.MAP_PRIVATE)
-		}
-		f.Close()
-		if err != nil {
-			err = errors.New("that project file breaks off")
-			break
-		}
-		said, err = m.ImportBurpFile(b, in)
-		syscall.Munmap(b)
-		io.Copy(io.Discard, io.LimitReader(body, maxBurp)) // the zeros after it: a browser that still sends takes no answer
-	case bytes.HasPrefix(bytes.TrimSpace(first), []byte("<")): // Burp's XML: read item by item, such a file has every response in it
-		said, err = m.ImportBurp(io.LimitReader(body, maxBurp), in)
+	case isBurp(first):
+		said, err = g.takeBurp(m, body, first, in)
 	default:
 		var b []byte
 		if b, err = io.ReadAll(io.LimitReader(body, recon.MaxShare+1)); err == nil {
@@ -656,28 +638,123 @@ func (g *Graph) takeIn(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, said)
 }
 
-// takeFirst takes a map into the empty graph: it becomes the map of the target that the file is about.
-func (g *Graph) takeFirst(w http.ResponseWriter, body io.Reader, first []byte, name string) {
+func isBurp(first []byte) bool {
+	_, project := recon.BurpUsed(first)
+	return project || bytes.HasPrefix(bytes.TrimSpace(first), []byte("<"))
+}
+
+// takeBurp adds Burp's project file, or items that Burp saved as XML, to m. in: the hosts that come in with their addresses.
+func (g *Graph) takeBurp(m *recon.Map, body io.Reader, first []byte, in func(string) bool) (string, error) {
+	used, project := recon.BurpUsed(first)
+	if !project { // XML: read item by item, such a file has every response in it
+		return m.ImportBurp(io.LimitReader(body, maxBurp), in)
+	}
+	if used > maxBurp {
+		return "", errors.New("that project file is too large: in Burp, select the items, right-click, \"Save selected items\", and import that file")
+	}
+	f, err := os.CreateTemp(g.dir, "burp-*") // its places are read here and there, so it goes to a file of its own for that long
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	os.Remove(f.Name()) // it holds sessions: gone with the last reader, whatever happens
+	var b []byte
+	if _, err = io.CopyN(f, body, used); err == nil {
+		b, err = syscall.Mmap(int(f.Fd()), 0, int(used), syscall.PROT_READ, syscall.MAP_PRIVATE)
+	}
+	if err != nil {
+		return "", errors.New("that project file breaks off")
+	}
+	defer syscall.Munmap(b)
+	said, err := m.ImportBurpFile(b, in)
+	io.Copy(io.Discard, io.LimitReader(body, maxBurp)) // the zeros after it: a browser that still sends takes no answer
+	return said, err
+}
+
+// zone is what the user is asked about for a host of Burp's: its domain, or the address itself.
+func zone(host string) string {
+	if _, kind := recon.Normal(host); kind == "host" {
+		return recon.Apex(host)
+	}
+	return host
+}
+
+type seenZone struct {
+	Name  string
+	Items int
+}
+
+// zones lists whose hosts a file of Burp holds, the most seen first and what everybody uses last.
+func (g *Graph) zones(body io.Reader, first []byte) ([]seenZone, error) {
+	dir, err := os.MkdirTemp(g.dir, "burp-*") // for a map nobody keeps
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	m, err := recon.Open(dir, "burp")
+	if err != nil {
+		return nil, err
+	}
+	n := map[string]int{}
+	if _, err := g.takeBurp(m, body, first, func(host string) bool { n[zone(host)]++; return false }); err != nil {
+		return nil, err
+	}
+	var out []seenZone
+	for name, items := range n {
+		out = append(out, seenZone{name, items})
+	}
+	if len(out) == 0 {
+		return nil, errors.New("that file names no host with a domain or an address")
+	}
+	slices.SortFunc(out, func(a, b seenZone) int {
+		if x, y := recon.Provider(a.Name), recon.Provider(b.Name); x != y {
+			return map[bool]int{true: 1, false: -1}[x]
+		}
+		return cmp.Or(b.Items-a.Items, strings.Compare(a.Name, b.Name))
+	})
+	return out[:min(len(out), 100)], nil
+}
+
+// takeFirst takes a file into the empty graph. A map becomes the map of the target it is about. A file of Burp doesn't say
+// whose hosts are the target's: the answer is a list (409), and the page sends the file again with what the user chose (own).
+func (g *Graph) takeFirst(w http.ResponseWriter, body io.Reader, first []byte, q url.Values) {
 	var target, said string
+	var b []byte
+	var m *recon.Map
 	var err error
-	if _, project := recon.BurpUsed(first); project || bytes.HasPrefix(bytes.TrimSpace(first), []byte("<")) {
-		err = errors.New("a file of Burp doesn't say whose hosts are the target's: name them with /scope first, then import it")
-	} else {
-		var b []byte
-		var m *recon.Map
+	own, burp := q["own"], isBurp(first)
+	switch {
+	case burp && len(own) == 0:
+		var zs []seenZone
+		if zs, err = g.zones(body, first); err == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(zs)
+			return
+		}
+	case burp:
+		target = own[0]
+		if slices.ContainsFunc(own, func(o string) bool { n, kind := recon.Normal(o); return n != o || kind != "domain" && kind != "ip" }) {
+			err = errors.New("own: domains and addresses")
+		}
+	default:
 		if b, err = io.ReadAll(io.LimitReader(body, recon.MaxShare+1)); err == nil {
 			target, err = recon.Of(b)
 		}
 		if err == nil && strings.EqualFold(target, Test) {
 			err = errors.New("that is the name of the made-up graph")
 		}
-		if err == nil {
-			m, err = recon.Open(g.dir, target)
+	}
+	if err == nil {
+		m, err = recon.Open(g.dir, target)
+	}
+	if err == nil && burp {
+		for _, o := range own {
+			m.Mine(o)
 		}
-		if err == nil {
-			target = m.Target
-			said, err = m.Import(b, name)
-		}
+		said, err = g.takeBurp(m, body, first, func(host string) bool { return slices.Contains(own, zone(host)) })
+	} else if err == nil {
+		said, err = m.Import(b, q.Get("name"))
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -685,7 +762,7 @@ func (g *Graph) takeFirst(w http.ResponseWriter, body io.Reader, first []byte, n
 	}
 	fmt.Fprintln(w, said)
 	if g.took != nil {
-		g.took(target)
+		g.took(m.Target)
 	}
 }
 

@@ -14,13 +14,40 @@ $('file').onchange = async () => {
   $('file').value = '';
   if (!f) return;
   if (f.size > 16 << 20 && !/\.(xml|burp)$/i.test(f.name)) return say('that map is larger than 16 MB', true);
+  send(f, '');
+};
+const send = async (f, own) => {
+  $('own').hidden = true;
   say('taking in ' + f.name + ' …');
   try {
-    const r = await fetch('import?name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
+    const r = await fetch('import?name=' + encodeURIComponent(f.name) + own, { method: 'POST', body: f });
+    if (r.status === 409) return ask(f, await r.json());
     say((await r.text()).trim(), !r.ok);
   } catch (e) {
     say('osm did not answer: is it still running?', true);
   }
+};
+// A file of Burp in an empty graph: only the user knows which of the domains in it are the target's.
+const ask = (f, zones) => {
+  const add = (tag, text, to = $('own')) => { const e = document.createElement(tag); e.textContent = text; to.append(e); return e; };
+  say('');
+  $('own').replaceChildren();
+  add('p', 'Which of these are your target\'s? They come in with their pages, the others by name only. Your scope stays as it is.');
+  const boxes = zones.map(z => {
+    const l = add('label', ''), b = add('input', '', l);
+    b.type = 'checkbox'; b.value = z.Name;
+    add('span', ' ' + z.Name + ' ', l);
+    add('small', z.Items + (z.Items === 1 ? ' item' : ' items'), l);
+    return b;
+  });
+  add('button', 'Import these');
+  $('own').onsubmit = e => {
+    e.preventDefault();
+    const own = boxes.filter(b => b.checked).map(b => '&own=' + encodeURIComponent(b.value)).join('');
+    if (own) send(f, own); else say('tick at least one', true);
+  };
+  $('own').hidden = false;
+  boxes[0].focus();
 };
 
 fetch('import').then(r => r.text()).then(t => t && !$('said').textContent && say(t)).catch(() => {}); // what an empty graph is for

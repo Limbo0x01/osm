@@ -212,6 +212,18 @@ func (m *Map) Get(name string) (Asset, bool) {
 	return Asset{}, false
 }
 
+// Mine: the user says that this domain or address is the target's.
+func (m *Map) Mine(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if n, kind := Normal(name); kind != "" {
+		if a, _ := m.add(Fact{To: n, Kind: kind}, "you", Seed); a != nil && a.Own != Seed {
+			m.own(a, Yes, "you named it")
+			a.Own = Seed
+		}
+	}
+}
+
 // Known: the domain is in the map and nobody showed that it is somebody else's.
 func (m *Map) Known(name string) bool {
 	a, ok := m.Get(name)

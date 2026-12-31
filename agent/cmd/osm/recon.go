@@ -195,7 +195,17 @@ func (c *chat) took(target string) {
 	}
 	c.closeGraph()
 	if c.openGraph(target, c.panel.window) && len(recon.OfScope(c.cfg.Scope)) == 0 {
-		c.say(term.Yellow, "the scope is still only this machine: /scope names what the agent may touch")
+		var add []string
+		if m, err := recon.Open(reconDir(c.o.Home), target); err == nil {
+			for _, a := range m.Assets {
+				if a.Own == recon.Seed && a.Kind == "domain" {
+					add = append(add, a.Name, "*."+a.Name)
+				} else if a.Own == recon.Seed && a.Kind == "ip" {
+					add = append(add, a.Name)
+				}
+			}
+		}
+		c.say(term.Yellow, "the scope is still only this machine: /scope names what the agent may touch, e.g. /scope "+strings.Join(add[:min(len(add), 20)], " "))
 	}
 }
 
@@ -216,7 +226,7 @@ func (c *chat) openGraph(target string, window bool) bool {
 	p.graph.Store(&h)
 	p.window, c.noGraph, c.graphOf = g.Window, g.Close, target
 	if target == "" {
-		c.say(term.Plain, "the graph is empty: Import, at its top right, takes in a map that another osm exported. Or name a target: /scope, or /recon")
+		c.say(term.Plain, "the graph is empty: Import, at its top right, takes in a map that another osm exported, or a file of Burp. Or name a target: /scope, or /recon")
 		return true
 	}
 	if !test && !c.steer && (c.extra.Recon == nil || c.extra.Recon == c.viewed) { // so that what the agent does from now on shows up there

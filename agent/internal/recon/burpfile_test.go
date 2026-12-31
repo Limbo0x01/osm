@@ -162,5 +162,7 @@ func TestBurpsProjectFileComesInWithoutTheSession(t *testing.T) {
 		o, _ := Open(t.TempDir(), "acme.test")
 		o.ImportBurpFile(bad, in) // must not panic
 		o.ImportBurpFile(bad[:i], in)
+		copy(bad[i:], "\xff\xff\xff\xff\xff\xff\xff\xff") // a place so large that adding to it starts at 0 again
+		o.ImportBurpFile(bad, in)
 	}
 }
