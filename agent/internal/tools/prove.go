@@ -318,6 +318,9 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 		return t.refuse(in, err.Error())
 	}
 	name := "prove_xss"
+	if !stored && instead(viewURL, marker) != "" {
+		in += "\nIf the script doesn't run, osm tries up to 3 more that fit where it landed, in the same place of the address."
+	}
 	if stored {
 		name = "prove_change" // it asks as that does: each time
 	}
@@ -340,6 +343,24 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 	}
 	text += "\n\n--- the page, as " + victimName + "\n" + excerpt(brief(page), script)
 	where, got, left, err := t.browse(ctx, chrome, victim, view)
+	places, tries := fitting(page, script, viewURL, body)
+	var tried []string
+	if !stored && err == nil && got != want && where == origin(view) {
+		for _, p := range tries {
+			next := instead(viewURL, p)
+			if next == "" || ctx.Err() != nil {
+				break
+			}
+			tried = append(tried, p)
+			to, _, _ := place(next, "", script)
+			if at, saw, _, err := t.browse(ctx, chrome, victim, to); err == nil && saw == want {
+				viewURL, view, where, got = next, to, at, saw // what ran is what the claim and the report name
+				page, _ = t.fetch(ctx, victim, "GET", view, "")
+				text = "--- the page, as " + victimName + "\n" + excerpt(brief(page), script)
+				break
+			}
+		}
+	}
 	v := evidence.Verdict{Claim: "XSS: a script in the address runs for whoever opens GET " + viewURL}
 	if stored {
 		v.Claim = fmt.Sprintf("Stored XSS: a script %s puts in %s %s runs for %s at GET %s", attackerName, method, rawURL, victimName, viewURL)
@@ -359,8 +380,16 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 		if left != "" {
 			v.Reason += ". The page then wanted to go to " + left + ": the app may keep its login in the browser's storage, where osm can only give it a bearer token that it reads by a name with token or jwt in it"
 		}
+		if len(places) > 0 {
+			v.Reason += ". It landed in " + strings.Join(places, " and in ")
+		}
+		if len(tried) > 0 {
+			v.Reason += ". osm then tried these there, and none ran: " + strings.Join(tried, "  ")
+		} else if len(tries) > 0 {
+			v.Reason += ". What fits there: " + strings.Join(tries, "  ")
+		}
 		if strings.Contains(page, script) {
-			v.Reason += ". It is in the page as sent, so look at what surrounds it, and at Content-Security-Policy"
+			v.Reason += ". Look at what surrounds it, and at Content-Security-Policy"
 		}
 	}
 	head := "NOT PROVEN: " + v.Reason
