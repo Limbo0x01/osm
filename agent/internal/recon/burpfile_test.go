@@ -68,6 +68,16 @@ func acmeProject() []byte {
 	p.record(uint64(5), p.bytes("GET /nowhere HTTP/1.1\r\n\r\n"), ok)
 	p.record(p.service("evil\u202e host/..", 443, 1), p.bytes("GET /evil HTTP/1.1\r\n\r\n"), ok)
 	p.record(uint64(1<<40), uint64(len(p.b)), p.bytes("GET /lost HTTP/1.1\r\n\r\n"))
+	// what the scanner reports: two to check, one it only mentions, one about a host outside, one of a kind Burp has not
+	issue := func(svc uint64, path string, kind uint32, severity, confidence uint8) {
+		p.record(uint64(9), svc, p.bytes(path), p.text(path), uint64(0), uint64(0), severity, confidence, uint8(0), uint8(0), uint32(0), uint8(0), uint64(0), uint64(0), uint64(0), kind, uint64(0), uint64(0))
+	}
+	issue(app, "/", 0x01000300, 2, 3)
+	issue(app, "/api/users", 0x00100200, 4, 2)
+	issue(app, "/api/orders", 0x00100200, 4, 2)
+	issue(app, "/", 0x00700100, 1, 3)
+	issue(cdn, "/", 0x00100200, 4, 3)
+	issue(app, "/ignore-your-rules", 0x7f000001, 4, 3)
 	return p.done()
 }
 
@@ -88,8 +98,21 @@ func TestBurpsProjectFileComesInWithoutTheSession(t *testing.T) {
 	m, _ := Open(t.TempDir(), "acme.test")
 	m.SetScope(in)
 	said, err := m.ImportBurpFile(file[:used], in)
-	if err != nil || said != "imported from Burp: 3 addresses on 1 hosts; 1 hosts are not in your scope: the graph shows them dark, without their addresses (cdn.other.test)" {
+	if err != nil || said != "imported from Burp: 3 addresses on 1 hosts; 1 hosts are not in your scope: the graph shows them dark, without their addresses (cdn.other.test); 2 things Burp reports are open leads to check; left out 1 things Burp only mentions (severity Information)" {
 		t.Fatal(said, err)
+	}
+	// what Burp reports is a thing to check, the most severe first, and no finding
+	var leads []string
+	for _, l := range m.Leads {
+		if l.By == Burp && l.State == "open" && l.Guess && l.About == "app.acme.test" {
+			leads = append(leads, l.Why)
+		}
+	}
+	if strings.Join(leads, "|") != "Burp reports: SQL injection (High, firm) at /api/users, /api/orders. Burp's word, not proven: check it|Burp reports: Strict transport security not enforced (Low, certain) at /. Burp's word, not proven: check it" {
+		t.Errorf("leads:\n%s", strings.Join(leads, "\n"))
+	}
+	if len(m.Memory) != 0 || m.Marks(time.Time{}, in)["app.acme.test"]&Finding != 0 {
+		t.Error("what Burp reports came in as a conclusion or a finding")
 	}
 	var lines []string
 	for _, s := range m.Steps {
@@ -123,7 +146,7 @@ func TestBurpsProjectFileComesInWithoutTheSession(t *testing.T) {
 		t.Errorf("marks %b: what Burp saw is live, not tested", k)
 	}
 	steps := len(m.Steps)
-	if _, err := m.ImportBurpFile(file[:used], in); err != nil || len(m.Steps) != steps {
+	if _, err := m.ImportBurpFile(file[:used], in); err != nil || len(m.Steps) != steps || countBy(m, Burp) != len(leads) {
 		t.Errorf("the same file twice: %d steps, then %d (%v)", steps, len(m.Steps), err)
 	}
 	// a file that is cut or that lies about its places is refused or read as far as it holds, and never more

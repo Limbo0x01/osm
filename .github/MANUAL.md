@@ -418,7 +418,11 @@ finding, which live hosts nobody has tested, and which are gone.
   without the values of its parameters, the status and the type. Requests and responses are not read into the map: they hold
   your sessions. Only hosts in your scope come in with their pages. A host that is not in your scope comes in by its name alone and
   shows dark, as somebody else's: nothing works on it, and the answer names such hosts. Such a host shows as live with its
-  pages, but not as tested: for the agent it is work still to do. To use a Burp that is running, connect it with `/mcp`.
+  pages, but not as tested: for the agent it is work still to do. What Burp's
+  scanner reports about a host in your scope comes in too, from the project file or from the XML of *Report selected issues*:
+  each kind of issue becomes an open lead on its host ("Burp reports: … Burp's word, not proven: check it"), the most severe
+  first, at most 15 for a host. It is no finding until osm has proven it itself. What Burp rates as Information is left out.
+  To use a Burp that is running, connect it with `/mcp`.
 
 The graph's own window has no such buttons: use the page.
 

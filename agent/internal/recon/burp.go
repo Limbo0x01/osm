@@ -1,6 +1,9 @@
 package recon
 
 import (
+	"bufio"
+	"bytes"
+	_ "embed"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -8,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -41,38 +45,121 @@ var (
 	methodRE = regexp.MustCompile(`^[A-Z]{1,10}$`)
 	statusRE = regexp.MustCompile(`^\d{3}$`)
 	mimeRE   = regexp.MustCompile(`^[A-Za-z0-9 /+.-]{1,20}$`)
+	issueRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ,.()/:_+-]{2,79}$`)                               // the name of an issue that an extension of Burp made
 	burpRE   = regexp.MustCompile(`^(?:[A-Z]{1,10} )?https?://\S+(?: \d{3}(?: [A-Za-z0-9 /+.-]{1,20})?)?$`) // a line as ImportBurp writes it
 )
+
+// burpIssues are the kinds of issue that Burp's scanner reports: number in hex, tab, name. From the data files that Burp
+// ships (resources/KnowledgeBase/Issues); PortSwigger publishes the same list.
+//
+//go:embed burpissues.txt
+var burpIssues string
+
+var burpIssue = func() map[uint32]string {
+	out := map[uint32]string{}
+	for _, l := range strings.Split(strings.TrimSpace(burpIssues), "\n") {
+		id, name, _ := strings.Cut(l, "\t")
+		n, _ := strconv.ParseUint(id, 16, 32)
+		out[uint32(n)] = name
+	}
+	return out
+}()
+
+// severities, the least first; what Burp only mentions (Information) opens no lead.
+var severities = []string{"Low", "Medium", "High"}
+
+const (
+	burpLeads     = 15  // leads opened about one host by one file, the most severe ones
+	burpAllLeads  = 300 // and by one file
+	burpReports   = "Burp reports: "
+	burpNotProven = ". Burp's word, not proven: check it"
+)
+
+// reported is one kind of issue that Burp reports about one host.
+type reported struct {
+	sev   int // place in severities
+	conf  string
+	paths []string
+	more  int
+	base  string // https://host
+}
 
 // burpIn gathers what one file of Burp holds, item by item, and saves it as steps. Of each item only the method, the
 // address without the values of its parameters, the status and the type come in: the requests and responses hold the
 // user's sessions, and nothing of them is read into the map. A host comes in with its addresses only if in says it is in
 // the scope or the map knows it already; another one comes in as somebody else's, by its name alone. What Burp saw is not work of osm: such a host counts as live, not as tested.
 type burpIn struct {
-	m                   *Map
-	in                  func(string) bool
-	seen, live, skipped map[string]bool
-	lines               map[string][]string
-	items, n, long      int
+	m                    *Map
+	in                   func(string) bool
+	seen, live, skipped  map[string]bool
+	lines                map[string][]string
+	issues               map[string]map[string]*reported // host -> name of the issue
+	items, n, long, info int
 }
 
 func (m *Map) burpIn(in func(string) bool) *burpIn {
-	return &burpIn{m: m, in: in, seen: map[string]bool{}, live: map[string]bool{}, skipped: map[string]bool{}, lines: map[string][]string{}}
+	return &burpIn{m: m, in: in, seen: map[string]bool{}, live: map[string]bool{}, skipped: map[string]bool{}, lines: map[string][]string{}, issues: map[string]map[string]*reported{}}
+}
+
+// host gives the host of an address of Burp's if it comes in, and the address; the caller holds the lock of the map.
+func (b *burpIn) host(address string) (string, *url.URL) {
+	b.items++
+	u, err := url.Parse(strings.TrimSpace(address))
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" {
+		return "", nil
+	}
+	host, kind := Normal(u.Hostname())
+	if kind != "host" && kind != "domain" && kind != "ip" {
+		return "", nil
+	}
+	if a := b.m.idx[host]; !(b.in != nil && b.in(host)) && (a == nil || a.Own == No) {
+		b.skipped[host] = true
+		return "", nil
+	}
+	return host, u
+}
+
+// issue takes in one thing Burp's scanner reports about address: it will be a lead, a thing to check, never a finding.
+// The name is Burp's own for the kind typ; name counts only for what an extension reports, and only if it is plain words. The caller holds the lock of the map.
+func (b *burpIn) issue(address string, typ uint32, name, severity, confidence string) {
+	host, u := b.host(address)
+	if host == "" {
+		return
+	}
+	sev := slices.Index(severities, severity)
+	if sev < 0 {
+		b.info++
+		return
+	}
+	const extension = 0x08000000 // Burp's kind for what an extension reports under a name of its own
+	if name = word(name, 80); typ != extension || !issueRE.MatchString(name) {
+		if name = burpIssue[typ]; name == "" {
+			return
+		}
+	}
+	if b.issues[host] == nil {
+		b.issues[host] = map[string]*reported{}
+	}
+	r := b.issues[host][name]
+	if r == nil {
+		r = &reported{base: u.Scheme + "://" + u.Host}
+		b.issues[host][name] = r
+	}
+	if conf := strings.ToLower(confidence); sev >= r.sev && slices.Contains([]string{"certain", "firm", "tentative"}, conf) {
+		r.sev, r.conf = sev, conf
+	}
+	if path := u.EscapedPath(); slices.Contains(r.paths, path) {
+	} else if len(r.paths) < 3 && len(path) <= 80 && path != "" {
+		r.paths = append(r.paths, path)
+	} else {
+		r.more++
+	}
 }
 
 // add takes one item in; the caller holds the lock of the map.
 func (b *burpIn) add(method, address, status, mime string) {
-	b.items++
-	u, err := url.Parse(strings.TrimSpace(address))
-	if err != nil || u.Scheme != "http" && u.Scheme != "https" {
-		return
-	}
-	host, kind := Normal(u.Hostname())
-	if kind != "host" && kind != "domain" && kind != "ip" {
-		return
-	}
-	if a := b.m.idx[host]; !(b.in != nil && b.in(host)) && (a == nil || a.Own == No) {
-		b.skipped[host] = true
+	host, u := b.host(address)
+	if host == "" {
 		return
 	}
 	addr := bare(u.String())
@@ -116,6 +203,37 @@ func (b *burpIn) save() (string, error) {
 			}
 		}
 	}
+	leads := 0
+	for _, host := range sortedKeys(b.issues) {
+		names := sortedKeys(b.issues[host])
+		slices.SortStableFunc(names, func(x, y string) int { return b.issues[host][y].sev - b.issues[host][x].sev })
+		for i, name := range names {
+			r := b.issues[host][name]
+			if len(lines[host]) < 3 { // a report of issues alone: the host is known by where they are
+				for _, p := range r.paths {
+					if l := bare(r.base + p); l != "" && !slices.Contains(lines[host], l) {
+						lines[host] = append(lines[host], l)
+					}
+				}
+			}
+			if i >= burpLeads || leads >= burpAllLeads || slices.ContainsFunc(m.Leads, func(l *Lead) bool { return l.About == host && strings.HasPrefix(l.Why, burpReports+name+" (") }) {
+				continue // the same file a second time, or Burp's XML after its project file
+			}
+			why := burpReports + name + " (" + severities[r.sev]
+			if r.conf != "" {
+				why += ", " + r.conf
+			}
+			why += ")"
+			if len(r.paths) > 0 {
+				why += " at " + strings.Join(r.paths, ", ")
+			}
+			if r.more > 0 {
+				why += fmt.Sprintf(" and %d more", r.more)
+			}
+			m.lead(Lead{Do: "judge", About: host, Guess: true, By: Burp, Score: 45 + 15*r.sev, Why: why + burpNotProven})
+			leads++
+		}
+	}
 	m.mu.Unlock()
 	for _, host := range sortedKeys(lines) {
 		_, kind := Normal(host)
@@ -152,13 +270,20 @@ func (b *burpIn) save() (string, error) {
 		}
 		said += ")"
 	}
+	if leads > 0 {
+		said += fmt.Sprintf("; %d things Burp reports are open leads to check", leads)
+	}
+	if b.info > 0 {
+		said += fmt.Sprintf("; left out %d things Burp only mentions (severity Information)", b.info)
+	}
 	if b.long > 0 {
 		said += fmt.Sprintf("; left out %d addresses longer than %d characters", b.long, burpLine-30)
 	}
 	return said, m.Save()
 }
 
-// ImportBurp takes in the items that Burp Suite saved as XML (Target or Proxy history, "Save selected items"), and saves.
+// ImportBurp takes in the items that Burp Suite saved as XML (Target or Proxy history, "Save selected items"), or the
+// issues it reported as XML, and saves.
 // What comes in of an item, and of which hosts: see burpIn. It says what came in.
 func (m *Map) ImportBurp(r io.Reader, in func(string) bool) (string, error) {
 	type item struct {
@@ -166,10 +291,23 @@ func (m *Map) ImportBurp(r io.Reader, in func(string) bool) (string, error) {
 		Method string `xml:"method"`
 		Status string `xml:"status"`
 		Mime   string `xml:"mimetype"`
+		// of an issue, in the report of issues as XML
+		Type       string `xml:"type"`
+		Name       string `xml:"name"`
+		Host       string `xml:"host"`
+		Path       string `xml:"path"`
+		Severity   string `xml:"severity"`
+		Confidence string `xml:"confidence"`
 	}
 	b := m.burpIn(in)
 	m.mu.Lock()
-	d := xml.NewDecoder(ascii{r})
+	br := bufio.NewReader(r)
+	if head, _ := br.Peek(200); bytes.HasPrefix(bytes.TrimSpace(head), []byte("<?xml")) { // Burp's reports say version 1.1, which Go's reader refuses; nothing of the line is needed
+		if i := bytes.Index(head, []byte("?>")); i > 0 {
+			br.Discard(i + 2)
+		}
+	}
+	d := xml.NewDecoder(ascii{br})
 	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil } // whatever it says: ascii made it so
 	for {
 		tok, err := d.Token()
@@ -181,7 +319,7 @@ func (m *Map) ImportBurp(r io.Reader, in func(string) bool) (string, error) {
 			return "", errors.New("that file is no XML that Burp saved: in Burp, select the items, right-click, \"Save selected items\"")
 		}
 		el, ok := tok.(xml.StartElement)
-		if !ok || el.Name.Local != "item" {
+		if !ok || el.Name.Local != "item" && el.Name.Local != "issue" {
 			continue
 		}
 		var it item
@@ -189,11 +327,16 @@ func (m *Map) ImportBurp(r io.Reader, in func(string) bool) (string, error) {
 			m.mu.Unlock()
 			return "", errors.New("that file breaks off in the middle of an item")
 		}
+		if el.Name.Local == "issue" {
+			typ, _ := strconv.ParseUint(strings.TrimSpace(it.Type), 10, 32)
+			b.issue(strings.TrimSpace(it.Host)+strings.TrimSpace(it.Path), uint32(typ), it.Name, strings.TrimSpace(it.Severity), strings.TrimSpace(it.Confidence))
+			continue
+		}
 		b.add(it.Method, it.URL, it.Status, it.Mime)
 	}
 	m.mu.Unlock()
 	if b.items == 0 {
-		return "", errors.New("that file holds no items of Burp: in Burp, select the items, right-click, \"Save selected items\"")
+		return "", errors.New("that file holds no items and no issues of Burp: in Burp, select the items, right-click, \"Save selected items\"")
 	}
 	return b.save()
 }
