@@ -581,7 +581,7 @@ func TestThePageTakesInBurpsItems(t *testing.T) {
 	g := &Graph{dir: dir, target: "acme.test", scope: func() (string, func(string) bool) {
 		return "app.acme.test", func(h string) bool { return h == "app.acme.test" }
 	}}
-	file := `<?xml version="1.0"?><items burpVersion="2026.1"><item><url><![CDATA[https://app.acme.test/api/users?id=7]]></url><method><![CDATA[GET]]></method>` +
+	file := "\ufeff\n" + `<?xml version="1.0" encoding="ISO-8859-1"?><items burpVersion="2026.1"><item><url><![CDATA[https://app.acme.test/api/users?id=7]]></url><method><![CDATA[GET]]></method>` +
 		`<request base64="false"><![CDATA[Cookie: sid=SECRET]]></request><status>200</status><mimetype>JSON</mimetype></item>` +
 		`<item><url><![CDATA[https://cdn.other.test/x.js]]></url><method><![CDATA[GET]]></method><status>200</status></item></items>`
 	w := httptest.NewRecorder()

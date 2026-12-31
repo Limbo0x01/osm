@@ -53,7 +53,13 @@ func bare(text string) string {
 // reduce leaves of a step what may travel in a file: a lookup in public sources whole, of anything else only its
 // addresses and the status. What a request sent and what came back hold cookies and logins.
 func (s *Step) reduce() {
-	if !strings.HasPrefix(s.Tool, "recon_") {
+	if s.Tool == Burp { // addresses already; kept only in the form ImportBurp gives them
+		if host, kind := Normal(strings.TrimPrefix(s.Input, "burp ")); kind == "" || s.Input != "burp "+host {
+			s.Input = ""
+		}
+		lines := slices.DeleteFunc(strings.Split(s.Out, "\n"), func(l string) bool { return len(l) > burpLine || !burpRE.MatchString(l) })
+		s.Out = strings.Join(lines, "\n")
+	} else if !strings.HasPrefix(s.Tool, "recon_") {
 		s.Input, s.Out = bare(s.Input+"\n"+s.Out), codeRE.FindString(s.Out)+downRE.FindString(s.Out)
 	}
 }

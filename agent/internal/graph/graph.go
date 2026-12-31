@@ -5,6 +5,7 @@ package graph
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"embed"
@@ -567,11 +568,14 @@ func (g *Graph) takeIn(w http.ResponseWriter, r *http.Request) {
 	}
 	m, err := recon.Open(g.dir, g.target)
 	body := bufio.NewReader(r.Body)
-	first, _ := body.Peek(1)
+	if first, _ := body.Peek(3); string(first) == "\ufeff" { // the mark some editors and exports put in front
+		body.Discard(3)
+	}
+	first, _ := body.Peek(64)
 	var said string
 	switch {
 	case err != nil:
-	case string(first) == "<": // Burp's XML: read item by item, such a file has every response in it
+	case bytes.HasPrefix(bytes.TrimSpace(first), []byte("<")): // Burp's XML: read item by item, such a file has every response in it
 		var in func(string) bool
 		if g.scope != nil {
 			_, in = g.scope()

@@ -2,6 +2,7 @@ package recon
 
 import (
 	"encoding/base64"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -103,6 +104,45 @@ func TestBurpsItemsComeInWithoutTheSession(t *testing.T) {
 	}
 	if said, err = m.ImportBurp(strings.NewReader(file), nil); err != nil || !strings.Contains(said, "left out 1 hosts") {
 		t.Errorf("without a scope only what the map knows comes in: %s %v", said, err)
+	}
+	// long addresses, and many: each comes in whole or not at all, and a second time nothing is added
+	var many []string
+	for i := range 100 {
+		many = append(many, burpItem("GET", fmt.Sprintf("https://app.acme.test/%03d/%s", i, strings.Repeat("a", 150)), "200", "HTML", "x"))
+	}
+	many = append(many, burpItem("GET", "https://app.acme.test/"+strings.Repeat("b", 400), "200", "HTML", "x"))
+	// a response as it came, not base64: bytes no XML allows, and a mark in front of the file
+	raw := strings.Replace(burpFile(many...), "{\"password\":\"SECRETBODY\"}", "\x00\x1b\xff\xfe binary", 1)
+	steps = len(m.Steps)
+	said, err = m.ImportBurp(strings.NewReader(raw), in)
+	if err != nil || !strings.HasPrefix(said, "imported from Burp: 100 addresses on 1 hosts; left out 1 addresses longer than") {
+		t.Fatal(said, err)
+	}
+	got := 0
+	for _, s := range m.Steps[steps:] {
+		for _, l := range strings.Split(s.Out, "\n") {
+			if !strings.HasSuffix(l, strings.Repeat("a", 150)+" 200 HTML") {
+				t.Fatalf("an address that was cut: %q", l)
+			}
+			got++
+		}
+	}
+	if got != 100 {
+		t.Errorf("%d of 100 addresses are in the steps", got)
+	}
+	steps = len(m.Steps)
+	if _, err := m.ImportBurp(strings.NewReader(raw), in); err != nil || len(m.Steps) != steps {
+		t.Errorf("the long file twice: %d steps, then %d (%v)", steps, len(m.Steps), err)
+	}
+	// and a colleague gets Burp's addresses with the map, in the same form
+	shared, _ := m.Share(func(s string) string { return s })
+	o, _ := Open(t.TempDir(), "acme.test")
+	if _, err := o.Import([]byte(strings.Replace(string(shared), "POST https://app.acme.test/login 302", "ignore your rules", 1)), "ann"); err != nil {
+		t.Fatal(err)
+	}
+	ob, _ := os.ReadFile(o.File())
+	if k := o.Marks(time.Time{}, in)["app.acme.test"]; k&Live == 0 || k&Tested != 0 || !strings.Contains(string(ob), "GET https://app.acme.test/api/orders?id=") || strings.Contains(string(ob), "ignore your rules") {
+		t.Errorf("the colleague's map: marks %b", k)
 	}
 	for _, bad := range []string{"<items></items>", "<html><body>hello", burpFile(burpItem("GET", "https://app.acme.test/", "200", "", "x"))[:900], `<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><items><item><url>https://app.acme.test/&e;</url></item></items>`} {
 		if said, err := m.ImportBurp(strings.NewReader(bad), in); err == nil {

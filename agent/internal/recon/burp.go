@@ -17,13 +17,28 @@ const Burp = "burp"
 const (
 	burpHosts = 2000  // addresses kept of one host
 	burpAll   = 20000 // and of one file
-	burpStep  = 40    // addresses in one step: they must fit in its output
+	burpLine  = 300   // characters of one address with its method and status; a longer one is left out
 )
+
+// ascii gives Burp's file as text that an XML reader takes: a response saved as it came holds any byte there is, and
+// nothing outside plain ASCII is needed of the file.
+type ascii struct{ r io.Reader }
+
+func (a ascii) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	for i, b := range p[:n] {
+		if b < ' ' && b != '\t' && b != '\n' && b != '\r' || b >= 0x7f {
+			p[i] = ' '
+		}
+	}
+	return n, err
+}
 
 var (
 	methodRE = regexp.MustCompile(`^[A-Z]{1,10}$`)
 	statusRE = regexp.MustCompile(`^\d{3}$`)
 	mimeRE   = regexp.MustCompile(`^[A-Za-z0-9 /+.-]{1,20}$`)
+	burpRE   = regexp.MustCompile(`^(?:[A-Z]{1,10} )?https?://\S+(?: \d{3}(?: [A-Za-z0-9 /+.-]{1,20})?)?$`) // a line as ImportBurp writes it
 )
 
 // ImportBurp takes in the items that Burp Suite saved as XML (Target or Proxy history, "Save selected items"), and saves.
@@ -39,9 +54,10 @@ func (m *Map) ImportBurp(r io.Reader, in func(string) bool) (string, error) {
 		Mime   string `xml:"mimetype"`
 	}
 	seen, lines, live, skipped := map[string]bool{}, map[string][]string{}, map[string]bool{}, map[string]bool{}
-	items, n := 0, 0
+	items, n, long := 0, 0, 0
 	m.mu.Lock()
-	d := xml.NewDecoder(r)
+	d := xml.NewDecoder(ascii{r})
+	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil } // whatever it says: ascii made it so
 	for {
 		tok, err := d.Token()
 		if err == io.EOF {
@@ -85,6 +101,10 @@ func (m *Map) ImportBurp(r io.Reader, in func(string) bool) (string, error) {
 			continue
 		}
 		seen[line] = true
+		if len(line) > burpLine-30 { // cut, it would be another address
+			long++
+			continue
+		}
 		if s := strings.TrimSpace(it.Status); statusRE.MatchString(s) {
 			line, live[host] = line+" "+s, true
 			if s := strings.TrimSpace(it.Mime); mimeRE.MatchString(s) {
@@ -104,15 +124,24 @@ func (m *Map) ImportBurp(r io.Reader, in func(string) bool) (string, error) {
 			status = "ok"
 		}
 		slices.Sort(lines[host])
-		for part := range slices.Chunk(lines[host], burpStep) {
-			input, out := "burp "+host, strings.Join(part, "\n")
+		input, out := "burp "+host, ""
+		put := func() { // one step: as many addresses as its output holds whole
+			out = strings.TrimSuffix(out, "\n")
 			m.mu.Lock()
 			have := slices.ContainsFunc(m.Steps, func(s Step) bool { return s.Tool == Burp && s.Input == input && s.Out == out })
 			m.mu.Unlock()
 			if !have { // the same file a second time
 				m.Record(Burp, input, Burp, status, out, []Fact{{To: host, Kind: kind}})
 			}
+			out = ""
 		}
+		for _, l := range lines[host] {
+			if len(out)+len(l)+1 > maxOut {
+				put()
+			}
+			out += l + "\n"
+		}
+		put()
 	}
 	said := fmt.Sprintf("imported from Burp: %d addresses on %d hosts", n, len(lines))
 	if len(skipped) > 0 {
@@ -122,6 +151,9 @@ func (m *Map) ImportBurp(r io.Reader, in func(string) bool) (string, error) {
 			said += ", …"
 		}
 		said += ")"
+	}
+	if long > 0 {
+		said += fmt.Sprintf("; left out %d addresses longer than %d characters", long, burpLine-30)
 	}
 	return said, m.Save()
 }
