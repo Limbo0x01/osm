@@ -163,14 +163,19 @@ func (b *burpIn) add(method, address, status, mime string) {
 	if host == "" {
 		return
 	}
+	method = strings.TrimSpace(method)
+	if !methodRE.MatchString(method) {
+		method = ""
+	}
 	addr := bare(u.String())
+	if len(method)+1+len(addr) > burpLine-30 { // too long with the names of its parameters: the page itself is worth keeping
+		u.RawQuery = ""
+		addr = bare(u.String())
+	}
 	if addr == "" || b.n >= burpAll || len(b.lines[host]) >= burpHosts {
 		return
 	}
-	line := addr
-	if s := strings.TrimSpace(method); methodRE.MatchString(s) {
-		line = s + " " + line
-	}
+	line := strings.TrimSpace(method + " " + addr)
 	if b.seen[line] {
 		return
 	}
@@ -339,4 +344,13 @@ func (m *Map) ImportBurp(r io.Reader, in func(string) bool) (string, error) {
 		return "", errors.New("that file holds no items and no issues of Burp: in Burp, select the items, right-click, \"Save selected items\"")
 	}
 	return b.save()
+}
+
+// Reported gives "Burp reports: " and the kind of issue if the lead is one that an import from Burp opened, else "".
+func (l *Lead) Reported() string {
+	kind, _, ok := strings.Cut(l.Why, " (")
+	if l.By != Burp || !ok || !strings.HasPrefix(kind, burpReports) {
+		return ""
+	}
+	return kind
 }

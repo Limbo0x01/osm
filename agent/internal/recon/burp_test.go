@@ -184,6 +184,16 @@ func TestBurpsItemsComeInWithoutTheSession(t *testing.T) {
 	if _, err := x.ImportBurp(strings.NewReader(issues), in); err != nil || countBy(x, Burp) != len(whys) {
 		t.Error("the same report twice opened leads twice")
 	}
+	// an address too long with the names of its parameters comes in by its page
+	long := "https://app.acme.test/search?"
+	for i := range 12 {
+		long += fmt.Sprintf("parameter_with_a_long_name_%d=1&", i)
+	}
+	y, _ := Open(t.TempDir(), "acme.test")
+	said, err = y.ImportBurp(strings.NewReader(burpFile(burpItem("GET", long, "200", "HTML", "x"))), in)
+	if yb, _ := os.ReadFile(y.File()); err != nil || strings.Contains(said, "longer than") || !strings.Contains(string(yb), "GET https://app.acme.test/search 200 HTML") {
+		t.Error("the long address:", said, err)
+	}
 	for _, bad := range []string{"<items></items>", "<html><body>hello", burpFile(burpItem("GET", "https://app.acme.test/", "200", "", "x"))[:900], `<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><items><item><url>https://app.acme.test/&e;</url></item></items>`} {
 		if said, err := m.ImportBurp(strings.NewReader(bad), in); err == nil {
 			t.Errorf("took in %.40q: %s", bad, said)

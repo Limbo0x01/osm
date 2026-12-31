@@ -403,6 +403,38 @@ func (d *feed) frames(m *recon.Map) (out []*frame) {
 			f.recs = append(f.recs, r)
 		})
 	}
+	// What Burp's scanner reports is nobody's finding yet: one see-through node of a kind for all the hosts it is said of.
+	// It turns solid when osm has shown it of one of them, and dark when every lead about it is closed without that.
+	type standing struct{ status, state byte }
+	said := map[string]standing{}
+	for _, l := range m.Leads {
+		if claim := l.Reported(); claim != "" && have[l.About] != nil {
+			now, ok := said[claim]
+			switch {
+			case l.State == "yes":
+				now = standing{active, observed}
+			case l.State == "open" && now.state != observed || !ok:
+				now = standing{map[bool]byte{true: active, false: refuted}[l.State == "open"], hypothesis}
+			}
+			said[claim] = now
+		}
+	}
+	for _, l := range m.Leads {
+		claim, a := l.Reported(), have[l.About]
+		if claim == "" || a == nil || kinds[a.Kind] == "" {
+			continue
+		}
+		rec := func(op byte) record { // made where it is added: put may have begun another frame
+			return record{op: op, status: said[claim].status, state: said[claim].state, conf: 40, aType: f.str("vulnerability"), a: f.str(claim), source: f.str(recon.Burp), scan: f.str(scan), stamp: start}
+		}
+		put("b "+claim, fmt.Sprint(said[claim]), func() { f.recs = append(f.recs, rec(opNode)) })
+		put("b "+claim+" "+a.Name, "", func() {
+			e := rec(opEdge)
+			e.bType, e.b, e.rel = e.aType, e.a, f.str("AFFECTED_BY")
+			e.aType, e.a = node(a)
+			f.recs = append(f.recs, e)
+		})
+	}
 	for _, l := range m.Links {
 		from, to := have[l.From], have[l.To]
 		if from == nil || to == nil || kinds[from.Kind] == "" || kinds[to.Kind] == "" {
