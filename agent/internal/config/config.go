@@ -43,7 +43,8 @@ type Provider struct {
 }
 
 type Config struct {
-	Model         string                `json:"model,omitempty"` // "provider/model-id"
+	Model         string                `json:"model,omitempty"`    // "provider/model-id"
+	Fallback      []string              `json:"fallback,omitempty"` // models that take over, in this order, when Model fails (/fallback)
 	Provider      map[string]Provider   `json:"provider,omitempty"`
 	Hooks         hooks.Hooks           `json:"hooks,omitempty"`         // the user's scripts around tool calls
 	MCP           map[string]mcp.Server `json:"mcp,omitempty"`           // MCP servers, started when a job loads their tools

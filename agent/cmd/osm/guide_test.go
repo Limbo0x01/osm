@@ -17,7 +17,7 @@ func TestGuideKnowsEveryCommand(t *testing.T) {
 			t.Error("missing", c.Label)
 		}
 	}
-	if strings.Contains(g, "%") || !strings.Contains(g, "/home/x") || !strings.Contains(g, "10.0.0.0/8") || len(g) > 9000 {
+	if strings.Contains(g, "%") || !strings.Contains(g, "/home/x") || !strings.Contains(g, "10.0.0.0/8") || len(g) > 9100 {
 		t.Errorf("%d chars: %s", len(g), g)
 	}
 }

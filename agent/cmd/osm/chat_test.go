@@ -2397,3 +2397,28 @@ func TestTheTabShowsTheChatAndCallsAUserWhoLeft(t *testing.T) {
 		t.Errorf("%d calls for a user who looks at osm", got-n)
 	}
 }
+
+// A model whose server is gone doesn't end the job when /fallback names another.
+func TestAnotherModelTakesOverWhenTheServerIsGone(t *testing.T) {
+	r := newChat(t, "", reply("from-the-backup", ""))
+	dead := httptest.NewServer(nil)
+	dead.Close()
+	os.WriteFile(r.cfgPath, []byte(`{"model":"dead/big","provider":{"dead":{"options":{"baseURL":"`+dead.URL+`/v1"}},"local":{"options":{"baseURL":"`+r.fakeURL+`/v1"}}}}`), 0o600)
+	r.start()
+	r.typeKeys("/fallback\r")
+	r.waitFor(t, "no fallback models")
+	r.typeKeys("/fallback nope/x\r")
+	r.waitFor(t, `no provider "nope"`)
+	r.typeKeys("/fallback local\r")
+	r.waitFor(t, "when dead/big fails: local")
+	r.typeKeys("hi\r")
+	r.waitFor(t, "big failed")
+	r.waitFor(t, "going on with")
+	r.waitFor(t, "from-the-backup")
+	r.typeKeys("/fallback off\r")
+	r.waitFor(t, "the job stops")
+	r.exit(t)
+	if b, _ := os.ReadFile(r.cfgPath); strings.Contains(string(b), "fallback") {
+		t.Errorf("still in the config: %s", b)
+	}
+}
