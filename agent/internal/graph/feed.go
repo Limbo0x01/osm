@@ -1,9 +1,12 @@
 package graph
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
+	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -133,6 +136,60 @@ func pagesOf(s recon.Step) []string {
 		return urlRE.FindAllString(s.Input+"\n"+s.Out, 300)
 	}
 	return nil
+}
+
+const maxListed = 3000 // addresses of one host in the page's list
+
+// endpointsOf gives what the map knows of the addresses on host: of each the method, the address without "https://host",
+// the status and the type, with tabs between, as far as known. What Burp saw says all four; of osm's own requests and
+// crawls only the page is listed, as in the graph: a query can hold a secret.
+func endpointsOf(m *recon.Map, host string) (out []string) {
+	seen := map[string]bool{}
+	put := func(method, addr, status, kind string) {
+		u, err := url.Parse(addr)
+		if err != nil || !strings.EqualFold(u.Hostname(), host) || len(out) >= maxListed {
+			return
+		}
+		rest := strings.TrimPrefix(addr, "https://"+u.Host)
+		pg, _, _ := strings.Cut(rest, "?")
+		if key := method + " " + rest; !seen[key] && (method != "" || !seen[pg]) { // a page without a method only if nothing says more of it
+			seen[key], seen[pg] = true, true
+			out = append(out, strings.Join([]string{method, rest, status, strings.TrimSpace(kind)}, "\t"))
+		}
+	}
+	for _, s := range m.Steps { // Burp's first: they say the most
+		if s.Tool != recon.Burp {
+			continue
+		}
+		for _, l := range strings.Split(s.Out, "\n") {
+			w := strings.Fields(l)
+			if len(w) > 0 && !strings.Contains(w[0], "://") {
+				w = append(w, "", "", "")
+				put(w[0], w[1], w[2], strings.Join(w[3:], " "))
+			} else if len(w) > 0 {
+				w = append(w, "", "")
+				put("", w[0], w[1], strings.Join(w[2:], " "))
+			}
+		}
+	}
+	for _, s := range m.Steps {
+		if s.Tool == recon.Burp {
+			continue
+		}
+		for _, raw := range pagesOf(s) {
+			if p, _ := page(raw); p != "" {
+				put("", p, "", "")
+			}
+		}
+	}
+	for _, e := range m.Endpoints(maxListed) {
+		put("", e.URL, "", "")
+	}
+	slices.SortFunc(out, func(a, b string) int {
+		x, y := strings.SplitN(a, "\t", 3), strings.SplitN(b, "\t", 3)
+		return cmp.Or(strings.Compare(x[1], y[1]), strings.Compare(x[0], y[0]))
+	})
+	return out
 }
 
 // marks tells the engine how things stand with each node: lines for Picture::mark, only those that changed since the last call.

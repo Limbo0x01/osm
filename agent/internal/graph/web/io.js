@@ -22,3 +22,34 @@ $('file').onchange = async () => {
     say('osm did not answer: is it still running?', true);
   }
 };
+
+// The endpoints of the host that is picked in the graph: asked again while the list is open, so a click on another host shows its own.
+let rows = [], host = '', timer = 0;
+const list = () => {
+  const q = $('q').value.toLowerCase(), shown = rows.filter(r => r.join(' ').toLowerCase().includes(q));
+  $('eph').textContent = host ? host + ': ' + rows.length + ' endpoints' : 'Endpoints';
+  $('q').hidden = !rows.length;
+  $('epn').textContent = !host ? 'Click a host in the graph: its endpoints are listed here.' : !rows.length ? 'Nothing is known of its pages yet.' : shown.length < rows.length ? shown.length + ' match' : '';
+  $('epl').replaceChildren(...shown.slice(0, 1000).map(r => {
+    const tr = document.createElement('tr');
+    r.slice(0, 3).forEach((text, i) => { const td = tr.insertCell(); td.textContent = text; td.className = 'mas'[i]; });
+    tr.cells[2].textContent = [r[2], r[3]].filter(Boolean).join(' ');
+    return tr;
+  }));
+};
+const load = async () => {
+  try {
+    const all = (await (await fetch('endpoints')).text()).split('\n'), now = all[0];
+    const next = all.slice(1).filter(Boolean).map(l => l.split('\t'));
+    if (now === host && next.length === rows.length) return; // as before: the list is not drawn anew under the reader
+    host = now, rows = next;
+    list();
+  } catch (e) { /* osm is gone: the list stays as it was */ }
+};
+$('ep').onclick = () => {
+  const open = $('eps').hidden;
+  $('eps').hidden = !open; $('ep').setAttribute('aria-expanded', open);
+  clearInterval(timer);
+  if (open) { list(); load(); timer = setInterval(load, 1500); }
+};
+$('q').oninput = list;

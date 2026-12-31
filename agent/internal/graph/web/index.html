@@ -5,7 +5,12 @@
 <title>OSM graph</title>
 <link rel="icon" href="data:,">
 <style>html,body{margin:0;height:100%;background:#05070d;color:#e2e8f0;font:14px sans-serif;overflow:hidden}canvas{display:block;width:100vw;height:100vh}
-#io{position:fixed;top:8px;right:8px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;max-width:22em}
+#io{position:fixed;top:8px;right:8px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;max-width:min(34em,92vw)}
+#eps{flex-basis:100%;background:#05070df2;border:1px solid #475569;border-radius:4px;padding:8px;max-height:70vh;overflow:auto}
+#eps[hidden]{display:none}#eps h2{font-size:14px;margin:0 0 6px}#eps p{margin:0;color:#cbd5e1}
+#q{width:100%;box-sizing:border-box;font:inherit;color:#e2e8f0;background:#111827;border:1px solid #475569;border-radius:4px;padding:4px 6px;margin-bottom:6px}
+#eps table{border-collapse:collapse;width:100%;font:12px ui-monospace,monospace}#eps td{padding:2px 4px;border-top:1px solid #1e293b;word-break:break-all;vertical-align:top}
+#eps td.m{color:#93c5fd;white-space:nowrap}#eps td.s{color:#cbd5e1;white-space:nowrap;text-align:right}
 #io button,#menu a{font:inherit;color:#e2e8f0;background:#111827;border:1px solid #475569;border-radius:4px;padding:5px 10px;cursor:pointer;text-decoration:none}
 #io button:hover,#io button:focus-visible,#menu a:hover,#menu a:focus-visible{background:#1e293b;border-color:#93c5fd;outline:none}
 #menu{flex-basis:100%;display:flex;flex-direction:column;gap:4px;background:#05070d;border:1px solid #475569;border-radius:4px;padding:6px}
@@ -13,6 +18,7 @@
 #said{flex-basis:100%;text-align:right;color:#cbd5e1;background:#05070dcc}#said.bad{color:#fca5a5}</style>
 <canvas id="c" role="img" aria-label="Graph of what recon found. Arrow keys move, plus and minus zoom, F shows everything, C copies the name of the node you clicked, a right click that of the node under the mouse, and opens a menu: A double click opens the node alone in a new tab. S shows only that node and what is around it, T asks osm to test it, H hides it, Delete deletes it from the graph, A shows all, Z undoes, M turns animation off or on, G changes to the look of a 16-bit game or back. Slash finds nodes by a part of their name, N goes to the next match. 1 shows only findings, 2 only live hosts, 3 only what is in scope, 4 only what is new. W colors hosts by the work done on them."></canvas>
 <div id="io">
+<button id="ep" aria-expanded="false" aria-controls="eps" title="The addresses known on the host you clicked in the graph">Endpoints</button>
 <button id="ex" aria-expanded="false" aria-controls="menu">Export</button>
 <button id="im" title="A map that another osm exported (.json), or Burp's project file (.burp) or saved items (.xml)">Import</button>
 <div id="menu" hidden>
@@ -23,6 +29,12 @@
 </div>
 <input id="file" type="file" accept=".json,.xml,.burp,application/json,text/xml" hidden aria-label="A map that another osm exported, Burp's project file, or items that Burp saved as XML">
 <div id="said" role="status"></div>
+<div id="eps" hidden>
+<h2 id="eph"></h2>
+<input id="q" type="search" placeholder="filter: a part of a path, a method or a status" aria-label="Filter the endpoints">
+<p id="epn"></p>
+<table aria-label="Endpoints of the picked host"><tbody id="epl"></tbody></table>
+</div>
 </div>
 <script src="graph.js"></script>
 <script src="io.js"></script>
