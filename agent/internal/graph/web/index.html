@@ -4,7 +4,26 @@
 <meta name="viewport" content="width=device-width">
 <title>OSM graph</title>
 <link rel="icon" href="data:,">
-<style>html,body{margin:0;height:100%;background:#05070d;color:#e2e8f0;font:14px sans-serif;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+<style>html,body{margin:0;height:100%;background:#05070d;color:#e2e8f0;font:14px sans-serif;overflow:hidden}canvas{display:block;width:100vw;height:100vh}
+#io{position:fixed;top:8px;right:8px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;max-width:22em}
+#io button,#menu a{font:inherit;color:#e2e8f0;background:#111827;border:1px solid #475569;border-radius:4px;padding:5px 10px;cursor:pointer;text-decoration:none}
+#io button:hover,#io button:focus-visible,#menu a:hover,#menu a:focus-visible{background:#1e293b;border-color:#93c5fd;outline:none}
+#menu{flex-basis:100%;display:flex;flex-direction:column;gap:4px;background:#05070d;border:1px solid #475569;border-radius:4px;padding:6px}
+#menu[hidden]{display:none}#menu small{color:#cbd5e1;font-size:13px}
+#said{flex-basis:100%;text-align:right;color:#cbd5e1;background:#05070dcc}#said.bad{color:#fca5a5}</style>
 <canvas id="c" role="img" aria-label="Graph of what recon found. Arrow keys move, plus and minus zoom, F shows everything, C copies the name of the node you clicked, a right click that of the node under the mouse, and opens a menu: A double click opens the node alone in a new tab. S shows only that node and what is around it, T asks osm to test it, H hides it, Delete deletes it from the graph, A shows all, Z undoes, M turns animation off or on, G changes to the look of a 16-bit game or back. Slash finds nodes by a part of their name, N goes to the next match. 1 shows only findings, 2 only live hosts, 3 only what is in scope, 4 only what is new. W colors hosts by the work done on them."></canvas>
+<div id="io">
+<button id="ex" aria-expanded="false" aria-controls="menu">Export</button>
+<button id="im">Import</button>
+<div id="menu" hidden>
+<a href="export?as=json" download>For another osm (.json)</a>
+<a href="export?as=md" download>Report to read (.md)</a>
+<a href="export?as=csv" download>Table of hosts (.csv)</a>
+<small>Tokens, cookies and passwords are masked. Read a file before you send it all the same.</small>
+</div>
+<input id="file" type="file" accept=".json,application/json" hidden aria-label="A map that another osm exported">
+<div id="said" role="status"></div>
+</div>
 <script src="graph.js"></script>
+<script src="io.js"></script>
 </html>

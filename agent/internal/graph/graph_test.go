@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -520,5 +521,53 @@ func TestWithScope(t *testing.T) {
 	want := []string{"domain acme.test seed you named it", "host app.acme.test seed in the scope", "host api.shop.test seed in the scope", "range 192.0.2.0/24 seed in the scope", "domain shop.test maybe "}
 	if !slices.Equal(got, want) {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestThePageExportsAndImports(t *testing.T) {
+	ask := func(g *Graph, method, path, body string) (int, string, string) {
+		w := httptest.NewRecorder()
+		g.Handler().ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		return w.Code, w.Body.String(), w.Header().Get("Content-Disposition")
+	}
+	dir := t.TempDir()
+	m, err := recon.Open(dir, "acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Record("request_as", "curl -H 'Cookie: sid=SECRETCOOKIE' https://a.acme.test/api?key=SECRETKEY", "request_as", "ok", "HTTP/2 200", []recon.Fact{{To: "a.acme.test", Kind: "host", Note: "token: SECRETNOTE"}})
+	if err := m.Save(); err != nil {
+		t.Fatal(err)
+	}
+	g := &Graph{dir: dir, target: "acme.test"}
+	var file string
+	for as, name := range map[string]string{"json": "acme.test.osm.json", "md": "acme.test.md", "csv": "acme.test-hosts.csv"} {
+		code, body, how := ask(g, "GET", "/export?as="+as, "")
+		if code != 200 || how != `attachment; filename="`+name+`"` || !strings.Contains(body, "a.acme.test") || strings.Contains(body, "SECRET") {
+			t.Errorf("%s: %d %s\n%s", as, code, how, body)
+		}
+		if as == "json" {
+			file = body
+		}
+	}
+	if code, _, _ := ask(g, "GET", "/export?as=../../x", ""); code != 400 {
+		t.Error("another kind of export:", code)
+	}
+	other := t.TempDir()
+	if m, err = recon.Open(other, "acme.test"); err != nil {
+		t.Fatal(err)
+	}
+	g = &Graph{dir: other, target: "acme.test"}
+	if code, body, _ := ask(g, "POST", "/import?name=ann.osm.json", file); code != 200 || !strings.Contains(body, "imported from ann.osm.json: 1 new assets") {
+		t.Error(code, body)
+	}
+	if m, _ = recon.Open(other, "acme.test"); !m.Known("a.acme.test") {
+		t.Error("the host is not in the map that took the file in")
+	}
+	if code, body, _ := ask(g, "POST", "/import", "no map"); code != 400 || !strings.Contains(body, "no map of osm") {
+		t.Error(code, body)
+	}
+	if code, _, _ := ask(&Graph{}, "POST", "/import", file); code != 404 { // the made-up graph
+		t.Error(code)
 	}
 }

@@ -29,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	"osm/internal/lessons"
 	"osm/internal/recon"
 )
 
@@ -352,7 +353,9 @@ var testNodes = 1_000_000 // and five times as many edges
 
 // Graph is an open graph: the engine runs, and what recon finds goes there.
 type Graph struct {
-	Window bool // it is open in a window of its own too
+	Window bool   // it is open in a window of its own too
+	dir    string // of the map, and its target: "" for the made-up one, which is no file
+	target string
 	out    *conn
 	picked func(kind, name string)
 	close  func()
@@ -374,6 +377,9 @@ func Open(dir, target string, chat Chat, window bool) (*Graph, error) {
 		return nil, err
 	}
 	g := &Graph{out: &conn{path: filepath.Join(home, "sock")}, picked: chat.Picked}
+	if !test {
+		g.dir, g.target = dir, target
+	}
 	in := &conn{path: filepath.Join(home, "sock")}
 	ctx, cancel := context.WithCancel(context.Background())
 	visit := func() {}
@@ -507,7 +513,68 @@ func (g *Graph) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Write(out)
 	})
+	mux.HandleFunc("GET /export", g.export)
+	mux.HandleFunc("POST /import", g.takeIn)
 	return mux
+}
+
+// export gives the map as a file to keep or to give away: for another osm (json), to read (md) or as a table (csv).
+// Secrets are masked in each: a file like this is made to leave this machine.
+func (g *Graph) export(w http.ResponseWriter, r *http.Request) {
+	if g.target == "" {
+		http.Error(w, "the made-up graph is no file", http.StatusNotFound)
+		return
+	}
+	file := recon.Path(g.dir, g.target)
+	name, kind := strings.TrimSuffix(filepath.Base(file), ".json"), r.URL.Query().Get("as")
+	var b []byte
+	var err error
+	switch kind {
+	case "json":
+		var m *recon.Map
+		if m, err = recon.Open(g.dir, g.target); err == nil {
+			b, err = m.Share(lessons.Secrets)
+		}
+		name += ".osm.json"
+	case "md":
+		b, err = os.ReadFile(strings.TrimSuffix(file, ".json") + ".md")
+		b, name = []byte(lessons.Secrets(string(b))), name+".md"
+	case "csv":
+		b, err = os.ReadFile(filepath.Join(strings.TrimSuffix(file, ".json"), "hosts.csv"))
+		b, name = []byte(lessons.Secrets(string(b))), name+"-hosts.csv"
+	default:
+		err = errors.New("as: json, md or csv")
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`) // name: only a-z, 0-9, dot and dash (recon.Path)
+	w.Write(b)
+}
+
+// takeIn adds a file the user picked in the page to the map: another osm's export. The answer says what came in.
+func (g *Graph) takeIn(w http.ResponseWriter, r *http.Request) {
+	if g.target == "" {
+		http.Error(w, "the made-up graph takes nothing in", http.StatusNotFound)
+		return
+	}
+	b, err := io.ReadAll(io.LimitReader(r.Body, recon.MaxShare+1))
+	if err != nil {
+		http.Error(w, "the file didn't arrive whole", http.StatusBadRequest)
+		return
+	}
+	m, err := recon.Open(g.dir, g.target)
+	var said string
+	if err == nil {
+		said, err = m.Import(b, r.URL.Query().Get("name"))
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	fmt.Fprintln(w, said)
 }
 
 // pickedIn reads from a scene which node its viewer has picked, "" for none; not ok: the scene doesn't say. The places are
