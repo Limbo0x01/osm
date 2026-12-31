@@ -112,6 +112,10 @@ func (m *Map) marks(since time.Time, inScope func(string) bool) map[string]Mark 
 				}
 			}
 		case Scripts: // what a request has brought
+		case Burp: // what the user browsed there: it answers, but osm has not looked at it
+			if n := of(strings.TrimPrefix(s.Input, "burp ")); s.Status == "ok" {
+				says(n, &n.web, true, s.Time)
+			}
 		default:
 			on := append(Names(s.Input), Addresses(s.Input)...)
 			for _, n := range on {
