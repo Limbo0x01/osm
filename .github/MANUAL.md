@@ -400,7 +400,11 @@ Only `I`, `E` and `D` in the menu of a host? Then it isn't in your `/scope`.
 You can also ask the agent about the map in plain words: what else shares an address or certificate, what else runs the same software as a host with a
 finding, which live hosts nobody has tested, and which are gone.
 
-**7. Share it, or take in a colleague's.** The page has two buttons, top right.
+**7. List a host's endpoints.** Click a host and press **Endpoints** (top right): the addresses known on it are listed with
+method, status and type, and the box above the list filters them. Click another host and the list follows. What Burp saw
+has all four; of osm's own requests and crawls the page is listed, without its query.
+
+**8. Share it, or take in a colleague's.** Two more buttons are there, top right.
 
 - **Export** gives the map as a file: for another osm (`.json`), as a report to read (`.md`), or as a table of hosts (`.csv`).
   Tokens, cookies and passwords are masked, and of a request only its address and status go along, never what it sent or got back.

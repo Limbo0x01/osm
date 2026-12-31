@@ -362,6 +362,8 @@ type Graph struct {
 	out    *conn
 	picked func(kind, name string)
 	close  func()
+	mu     sync.Mutex
+	pick   string // kind, tab, name of the node the viewer picked last
 }
 
 // Close ends it. The engine ends too, unless another osm started it.
@@ -492,8 +494,6 @@ func (g *Graph) Handler() http.Handler {
 	files, _ := fs.Sub(web, "web")
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(files))
-	var mu sync.Mutex
-	var last string
 	mux.HandleFunc("POST /scene", func(w http.ResponseWriter, r *http.Request) {
 		b, err := io.ReadAll(io.LimitReader(r.Body, askSize+maxFind+1))
 		if err != nil || len(b) < askSize || len(b) > askSize+maxFind {
@@ -505,20 +505,50 @@ func (g *Graph) Handler() http.Handler {
 			http.Error(w, "the engine does not answer", http.StatusBadGateway)
 			return
 		}
-		if kind, name, ok := pickedIn(out); ok && g.picked != nil {
-			mu.Lock()
-			if now := kind + "\t" + name; now != last {
-				last = now
-				g.picked(kind, name)
+		if kind, name, ok := pickedIn(out); ok {
+			g.mu.Lock()
+			if now := kind + "\t" + name; now != g.pick {
+				if g.pick = now; g.picked != nil {
+					g.picked(kind, name)
+				}
 			}
-			mu.Unlock()
+			g.mu.Unlock()
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Write(out)
 	})
+	mux.HandleFunc("GET /endpoints", g.endpoints)
 	mux.HandleFunc("GET /export", g.export)
 	mux.HandleFunc("POST /import", g.takeIn)
 	return mux
+}
+
+// endpoints lists the addresses known on the host of the node that the viewer picked: its name in the first line ("" for
+// no host), then a line for each with method, address, status and type, tabs between.
+func (g *Graph) endpoints(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	kind, name, _ := strings.Cut(g.pick, "\t")
+	g.mu.Unlock()
+	switch kind {
+	case "url":
+		_, name = page(name)
+	case "port":
+		if i := strings.LastIndex(name, ":"); i > 0 {
+			name = name[:i]
+		}
+	case "subdomain", "domain", "ip":
+	default:
+		name = ""
+	}
+	var lines []string
+	if m, err := recon.Open(g.dir, g.target); name != "" && g.target != "" && err == nil {
+		lines = endpointsOf(m, name)
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	fmt.Fprintln(w, line(name, 300))
+	for _, l := range lines {
+		fmt.Fprintln(w, l)
+	}
 }
 
 // export gives the map as a file to keep or to give away: for another osm (json), to read (md) or as a table (csv).

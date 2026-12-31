@@ -677,6 +677,28 @@ func TestThePageTakesInBurpsItems(t *testing.T) {
 	if strings.Contains(string(b), "SECRET") || !strings.Contains(string(b), "POST http://app.acme.test:8080/login 302") {
 		t.Error("the project file: a session came in, or its addresses did not")
 	}
+	// the list of a picked host: what Burp saw with method and status, and of osm's own request only the page
+	m.Record("http_request", "GET https://app.acme.test/account?token=SECRET9", "http_request", "ok", "HTTP/1.1 200 OK", nil)
+	ask := func(pick string) string {
+		g.mu.Lock()
+		g.pick = pick
+		g.mu.Unlock()
+		w := httptest.NewRecorder()
+		g.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/endpoints", nil))
+		return w.Body.String()
+	}
+	m.Save()
+	if got := ask("subdomain\tapp.acme.test"); !strings.HasPrefix(got, "app.acme.test\n") || !strings.Contains(got, "GET\t/api/users?id=\t200\tJSON\n") || !strings.Contains(got, "POST\thttp://app.acme.test:8080/login\t302\t\n") || !strings.Contains(got, "\t/account\t\t\n") || strings.Contains(got, "SECRET") || strings.Contains(got, "cdn.other") {
+		t.Errorf("the endpoints of the host:\n%s", got)
+	}
+	if got := ask("url\thttps://app.acme.test/api/users"); !strings.HasPrefix(got, "app.acme.test\n") {
+		t.Errorf("a page picked: the list is its host's:\n%s", got)
+	}
+	for _, none := range []string{"", "\t", "security_finding\tSQL injection in /x", "subdomain\tcdn.other.test"} {
+		if got := ask(none); strings.Count(got, "\n") != 1 {
+			t.Errorf("picked %q:\n%s", none, got)
+		}
+	}
 	// and its addresses hang on the host in the graph
 	var pages []string
 	for _, s := range m.Steps {
