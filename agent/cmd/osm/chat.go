@@ -53,6 +53,7 @@ type chatOpts struct {
 var commands = []term.Item{
 	// a Detail's first [a|b N]: the options. Lowercase is typed as is (and colored, see hilite), capitals are filled in
 	{Label: "/models", Detail: "pick the model"},
+	{Label: "/fallback", Detail: "[MODEL ... | off]  models that take over when yours fails"},
 	{Label: "/connect", Detail: "[PROVIDER]  add a provider: pick a known one (only its key is asked) or any server"},
 	{Label: "/new", Detail: "start a fresh conversation"},
 	{Label: "/clear", Detail: "a fresh conversation on an empty screen"},
@@ -109,6 +110,7 @@ var examples = map[string]string{
 	"/recon":         "e.g. a new program: /recon acme.test, then /scope for what it allows",
 	"/fast-hunt":     "e.g. /scope acme.test *.acme.test first, then /fast-hunt acme.test",
 	"/models":        "e.g. a hard target needs a bigger model: /models, pick it, Enter",
+	"/fallback":      "e.g. a night hunt must survive a rate limit: /fallback local/qwen",
 	"/connect":       "e.g. /connect openrouter, paste the key, then pick a model",
 	"/new":           "e.g. the same target, another bug: /new (another target: /workspace)",
 	"/clear":         "e.g. the screen is full of old scans: /clear (/resume brings it back)",
@@ -984,6 +986,8 @@ func (c *chat) command(text string) bool {
 		c.used = chars(c.msgs) / 4 // an estimate until the next reply reports the real count
 		c.mu.Unlock()
 		c.say(term.Dim, fmt.Sprintf("compacted: %d messages -> %d (tool calls, their output and thinking dropped)", n, len(c.msgs)))
+	case "/fallback":
+		c.fallback(arg)
 	case "/think":
 		switch {
 		case arg == "":
@@ -2123,6 +2127,30 @@ func (c *chat) client() (cl *model.Client, p config.Provider, ctx, win int, err 
 	return &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: httpWait, Stream: c.stream, Busy: c.busy, Mask: c.apiKeys()}, p, ctx, win, nil
 }
 
+// fallback is /fallback: the models that take over when the picked one fails.
+func (c *chat) fallback(arg string) {
+	names := strings.Fields(arg)
+	switch {
+	case arg == "":
+		if len(c.cfg.Fallback) == 0 {
+			c.say(term.Dim, "no fallback models: when "+c.modelName()+" fails, the job stops. /fallback PROVIDER/MODEL ... names some (/models lists them)")
+		} else {
+			c.say(term.Plain, "when "+c.modelName()+" fails: "+strings.Join(c.cfg.Fallback, ", then ")+"   (/fallback off: none)")
+		}
+		return
+	case arg == "off":
+		names = nil
+	}
+	for _, n := range names {
+		if _, _, _, _, err := otherModel(c.cfg, n, false); err != nil {
+			c.say(term.Red, fmt.Sprintf("%s: %v", n, err))
+			return
+		}
+	}
+	c.save(func(f *config.Config) { f.Fallback = names })
+	c.fallback("")
+}
+
 // targetLists: what is in the files of the work folder that msg names, when they are lists: one address or name on a line.
 // Other files don't count: a program that mentions localhost needs no network to be explained.
 func (c *chat) targetLists(msg string) string {
@@ -2186,6 +2214,10 @@ func (c *chat) job(msg string) {
 	}
 	e := c.eng
 	e.Model = cl
+	ctxSize = backups(c.cfg, cl, ctxSize, net, c.windowOf, func(note string) { c.say(term.Dim, note) }, func(why string) {
+		c.endReply()
+		c.say(term.Yellow, term.Cut(term.Clean(why), 300))
+	})
 	e.Cfg.Ctx, e.Cfg.MaxSteps, e.Cfg.Effort = ctxSize, c.steps, c.effort
 	e.Cfg.Reply = min(8192, ctxSize/4) // answers and written scripts run longer than a CTF step; every common API accepts 8192
 	e.Cfg.AtOnce = c.cfg.AtOnce

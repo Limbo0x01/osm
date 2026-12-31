@@ -533,3 +533,54 @@ func TestStreamKeepsThoughtSignature(t *testing.T) {
 		t.Fatalf("streamed signature dropped: %q", got)
 	}
 }
+
+func TestTheNextModelTakesOverWhenOneFailsForGood(t *testing.T) {
+	asked := 0
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		http.Error(w, `{"error":{"message":"invalid key sk-SECRETSECRET"}}`, http.StatusUnauthorized)
+	}))
+	defer bad.Close()
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(toolReply)) }))
+	defer good.Close()
+	var said []string
+	c := &Client{URL: bad.URL + "/v1", Model: "big", Key: "sk-SECRETSECRET", Next: &Client{URL: good.URL + "/v1", Model: "small"},
+		Fell: func(why string) { said = append(said, why) }}
+	msgs := []Msg{{Role: "user", Content: "hi"}}
+	for range 2 { // the second time the one that failed is not asked again
+		if _, err := c.Chat(context.Background(), msgs, tools, params); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if asked != 1 || len(said) != 1 || !strings.Contains(said[0], "big failed") || !strings.Contains(said[0], "going on with small") || strings.Contains(said[0], "SECRET") {
+		t.Errorf("asked the failed one %d times, said %q", asked, said)
+	}
+	down.Delete(c.URL + " big") // its time is over: it is asked first again
+	if c.Chat(context.Background(), msgs, tools, params); asked != 2 {
+		t.Errorf("asked %d times", asked)
+	}
+
+	// a request the server refuses for what is in it stays with its model: nothing is said, nothing marked
+	long := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":{"message":"context length exceeded"}}`, http.StatusBadRequest)
+	}))
+	defer long.Close()
+	full := &Client{URL: long.URL + "/v1", Model: "full", Next: c.Next, Fell: func(why string) { said = append(said, why) }}
+	if _, err := full.Chat(context.Background(), msgs, tools, params); err == nil || !strings.Contains(err.Error(), "HTTP 400") || strings.Contains(err.Error(), "before it") || len(said) != 2 {
+		t.Errorf("a request that is too long: %v, said %q", err, said)
+	}
+	if _, marked := down.Load(full.URL + " full"); marked {
+		t.Error("marked as down for its own request")
+	}
+
+	// a user who stops the job gets no other model; and when all fail, the error names each
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	worse := &Client{URL: bad.URL + "/v2", Model: "a", Next: &Client{URL: bad.URL + "/v3", Model: "b"}}
+	if _, err := worse.Chat(stopped, msgs, tools, params); err == nil || asked != 2 {
+		t.Errorf("after a stop: %v, asked %d", err, asked)
+	}
+	if _, err := worse.Chat(context.Background(), msgs, tools, params); err == nil || !strings.Contains(err.Error(), "before it a:") || asked != 4 {
+		t.Errorf("all fail: %v, asked %d", err, asked)
+	}
+}

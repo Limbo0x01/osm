@@ -659,6 +659,8 @@ func run() int {
 		mc := &model.Client{URL: *endpoint, Key: apiKey, Model: *modelName,
 			Busy: func(why string) { fmt.Fprintln(os.Stderr, "osm: "+term.Clean(why)) },
 			HTTP: &http.Client{Timeout: 10 * time.Minute}} // a hung server can't block forever
+		say := func(s string) { fmt.Fprintln(os.Stderr, "osm: "+term.Clean(s)) }
+		*ctxSize = backups(cfg, mc, *ctxSize, net, func(_, _ string, p config.Provider) int { return config.ServerWindow(ctx, p, nil) }, say, say)
 		eng := &loop.Engine{Model: mc, Tools: tl, State: st, Audit: al, Sup: sup,
 			Cfg: loop.Config{Named: named, MaxSteps: *maxSteps, Attempts: *attempts, Ctx: *ctxSize, Effort: map[bool]string{true: "off", false: "high"}[*noThink], Log: loop.Text(os.Stderr)}}
 		if *agents && !*serve {

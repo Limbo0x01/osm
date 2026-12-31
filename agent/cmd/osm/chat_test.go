@@ -888,6 +888,18 @@ func TestAgentModels(t *testing.T) {
 	if !strings.Contains(got["nope/x"].Err, "nope") || !strings.Contains(got["open/z"].Err, "--tools") || got["open/z"].Client != nil {
 		t.Fatalf("%+v", got)
 	}
+	// the models of /fallback pass the same checks: on a job that reaches a target, one whose server runs --tools is left out
+	cfg.Fallback = []string{"open/z", "nope/x", "big/m/1"}
+	var notes []string
+	first := &model.Client{URL: "http://127.0.0.1:2/v1", Model: "a", Mask: []string{"k"}}
+	if ctx := backups(cfg, first, 300000, true, win, func(s string) { notes = append(notes, s) }, nil); ctx != 200000 || first.Next == nil ||
+		first.Next.Model != "m/1" || first.Next.Key != "k" || first.Next.Next != nil || len(notes) != 2 || !strings.Contains(notes[0], "--tools") {
+		t.Fatalf("window %d, next %+v, notes %q", ctx, first.Next, notes)
+	}
+	first.Next = nil
+	if backups(cfg, first, 300000, false, win, func(string) {}, nil); first.Next == nil || first.Next.Model != "z" || first.Next.Next == nil {
+		t.Fatalf("without a target both can take over: %+v", first.Next)
+	}
 	if got := agentModels(cfg, kinds, false, win, nil); got["open/z"].Client == nil || cfg.Model != "local/a" {
 		t.Fatalf("without a target it is fine: %+v", got)
 	}
@@ -2395,5 +2407,30 @@ func TestTheTabShowsTheChatAndCallsAUserWhoLeft(t *testing.T) {
 	r.exit(t)
 	if got := strings.Count(r.out.String(), "\a"); got != n {
 		t.Errorf("%d calls for a user who looks at osm", got-n)
+	}
+}
+
+// A model whose server is gone doesn't end the job when /fallback names another.
+func TestAnotherModelTakesOverWhenTheServerIsGone(t *testing.T) {
+	r := newChat(t, "", reply("from-the-backup", ""))
+	dead := httptest.NewServer(nil)
+	dead.Close()
+	os.WriteFile(r.cfgPath, []byte(`{"model":"dead/big","provider":{"dead":{"options":{"baseURL":"`+dead.URL+`/v1"}},"local":{"options":{"baseURL":"`+r.fakeURL+`/v1"}}}}`), 0o600)
+	r.start()
+	r.typeKeys("/fallback\r")
+	r.waitFor(t, "no fallback models")
+	r.typeKeys("/fallback nope/x\r")
+	r.waitFor(t, `no provider "nope"`)
+	r.typeKeys("/fallback local\r")
+	r.waitFor(t, "when dead/big fails: local")
+	r.typeKeys("hi\r")
+	r.waitFor(t, "big failed")
+	r.waitFor(t, "going on with")
+	r.waitFor(t, "from-the-backup")
+	r.typeKeys("/fallback off\r")
+	r.waitFor(t, "the job stops")
+	r.exit(t)
+	if b, _ := os.ReadFile(r.cfgPath); strings.Contains(string(b), "fallback") {
+		t.Errorf("still in the config: %s", b)
 	}
 }

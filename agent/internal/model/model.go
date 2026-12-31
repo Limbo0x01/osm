@@ -6,6 +6,7 @@ package model
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -96,6 +97,8 @@ type Client struct {
 	Stream func(think bool, text string)
 	Busy   func(why string) // a busy server is asked again later: tells the user why nothing moves; nil = silent
 	Mask   []string         // secrets (the configured API keys) masked out of what a hosted API is sent
+	Next   *Client          // the model that takes over when this one fails for good; nil = none
+	Fell   func(why string) // told when Next takes over
 }
 
 type usage struct {
@@ -133,6 +136,12 @@ func Mask(s string, secrets []string) string {
 // busyTries times, after the time it names or 2, 4, 8, 16, then 30 s: a big model can take minutes to load again.
 var busyTries, busyWait = 8, 2 * time.Second
 
+// down: the models (URL, space, name) that failed for good, and until when Next is asked at once instead: a used-up
+// quota or a dead server is not waited for again with every step.
+var down sync.Map
+
+var downFor = 5 * time.Minute
+
 // answered: the server URLs that gave a whole reply in this process. A first request that can't connect is a wrong
 // address or a server nobody started: that is said at once.
 var answered sync.Map
@@ -146,6 +155,12 @@ var errGarbled = errors.New("the model's reply was garbled")
 func garbled(b []byte) bool {
 	return bytes.Contains(b, []byte("output that does not match the expected"))
 }
+
+// own: the server refused the request for what is in it (too long, a shape it doesn't take). Another model is not
+// asked for that: the fault would only move to a weaker one.
+type own struct{ error }
+
+func (o own) Unwrap() error { return o.error }
 
 // again: err may pass with time. after: the wait the server named, -1 = none.
 type again struct {
@@ -173,7 +188,33 @@ func (c *Client) googleEndpoint() bool {
 	return err == nil && (u.Hostname() == "googleapis.com" || strings.HasSuffix(u.Hostname(), ".googleapis.com"))
 }
 
+// Chat asks the model, and the next one in line (Next) when this one fails for good.
 func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p Params) (Reply, error) {
+	if c.Next == nil {
+		return c.chat(ctx, msgs, tools, p)
+	}
+	key := c.URL + " " + c.Model
+	if until, ok := down.Load(key); ok && time.Now().Before(until.(time.Time)) {
+		return c.Next.Chat(ctx, msgs, tools, p)
+	}
+	rep, err := c.chat(ctx, msgs, tools, p)
+	var o own
+	if err == nil || ctx.Err() != nil || errors.As(err, &o) || errors.Is(err, errGarbled) { // or stopped by the user
+		return rep, err
+	}
+	down.Store(key, time.Now().Add(downFor))
+	if c.Fell != nil {
+		c.Fell(fmt.Sprintf("%s failed (%s): going on with %s, and asking it again in %s", cmp.Or(c.Model, c.URL),
+			strings.Join(strings.Fields(c.mask(err.Error())), " "), cmp.Or(c.Next.Model, c.Next.URL), downFor))
+	}
+	if rep, err2 := c.Next.Chat(ctx, msgs, tools, p); err2 == nil {
+		return rep, nil
+	} else {
+		return rep, fmt.Errorf("%w; before it %s: %v", err2, cmp.Or(c.Model, c.URL), err)
+	}
+}
+
+func (c *Client) chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p Params) (Reply, error) {
 	msgs = slices.Clone(msgs) // a copy: the caller keeps its history as it was
 	for i := range msgs {
 		msgs[i].ToolCalls = slices.Clone(msgs[i].ToolCalls)
@@ -309,6 +350,9 @@ func (c *Client) send(ctx context.Context, hc *http.Client, body []byte) (Reply,
 					after = time.Duration(n) * time.Second
 				}
 				return Reply{}, again{err, after}
+			}
+			if slices.Contains([]int{400, 413, 422}, resp.StatusCode) {
+				return Reply{}, own{err}
 			}
 			return Reply{}, err
 		}
