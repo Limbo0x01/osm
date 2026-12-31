@@ -18,8 +18,9 @@
 /agent/internal/hooks/           @Limbo0x01
 /agent/internal/mcp/             @Limbo0x01
 # Playbooks, lessons, evaluation and research
-/agent/skills/                   @Limbo0x01
-/agent/lessons/                  @Limbo0x01
+/skills/                         @Limbo0x01
+/lessons/                        @Limbo0x01
+/bench/                          @Limbo0x01
 /ctf/                            @Limbo0x01
 
 # Safety-critical: a Maintainer must review

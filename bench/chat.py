@@ -313,7 +313,7 @@ def hunt(a, out):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--exe", default=str(bench.HERE.parent / "osm"))
+    p.add_argument("--exe", default=str(bench.HERE.parent / "agent/osm"))
     p.add_argument("--endpoint", default="http://127.0.0.1:8001/v1")
     p.add_argument("--model", default="muse-glimmer-1.5")
     p.add_argument("--only", help="these questions, of " + ",".join([*ASK, *TOOLS]))

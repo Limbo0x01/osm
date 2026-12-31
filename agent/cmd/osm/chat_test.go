@@ -2065,7 +2065,7 @@ func TestNoModelServerSaysWhatToDo(t *testing.T) {
 // /skills with the bundled playbooks: one line each, names aligned, long descriptions cut to the width.
 func TestSkillsListIsOneLineEach(t *testing.T) {
 	r := newChat(t, "")
-	bundled, _ := filepath.Abs("../../skills")
+	bundled, _ := filepath.Abs("../../../skills")
 	os.MkdirAll(filepath.Join(r.opts.Home, ".osm"), 0o700)
 	if err := os.Symlink(bundled, filepath.Join(r.opts.Home, ".osm", "skills")); err != nil {
 		t.Fatal(err)

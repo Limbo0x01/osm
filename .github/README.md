@@ -25,8 +25,8 @@
   <a href="#results">Results</a> ·
   <a href="#what-it-looks-like">What it looks like</a> ·
   <a href="#safety">Safety</a> ·
-  <a href="MANUAL.md"><b>Manual</b></a> ·
-  <a href="CONTRIBUTING.md">Contribute</a>
+  <a href="../docs/README.md"><b>Manual</b></a> ·
+  <a href="../CONTRIBUTING.md">Contribute</a>
 </p>
 
 <p align="center">
@@ -45,7 +45,7 @@ keeps going, inside a sandbox that reaches only your scope.
 ## Setup
 
 You need Linux (Kali, Ubuntu, Debian, Fedora, Arch) and a model that can call tools: an API key, or a model server on your own machine.
-On a Mac, osm runs in a small Linux VM: [a few commands](MANUAL.md#on-macos).
+On a Mac, osm runs in a small Linux VM: [a few commands](../docs/getting-started.md#on-macos).
 
 **1. Install.** `setup.sh` gets what is missing, builds osm and puts it on your `PATH`. It is safe to run again.
 
@@ -56,7 +56,7 @@ mkdir -p ~/hunts/acme && cd ~/hunts/acme && osm
 ```
 
 **2. Connect a model**, once: `/connect` in osm. It knows Anthropic, OpenAI, OpenRouter (which has free models), Gemini, DeepSeek, Mistral, xAI, Groq and more, and
-finds llama.cpp, Ollama, LM Studio and vLLM on your machine by itself. [More on models](MANUAL.md#pick-a-model).
+finds llama.cpp, Ollama, LM Studio and vLLM on your machine by itself. [More on models](../docs/getting-started.md#pick-a-model).
 
 **3. Hunt.**
 
@@ -67,8 +67,8 @@ acme                                    osm asks for a name first: a workspace f
 find access-control bugs on https://app.acme.test
 ```
 
-Something wrong? `/doctor` checks the setup, and [Troubleshooting](MANUAL.md#troubleshooting) has the fixes. `/update` installs the newest version.
-Have Claude Code? It can [guide osm](MANUAL.md#let-claude-code-guide-osm) while your own model does the work, or [do the job itself](MANUAL.md#let-claude-code-do-the-job-itself).
+Something wrong? `/doctor` checks the setup, and [Troubleshooting](../docs/troubleshooting.md#troubleshooting) has the fixes. `/update` installs the newest version.
+Have Claude Code? It can [guide osm](../docs/automation.md#let-claude-code-guide-osm) while your own model does the work, or [do the job itself](../docs/automation.md#let-claude-code-do-the-job-itself).
 
 ## How a hunt goes
 
@@ -88,18 +88,18 @@ The model doesn't decide what counts as a bug. osm checks the evidence itself:
 
 | Bug | How osm proves it |
 |---|---|
-| **IDOR, broken access control** | one test account, or nobody at all, gets a [private value of the other](MANUAL.md#prove-access-bugs-with-two-test-accounts) |
+| **IDOR, broken access control** | one test account, or nobody at all, gets a [private value of the other](../docs/proving-bugs.md#prove-access-bugs-with-two-test-accounts) |
 | **Changing another user's data** | the attacker's request changes a harmless field on the owner's page, then osm puts the old value back |
-| **XSS** | the page [runs a script](MANUAL.md#prove-xss-and-ssrf) in a real browser, with a result only osm knows |
+| **XSS** | the page [runs a script](../docs/proving-bugs.md#prove-xss-and-ssrf) in a real browser, with a result only osm knows |
 | **SSRF, XXE** | the target's server calls a one-time address |
-| **SQL injection** | the page [follows conditions](MANUAL.md#prove-injections) osm makes true and false, or answers as late as osm says |
+| **SQL injection** | the page [follows conditions](../docs/proving-bugs.md#prove-injections) osm makes true and false, or answers as late as osm says |
 | **Command execution** | the server's shell multiplies two numbers of osm's, or waits as long as osm says |
 | **Template injection** | the server's template engine multiplies two numbers of osm's |
 | **File reading** | `/etc/passwd` or `win.ini` comes back, and a name that doesn't exist brings nothing like it |
 | **CTF flags** | the flag stands in a command's real output |
 
 It looks for other bugs too, with **94 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …), and reports them as leads for you
-to confirm. It also searches CVEs and public exploits offline and knows the usual CTF tools: [what osm knows](MANUAL.md#what-osm-knows).
+to confirm. It also searches CVEs and public exploits offline and knows the usual CTF tools: [what osm knows](../docs/tools.md#what-osm-knows).
 
 ## Results
 
@@ -115,8 +115,8 @@ own way, so expect less on new challenges too. A quiet hunt doesn't mean there i
 
 It is also lean: on one small task with the same model, osm sent **2.4 times fewer** input tokens than OpenCode.
 
-How it was measured, app by app, with the limits: [access bugs](MANUAL.md#how-well-it-finds-access-bugs), [CTF challenges](MANUAL.md#how-well-it-solves-ctf-challenges),
-[tokens](MANUAL.md#lean-on-tokens). The scripts are in [`agent/bench`](../agent/bench), so you can run it all yourself.
+How it was measured, app by app, with the limits: [access bugs](../docs/benchmarks.md#how-well-it-finds-access-bugs), [CTF challenges](../docs/benchmarks.md#how-well-it-solves-ctf-challenges),
+[tokens](../docs/benchmarks.md#lean-on-tokens). The scripts are in [`bench`](../bench), so you can run it all yourself.
 
 ## What it looks like
 
@@ -131,19 +131,19 @@ Type a task in plain words. Esc stops a job, and what you type meanwhile correct
 | `/findings` · `/report` | what osm proved, with the evidence · write it up as `.md`, `.json` or `.sarif` |
 | `/graph acme.test` | open osm in the browser |
 
-[All commands](MANUAL.md#commands) · [keys and mouse](MANUAL.md#keys-and-mouse)
+[All commands](../docs/reference.md#commands) · [keys and mouse](../docs/reference.md#keys-and-mouse)
 
 **In the browser**, `/graph` shows a whole hunt on one page: the graph, osm's own console, next steps, findings with their evidence, and Allow or Deny for what osm asks.
-[How to use it](MANUAL.md#osm-in-the-browser).
+[How to use it](../docs/recon-and-graph.md#osm-in-the-browser).
 
 <p align="center">
-  <a href="MANUAL.md#osm-in-the-browser"><img src="../agent/dashbaord/docs/img/6-panel.png" alt="osm in the browser: the graph of a made-up target, osm's own console under it, a question about a request with Allow and Deny, and beside it next steps, findings with their evidence, targets, scope, rules and accounts" width="100%"></a>
+  <a href="../docs/recon-and-graph.md#osm-in-the-browser"><img src="../agent/dashbaord/docs/img/6-panel.png" alt="osm in the browser: the graph of a made-up target, osm's own console under it, a question about a request with Allow and Deny, and beside it next steps, findings with their evidence, targets, scope, rules and accounts" width="100%"></a>
 </p>
 
-**The attack surface** grows as a graph while the agent works. Right-click a node to give the agent its next job. [How to use it](MANUAL.md#the-graph).
+**The attack surface** grows as a graph while the agent works. Right-click a node to give the agent its next job. [How to use it](../docs/recon-and-graph.md#the-graph).
 
 <p align="center">
-  <a href="MANUAL.md#the-graph"><img src="../agent/dashbaord/docs/img/1-everything.png" alt="osm's attack surface graph: domains, subdomains, addresses, ports and URLs as a map" width="100%"></a>
+  <a href="../docs/recon-and-graph.md#the-graph"><img src="../agent/dashbaord/docs/img/1-everything.png" alt="osm's attack surface graph: domains, subdomains, addresses, ports and URLs as a map" width="100%"></a>
   <br>
   <sub>A large graph from osm's benchmark, with made-up companies.</sub>
 </p>
@@ -157,28 +157,38 @@ Type a task in plain words. Esc stops a job, and what you type meanwhile correct
 - **Records.** Every call is logged before it runs, in `~/.osm/runs`.
 - **Not sandboxed:** your own `!cmd` commands and the MCP servers you add.
 
-The details and the gaps: [what the agent can and can't touch](MANUAL.md#safety-what-the-agent-can-and-cant-touch).
+The details and the gaps: [what the agent can and can't touch](../docs/safety.md#safety-what-the-agent-can-and-cant-touch).
 
 ## Manual
 
-Everything else is in the **[manual](MANUAL.md)**. Often needed:
+Everything else is in the **[manual](../docs/README.md)**. Often needed:
 
-- [A hunt, start to finish](MANUAL.md#a-hunt-start-to-finish)
-- [Scope and what the program asks for](MANUAL.md#scope-and-network)
-- [Prove access bugs with two test accounts](MANUAL.md#prove-access-bugs-with-two-test-accounts)
-- [Recon](MANUAL.md#recon)
-- [Caido](MANUAL.md#work-with-caido) and [nuclei](MANUAL.md#scan-with-nuclei)
-- [One CTF challenge from the terminal](MANUAL.md#one-ctf-challenge-no-chat)
-- [Questions](MANUAL.md#questions)
+- [A hunt, start to finish](../docs/hunting.md#a-hunt-start-to-finish)
+- [Scope and what the program asks for](../docs/hunting.md#scope-and-network)
+- [Prove access bugs with two test accounts](../docs/proving-bugs.md#prove-access-bugs-with-two-test-accounts)
+- [Recon](../docs/recon-and-graph.md#recon)
+- [Caido](../docs/tools.md#work-with-caido) and [nuclei](../docs/tools.md#scan-with-nuclei)
+- [One CTF challenge from the terminal](../docs/automation.md#one-ctf-challenge-no-chat)
+- [Questions](../docs/troubleshooting.md#questions)
+
+## What is in the repo
+
+| | |
+|---|---|
+| [`agent/`](../agent) | osm itself: the Go code, `setup.sh`, and the graph engine |
+| [`skills/`](../skills) | the playbooks, one folder per kind of bug or CTF challenge |
+| [`lessons/`](../lessons) | what osm wrote down after proven wins |
+| [`docs/`](../docs) | the manual |
+| [`bench/`](../bench) · [`ctf/`](../ctf) | the benchmarks behind the results above, to run yourself · evaluation scripts for CTFs |
 
 ## Contributing
 
-Bug reports, playbooks, research and code are welcome: start with [CONTRIBUTING.md](CONTRIBUTING.md) (setup, house
-rules, PR workflow, areas, roles). Please follow the [code of conduct](CODE_OF_CONDUCT.md), and report
-vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+Bug reports, playbooks, research and code are welcome: start with [CONTRIBUTING.md](../CONTRIBUTING.md) (setup, house
+rules, PR workflow, areas, roles). Please follow the [code of conduct](../CODE_OF_CONDUCT.md), and report
+vulnerabilities privately as described in [SECURITY.md](../SECURITY.md).
 
 ## License
 
 [MIT](../LICENSE). The bundled playbooks keep their sources' MIT notices in
-[`agent/skills/LICENSES`](../agent/skills/LICENSES). Caido's documentation is
+[`skills/LICENSES`](../skills/LICENSES). Caido's documentation is
 © Caido Labs Inc., [CC BY 4.0](../agent/internal/tools/caidodocs/NOTICE.md).

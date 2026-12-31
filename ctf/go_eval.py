@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [HERE, os.path.join(HERE, "..", "agent", "bench")]
+sys.path[:0] = [HERE, os.path.join(HERE, "..", "bench")]
 from bench import accepted, claude_args, in_claude  # noqa: E402
 from challenges import EVAL_KINDS, HELDOUT, KINDS, gen  # noqa: E402
 from env import IMAGE  # noqa: E402

@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")"
 # root on a small server often has no sudo, and needs none
 [ "$(id -u)" != 0 ] || command -v sudo >/dev/null || sudo() { [ "$1" != -n ] || shift; "$@"; }
-[ "$(uname -s)" = Linux ] || { echo "osm needs Linux: the agent's commands run in a bubblewrap jail. On a Mac it runs in a small Linux VM: see \"On macOS\" in .github/MANUAL.md"; exit 1; }
+[ "$(uname -s)" = Linux ] || { echo "osm needs Linux: the agent's commands run in a bubblewrap jail. On a Mac it runs in a small Linux VM: see \"On macOS\" in docs/getting-started.md"; exit 1; }
 trap '[ $? = 0 ] || echo "osm is NOT installed yet: see the message above, then run ./setup.sh again"' EXIT
 
 # pkg NAMES...: install packages. A fresh or old system's package list is often stale: update it and try once more
@@ -88,16 +88,16 @@ profile bwrap $bw flags=(unconfined) {
 EOF
 		sudo apparmor_parser -r /etc/apparmor.d/bwrap
 	fi
-	bwrap --ro-bind / / --unshare-net true || { echo "bwrap still can't run: see Troubleshooting in .github/MANUAL.md"; exit 1; }
+	bwrap --ro-bind / / --unshare-net true || { echo "bwrap still can't run: see docs/troubleshooting.md"; exit 1; }
 fi
-netok || echo "warning: the network sandbox can't load its firewall rules, so jobs with a target won't run: see Troubleshooting in .github/MANUAL.md"
+netok || echo "warning: the network sandbox can't load its firewall rules, so jobs with a target won't run: see docs/troubleshooting.md"
 
 # 3. build, link onto PATH, copy the bundled playbooks and learned lessons (never over yours)
 ./build.sh
 mkdir -p "$HOME/.local/bin" "$HOME/.osm/skills" "$HOME/.osm/lessons"
 ln -sf "$PWD/osm" "$HOME/.local/bin/osm"
 for k in skills lessons; do
-	for d in "$k"/*/; do
+	for d in ../"$k"/*/; do
 		n=$(basename "$d")
 		[ -e "$HOME/.osm/$k/$n" ] || cp -r "$d" "$HOME/.osm/$k/$n"
 	done

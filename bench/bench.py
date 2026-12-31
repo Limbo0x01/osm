@@ -657,7 +657,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--apps", default=",".join(APPS), help="which, of " + ",".join(APPS))
     p.add_argument("-n", type=int, default=5, help="hunts per app and build")
-    p.add_argument("--exe", default=str(HERE.parent / "osm"))
+    p.add_argument("--exe", default=str(HERE.parent / "agent/osm"))
     p.add_argument("--base", help="an older osm to compare with, or several with commas between them")
     p.add_argument("--endpoint", default="http://127.0.0.1:8001/v1")
     p.add_argument("--model", default="")

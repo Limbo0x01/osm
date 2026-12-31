@@ -31,7 +31,7 @@ once before you trust a green test run.
 - **Add tests.** New logic gets a test. A bug fix gets a test that fails without the fix. UI changes need a live
   check, such as a tmux capture or a screenshot. Check them at 80 columns and at 140 or more (where the side
   panel appears), on a dark and a light background.
-- **Keep the docs in step.** If commands, setup or safety behavior change, update `.github/MANUAL.md` and
+- **Keep the docs in step.** If commands, setup or safety behavior change, update `docs/` and
   `agent/setup.sh` in the same PR. The README stays short: setup, results, what osm looks like, safety.
 - **Treat safety-critical code with extra care.** That's the sandbox (`internal/tools`), scope and proof
   (`internal/scope`, `internal/evidence`), the masking of secrets in lessons (`internal/lessons`), the audit log
@@ -61,26 +61,26 @@ once before you trust a green test run.
 | Models and providers | `agent/internal/config`, `internal/model` | presets, config file, OpenAI-compatible client |
 | Run state, audit, hooks | `agent/internal/blackboard`, `internal/audit`, `internal/hooks` | state.json, the audit log, user hook scripts |
 | MCP | `agent/internal/mcp` | the MCP client (Burp, IDA, …) |
-| Learning | `agent/internal/lessons`, `agent/lessons` | lessons from proven wins. Secret masking is **safety-critical** |
-| Playbooks | `agent/skills` | one folder per bug or CTF class |
-| Evaluation and research | `ctf/`, `agent/RESEARCH_landscape.md`, `agent/PLAN.md` | benchmarks, experiments, plans. The challenge sets aren't in the repo |
-| Setup, build, docs | `agent/setup.sh`, `agent/build.sh`, `.github/README.md`, `.github/MANUAL.md` | install path and user docs |
+| Learning | `agent/internal/lessons`, `lessons` | lessons from proven wins. Secret masking is **safety-critical** |
+| Playbooks | `skills` | one folder per bug or CTF class |
+| Evaluation and research | `bench/`, `ctf/`, `docs/research.md`, `docs/plan.md` | benchmarks, experiments, plans. The challenge sets aren't in the repo |
+| Setup, build, docs | `agent/setup.sh`, `agent/build.sh`, `.github/README.md`, `docs/` | install path and user docs |
 
 ### Playbooks
 
-Put each playbook in its own folder, `agent/skills/<name>/SKILL.md`. Start it with a `description:` front-matter
+Put each playbook in its own folder, `skills/<name>/SKILL.md`. Start it with a `description:` front-matter
 line that says what it is and when to use it.
 
 - **Length:** the agent loads the first 4000 characters, so put what matters first.
-- **Sources:** credit them in `agent/skills/README.md`, with the license text in `agent/skills/LICENSES/`, not
+- **Sources:** credit them in `skills/README.md`, with the license text in `skills/LICENSES/`, not
   inside the playbook. Keep links pointing at the real repositories.
 - **Licenses:** only MIT, Apache-2.0 or CC BY sources.
 - **Check:** `TestBundledPlaybooksLoad` must pass.
 
 ### Lessons
 
-Lessons are written by osm itself (see `agent/lessons/README.md`). To share one, copy its folder to
-`agent/lessons/`, delete the `source:` line, and check that it has no hosts, keys or flags. It must come from a
+Lessons are written by osm itself (see `lessons/README.md`). To share one, copy its folder to
+`lessons/`, delete the `source:` line, and check that it has no hosts, keys or flags. It must come from a
 target you're allowed to test.
 
 ## Roles
@@ -102,9 +102,9 @@ Inactive Maintainers step back to Core Contributor after six months; they can as
 
 ## License
 
-osm is [MIT licensed](../LICENSE). By sending a contribution you agree it's licensed under the same terms.
-Playbooks adapted from other projects keep their own notices in `agent/skills/LICENSES/`.
+osm is [MIT licensed](LICENSE). By sending a contribution you agree it's licensed under the same terms.
+Playbooks adapted from other projects keep their own notices in `skills/LICENSES/`.
 
 ## Also read
 
-[Code of conduct](CODE_OF_CONDUCT.md) · [Security policy](SECURITY.md) · [README](README.md) · [Manual](MANUAL.md)
+[Code of conduct](CODE_OF_CONDUCT.md) · [Security policy](SECURITY.md) · [README](.github/README.md) · [Manual](docs/README.md)
