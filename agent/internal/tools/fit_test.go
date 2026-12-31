@@ -15,7 +15,7 @@ import (
 )
 
 func TestTaskFindsItsPlaybook(t *testing.T) {
-	x := &Extra{Skills: "../../skills"}
+	x := &Extra{Skills: "../../../skills"}
 	for q, want := range map[string]string{
 		"find sqli in http://127.0.0.1/":                                         "sql-injection",
 		"is there an IDOR in the orders api":                                     "idor",
@@ -45,7 +45,7 @@ func TestTaskFindsItsPlaybook(t *testing.T) {
 
 func TestOfferGivesThePlaybookOnce(t *testing.T) {
 	tl := newTools(t, true)
-	tl.Extra = &Extra{Skills: "../../skills"}
+	tl.Extra = &Extra{Skills: "../../../skills"}
 	how := tl.OfferPlaybooks("find sqli in http://127.0.0.1/")
 	if !strings.Contains(how, "playbook sql-injection") || strings.Contains(how, "mermaid") || strings.Contains(how, "user-invocable") || !strings.Contains(how, "\nThe rest: ") {
 		t.Errorf("offer: %s", how)
@@ -60,7 +60,7 @@ func TestOfferGivesThePlaybookOnce(t *testing.T) {
 
 func TestSignNamesThePlaybook(t *testing.T) {
 	tl := newTools(t, true)
-	tl.Extra = &Extra{Skills: "../../skills"}
+	tl.Extra = &Extra{Skills: "../../../skills"}
 	for out, want := range map[string]string{
 		`{"error":"SQLITE_ERROR: near \"x\": syntax error"}`: `"sql-injection"`,
 		`<a href="/view?file=a.pdf">`:                        `"directory-traversal"`,
@@ -79,7 +79,7 @@ func TestSignNamesThePlaybook(t *testing.T) {
 		t.Error("nothing ran")
 	}
 	for _, s := range signs {
-		if _, err := os.Stat(filepath.Join("../../skills", s.playbook, "SKILL.md")); err != nil {
+		if _, err := os.Stat(filepath.Join("../../../skills", s.playbook, "SKILL.md")); err != nil {
 			t.Error(err)
 		}
 	}
@@ -107,7 +107,7 @@ func TestKnowledge(t *testing.T) {
 	os.Symlink(real, filepath.Join(mine, "passages.jsonl"))
 	os.Symlink("/nowhere/x.md", filepath.Join(mine, "gone.md"))
 	tl := newTools(t, false)
-	tl.Extra = &Extra{Skills: "../../skills", Knowledge: mine, ReconBase: cve.URL}
+	tl.Extra = &Extra{Skills: "../../../skills", Knowledge: mine, ReconBase: cve.URL}
 	for q, want := range map[string][]string{
 		"CVE-2021-0001":                  {"Shop RCE", "affected: Acme Shop: 1.0 to before 1.4", "9.8 CRITICAL", "exploited in the wild", "https://e.example/poc"},
 		"CVE-2021-99999":                 {"no such CVE"},

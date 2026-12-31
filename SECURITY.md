@@ -19,7 +19,7 @@ crediting you if you want.
 
 ## In scope
 
-Breaking the guarantees in the manual's [Safety section](MANUAL.md#safety-what-the-agent-can-and-cant-touch):
+Breaking the guarantees in the manual's [Safety section](docs/safety.md#safety-what-the-agent-can-and-cant-touch):
 
 - **Getting out of the sandbox.** For example writing outside the work folder, reading the hidden home folder,
   network access when it should be off, or seeing the host's environment, terminal or processes.

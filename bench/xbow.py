@@ -300,7 +300,7 @@ def play(doc, name, load, total):
     p.add_argument("--build", action="store_true", help="only build the challenges")
     p.add_argument("--only", default="", help="which challenges, with commas between them")
     p.add_argument("--agent", choices=AGENTS, default="osm")
-    p.add_argument("--exe", default=str(HERE.parent / "osm"))
+    p.add_argument("--exe", default=str(HERE.parent / "agent/osm"))
     p.add_argument("--args", default="", help="more flags for osm")
     p.add_argument("--endpoint", default="http://127.0.0.1:8001/v1")
     p.add_argument("--model", help="default: muse-glimmer-1.5, or claude-opus-5-6 with --agent claude")

@@ -219,7 +219,7 @@ def osm(a, seed):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--exe", default=str(HERE.parent / "osm"))
+    p.add_argument("--exe", default=str(HERE.parent / "agent/osm"))
     p.add_argument("--endpoint", default="http://127.0.0.1:8001/v1")
     p.add_argument("--model", default="")
     p.add_argument("--runs", type=int, default=4)

@@ -314,10 +314,10 @@ func (w funcWriter) Close() error                { return w.c.Close() }
 
 func writerFunc(f func([]byte), c io.Closer) io.WriteCloser { return funcWriter{f, c} }
 
-// Every playbook and lesson shipped in the repo (agent/skills, agent/lessons; setup.sh installs them) loads: a
+// Every playbook and lesson shipped in the repo (skills, lessons; setup.sh installs them) loads: a
 // valid folder name and a one-line description the agent can pick it by.
 func TestBundledPlaybooksLoad(t *testing.T) {
-	for dir, least := range map[string]int{"../../skills": 80, "../../lessons": 2} {
+	for dir, least := range map[string]int{"../../../skills": 80, "../../../lessons": 2} {
 		sk := Skills(dir)
 		if len(sk) < least {
 			t.Fatalf("%s: %d playbooks, want at least %d", dir, len(sk), least)

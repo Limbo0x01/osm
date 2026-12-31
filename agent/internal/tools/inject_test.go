@@ -23,7 +23,7 @@ func practice(t *testing.T, file string, args ...string) string {
 	}
 	addr := l.Addr().String()
 	l.Close()
-	c := exec.Command("python3", append([]string{"../../bench/" + file, addr[strings.LastIndex(addr, ":")+1:]}, args...)...)
+	c := exec.Command("python3", append([]string{"../../../bench/" + file, addr[strings.LastIndex(addr, ":")+1:]}, args...)...)
 	var out bytes.Buffer
 	c.Stdout, c.Stderr = &out, &out
 	if err := c.Start(); err != nil {
