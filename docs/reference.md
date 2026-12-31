@@ -59,6 +59,8 @@ Names from other agents work too: `/reset` `/model` `/config` `/usage` `/todos` 
 | wheel · PageUp/PageDown | scroll |
 | Ctrl+D | quit |
 
+The terminal's tab is named after the chat's first request, with `●` in front while osm works and `○` while it waits for you.
+
 ## Where things live
 
 | Path | |
