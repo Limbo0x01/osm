@@ -111,6 +111,8 @@ requests at your `/rules rate`.
 - **XSS**: osm opens the page in your Chrome or Chromium, headless and inside the sandbox, as the account you choose. It is
   proven only when the page ran a script whose result osm alone knows. A stored one puts a harmless script on the target,
   so osm asks you first, every time, and tells you where it is so you can remove it.
+  If a script in the address doesn't run, osm looks where it landed (text, an attribute, a string in a script, a comment, …) and tries up to
+  three more that fit there. The proof names the address that ran. A stored one is never retried: osm only tells the model what would fit.
 - **SSRF and XXE**: osm puts its own one-time address into the request. It is proven only when the target's server calls that
   address. By default osm listens on `127.0.0.1`, which only a target running on this machine can reach. For others:
 
