@@ -16,7 +16,7 @@
   <a href="../LICENSE"><img src="https://img.shields.io/github/license/Limbo0x01/osm?color=blue" alt="MIT license"></a>
   <img src="https://img.shields.io/github/go-mod/go-version/Limbo0x01/osm?filename=agent%2Fgo.mod&logo=go&logoColor=white" alt="Go version">
   <img src="https://img.shields.io/badge/Go%20modules-0-3fb950" alt="0 Go module dependencies">
-  <img src="https://img.shields.io/badge/platform-Linux-lightgrey?logo=linux&logoColor=white" alt="Linux">
+  <img src="https://img.shields.io/badge/platform-Linux%20%C2%B7%20macOS%20(VM)-lightgrey?logo=linux&logoColor=white" alt="Linux, and macOS in a VM">
 </p>
 
 <p align="center">
