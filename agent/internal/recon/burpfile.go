@@ -21,6 +21,8 @@ import (
 //	array:             bytes in all (4) | n (4) | n × (1 byte: raw bytes, 2: text in UTF-16, 8: places)
 //	text:              record {0: array of UTF-16}
 //	service:           record {0: text of the host, 1: port (4), 2: TLS (1), …}
+//	issue:             record of 18 fields {1: service, 2: path as bytes, 6: severity (1 Information, 2 Low, 3 Medium; 4 was
+//	                   not seen and is taken as High), 7: confidence (1 tentative to 3 certain), 15: the kind, Burp's number}
 //	item:              a record that names a service and an array of bytes that starts with a request line, as the ones
 //	                   of the site map (14 fields) and of the proxy history (34 fields) do; the response is its next array
 //
@@ -148,6 +150,15 @@ func (m *Map) ImportBurpFile(b []byte, in func(string) bool) (string, error) {
 		if f.work > 1<<20+4*len(b) { // Burp's own files stay far below: there, one array is named by a few records
 			m.mu.Unlock()
 			return "", errors.New("that file is no project file of Burp as osm knows them")
+		}
+		if len(fs) == 18 && fs[15].n == 4 && fs[6].n == 1 && fs[7].n == 1 { // an issue of the scanner, in version 00d4
+			typ := binary.BigEndian.Uint32(b[fs[15].at:])
+			path := f.array(f.ref(fs[2]), 1, 300)
+			if svc := f.service(f.ref(fs[1])); svc != "" && burpIssue[typ][0] != "" && bytes.HasPrefix(path, []byte("/")) {
+				sev, conf := [256]string{1: "Information", "Low", "Medium", "High"}, [256]string{1: "tentative", "firm", "certain"}
+				in2.issue(svc+string(path), typ, sev[b[fs[6].at]], conf[b[fs[7].at]]) // another number: the usual severity of the kind
+				continue
+			}
 		}
 		svc, method, target, status, mime := "", "", "", "", ""
 		for _, v := range fs {

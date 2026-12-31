@@ -1,0 +1,190 @@
+00100100	OS command injection	High
+00100200	SQL injection	High
+00100210	SQL injection (second order)	High
+00100280	ASP.NET tracing enabled	High
+00100300	File path traversal	High
+00100400	XML external entity injection	High
+00100500	LDAP injection	High
+00100600	XPath injection	High
+00100700	XML injection	Medium
+00100800	ASP.NET debugging enabled	Medium
+00100850	Broken access control	Information
+00100900	HTTP PUT method is enabled	High
+00100a00	Out-of-band resource load (HTTP)	High
+00100b00	File path manipulation	High
+00100c00	PHP code injection	High
+00100d00	Server-side JavaScript code injection	High
+00100e00	Perl code injection	High
+00100f00	Ruby code injection	High
+00100f10	Python code injection	High
+00100f20	Expression Language injection	High
+00101000	Unidentified code injection	High
+00101080	Server-side template injection	High
+00101100	SSI injection	High
+00101200	React Server Components remote code execution (React2Shell)	High
+00101300	PHP remote code execution (PHP2Shell)	High
+00101301	Vulnerable PHP version (PHP2Shell)	High
+00200100	Cross-site scripting (stored)	High
+00200140	HTTP request smuggling	High
+00200141	Client-side desync	High
+00200180	Web cache poisoning	High
+00200200	HTTP response header injection	High
+00200201	HTTP request header injection	High
+00200300	Cross-site scripting (reflected)	High
+00200308	Client-side template injection	High
+00200310	Cross-site scripting (DOM-based)	High
+00200311	Cross-site scripting (reflected DOM-based)	High
+00200312	Cross-site scripting (stored DOM-based)	High
+00200316	Client-side prototype pollution	Information
+00200320	JavaScript injection (DOM-based)	High
+00200321	JavaScript injection (reflected DOM-based)	High
+00200322	JavaScript injection (stored DOM-based)	High
+00200328	Path-relative style sheet import	Information
+00200330	Client-side SQL injection (DOM-based)	High
+00200331	Client-side SQL injection (reflected DOM-based)	High
+00200332	Client-side SQL injection (stored DOM-based)	High
+00200340	WebSocket URL poisoning (DOM-based)	High
+00200341	WebSocket URL poisoning (reflected DOM-based)	High
+00200342	WebSocket URL poisoning (stored DOM-based)	High
+00200350	Local file path manipulation (DOM-based)	High
+00200351	Local file path manipulation (reflected DOM-based)	High
+00200352	Local file path manipulation (stored DOM-based)	High
+00200360	Client-side XPath injection (DOM-based)	Low
+00200361	Client-side XPath injection (reflected DOM-based)	Low
+00200362	Client-side XPath injection (stored DOM-based)	Low
+00200370	Client-side JSON injection (DOM-based)	Low
+00200371	Client-side JSON injection (reflected DOM-based)	Low
+00200372	Client-side JSON injection (stored DOM-based)	Low
+00200400	Flash cross-domain policy	High
+00200500	Silverlight cross-domain policy	High
+00200503	Content security policy: allowlisted script resources	Information
+00200504	Content security policy: allows untrusted script execution	Information
+00200505	Content security policy: allows untrusted style execution	Information
+00200506	Content security policy: malformed syntax	Information
+00200507	Content security policy: allows clickjacking	Information
+00200508	Content security policy: allows form hijacking	Information
+00200509	Content security policy: not enforced	Information
+00200510	GraphQL endpoint found	Information
+00200511	GraphQL endpoint discovered	Information
+00200512	GraphQL introspection enabled	Low
+00200513	GraphQL suggestions enabled	Low
+00200514	GraphQL content type not validated	Low
+00200600	Cross-origin resource sharing	Information
+00200601	Cross-origin resource sharing: arbitrary origin trusted	High
+00200602	Cross-origin resource sharing: unencrypted origin trusted	Low
+00200603	Cross-origin resource sharing: all subdomains trusted	Low
+00200650	Web cache deception	Medium
+00200700	Cross-site request forgery	Medium
+00200800	SMTP header injection	Medium
+00200900	JWT signature not verified	High
+00200901	JWT none algorithm supported	High
+00200902	JWT self-signed JWK header supported	High
+00200903	JWT weak HMAC secret	High
+00200904	JWT arbitrary jku header supported	High
+00200905	JWT arbitrary x5u header supported	High
+00300100	Cleartext submission of password	High
+00300200	External service interaction (DNS)	Information
+00300210	External service interaction (HTTP)	High
+00300220	External service interaction (SMTP)	Information
+00400100	Referer-dependent response	Information
+00400110	Spoofable client IP address	Information
+00400120	User agent-dependent response	Information
+00400200	Password returned in later response	Medium
+00400300	Password submitted using GET method	Low
+00400400	Password returned in URL query string	Low
+00400480	SQL statement in request parameter	Medium
+00400500	Cross-domain POST	Information
+00400600	ASP.NET ViewState without MAC enabled	High
+00400700	XML entity expansion	Medium
+00400800	Long redirection response	Information
+00400900	Serialized object in HTTP message	High
+00400a00	Duplicate cookies set	Information
+00400b00	Input returned in response (stored)	Information
+00400c00	Input returned in response (reflected)	Information
+00400d00	Suspicious input transformation (reflected)	Information
+00400e00	Suspicious input transformation (stored)	Information
+00400f00	Request URL override	Information
+00500080	Vulnerable JavaScript dependency	Low
+00500100	Open redirection (reflected)	Low
+00500101	Open redirection (stored)	Medium
+00500110	Open redirection (DOM-based)	Low
+00500111	Open redirection (reflected DOM-based)	Low
+00500112	Open redirection (stored DOM-based)	Medium
+00500200	TLS cookie without secure flag set	Medium
+00500300	Cookie scoped to parent domain	Low
+00500400	Cross-domain Referer leakage	Information
+00500500	Cross-domain script include	Information
+00500600	Cookie without HttpOnly flag set	Low
+00500700	Session token in URL	Medium
+00500800	Password field with autocomplete enabled	Low
+00500900	Password value set in cookie	Medium
+00500980	File upload functionality	Information
+005009a0	Frameable response (potential Clickjacking)	Information
+005009b0	Browser cross-site scripting filter disabled	Information
+00500a00	HTTP TRACE method is enabled	Information
+00500b00	Cookie manipulation (DOM-based)	Low
+00500b01	Cookie manipulation (reflected DOM-based)	Low
+00500b02	Cookie manipulation (stored DOM-based)	Low
+00500c00	Ajax request header manipulation (DOM-based)	Low
+00500c01	Ajax request header manipulation (reflected DOM-based)	Low
+00500c02	Ajax request header manipulation (stored DOM-based)	Low
+00500d00	Denial of service (DOM-based)	Information
+00500d01	Denial of service (reflected DOM-based)	Information
+00500d02	Denial of service (stored DOM-based)	Low
+00500e00	HTML5 web message manipulation (DOM-based)	Information
+00500e01	HTML5 web message manipulation (reflected DOM-based)	Information
+00500e02	HTML5 web message manipulation (stored DOM-based)	Information
+00500f00	HTML5 storage manipulation (DOM-based)	Information
+00500f01	HTML5 storage manipulation (reflected DOM-based)	Information
+00500f02	HTML5 storage manipulation (stored DOM-based)	Information
+00501000	Link manipulation (DOM-based)	Low
+00501001	Link manipulation (reflected DOM-based)	Low
+00501002	Link manipulation (stored DOM-based)	Low
+00501003	Link manipulation (reflected)	Information
+00501004	Link manipulation (stored)	Information
+00501100	Document domain manipulation (DOM-based)	Medium
+00501101	Document domain manipulation (reflected DOM-based)	Medium
+00501102	Document domain manipulation (stored DOM-based)	Medium
+00501200	DOM data manipulation (DOM-based)	Information
+00501201	DOM data manipulation (reflected DOM-based)	Information
+00501202	DOM data manipulation (stored DOM-based)	Information
+00501300	CSS injection (reflected)	Medium
+00501301	CSS injection (stored)	Medium
+00501400	Client-side HTTP parameter pollution (reflected)	Low
+00501401	Client-side HTTP parameter pollution (stored)	Low
+00501500	Form action hijacking (reflected)	Medium
+00501501	Form action hijacking (stored)	Medium
+00501600	Request manipulation (DOM-based)	Information
+00501601	Request manipulation (reflected DOM-based)	Information
+00501602	Request manipulation (stored DOM-based)	Information
+00600080	Database connection string disclosed	Medium
+006000b0	Source code disclosure	Low
+006000d8	Backup file	Information
+00600100	Directory listing	Information
+00600200	Email addresses disclosed	Information
+00600300	Private IP addresses disclosed	Information
+00600400	Social security numbers disclosed	Information
+00600500	Credit card numbers disclosed	Information
+00600550	Private key disclosed	Information
+00600600	Robots.txt file	Information
+00600700	Json Web Key Set disclosed	Information
+00600800	JWT private key disclosed	High
+00600900	OpenAPI definition found (active scan check)	Information
+00600901	OpenAPI definition found (passive scan check)	Information
+00700100	Cacheable HTTPS response	Information
+00700200	Base64-encoded data in parameter	Information
+00800100	Multiple content types specified	Information
+00800200	HTML does not specify charset	Information
+00800300	HTML uses unrecognized charset	Information
+00800400	Content type incorrectly stated	Low
+00800500	Content type is not specified	Information
+01000100	TLS certificate	Medium
+01000200	Unencrypted communications	Low
+01000300	Strict transport security not enforced	Low
+01000400	Mixed content	Information
+01000500	Hidden HTTP 2	Information
+08000000	Extension generated issue	Information
+08008000	Manually generated issue	Information
+09000000	BCheck generated issue	Information
+09008000	Bambda generated issue	Information
+0a000000	Burp AT generated issue	Information
