@@ -67,6 +67,11 @@ acme                                    osm asks for a name first: a workspace f
 find access-control bugs on https://app.acme.test
 ```
 
+`/fast-hunt acme.test` is the quick version: live hosts, old addresses from the web archives, nuclei, and the proofs.
+
+**For CTFs**, `osm -ctf-tools` shows the usual programs by category (pwn, reverse, crypto, web, forensics, misc, malware, OSINT, AI/ML) and installs what you
+don't have. The model gets a tested command for those that run in its sandbox. [Tools for CTFs](../docs/tools.md#tools-for-ctfs).
+
 Something wrong? `/doctor` checks the setup, and [Troubleshooting](../docs/troubleshooting.md#troubleshooting) has the fixes. `/update` installs the newest version.
 Have Claude Code? It can [guide osm](../docs/automation.md#let-claude-code-guide-osm) while your own model does the work, or [do the job itself](../docs/automation.md#let-claude-code-do-the-job-itself).
 
@@ -99,7 +104,7 @@ The model doesn't decide what counts as a bug. osm checks the evidence itself:
 | **CTF flags** | the flag stands in a command's real output |
 
 It looks for other bugs too, with **94 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …), and reports them as leads for you
-to confirm. It also searches CVEs and public exploits offline and knows the usual CTF tools: [what osm knows](../docs/tools.md#what-osm-knows).
+to confirm. It also searches CVEs and public exploits offline and knows how to use more than 50 CTF tools: [what osm knows](../docs/tools.md#what-osm-knows).
 
 ## Results
 
@@ -126,10 +131,11 @@ Type a task in plain words. Esc stops a job, and what you type meanwhile correct
 | | |
 |---|---|
 | `/scope` · `/mode` | what it may touch · what runs without asking |
-| `/recon acme.test` | map the domains, networks and hosts that belong to a target |
+| `/recon acme.test` · `/fast-hunt acme.test` | map the domains, networks and hosts that belong to a target · a quick hunt on one domain |
 | `/goal …` | work in rounds until the goal is reached |
 | `/findings` · `/report` | what osm proved, with the evidence · write it up as `.md`, `.json` or `.sarif` |
 | `/graph acme.test` | open osm in the browser |
+| `/ctf-tools` · `/install-tools` | get the programs for CTFs · for hunting |
 
 [All commands](../docs/reference.md#commands) · [keys and mouse](../docs/reference.md#keys-and-mouse)
 
@@ -140,7 +146,9 @@ Type a task in plain words. Esc stops a job, and what you type meanwhile correct
   <a href="../docs/recon-and-graph.md#osm-in-the-browser"><img src="../agent/dashbaord/docs/img/6-panel.png" alt="osm in the browser: the graph of a made-up target, osm's own console under it, a question about a request with Allow and Deny, and beside it next steps, findings with their evidence, targets, scope, rules and accounts" width="100%"></a>
 </p>
 
-**The attack surface** grows as a graph while the agent works. Right-click a node to give the agent its next job. [How to use it](../docs/recon-and-graph.md#the-graph).
+**The attack surface** grows as a graph while the agent works. Right-click a node to give the agent its next job, or list a host's endpoints.
+**Import** takes what Burp Suite saw (its `.burp` project or an XML export) and maps from another osm, so you can start in Burp or share a target; what Burp's
+scanner reported comes in as leads to check. **Export** gives the map as `.json`, `.md` or `.csv`. [How to use it](../docs/recon-and-graph.md#the-graph).
 
 <p align="center">
   <a href="../docs/recon-and-graph.md#the-graph"><img src="../agent/dashbaord/docs/img/1-everything.png" alt="osm's attack surface graph: domains, subdomains, addresses, ports and URLs as a map" width="100%"></a>
