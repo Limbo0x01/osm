@@ -154,9 +154,9 @@ func (m *Map) ImportBurpFile(b []byte, in func(string) bool) (string, error) {
 		if len(fs) == 18 && fs[15].n == 4 && fs[6].n == 1 && fs[7].n == 1 { // an issue of the scanner, in version 00d4
 			typ := binary.BigEndian.Uint32(b[fs[15].at:])
 			path := f.array(f.ref(fs[2]), 1, 300)
-			if svc := f.service(f.ref(fs[1])); svc != "" && burpIssue[typ] != "" && bytes.HasPrefix(path, []byte("/")) {
+			if svc := f.service(f.ref(fs[1])); svc != "" && burpIssue[typ][0] != "" && bytes.HasPrefix(path, []byte("/")) {
 				sev, conf := [256]string{1: "Information", "Low", "Medium", "High"}, [256]string{1: "tentative", "firm", "certain"}
-				in2.issue(svc+string(path), typ, "", sev[b[fs[6].at]], conf[b[fs[7].at]])
+				in2.issue(svc+string(path), typ, sev[b[fs[6].at]], conf[b[fs[7].at]]) // another number: the usual severity of the kind
 				continue
 			}
 		}

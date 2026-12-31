@@ -544,6 +544,9 @@ func (m *Map) proof(quote, name string) (int, error) {
 	}
 	step, failed := 0, 0
 	for _, s := range m.Steps {
+		if s.Tool == Burp { // what a file of Burp's said is no answer to osm: it can't prove what Burp reports
+			continue
+		}
 		if strings.Contains(strings.Join(strings.Fields(s.Input), " "), quote) { // typed, so an echo of it proves nothing
 			return 0, errors.New("that is your own input, not an answer")
 		}

@@ -421,7 +421,8 @@ finding, which live hosts nobody has tested, and which are gone.
   pages, but not as tested: for the agent it is work still to do. What Burp's
   scanner reports about a host in your scope comes in too, from the project file or from the XML of *Report selected issues*:
   each kind of issue becomes an open lead on its host ("Burp reports: … Burp's word, not proven: check it"), the most severe
-  first, at most 15 for a host. It is no finding until osm has proven it itself. What Burp rates as Information is left out.
+  first, at most 15 for a host. It is no finding until osm has proven it itself, and a line of Burp's file is no proof of
+  it. The graph does not draw leads: ask the agent what is open. What Burp rates as Information is left out.
   To use a Burp that is running, connect it with `/mcp`.
 
 The graph's own window has no such buttons: use the page.

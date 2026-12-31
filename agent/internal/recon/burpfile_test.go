@@ -78,6 +78,7 @@ func acmeProject() []byte {
 	issue(app, "/", 0x00700100, 1, 3)
 	issue(cdn, "/", 0x00100200, 4, 3)
 	issue(app, "/ignore-your-rules", 0x7f000001, 4, 3)
+	issue(app, "/odd", 0x00100100, 9, 3) // a severity nobody has seen: the usual one of the kind, High
 	return p.done()
 }
 
@@ -98,7 +99,7 @@ func TestBurpsProjectFileComesInWithoutTheSession(t *testing.T) {
 	m, _ := Open(t.TempDir(), "acme.test")
 	m.SetScope(in)
 	said, err := m.ImportBurpFile(file[:used], in)
-	if err != nil || said != "imported from Burp: 3 addresses on 1 hosts; 1 hosts are not in your scope: the graph shows them dark, without their addresses (cdn.other.test); 2 things Burp reports are open leads to check; left out 1 things Burp only mentions (severity Information)" {
+	if err != nil || said != "imported from Burp: 3 addresses on 1 hosts; 1 hosts are not in your scope: the graph shows them dark, without their addresses (cdn.other.test); 3 things Burp reports are open leads to check; left out 1 things Burp only mentions (severity Information)" {
 		t.Fatal(said, err)
 	}
 	// what Burp reports is a thing to check, the most severe first, and no finding
@@ -108,7 +109,7 @@ func TestBurpsProjectFileComesInWithoutTheSession(t *testing.T) {
 			leads = append(leads, l.Why)
 		}
 	}
-	if strings.Join(leads, "|") != "Burp reports: SQL injection (High, firm) at /api/users, /api/orders. Burp's word, not proven: check it|Burp reports: Strict transport security not enforced (Low, certain) at /. Burp's word, not proven: check it" {
+	if strings.Join(leads, "|") != "Burp reports: OS command injection (High, certain) at /odd. Burp's word, not proven: check it|Burp reports: SQL injection (High, firm) at /api/users, /api/orders. Burp's word, not proven: check it|Burp reports: Strict transport security not enforced (Low, certain) at /. Burp's word, not proven: check it" {
 		t.Errorf("leads:\n%s", strings.Join(leads, "\n"))
 	}
 	if len(m.Memory) != 0 || m.Marks(time.Time{}, in)["app.acme.test"]&Finding != 0 {

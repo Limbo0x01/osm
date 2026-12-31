@@ -45,22 +45,21 @@ var (
 	methodRE = regexp.MustCompile(`^[A-Z]{1,10}$`)
 	statusRE = regexp.MustCompile(`^\d{3}$`)
 	mimeRE   = regexp.MustCompile(`^[A-Za-z0-9 /+.-]{1,20}$`)
-	issueRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ,.()/:_+-]{2,79}$`)                               // the name of an issue that an extension of Burp made
 	burpRE   = regexp.MustCompile(`^(?:[A-Z]{1,10} )?https?://\S+(?: \d{3}(?: [A-Za-z0-9 /+.-]{1,20})?)?$`) // a line as ImportBurp writes it
 )
 
-// burpIssues are the kinds of issue that Burp's scanner reports: number in hex, tab, name. From the data files that Burp
+// burpIssues are the kinds of issue that Burp's scanner reports: number in hex, name, usual severity, with tabs between. From the data files that Burp
 // ships (resources/KnowledgeBase/Issues); PortSwigger publishes the same list.
 //
 //go:embed burpissues.txt
 var burpIssues string
 
-var burpIssue = func() map[uint32]string {
-	out := map[uint32]string{}
+var burpIssue = func() map[uint32][2]string { // name, usual severity
+	out := map[uint32][2]string{}
 	for _, l := range strings.Split(strings.TrimSpace(burpIssues), "\n") {
-		id, name, _ := strings.Cut(l, "\t")
-		n, _ := strconv.ParseUint(id, 16, 32)
-		out[uint32(n)] = name
+		w := strings.Split(l, "\t")
+		n, _ := strconv.ParseUint(w[0], 16, 32)
+		out[uint32(n)] = [2]string{w[1], w[2]}
 	}
 	return out
 }()
@@ -120,22 +119,24 @@ func (b *burpIn) host(address string) (string, *url.URL) {
 }
 
 // issue takes in one thing Burp's scanner reports about address: it will be a lead, a thing to check, never a finding.
-// The name is Burp's own for the kind typ; name counts only for what an extension reports, and only if it is plain words. The caller holds the lock of the map.
-func (b *burpIn) issue(address string, typ uint32, name, severity, confidence string) {
+// The name is Burp's own for the kind typ, never a word of the file; without a severity, the usual one of the kind counts.
+// The caller holds the lock of the map.
+func (b *burpIn) issue(address string, typ uint32, severity, confidence string) {
 	host, u := b.host(address)
 	if host == "" {
 		return
+	}
+	name := burpIssue[typ][0]
+	if name == "" {
+		return
+	}
+	if severity == "" {
+		severity = burpIssue[typ][1]
 	}
 	sev := slices.Index(severities, severity)
 	if sev < 0 {
 		b.info++
 		return
-	}
-	const extension = 0x08000000 // Burp's kind for what an extension reports under a name of its own
-	if name = word(name, 80); typ != extension || !issueRE.MatchString(name) {
-		if name = burpIssue[typ]; name == "" {
-			return
-		}
 	}
 	if b.issues[host] == nil {
 		b.issues[host] = map[string]*reported{}
@@ -293,7 +294,6 @@ func (m *Map) ImportBurp(r io.Reader, in func(string) bool) (string, error) {
 		Mime   string `xml:"mimetype"`
 		// of an issue, in the report of issues as XML
 		Type       string `xml:"type"`
-		Name       string `xml:"name"`
 		Host       string `xml:"host"`
 		Path       string `xml:"path"`
 		Severity   string `xml:"severity"`
@@ -329,7 +329,7 @@ func (m *Map) ImportBurp(r io.Reader, in func(string) bool) (string, error) {
 		}
 		if el.Name.Local == "issue" {
 			typ, _ := strconv.ParseUint(strings.TrimSpace(it.Type), 10, 32)
-			b.issue(strings.TrimSpace(it.Host)+strings.TrimSpace(it.Path), uint32(typ), it.Name, strings.TrimSpace(it.Severity), strings.TrimSpace(it.Confidence))
+			b.issue(strings.TrimSpace(it.Host)+strings.TrimSpace(it.Path), uint32(typ), strings.TrimSpace(it.Severity), strings.TrimSpace(it.Confidence))
 			continue
 		}
 		b.add(it.Method, it.URL, it.Status, it.Mime)
