@@ -44,7 +44,7 @@ At the end it offers to install the programs [recon](recon-and-graph.md#recon) u
 ```sh
 sudo apt install bubblewrap util-linux passt nftables   # or dnf / pacman
 cd osm/agent && ./build.sh                    # builds ./osm
-./dashbaord/build.sh                          # /graph; needs g++ make cmake libsqlite3-dev, and for its window libx11-dev libegl-dev libgles-dev
+./dashboard/build.sh                          # /graph; needs g++ make cmake libsqlite3-dev, and for its window libx11-dev libegl-dev libgles-dev
 ln -s "$PWD/osm" ~/.local/bin/osm
 mkdir -p ~/.osm && cp -rn skills lessons ~/.osm/   # playbooks + lessons, yours kept
 osm -version

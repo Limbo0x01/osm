@@ -143,7 +143,7 @@ Type a task in plain words. Esc stops a job, and what you type meanwhile correct
 [How to use it](../docs/recon-and-graph.md#osm-in-the-browser).
 
 <p align="center">
-  <a href="../docs/recon-and-graph.md#osm-in-the-browser"><img src="../agent/dashbaord/docs/img/6-panel.png" alt="osm in the browser: the graph of a made-up target, osm's own console under it, a question about a request with Allow and Deny, and beside it next steps, findings with their evidence, targets, scope, rules and accounts" width="100%"></a>
+  <a href="../docs/recon-and-graph.md#osm-in-the-browser"><img src="../agent/dashboard/docs/img/6-panel.png" alt="osm in the browser: the graph of a made-up target, osm's own console under it, a question about a request with Allow and Deny, and beside it next steps, findings with their evidence, targets, scope, rules and accounts" width="100%"></a>
 </p>
 
 **The attack surface** grows as a graph while the agent works. Right-click a node to give the agent its next job, or list a host's endpoints.
@@ -151,7 +151,7 @@ Type a task in plain words. Esc stops a job, and what you type meanwhile correct
 scanner reported comes in as leads to check. **Export** gives the map as `.json`, `.md` or `.csv`. [How to use it](../docs/recon-and-graph.md#the-graph).
 
 <p align="center">
-  <a href="../docs/recon-and-graph.md#the-graph"><img src="../agent/dashbaord/docs/img/1-everything.png" alt="osm's attack surface graph: domains, subdomains, addresses, ports and URLs as a map" width="100%"></a>
+  <a href="../docs/recon-and-graph.md#the-graph"><img src="../agent/dashboard/docs/img/1-everything.png" alt="osm's attack surface graph: domains, subdomains, addresses, ports and URLs as a map" width="100%"></a>
   <br>
   <sub>A large graph from osm's benchmark, with made-up companies.</sub>
 </p>

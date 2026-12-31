@@ -51,7 +51,7 @@ One-shot: `osm -recon acme.test`, with `-scope` to allow looking at hosts. The m
 `/graph` prints an address. Open it, and you can do a whole hunt there, from the scope to the report, without going back to the terminal.
 
 <p align="center">
-  <img src="../agent/dashbaord/docs/img/6-panel.png" alt="osm in the browser: the graph of a made-up target, osm's own console under it, a question about a request with Allow and Deny, and beside it next steps, findings with their evidence, targets, scope, rules and accounts" width="100%">
+  <img src="../agent/dashboard/docs/img/6-panel.png" alt="osm in the browser: the graph of a made-up target, osm's own console under it, a question about a request with Allow and Deny, and beside it next steps, findings with their evidence, targets, scope, rules and accounts" width="100%">
 </p>
 
 - **The console is osm's own screen.** Every command, menu and question of the terminal is there, and Tab, the arrows and paste work as usual. A click on a
@@ -101,7 +101,7 @@ where you put it, with what hangs on it.
   headers, cookies and pages it gets, from port scans, and from `wafw00f`. "Behind Cloudflare" means that requests pass it, not that its firewall rules are on.
 
 <p align="center">
-  <img src="../agent/dashbaord/docs/img/5-hosts.png" alt="The graph of a made-up target: hosts that don't respond are dark with a light ring, orange words name Cloudflare, Akamai or nginx, blue words Windows or Linux, and the endpoints found in JavaScript hang on their host" width="85%">
+  <img src="../agent/dashboard/docs/img/5-hosts.png" alt="The graph of a made-up target: hosts that don't respond are dark with a light ring, orange words name Cloudflare, Akamai or nginx, blue words Windows or Linux, and the endpoints found in JavaScript hang on their host" width="85%">
   <br>
   <sub>Dark with a ring: not responding. Orange: the firewall, CDN or software. Blue: the system. Around <code>app.acme.test</code>: endpoints from its JavaScript. A made-up target.</sub>
 </p>
@@ -120,13 +120,13 @@ where you put it, with what hangs on it.
 | `G` | the look of a 16-bit game, or the usual one again; it stays so in every graph |
 
 <p align="center">
-  <img src="../agent/dashbaord/docs/img/3-work.png" alt="The graph of a made-up target after W: untouched hosts are blue, looked at yellow, tested green, those with a finding red" width="85%">
+  <img src="../agent/dashboard/docs/img/3-work.png" alt="The graph of a made-up target after W: untouched hosts are blue, looked at yellow, tested green, those with a finding red" width="85%">
   <br>
   <sub>After <code>W</code>: what is still blue, nobody has touched. A made-up target.</sub>
 </p>
 
 <p align="center">
-  <img src="../agent/dashbaord/docs/img/4-16bit.png" alt="The same kind of graph after G, as a 16-bit game: domains are castles, subdomains houses, findings red skulls, and a small wizard stands where the agent works" width="85%">
+  <img src="../agent/dashboard/docs/img/4-16bit.png" alt="The same kind of graph after G, as a 16-bit game: domains are castles, subdomains houses, findings red skulls, and a small wizard stands where the agent works" width="85%">
   <br>
   <sub>After <code>G</code>: castles are domains, houses subdomains, skulls findings, and the wizard is the agent.</sub>
 </p>
@@ -137,7 +137,7 @@ host that lost its address or stopped answering has an orange one. Delete takes 
 **5. Give the agent a job.** Right-click a node. That copies its name (right-click in osm pastes it) and opens a menu; the yellow lines are jobs.
 
 <p align="center">
-  <img src="../agent/dashbaord/docs/img/2-menu.png" alt="The menu of a host: test this, curl it, find its pages, find JavaScript, scan with nuclei and more, each with its key" width="85%">
+  <img src="../agent/dashboard/docs/img/2-menu.png" alt="The menu of a host: test this, curl it, find its pages, find JavaScript, scan with nuclei and more, each with its key" width="85%">
 </p>
 
 A job puts its task on osm's input line, such as `curl support.acme.test and show me the status, the headers and what it is`. Nothing runs yet: change it if you
