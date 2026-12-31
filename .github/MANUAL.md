@@ -51,7 +51,7 @@ cd osm/agent
 rule bubblewrap needs there, and from 25.04 on it disables Ubuntu's stricter one; this affects only bubblewrap. Then it builds osm and its [graph](#the-graph) (for which it installs a C++ compiler, cmake and SQLite if they're missing), links osm as `~/.local/bin/osm` (and, if that folder is not on your `PATH`, as on Kali, in `/usr/local/bin` too, so that `osm` works at once) and
 copies the bundled playbooks to `~/.osm/skills` and lessons to `~/.osm/lessons`, never over one you already have. It asks for sudo only for the system-wide parts, and it is safe to run again.
 If you have Claude Code, it also adds osm there as an MCP server, once, so that Claude can [guide osm](#let-claude-code-guide-osm). To undo that: `claude mcp remove --scope user osm`.
-At the end it offers to install the programs [recon](#recon) uses (subfinder, BBOT, Amass, naabu, nmap) if you miss some. `osm -install-tools` does that later, and `osm -install-tools ctf` gets those for CTFs.
+At the end it offers to install the programs [recon](#recon) uses (subfinder, BBOT, Amass, naabu, nmap) if you miss some. `osm -install-tools` does that later, and `osm -ctf-tools` gets [those for CTFs](#tools-for-ctfs).
 
 <details>
 <summary>Or by hand</summary>
@@ -745,7 +745,7 @@ typo.
 | `/caido` | connect to Caido, use one of its scopes |
 | `/update` | install the newest version of osm |
 | `/tasks`, `/findings` | the agent's task list; the flags it proved (✓) or couldn't (✗) and the files it wrote |
-| `/tools`, `/install-tools [all, ctf, NAME]`, `/update-tools` | what the agent can use; install what is missing; update it |
+| `/tools`, `/install-tools [all, NAME]`, `/ctf-tools [CATEGORY]`, `/update-tools` | what the agent can use; install what is missing; update it |
 | `/status`, `/doctor` | where things stand; check the setup (model, key, sandbox, tools) |
 | `/context`, `/cost`, `/compact` | what fills the context, tokens used, shrink the history now (keeps only what was said) |
 | `/copy`, `/clip`, `/export [file]` | copy the last answer, show the last copy, save the session as markdown |
@@ -826,8 +826,22 @@ see [`agent/skills`](../agent/skills)). Those it reports as leads for you to con
 **It knows your tools for CTFs.** With a CTF playbook, or when the files of a challenge call for it (a program, a capture, a picture, an `.apk`,
 crypto code), the model gets commands for the programs you have, and only for those: gdb with pwndbg, pwntools, checksec, ROPgadget, ropper, one_gadget, patchelf,
 seccomp-tools, Ghidra (C code, without its window), radare2, angr with z3, frida, qemu for other processors, jadx, apktool, ILSpy, SageMath, hashcat, john, binwalk, foremost, tshark, exiftool, zsteg, stegseek,
-Volatility 3, jwt_tool, dalfox and more. A test runs every one of these commands on a sample inside the sandbox, as far as the program is installed. `/tools` shows which you have, `/install-tools ctf` gets most of the
-others and says where the rest is. The model can also type into a program while it runs: `gdb`, `nc HOST PORT`, a shell, a game.
+Volatility 3, jwt_tool, dalfox and more. A test runs every one of these commands on a sample inside the sandbox, as far as the program is installed. `/tools` shows which you have. The model can also type into a program while it runs: `gdb`, `nc HOST PORT`, a shell, a game.
+
+#### Tools for CTFs
+
+`/ctf-tools` (in a terminal: `osm -ctf-tools`) shows the programs by category, with a mark for each you have, and installs the others after a question.
+`/ctf-tools pwn crypto` does only those. The categories: pwn, reverse, crypto, web, forensics, misc, malware, osint, ai-ml. They cover what
+[ctf-skills](https://github.com/ljagiello/ctf-skills) installs, except dnSpy (Windows only; ILSpy reads the same files) and its MCP servers (`/mcp`).
+
+- **Where it goes:** what your package manager has comes from there, and that needs your password, so run it in a terminal. The rest needs no root: a folder
+  each in `~/tools`, with a short script in `~/.local/bin`. A folder or program that osm didn't make is never replaced.
+- **What is downloaded** outside of package managers is a fixed version, checked by its hash or its commit. `/update-tools` leaves these as they are.
+- **The big ones are asked for one by one:** Ghidra, SageMath, SecLists and PyTorch.
+- **`ctf-python`** is a Python with about 40 libraries for CTFs (pycryptodome, z3, gmpy2, capstone, scapy, …), apart from your own Python.
+- **If something fails,** the others go on, and a list at the end says what. The same command tries only what is missing.
+- `whois`, `dig` and `shodan` are for you: the model's commands have no internet.
+- Tested on Ubuntu 24.04. On Fedora and Arch some packages may have another name or not exist.
 
 **A knowledge base, searched offline.** The model looks things up instead of trusting its memory: every file of the playbooks, the
 CVEs nuclei has templates for, and whatever you put in `~/.osm/knowledge` (`.md`, `.txt`, or `.jsonl` with a `text` per line; a link

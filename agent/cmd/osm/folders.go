@@ -33,8 +33,9 @@ func programFolders(home string, names []string) (out []string) {
 			}
 			line, text := script(real)
 			for _, m := range homePath(home).FindAllString(text, -1) {
-				if exists(m) {
+				if to, err := filepath.EvalSymlinks(m); err == nil {
 					add(m)
+					add(to) // a venv's python is a link
 				}
 			}
 			next, _, _ := strings.Cut(strings.TrimSpace(strings.TrimPrefix(line, "#!")), " ")
@@ -50,10 +51,13 @@ func programFolders(home string, names []string) (out []string) {
 
 // loose: programs that stand in no $PATH folder, by where they lie in a folder with tools.
 var loose = map[string]string{
-	"ghidra":         "ghidra*/support/analyzeHeadless",
-	"pwndbg":         "pwndbg/gdbinit.py",
-	"pyinstxtractor": "pyinstxtractor/pyinstxtractor.py",
-	"SecLists":       "[Ss]ec[Ll]ists",
+	"ghidra":               "ghidra*/support/analyzeHeadless",
+	"pwndbg":               "pwndbg/gdbinit.py",
+	"pyinstxtractor":       "pyinstxtractor/pyinstxtractor.py",
+	"SecLists":             "[Ss]ec[Ll]ists",
+	"crypto-attacks":       "crypto-attacks",
+	"PayloadsAllTheThings": "PayloadsAllTheThings",
+	"ysoserial":            "ysoserial/ysoserial-all.jar",
 }
 
 // looseTools finds them beside the programs osm knows (folders: what programFolders found) and in the usual places.

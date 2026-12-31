@@ -189,9 +189,10 @@ func pickFlag(found []evidence.Verdict, format string) (flag, proof string, reje
 }
 
 // jailEnv: python finds pip --user packages through PYTHONUSERBASE, since HOME in the jail is the jail's. It can't keep what it compiled
-// there, so it would warn about the same old regular expressions each time. .NET otherwise makes a file of 2 TB, past the jail's limit.
+// there, so it would warn about the same old regular expressions each time. .NET otherwise makes a file of 2 TB, past the jail's limit;
+// OpenBLAS (numpy, SageMath) takes memory for each processor, past the limit too.
 func jailEnv(home string) []string {
-	return []string{"PYTHONUSERBASE=" + filepath.Join(home, ".local"), "PYTHONWARNINGS=ignore::SyntaxWarning", "DOTNET_EnableWriteXorExecute=0", "NO_COLOR=1"}
+	return []string{"PYTHONUSERBASE=" + filepath.Join(home, ".local"), "PYTHONWARNINGS=ignore::SyntaxWarning", "DOTNET_EnableWriteXorExecute=0", "NO_COLOR=1", "OPENBLAS_NUM_THREADS=4"}
 }
 
 // exposesHome: dir is /, your home, or a folder above it. As the jail's writable folder it would cover the hidden
@@ -270,7 +271,8 @@ func run() int {
 	saveLesson := flag.Bool("lesson", false, "save a lesson from the run (no prompt; ~/.osm/lessons)")
 	ver := flag.Bool("version", false, "print the version and exit")
 	flag.BoolVar(ver, "v", false, "print the version and exit (shorthand)")
-	inst := flag.Bool("install-tools", false, "install the programs recon needs that are missing and exit; \"osm -install-tools all\", \"ctf\" or names for others, \"exploitdb [FOLDER]\": the code of all public exploits")
+	inst := flag.Bool("install-tools", false, "install the programs recon needs that are missing and exit; \"osm -install-tools all\" or names for others, \"exploitdb [FOLDER]\": the code of all public exploits")
+	ctfTools := flag.Bool("ctf-tools", false, "show the programs for CTFs and install the missing ones, after a question; \"osm -ctf-tools pwn crypto\": only these categories")
 	updTools := flag.Bool("update-tools", false, "update the programs osm can install and exit")
 	upd := flag.Bool("update", false, "install the newest version of osm and exit")
 	flag.Parse()
@@ -285,6 +287,9 @@ func run() int {
 		tools.HostPath(*jailHome)
 	} else {
 		tools.HostPath(cwd, *jailHome)
+	}
+	if *ctfTools {
+		return toolsMain(false, strings.TrimSpace("ctf "+strings.Join(flag.Args(), " ")))
 	}
 	if *inst || *updTools {
 		return toolsMain(*updTools, strings.Join(flag.Args(), " "))
