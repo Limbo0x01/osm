@@ -521,3 +521,46 @@ func TestAttentionCallsOnlyAUserWhoLeft(t *testing.T) {
 		t.Errorf("keys: %+v", ks)
 	}
 }
+
+func TestLineMovesByWordCutsPutsBackAndUndoes(t *testing.T) {
+	var d Decoder
+	var l Line
+	typed := func(s string) string {
+		for _, k := range d.Feed([]byte(s)) {
+			l.Handle(k)
+		}
+		return l.Text()
+	}
+	typed("scan the api host")
+	if got := typed("\x1b[1;5D\x1b[1;3D\x1bbX"); got != "scan Xthe api host" { // Ctrl+Left, Alt+Left, Alt+B
+		t.Errorf("three words back: %q", got)
+	}
+	if got := typed("\x1b[1;5C\x1bf\x17"); got != "scan Xthe  host" { // two words on, then Ctrl+W cuts the one before
+		t.Errorf("cut a word: %q", got)
+	}
+	if got := typed("\x0b"); got != "scan Xthe " || typed("\x01\x19") != " hostscan Xthe " { // Ctrl+K to the end, Ctrl+Y at the start
+		t.Errorf("cut to the end and put back: %q, %q", got, l.Text())
+	}
+	if got := typed("\x1f\x1f"); got != "scan Xthe  host" { // Ctrl+_ twice: before the put back and before the cut
+		t.Errorf("undo: %q", got)
+	}
+	l.Set("one\ntwo")
+	if got := typed("\x01\x0b\x0b"); got != "two" { // Ctrl+K takes a line, then the break
+		t.Errorf("lines: %q", got)
+	}
+	if got := typed("\x15\x1f"); got != "two" { // Ctrl+U, undone
+		t.Errorf("clear and undo: %q", got)
+	}
+	for range 300 {
+		typed("x\x7f")
+	}
+	if len(l.undo) > 100 {
+		t.Errorf("%d states kept", len(l.undo))
+	}
+	secret := Line{Mask: true}
+	secret.Set("key")
+	secret.Handle(Key{Code: CtrlU})
+	if secret.Handle(Key{Code: CtrlY}); secret.Text() != "" {
+		t.Error("a masked line put its text back")
+	}
+}

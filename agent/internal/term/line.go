@@ -14,6 +14,34 @@ type Line struct {
 	pos     int
 	back    int    // how far Up has gone back in History; 0 = the line being typed
 	draft   []rune // the line being typed, kept while browsing History
+	cut     []rune // what Ctrl+K, Ctrl+U or Ctrl+W took out last, for Ctrl+Y
+	undo    []edit // the text before each change, the last 100
+}
+
+type edit struct {
+	buf []rune
+	pos int
+}
+
+// word: where the word before (dir -1) or after (dir 1) the cursor ends, seen from the cursor.
+func (l *Line) word(dir int) int {
+	i := l.pos
+	at := func() rune { return l.buf[i+min(dir, 0)] }
+	for i+min(dir, 0) >= 0 && i+min(dir, 0) < len(l.buf) && unicode.IsSpace(at()) {
+		i += dir
+	}
+	for i+min(dir, 0) >= 0 && i+min(dir, 0) < len(l.buf) && !unicode.IsSpace(at()) {
+		i += dir
+	}
+	return i
+}
+
+// take cuts buf[from:to] and keeps it for Ctrl+Y.
+func (l *Line) take(from, to int) {
+	if from < to {
+		l.cut = append([]rune(nil), l.buf[from:to]...)
+		l.buf, l.pos = append(l.buf[:from:from], l.buf[to:]...), from
+	}
 }
 
 func (l *Line) Text() string { return string(l.buf) }
@@ -27,6 +55,18 @@ func (l *Line) insert(rs []rune) {
 
 // Handle applies one key. submit: Enter was pressed (the text joins History unless masked or blank).
 func (l *Line) Handle(k Key) (submit bool) {
+	if k.Code == Undo {
+		if n := len(l.undo); n > 0 {
+			l.buf, l.pos, l.undo = l.undo[n-1].buf, l.undo[n-1].pos, l.undo[:n-1]
+		}
+		return false
+	}
+	before := edit{append([]rune(nil), l.buf...), l.pos}
+	defer func() {
+		if !submit && string(before.buf) != string(l.buf) {
+			l.undo = append(l.undo[max(0, len(l.undo)-99):], before)
+		}
+	}()
 	switch k.Code {
 	case Rune:
 		l.insert([]rune{k.Rune})
@@ -51,17 +91,24 @@ func (l *Line) Handle(k Key) (submit bool) {
 		l.pos = 0
 	case End, CtrlE:
 		l.pos = len(l.buf)
+	case WordLeft:
+		l.pos = l.word(-1)
+	case WordRight:
+		l.pos = l.word(1)
 	case CtrlU:
-		l.buf, l.pos = nil, 0
+		l.take(0, len(l.buf))
 	case CtrlW:
-		i := l.pos
-		for i > 0 && l.buf[i-1] == ' ' {
-			i--
+		l.take(l.word(-1), l.pos)
+	case CtrlK: // to the end of this line of the input, or the line break itself when the cursor is on it
+		end := l.pos
+		for end < len(l.buf) && l.buf[end] != '\n' {
+			end++
 		}
-		for i > 0 && l.buf[i-1] != ' ' {
-			i--
+		l.take(l.pos, max(end, min(l.pos+1, len(l.buf))))
+	case CtrlY:
+		if !l.Mask {
+			l.insert(l.cut)
 		}
-		l.buf, l.pos = append(l.buf[:i], l.buf[l.pos:]...), i
 	case Up:
 		if l.back < len(l.History) {
 			if l.back == 0 {

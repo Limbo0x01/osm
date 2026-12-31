@@ -33,12 +33,18 @@ const (
 	CtrlO // toggle the selected tool view open/closed
 	CtrlU
 	CtrlW
-	CtrlF   // search the conversation
-	CtrlT   // toggle mouse reporting: off = the terminal's own selection (Ctrl+Shift+C/V)
-	CtrlV   // paste the clipboard into the input line
-	MsgUp   // Alt+Up or Ctrl+Up: to your previous message
-	MsgDn   // Alt+Down or Ctrl+Down: to your next message
-	FocusIn // the terminal's window got the focus, FocusOut: it lost it (mode 1004)
+	CtrlK     // cut to the end of the line
+	CtrlY     // put back what was cut last
+	CtrlR     // search the earlier inputs
+	Undo      // Ctrl+_: take back the last change of the input
+	WordLeft  // Ctrl+Left, Alt+Left or Alt+B
+	WordRight // Ctrl+Right, Alt+Right or Alt+F
+	CtrlF     // search the conversation
+	CtrlT     // toggle mouse reporting: off = the terminal's own selection (Ctrl+Shift+C/V)
+	CtrlV     // paste the clipboard into the input line
+	MsgUp     // Alt+Up or Ctrl+Up: to your previous message
+	MsgDn     // Alt+Down or Ctrl+Down: to your next message
+	FocusIn   // the terminal's window got the focus, FocusOut: it lost it (mode 1004)
 	FocusOut
 	LightBg // the terminal answered Open's query: its background is light (Screen.Light)
 	Paste
@@ -74,7 +80,7 @@ var ss3 = map[byte]Code{'A': Up, 'B': Down, 'C': Right, 'D': Left, 'H': Home, 'F
 
 var ctrl = map[byte]Code{'\r': Enter, '\n': Enter, 0x7f: Backspace, 0x08: Backspace, '\t': Tab,
 	0x01: CtrlA, 0x02: CtrlB, 0x03: CtrlC, 0x04: CtrlD, 0x05: CtrlE, 0x0e: CtrlN, 0x0f: CtrlO,
-	0x15: CtrlU, 0x17: CtrlW, 0x06: CtrlF, 0x14: CtrlT, 0x16: CtrlV}
+	0x15: CtrlU, 0x17: CtrlW, 0x06: CtrlF, 0x14: CtrlT, 0x16: CtrlV, 0x0b: CtrlK, 0x19: CtrlY, 0x12: CtrlR, 0x1f: Undo}
 
 // Decoder turns terminal input into keys. Escape sequences, UTF-8 runes and pastes may arrive split over several
 // reads, so it carries the unfinished part over to the next Feed.
@@ -194,6 +200,9 @@ func escape(b []byte) (n int, k Key, ok bool) {
 	if b[1] == '\r' {
 		return 2, Key{Code: Newline}, true
 	}
+	if b[1] == 'b' || b[1] == 'f' { // Alt+B, Alt+F: a word back or on, as in a shell
+		return 2, Key{Code: map[byte]Code{'b': WordLeft, 'f': WordRight}[b[1]]}, true
+	}
 	return 1, Key{Code: Esc}, true // ESC then a plain key (Alt+key): Esc, and the key follows
 }
 
@@ -230,8 +239,14 @@ func csi(params string, final byte) Key {
 		}
 		return Key{Code: Down}
 	case 'C':
+		if params == "1;3" || params == "1;5" {
+			return Key{Code: WordRight}
+		}
 		return Key{Code: Right}
 	case 'D':
+		if params == "1;3" || params == "1;5" {
+			return Key{Code: WordLeft}
+		}
 		return Key{Code: Left}
 	case 'I':
 		return Key{Code: FocusIn}
