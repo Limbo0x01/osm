@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -171,7 +172,7 @@ func TestCTFToolsCoverCTFSkills(t *testing.T) {
 }
 
 func TestHomeToolsAreMadeWholeOrNotAtAll(t *testing.T) {
-	_, calls := fakeHost(t, map[string]string{"gem": `case "$*" in *zsteg*) exit 1;; esac`, "git": "", "ruby": "", "make": "", "gcc": "", "python3": ""})
+	_, calls := fakeHost(t, map[string]string{"gem": `case "$*" in *zsteg*) exit 1;; esac; /bin/mkdir -p "$4/bin"; : > "$4/bin/one_gadget"`, "git": "", "ruby": "", "make": "", "gcc": "", "python3": ""})
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	theirs := filepath.Join(home, "tools/pyinstxtractor/mine.txt")
@@ -193,8 +194,11 @@ func TestHomeToolsAreMadeWholeOrNotAtAll(t *testing.T) {
 		t.Error(calls())
 	}
 	os.WriteFile(filepath.Join(home, ".local/bin/zsteg"), []byte("mine"), 0o755)
-	if err := box(&said).starter("zsteg", "/x"); err == nil {
-		t.Error("somebody else's program was replaced")
+	if err := box(&said).starter("zsteg", home); err == nil || !strings.Contains(err.Error(), "not from osm") {
+		t.Error("somebody else's program was replaced", err)
+	}
+	if err := box(&said).starter("new", filepath.Join(home, "gone")); err == nil || exists(filepath.Join(home, ".local/bin/new")) {
+		t.Error("a start script for nothing")
 	}
 }
 
@@ -227,6 +231,21 @@ func TestDownloadsAreCheckedAndUnpacked(t *testing.T) {
 	}
 	if st, err := os.Stat(filepath.Join(dir, "bin/jadx")); err != nil || st.Mode()&0o100 == 0 || exists(filepath.Join(dir, ".archive")) {
 		t.Error(st, err)
+	}
+	if !has("xz") {
+		t.Skip("no xz here")
+	}
+	src, dir := t.TempDir(), t.TempDir()
+	os.MkdirAll(filepath.Join(src, "pwndbg/bin"), 0o755)
+	os.WriteFile(filepath.Join(src, "pwndbg/bin/pwndbg"), []byte("x"), 0o755)
+	tar, err := exec.Command("tar", "-cJ", "-C", src, "./").Output() // "./" and then the folder, as pwndbg's
+	if err != nil {
+		t.Fatal(err)
+	}
+	z.Reset()
+	z.Write(tar)
+	if err := b.unpack(dir, srv.URL+"/x.tar.xz", fmt.Sprintf("%x", sha256.Sum256(tar))); err != nil || !exists(filepath.Join(dir, "bin/pwndbg")) || exists(filepath.Join(dir, ".out")) {
+		t.Error(err)
 	}
 }
 

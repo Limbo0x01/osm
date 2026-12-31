@@ -43,9 +43,9 @@ var homeTools = map[string]struct {
 		return errors.Join(b.unpack(dir, "https://github.com/pwndbg/pwndbg/releases/download/2026.10.28/pwndbg_2026.10.28_"+arch("x86_64", "arm64")+"-portable.tar.xz",
 			arch("17049a23ba8cbcf4780c4bc9b4aeb519f2801ceabe7304b55d3d622acca03b8c", "e9be66991de166f6f48b7a63ebb7d43092891c9a65f3a62e436957e7a85002b3")), b.starter("pwndbg", filepath.Join(dir, "bin/pwndbg")))
 	}},
-	"ghidra": {"570 MB", func(b *toolbox, dir string) error {
-		return b.unpack(dir, "https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip",
-			"2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67")
+	"ghidra": {"570 MB", func(b *toolbox, dir string) error { // 12.2 needs Java 25; Debian and Ubuntu bring 21
+		return b.unpack(dir, "https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip",
+			"ddac49f903da9d5bac833e5cc79395098b9c33cfd3279be5f31bd00387d2d4db")
 	}},
 	"jadx": {"", func(b *toolbox, dir string) error {
 		return errors.Join(b.unpack(dir, "https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip",
@@ -164,6 +164,11 @@ func (b *toolbox) starter(words ...string) error {
 		env += k + `="` + v + `" `
 		words = words[1:]
 	}
+	for _, p := range words[1:] {
+		if !exists(p) {
+			return errors.New("it brought no " + p)
+		}
+	}
 	home, _ := os.UserHomeDir()
 	to := filepath.Join(home, ".local/bin", words[0])
 	if old, err := os.ReadFile(to); err == nil && !bytes.Contains(old, []byte(starterMark)) {
@@ -236,7 +241,21 @@ func (b *toolbox) unpack(dir, url, sum string) error {
 		return err
 	}
 	if !strings.HasSuffix(url, ".zip") {
-		return b.run(nil, "tar", "-xJf", at, "-C", dir, "--strip-components=1")
+		out := filepath.Join(dir, ".out")
+		defer os.RemoveAll(out)
+		if err := first(os.Mkdir(out, 0o755), func() error { return b.run(nil, "tar", "-xJf", at, "-C", out) }); err != nil {
+			return err
+		}
+		from := out
+		ls, err := os.ReadDir(from)
+		if err == nil && len(ls) == 1 && ls[0].IsDir() {
+			from = filepath.Join(out, ls[0].Name())
+			ls, err = os.ReadDir(from)
+		}
+		for _, l := range ls {
+			err = errors.Join(err, os.Rename(filepath.Join(from, l.Name()), filepath.Join(dir, l.Name())))
+		}
+		return err
 	}
 	z, err := zip.OpenReader(at)
 	if err != nil {
