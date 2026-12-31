@@ -416,7 +416,8 @@ finding, which live hosts nobody has tested, and which are gone.
   *Target → Site map* (or rows in *Proxy → HTTP history*) in Burp, right-click, **Save selected items**, and give that `.xml`
   to Import. From a project file also requests you deleted in Burp can come in. Of each item osm takes the method, the address
   without the values of its parameters, the status and the type. Requests and responses are not read into the map: they hold
-  your sessions. Only hosts in your scope come in, and the answer names the ones left out. Such a host shows as live with its
+  your sessions. Only hosts in your scope come in with their pages. A host that is not in your scope comes in by its name alone and
+  shows dark, as somebody else's: nothing works on it, and the answer names such hosts. Such a host shows as live with its
   pages, but not as tested: for the agent it is work still to do. To use a Burp that is running, connect it with `/mcp`.
 
 The graph's own window has no such buttons: use the page.

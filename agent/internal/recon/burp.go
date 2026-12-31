@@ -14,8 +14,11 @@ import (
 // Burp is the tool name of the steps that hold what Burp Suite saw: addresses the user browsed, not requests of osm.
 const Burp = "burp"
 
+// burpOutside is why a host of Burp's file counts as somebody else's.
+const burpOutside = "Burp saw it, and it is not in your scope"
+
 const (
-	burpHosts = 2000  // addresses kept of one host
+	burpHosts = 2000  // addresses kept of one host, and hosts outside the scope of one file
 	burpAll   = 20000 // and of one file
 	burpLine  = 300   // characters of one address with its method and status; a longer one is left out
 )
@@ -43,8 +46,8 @@ var (
 
 // burpIn gathers what one file of Burp holds, item by item, and saves it as steps. Of each item only the method, the
 // address without the values of its parameters, the status and the type come in: the requests and responses hold the
-// user's sessions, and nothing of them is read into the map. A host comes in only if in says it is in the scope or the
-// map knows it already. What Burp saw is not work of osm: such a host counts as live, not as tested.
+// user's sessions, and nothing of them is read into the map. A host comes in with its addresses only if in says it is in
+// the scope or the map knows it already; another one comes in as somebody else's, by its name alone. What Burp saw is not work of osm: such a host counts as live, not as tested.
 type burpIn struct {
 	m                   *Map
 	in                  func(string) bool
@@ -100,6 +103,20 @@ func (b *burpIn) add(method, address, status, mime string) {
 // save records what was gathered and says what came in.
 func (b *burpIn) save() (string, error) {
 	m, lines := b.m, b.lines
+	m.mu.Lock()
+	for host := range lines { // it was outside when an earlier file came in, and the user has widened the scope since
+		if a := m.idx[host]; a != nil && a.Own == No && a.Why == burpOutside {
+			m.own(a, Maybe, "it is in your scope now")
+		}
+	}
+	for i, host := range sortedKeys(b.skipped) { // shown as somebody else's: dark, and nothing works on it
+		if _, kind := Normal(host); i < burpHosts && m.idx[host] == nil {
+			if a, _ := m.add(Fact{To: host, Kind: kind}, Burp, No); a != nil {
+				a.Why = burpOutside
+			}
+		}
+	}
+	m.mu.Unlock()
 	for _, host := range sortedKeys(lines) {
 		_, kind := Normal(host)
 		status := "empty"
@@ -129,7 +146,7 @@ func (b *burpIn) save() (string, error) {
 	said := fmt.Sprintf("imported from Burp: %d addresses on %d hosts", b.n, len(lines))
 	if len(b.skipped) > 0 {
 		names := sortedKeys(b.skipped)
-		said += fmt.Sprintf("; left out %d hosts that are not in your scope (%s", len(names), strings.Join(names[:min(len(names), 5)], ", "))
+		said += fmt.Sprintf("; %d hosts are not in your scope: the graph shows them dark, without their addresses (%s", len(names), strings.Join(names[:min(len(names), 5)], ", "))
 		if len(names) > 5 {
 			said += ", …"
 		}

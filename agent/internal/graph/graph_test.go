@@ -586,11 +586,11 @@ func TestThePageTakesInBurpsItems(t *testing.T) {
 		`<item><url><![CDATA[https://cdn.other.test/x.js]]></url><method><![CDATA[GET]]></method><status>200</status></item></items>`
 	w := httptest.NewRecorder()
 	g.Handler().ServeHTTP(w, httptest.NewRequest("POST", "/import?name=acme.xml", strings.NewReader(file)))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "imported from Burp: 1 addresses on 1 hosts; left out 1 hosts that are not in your scope (cdn.other.test)") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "imported from Burp: 1 addresses on 1 hosts; 1 hosts are not in your scope: the graph shows them dark, without their addresses (cdn.other.test)") {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	if m, _ = recon.Open(dir, "acme.test"); !m.Known("app.acme.test") || m.Known("cdn.other.test") {
-		t.Error("the host in the scope must be in the map, the other one not")
+		t.Error("the host in the scope must be in the map as the user's, the other one not")
 	}
 	b, _ := os.ReadFile(m.File())
 	if strings.Contains(string(b), "SECRET") {
@@ -603,7 +603,7 @@ func TestThePageTakesInBurpsItems(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	g.Handler().ServeHTTP(w, httptest.NewRequest("POST", "/import?name=acme.burp", bytes.NewReader(file2)))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "imported from Burp: 3 addresses on 1 hosts; left out 1 hosts") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "imported from Burp: 3 addresses on 1 hosts; 1 hosts are not in your scope") {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	// over a real connection, with the zeros that follow in Burp's own files: the answer must arrive
