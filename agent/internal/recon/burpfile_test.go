@@ -88,7 +88,7 @@ func TestBurpsProjectFileComesInWithoutTheSession(t *testing.T) {
 	m, _ := Open(t.TempDir(), "acme.test")
 	m.SetScope(in)
 	said, err := m.ImportBurpFile(file[:used], in)
-	if err != nil || said != "imported from Burp: 3 addresses on 1 hosts; left out 1 hosts that are not in your scope (cdn.other.test)" {
+	if err != nil || said != "imported from Burp: 3 addresses on 1 hosts; 1 hosts are not in your scope: the graph shows them dark, without their addresses (cdn.other.test)" {
 		t.Fatal(said, err)
 	}
 	var lines []string
@@ -102,8 +102,22 @@ func TestBurpsProjectFileComesInWithoutTheSession(t *testing.T) {
 	if strings.Join(lines, "|") != strings.Join(want, "|") {
 		t.Errorf("lines:\n%s", strings.Join(lines, "\n"))
 	}
-	if b, _ := os.ReadFile(m.File()); bytes.Contains(b, []byte("SECRET")) || bytes.Contains(b, []byte("evil")) {
+	b, _ := os.ReadFile(m.File())
+	if bytes.Contains(b, []byte("SECRET")) || bytes.Contains(b, []byte("evil")) {
 		t.Error("a secret or the bad host came into the map")
+	}
+	// the host outside the scope is there as somebody else's, by its name alone; in the scope later, it is no longer
+	if a, _ := m.Get("cdn.other.test"); a.Own != No || m.Known("cdn.other.test") || bytes.Contains(b, []byte("x.js")) {
+		t.Errorf("the host outside the scope: %+v", a)
+	}
+	if _, has := m.Marks(time.Time{}, in)["cdn.other.test"]; has {
+		t.Error("the host outside the scope has marks: it would count as work to do")
+	}
+	wide, _ := Open(t.TempDir(), "acme.test")
+	wide.ImportBurpFile(file[:used], in)
+	wide.ImportBurpFile(file[:used], func(string) bool { return true })
+	if a, _ := wide.Get("cdn.other.test"); a.Own != Maybe {
+		t.Errorf("in the scope now: %+v", a)
 	}
 	if k := m.Marks(time.Time{}, in)["app.acme.test"]; k&Live == 0 || k&Tested != 0 {
 		t.Errorf("marks %b: what Burp saw is live, not tested", k)

@@ -72,12 +72,12 @@ func TestBurpsItemsComeInWithoutTheSession(t *testing.T) {
 		burpItem("GET", "ftp://app.acme.test/file", "200", "HTML", "x"),
 	)
 	said, err := m.ImportBurp(strings.NewReader(file), in)
-	if err != nil || said != "imported from Burp: 4 addresses on 2 hosts; left out 1 hosts that are not in your scope (www.google-analytics.com)" {
+	if err != nil || said != "imported from Burp: 4 addresses on 2 hosts; 1 hosts are not in your scope: the graph shows them dark, without their addresses (www.google-analytics.com)" {
 		t.Fatal(said, err)
 	}
 	b, _ := os.ReadFile(m.File())
 	all := string(b)
-	for _, no := range []string{"SECRET", "\u202e", "google", "ftp:", "Cookie"} {
+	for _, no := range []string{"SECRET", "\u202e", "/collect", "ftp:", "Cookie"} {
 		if strings.Contains(all, no) {
 			t.Errorf("%q came into the map", no)
 		}
@@ -99,10 +99,13 @@ func TestBurpsItemsComeInWithoutTheSession(t *testing.T) {
 		t.Errorf("osm should go on with the host Burp saw: %s", got)
 	}
 	steps := len(m.Steps)
+	if a, _ := m.Get("www.google-analytics.com"); a.Own != No || a.Why != burpOutside {
+		t.Errorf("the host outside the scope is in the map as somebody else's, by its name: %+v", a)
+	}
 	if _, err := m.ImportBurp(strings.NewReader(file), in); err != nil || len(m.Steps) != steps {
 		t.Errorf("the same file twice: %d steps, then %d (%v)", steps, len(m.Steps), err)
 	}
-	if said, err = m.ImportBurp(strings.NewReader(file), nil); err != nil || !strings.Contains(said, "left out 1 hosts") {
+	if said, err = m.ImportBurp(strings.NewReader(file), nil); err != nil || !strings.Contains(said, "1 hosts are not in your scope") {
 		t.Errorf("without a scope only what the map knows comes in: %s %v", said, err)
 	}
 	// long addresses, and many: each comes in whole or not at all, and a second time nothing is added
