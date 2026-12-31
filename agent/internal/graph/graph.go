@@ -557,9 +557,10 @@ func (g *Graph) export(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
-const maxBurp = 2 << 30 // bytes of Burp's XML that are read
+const maxBurp = 2 << 30 // bytes of a file of Burp that are read
 
-// takeIn adds a file the user picked in the page to the map: another osm's export, or items that Burp saved as XML. The
+// takeIn adds a file the user picked in the page to the map: another osm's export, Burp's project file, or items that
+// Burp saved as XML. The
 // answer says what came in.
 func (g *Graph) takeIn(w http.ResponseWriter, r *http.Request) {
 	if g.target == "" {
@@ -571,15 +572,35 @@ func (g *Graph) takeIn(w http.ResponseWriter, r *http.Request) {
 	if first, _ := body.Peek(3); string(first) == "\ufeff" { // the mark some editors and exports put in front
 		body.Discard(3)
 	}
-	first, _ := body.Peek(64)
+	first, _ := body.Peek(72)
+	var in func(string) bool
+	if g.scope != nil {
+		_, in = g.scope()
+	}
 	var said string
-	switch {
+	switch used, project := recon.BurpUsed(first); {
 	case err != nil:
-	case bytes.HasPrefix(bytes.TrimSpace(first), []byte("<")): // Burp's XML: read item by item, such a file has every response in it
-		var in func(string) bool
-		if g.scope != nil {
-			_, in = g.scope()
+	case project && used > maxBurp:
+		err = errors.New("that project file is too large: in Burp, select the items, right-click, \"Save selected items\", and import that file")
+	case project: // Burp's project file: its places are read here and there, so it goes to a file of its own for that long
+		var f *os.File
+		if f, err = os.CreateTemp(g.dir, "burp-*"); err != nil {
+			break
 		}
+		os.Remove(f.Name()) // it holds sessions: gone with the last reader, whatever happens
+		var b []byte
+		if _, err = io.CopyN(f, body, used); err == nil {
+			b, err = syscall.Mmap(int(f.Fd()), 0, int(used), syscall.PROT_READ, syscall.MAP_PRIVATE)
+		}
+		f.Close()
+		if err != nil {
+			err = errors.New("that project file breaks off")
+			break
+		}
+		said, err = m.ImportBurpFile(b, in)
+		syscall.Munmap(b)
+		io.Copy(io.Discard, io.LimitReader(body, maxBurp)) // the zeros after it: a browser that still sends takes no answer
+	case bytes.HasPrefix(bytes.TrimSpace(first), []byte("<")): // Burp's XML: read item by item, such a file has every response in it
 		said, err = m.ImportBurp(io.LimitReader(body, maxBurp), in)
 	default:
 		var b []byte

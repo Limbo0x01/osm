@@ -596,6 +596,40 @@ func TestThePageTakesInBurpsItems(t *testing.T) {
 	if strings.Contains(string(b), "SECRET") {
 		t.Error("the session came into the map")
 	}
+	// Burp's project file itself: the same, and no copy of it stays behind
+	file2, err := os.ReadFile("../recon/testdata/acme.burp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	g.Handler().ServeHTTP(w, httptest.NewRequest("POST", "/import?name=acme.burp", bytes.NewReader(file2)))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "imported from Burp: 3 addresses on 1 hosts; left out 1 hosts") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	// over a real connection, with the zeros that follow in Burp's own files: the answer must arrive
+	srv := httptest.NewServer(g.Handler())
+	defer srv.Close()
+	res, err := http.Post(srv.URL+"/import?name=acme.burp", "application/octet-stream", io.MultiReader(bytes.NewReader(file2), bytes.NewReader(make([]byte, 8<<20))))
+	if err != nil {
+		t.Fatal("a file with zeros after it:", err)
+	}
+	if said, _ := io.ReadAll(res.Body); res.StatusCode != 200 || !strings.Contains(string(said), "imported from Burp: 3 addresses") {
+		t.Error(res.StatusCode, string(said))
+	}
+	res.Body.Close()
+	if left, _ := filepath.Glob(filepath.Join(dir, "burp-*")); len(left) > 0 {
+		t.Error("left behind:", left)
+	}
+	w = httptest.NewRecorder()
+	g.Handler().ServeHTTP(w, httptest.NewRequest("POST", "/import?name=cut.burp", bytes.NewReader(file2[:500])))
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "breaks off") {
+		t.Error("a cut project file:", w.Code, w.Body.String())
+	}
+	m, _ = recon.Open(dir, "acme.test")
+	b, _ = os.ReadFile(m.File())
+	if strings.Contains(string(b), "SECRET") || !strings.Contains(string(b), "POST http://app.acme.test:8080/login 302") {
+		t.Error("the project file: a session came in, or its addresses did not")
+	}
 	// and its addresses hang on the host in the graph
 	var pages []string
 	for _, s := range m.Steps {

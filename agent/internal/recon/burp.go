@@ -41,86 +41,69 @@ var (
 	burpRE   = regexp.MustCompile(`^(?:[A-Z]{1,10} )?https?://\S+(?: \d{3}(?: [A-Za-z0-9 /+.-]{1,20})?)?$`) // a line as ImportBurp writes it
 )
 
-// ImportBurp takes in the items that Burp Suite saved as XML (Target or Proxy history, "Save selected items"), and saves.
-// Of each item only the method, the address without the values of its parameters, the status and the type come in: the
-// requests and responses hold the user's sessions, and nothing of them is read into the map. A host comes in only if in
-// says it is in the scope or the map knows it already. What Burp saw is not work of osm: such a host counts as live,
-// not as tested. It says what came in.
-func (m *Map) ImportBurp(r io.Reader, in func(string) bool) (string, error) {
-	type item struct {
-		URL    string `xml:"url"`
-		Method string `xml:"method"`
-		Status string `xml:"status"`
-		Mime   string `xml:"mimetype"`
+// burpIn gathers what one file of Burp holds, item by item, and saves it as steps. Of each item only the method, the
+// address without the values of its parameters, the status and the type come in: the requests and responses hold the
+// user's sessions, and nothing of them is read into the map. A host comes in only if in says it is in the scope or the
+// map knows it already. What Burp saw is not work of osm: such a host counts as live, not as tested.
+type burpIn struct {
+	m                   *Map
+	in                  func(string) bool
+	seen, live, skipped map[string]bool
+	lines               map[string][]string
+	items, n, long      int
+}
+
+func (m *Map) burpIn(in func(string) bool) *burpIn {
+	return &burpIn{m: m, in: in, seen: map[string]bool{}, live: map[string]bool{}, skipped: map[string]bool{}, lines: map[string][]string{}}
+}
+
+// add takes one item in; the caller holds the lock of the map.
+func (b *burpIn) add(method, address, status, mime string) {
+	b.items++
+	u, err := url.Parse(strings.TrimSpace(address))
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" {
+		return
 	}
-	seen, lines, live, skipped := map[string]bool{}, map[string][]string{}, map[string]bool{}, map[string]bool{}
-	items, n, long := 0, 0, 0
-	m.mu.Lock()
-	d := xml.NewDecoder(ascii{r})
-	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil } // whatever it says: ascii made it so
-	for {
-		tok, err := d.Token()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			m.mu.Unlock()
-			return "", errors.New("that file is no XML that Burp saved: in Burp, select the items, right-click, \"Save selected items\"")
-		}
-		el, ok := tok.(xml.StartElement)
-		if !ok || el.Name.Local != "item" {
-			continue
-		}
-		var it item
-		if err := d.DecodeElement(&it, &el); err != nil {
-			m.mu.Unlock()
-			return "", errors.New("that file breaks off in the middle of an item")
-		}
-		items++
-		u, err := url.Parse(strings.TrimSpace(it.URL))
-		if err != nil || u.Scheme != "http" && u.Scheme != "https" {
-			continue
-		}
-		host, kind := Normal(u.Hostname())
-		if kind != "host" && kind != "domain" && kind != "ip" {
-			continue
-		}
-		if a := m.idx[host]; !(in != nil && in(host)) && (a == nil || a.Own == No) {
-			skipped[host] = true
-			continue
-		}
-		addr := bare(u.String())
-		if addr == "" || n >= burpAll || len(lines[host]) >= burpHosts {
-			continue
-		}
-		line := addr
-		if s := strings.TrimSpace(it.Method); methodRE.MatchString(s) {
-			line = s + " " + line
-		}
-		if seen[line] {
-			continue
-		}
-		seen[line] = true
-		if len(line) > burpLine-30 { // cut, it would be another address
-			long++
-			continue
-		}
-		if s := strings.TrimSpace(it.Status); statusRE.MatchString(s) {
-			line, live[host] = line+" "+s, true
-			if s := strings.TrimSpace(it.Mime); mimeRE.MatchString(s) {
-				line += " " + s
-			}
-		}
-		lines[host], n = append(lines[host], line), n+1
+	host, kind := Normal(u.Hostname())
+	if kind != "host" && kind != "domain" && kind != "ip" {
+		return
 	}
-	m.mu.Unlock()
-	if items == 0 {
-		return "", errors.New("that file holds no items of Burp: in Burp, select the items, right-click, \"Save selected items\"")
+	if a := b.m.idx[host]; !(b.in != nil && b.in(host)) && (a == nil || a.Own == No) {
+		b.skipped[host] = true
+		return
 	}
+	addr := bare(u.String())
+	if addr == "" || b.n >= burpAll || len(b.lines[host]) >= burpHosts {
+		return
+	}
+	line := addr
+	if s := strings.TrimSpace(method); methodRE.MatchString(s) {
+		line = s + " " + line
+	}
+	if b.seen[line] {
+		return
+	}
+	b.seen[line] = true
+	if len(line) > burpLine-30 { // cut, it would be another address
+		b.long++
+		return
+	}
+	if s := strings.TrimSpace(status); statusRE.MatchString(s) {
+		line, b.live[host] = line+" "+s, true
+		if s := strings.TrimSpace(mime); mimeRE.MatchString(s) {
+			line += " " + s
+		}
+	}
+	b.lines[host], b.n = append(b.lines[host], line), b.n+1
+}
+
+// save records what was gathered and says what came in.
+func (b *burpIn) save() (string, error) {
+	m, lines := b.m, b.lines
 	for _, host := range sortedKeys(lines) {
 		_, kind := Normal(host)
 		status := "empty"
-		if live[host] {
+		if b.live[host] {
 			status = "ok"
 		}
 		slices.Sort(lines[host])
@@ -143,17 +126,57 @@ func (m *Map) ImportBurp(r io.Reader, in func(string) bool) (string, error) {
 		}
 		put()
 	}
-	said := fmt.Sprintf("imported from Burp: %d addresses on %d hosts", n, len(lines))
-	if len(skipped) > 0 {
-		names := sortedKeys(skipped)
+	said := fmt.Sprintf("imported from Burp: %d addresses on %d hosts", b.n, len(lines))
+	if len(b.skipped) > 0 {
+		names := sortedKeys(b.skipped)
 		said += fmt.Sprintf("; left out %d hosts that are not in your scope (%s", len(names), strings.Join(names[:min(len(names), 5)], ", "))
 		if len(names) > 5 {
 			said += ", …"
 		}
 		said += ")"
 	}
-	if long > 0 {
-		said += fmt.Sprintf("; left out %d addresses longer than %d characters", long, burpLine-30)
+	if b.long > 0 {
+		said += fmt.Sprintf("; left out %d addresses longer than %d characters", b.long, burpLine-30)
 	}
 	return said, m.Save()
+}
+
+// ImportBurp takes in the items that Burp Suite saved as XML (Target or Proxy history, "Save selected items"), and saves.
+// What comes in of an item, and of which hosts: see burpIn. It says what came in.
+func (m *Map) ImportBurp(r io.Reader, in func(string) bool) (string, error) {
+	type item struct {
+		URL    string `xml:"url"`
+		Method string `xml:"method"`
+		Status string `xml:"status"`
+		Mime   string `xml:"mimetype"`
+	}
+	b := m.burpIn(in)
+	m.mu.Lock()
+	d := xml.NewDecoder(ascii{r})
+	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil } // whatever it says: ascii made it so
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			m.mu.Unlock()
+			return "", errors.New("that file is no XML that Burp saved: in Burp, select the items, right-click, \"Save selected items\"")
+		}
+		el, ok := tok.(xml.StartElement)
+		if !ok || el.Name.Local != "item" {
+			continue
+		}
+		var it item
+		if err := d.DecodeElement(&it, &el); err != nil {
+			m.mu.Unlock()
+			return "", errors.New("that file breaks off in the middle of an item")
+		}
+		b.add(it.Method, it.URL, it.Status, it.Mime)
+	}
+	m.mu.Unlock()
+	if b.items == 0 {
+		return "", errors.New("that file holds no items of Burp: in Burp, select the items, right-click, \"Save selected items\"")
+	}
+	return b.save()
 }

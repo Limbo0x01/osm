@@ -14,14 +14,14 @@
 <canvas id="c" role="img" aria-label="Graph of what recon found. Arrow keys move, plus and minus zoom, F shows everything, C copies the name of the node you clicked, a right click that of the node under the mouse, and opens a menu: A double click opens the node alone in a new tab. S shows only that node and what is around it, T asks osm to test it, H hides it, Delete deletes it from the graph, A shows all, Z undoes, M turns animation off or on, G changes to the look of a 16-bit game or back. Slash finds nodes by a part of their name, N goes to the next match. 1 shows only findings, 2 only live hosts, 3 only what is in scope, 4 only what is new. W colors hosts by the work done on them."></canvas>
 <div id="io">
 <button id="ex" aria-expanded="false" aria-controls="menu">Export</button>
-<button id="im" title="A map that another osm exported (.json), or items that Burp saved (.xml)">Import</button>
+<button id="im" title="A map that another osm exported (.json), or Burp's project file (.burp) or saved items (.xml)">Import</button>
 <div id="menu" hidden>
 <a href="export?as=json" download>For another osm (.json)</a>
 <a href="export?as=md" download>Report to read (.md)</a>
 <a href="export?as=csv" download>Table of hosts (.csv)</a>
 <small>Tokens, cookies and passwords are masked. Read a file before you send it all the same.</small>
 </div>
-<input id="file" type="file" accept=".json,.xml,application/json,text/xml" hidden aria-label="A map that another osm exported, or items that Burp saved as XML">
+<input id="file" type="file" accept=".json,.xml,.burp,application/json,text/xml" hidden aria-label="A map that another osm exported, Burp's project file, or items that Burp saved as XML">
 <div id="said" role="status"></div>
 </div>
 <script src="graph.js"></script>
