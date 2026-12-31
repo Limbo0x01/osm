@@ -156,6 +156,12 @@ func garbled(b []byte) bool {
 	return bytes.Contains(b, []byte("output that does not match the expected"))
 }
 
+// own: the server refused the request for what is in it (too long, a shape it doesn't take). Another model is not
+// asked for that: the fault would only move to a weaker one.
+type own struct{ error }
+
+func (o own) Unwrap() error { return o.error }
+
 // again: err may pass with time. after: the wait the server named, -1 = none.
 type again struct {
 	err   error
@@ -192,7 +198,8 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 		return c.Next.Chat(ctx, msgs, tools, p)
 	}
 	rep, err := c.chat(ctx, msgs, tools, p)
-	if err == nil || ctx.Err() != nil { // stopped by the user: no other model is asked
+	var o own
+	if err == nil || ctx.Err() != nil || errors.As(err, &o) || errors.Is(err, errGarbled) { // or stopped by the user
 		return rep, err
 	}
 	down.Store(key, time.Now().Add(downFor))
@@ -343,6 +350,9 @@ func (c *Client) send(ctx context.Context, hc *http.Client, body []byte) (Reply,
 					after = time.Duration(n) * time.Second
 				}
 				return Reply{}, again{err, after}
+			}
+			if slices.Contains([]int{400, 413, 422}, resp.StatusCode) {
+				return Reply{}, own{err}
 			}
 			return Reply{}, err
 		}

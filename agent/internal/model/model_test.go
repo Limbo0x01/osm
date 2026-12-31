@@ -560,6 +560,19 @@ func TestTheNextModelTakesOverWhenOneFailsForGood(t *testing.T) {
 		t.Errorf("asked %d times", asked)
 	}
 
+	// a request the server refuses for what is in it stays with its model: nothing is said, nothing marked
+	long := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":{"message":"context length exceeded"}}`, http.StatusBadRequest)
+	}))
+	defer long.Close()
+	full := &Client{URL: long.URL + "/v1", Model: "full", Next: c.Next, Fell: func(why string) { said = append(said, why) }}
+	if _, err := full.Chat(context.Background(), msgs, tools, params); err == nil || !strings.Contains(err.Error(), "HTTP 400") || strings.Contains(err.Error(), "before it") || len(said) != 2 {
+		t.Errorf("a request that is too long: %v, said %q", err, said)
+	}
+	if _, marked := down.Load(full.URL + " full"); marked {
+		t.Error("marked as down for its own request")
+	}
+
 	// a user who stops the job gets no other model; and when all fail, the error names each
 	stopped, stop := context.WithCancel(context.Background())
 	stop()

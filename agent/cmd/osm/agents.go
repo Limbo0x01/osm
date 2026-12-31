@@ -34,6 +34,43 @@ func (c *chat) answersNow(text string) bool {
 	return false
 }
 
+// otherModel looks up a model that is not the picked one ("provider/model-id"): its provider, id, key and context
+// window. net: the job reaches a target, and a server that runs commands for anyone could let it out of the sandbox
+// (see job).
+func otherModel(cfg *config.Config, name string, net bool) (prov, id string, p config.Provider, key string, err error) {
+	one := *cfg
+	one.Model = name
+	if prov, id, p, _, err = one.Current(); err == nil {
+		key, err = p.Key()
+	}
+	if err == nil && net && config.HostTools(context.Background(), p, nil) {
+		err = fmt.Errorf("its server %s runs with llama-server's --tools", p.Options.BaseURL)
+	}
+	return prov, id, p, key, err
+}
+
+// backups hangs the models of /fallback behind cl, which they are like in all but address, key and name. It gives the
+// smallest context window of them all: the conversation must fit the one that takes over. One that can't be used is
+// noted and left out. fell hears when one takes over.
+func backups(cfg *config.Config, cl *model.Client, ctx int, net bool, window func(prov, id string, p config.Provider) int, note, fell func(string)) int {
+	for _, name := range cfg.Fallback {
+		prov, id, p, key, err := otherModel(cfg, name, net)
+		if err != nil {
+			note(fmt.Sprintf("fallback %s left out: %v", name, err))
+			continue
+		}
+		next := *cl
+		next.URL, next.Key, next.Model, next.Next = p.Options.BaseURL, key, id, nil
+		cl.Next, cl.Fell = &next, fell
+		w := window(prov, id, p)
+		if w <= 0 {
+			w = cmp.Or(p.Models[id].Limit.Context, ctx)
+		}
+		cl, ctx = &next, min(ctx, w)
+	}
+	return ctx
+}
+
 // agentModels readies the models the kinds of helper name. net: the job reaches a target.
 func agentModels(cfg *config.Config, kinds []tools.Agent, net bool, window func(prov, id string, p config.Provider) int, mask []string) map[string]loop.HelperModel {
 	out := map[string]loop.HelperModel{}

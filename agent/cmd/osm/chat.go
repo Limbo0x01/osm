@@ -2127,47 +2127,6 @@ func (c *chat) client() (cl *model.Client, p config.Provider, ctx, win int, err 
 	return &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: httpWait, Stream: c.stream, Busy: c.busy, Mask: c.apiKeys()}, p, ctx, win, nil
 }
 
-// modelFor readies the client of another model than the picked one ("provider/model-id"). net: the job reaches a target,
-// and a server that runs commands for anyone could let it out of the sandbox (see job).
-func (c *chat) modelFor(name string, net bool) (*model.Client, int, error) {
-	one := *c.cfg
-	one.Model = name
-	prov, id, p, ctx, err := one.Current()
-	key := ""
-	if err == nil {
-		key, err = p.Key()
-	}
-	if err == nil && net && config.HostTools(context.Background(), p, nil) {
-		err = fmt.Errorf("its server %s runs with llama-server's --tools", p.Options.BaseURL)
-	}
-	if err != nil {
-		return nil, 0, err
-	}
-	if w := c.windowOf(prov, id, p); w > 0 {
-		ctx = w
-	}
-	return &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: httpWait, Stream: c.stream, Busy: c.busy, Mask: c.apiKeys()}, ctx, nil
-}
-
-// backups hangs the models of /fallback behind cl, and gives the smallest context window of them all: the conversation
-// must fit the one that takes over. One that can't be used is said and left out.
-func (c *chat) backups(cl *model.Client, ctx int, net bool) int {
-	fell := func(why string) {
-		c.endReply()
-		c.say(term.Yellow, term.Cut(term.Clean(why), 300))
-	}
-	for _, name := range c.cfg.Fallback {
-		next, w, err := c.modelFor(name, net)
-		if err != nil {
-			c.say(term.Dim, fmt.Sprintf("fallback %s left out: %v", name, err))
-			continue
-		}
-		cl.Next, cl.Fell = next, fell
-		cl, ctx = next, min(ctx, w)
-	}
-	return ctx
-}
-
 // fallback is /fallback: the models that take over when the picked one fails.
 func (c *chat) fallback(arg string) {
 	names := strings.Fields(arg)
@@ -2183,7 +2142,7 @@ func (c *chat) fallback(arg string) {
 		names = nil
 	}
 	for _, n := range names {
-		if _, _, err := c.modelFor(n, false); err != nil {
+		if _, _, _, _, err := otherModel(c.cfg, n, false); err != nil {
 			c.say(term.Red, fmt.Sprintf("%s: %v", n, err))
 			return
 		}
@@ -2255,7 +2214,10 @@ func (c *chat) job(msg string) {
 	}
 	e := c.eng
 	e.Model = cl
-	ctxSize = c.backups(cl, ctxSize, net)
+	ctxSize = backups(c.cfg, cl, ctxSize, net, c.windowOf, func(note string) { c.say(term.Dim, note) }, func(why string) {
+		c.endReply()
+		c.say(term.Yellow, term.Cut(term.Clean(why), 300))
+	})
 	e.Cfg.Ctx, e.Cfg.MaxSteps, e.Cfg.Effort = ctxSize, c.steps, c.effort
 	e.Cfg.Reply = min(8192, ctxSize/4) // answers and written scripts run longer than a CTF step; every common API accepts 8192
 	e.Cfg.AtOnce = c.cfg.AtOnce
