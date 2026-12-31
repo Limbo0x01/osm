@@ -720,8 +720,24 @@ func (r *reader) messages() {
 // ---- where it ends up
 
 var (
-	htmlSet  = regexp.MustCompile(`\.(?:innerHTML|outerHTML|srcdoc)\s*\+?=[^=]|\b__html\s*:.`)
-	htmlCall = regexp.MustCompile(`\.insertAdjacentHTML\(|\bdocument\.write(?:ln)?\(|\.createContextualFragment\(|\bbypassSecurityTrust\w+\(|\.(?:html|parseHTML)\(`)
+	htmlSet  = regexp.MustCompile(`(?:\.(?:innerHTML|outerHTML|srcdoc)|\[\s*["'` + "`" + `](?:innerHTML|outerHTML|srcdoc)["'` + "`" + `]\s*\])\s*\+?=[^=]|\b__html\s*:.`)
+	htmlCall = regexp.MustCompile(`\.insertAdjacentHTML\(|\bdocument(?:\.write(?:ln)?|\[\s*["']write(?:ln)?["']\s*\])\(|\.createContextualFragment\(|\bbypassSecurityTrust\w+\(|\bunsafeHTML\(|\.(?:html|parseHTML)\(`)
+	// colonSet: an object field a framework puts into the page as HTML: React's
+	// dangerouslySetInnerHTML, Vue's compiled domProps, Object.assign(el, {innerHTML: x}).
+	colonSet = regexp.MustCompile(`\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|srcdoc|srcDoc)\s*:\s*`)
+	// tmplSet: template syntax that puts a value into the page as HTML, with the
+	// expression in one of the capture groups: Vue v-html, Angular [innerHTML]
+	// and bind-innerHTML, Svelte {@html}, Handlebars/Ember triple-stache, and
+	// Vue's compiled vHtml directive.
+	tmplSet = regexp.MustCompile(`\bv-html\s*=\s*(?:"([^"]+)"|'([^']+)')|\[(?:innerHTML|srcdoc)\]\s*=\s*(?:"([^"]+)"|'([^']+)')|\bbind-(?:innerHTML|srcdoc)\s*=\s*(?:"([^"]+)"|'([^']+)')|\{@html\s+([^}]+)\}|\{\{\{\s*([^}]+)\}\}\}|\[\s*_?vHtml\s*,\s*([^\]]+)\]`)
+	// jsxAttr: a JSX attribute set from an expression. srcDoc is HTML; the rest
+	// are addresses a javascript: value can abuse.
+	jsxAttr  = regexp.MustCompile(`\b(srcDoc|srcdoc|href|src|action|formAction)\s*=\s*\{([^}]+)\}`)
+	jqCall   = regexp.MustCompile(`\.(?:append|prepend|after|before|replaceWith|appendTo|prependTo|insertAfter|insertBefore|wrap|wrapAll|wrapInner)\(`)
+	attrCall = regexp.MustCompile(`(?:^|[^\w$])\.?(setAttribute|setAttributeNS|setProperty|ɵɵproperty|ɵɵdomProperty)\(`)
+	parseDoc = regexp.MustCompile(`\.parseFromString\(`)
+	addrSet  = regexp.MustCompile(`(?:\.(?:href|src|action|formAction|poster)|\[\s*["'` + "`" + `](?:href|src|action|formAction|poster)["'` + "`" + `]\s*\])\s*\+?=[^=]`)
+	dataSet  = regexp.MustCompile(`(?i)\b[\w$]*(?:object|embed)[\w$]*\.data\s*\+?=[^=]`)
 	codeCall = regexp.MustCompile(`(?:^|[^.\w$]|\bwindow\.)(eval|Function|setTimeout|setInterval)\(`)
 	goSet    = regexp.MustCompile(`\blocation(?:\.href)?\s*=[^=]`)
 	goCall   = regexp.MustCompile(`\blocation\.(?:assign|replace)\(|\bwindow\.open\(`)
@@ -735,10 +751,69 @@ func (r *reader) sinks() {
 		}
 	}
 	for _, m := range htmlSet.FindAllStringIndex(r.code, -1) {
-		put(m[0]+strings.IndexAny(r.code[m[0]:m[1]], "_ios"), m[1]-1, r.code[m[1]-1:end(r.code, m[1]-1, true)], "is put into the page as HTML")
+		put(m[0], m[1]-1, r.code[m[1]-1:end(r.code, m[1]-1, true)], "is put into the page as HTML")
+	}
+	for _, m := range colonSet.FindAllStringIndex(r.code, -1) {
+		put(m[0], m[1], r.code[m[1]:end(r.code, m[1], true)], "is put into the page as HTML")
+	}
+	for _, m := range tmplSet.FindAllStringSubmatchIndex(r.code, -1) {
+		for g := 2; g < len(m); g += 2 {
+			if m[g] >= 0 {
+				put(m[0], m[g], r.code[m[g]:m[g+1]], "is put into the page as HTML")
+			}
+		}
+	}
+	for _, m := range jsxAttr.FindAllStringSubmatchIndex(r.code, -1) {
+		what := "is set as an address: a javascript: value runs, another site's opens"
+		if strings.EqualFold(r.code[m[2]:m[3]], "srcdoc") {
+			what = "is put into the page as HTML"
+		}
+		put(m[0], m[4], r.code[m[4]:m[5]], what)
 	}
 	for _, m := range htmlCall.FindAllStringIndex(r.code, -1) {
 		put(m[0], m[1], strings.Join(args(r.code, m[1]-1), "+"), "is put into the page as HTML")
+	}
+	for _, m := range jqCall.FindAllStringIndex(r.code, -1) {
+		// jQuery/Zepto parse a string argument as HTML; a text node is safe.
+		if a := args(r.code, m[1]-1); len(a) > 0 && !strings.Contains(a[0], "createTextNode(") {
+			put(m[0], m[1], strings.Join(a, "+"), "is put into the page as HTML")
+		}
+	}
+	for _, m := range parseDoc.FindAllStringIndex(r.code, -1) {
+		if a := args(r.code, m[1]-1); len(a) > 1 && strings.Contains(a[1], "text/html") {
+			put(m[0], m[1], a[0], "is parsed as an HTML document")
+		}
+	}
+	for _, m := range attrCall.FindAllStringSubmatchIndex(r.code, -1) {
+		a := args(r.code, m[1]-1)
+		nameAt, valAt := 0, 1 // setAttribute(name, value); NS and renderer forms carry one more first
+		if fn := r.code[m[2]:m[3]]; fn == "setAttributeNS" || fn == "setProperty" {
+			nameAt, valAt = 1, 2
+		}
+		if len(a) <= valAt {
+			continue
+		}
+		name := strings.ToLower(strings.Trim(a[nameAt], "\"'` "))
+		switch {
+		case strings.HasPrefix(name, "on"):
+			put(m[0], m[1], a[valAt], "runs as code")
+		case name == "innerhtml" || name == "outerhtml" || name == "srcdoc":
+			put(m[0], m[1], a[valAt], "is put into the page as HTML")
+		case slices.Contains([]string{"href", "src", "action", "formaction", "xlink:href", "data", "poster", "background", "cite", "longdesc"}, name):
+			put(m[0], m[1], a[valAt], "is set as an address: a javascript: value runs, another site's opens")
+		case !strings.ContainsAny(a[nameAt], "\"'`"):
+			// The attribute name itself is chosen: it could be onclick or href.
+			put(m[0], m[1], a[nameAt], "chooses an attribute name, so it can set onclick or href")
+		}
+	}
+	for _, m := range addrSet.FindAllStringIndex(r.code, -1) {
+		if strings.HasSuffix(strings.TrimSpace(r.code[max(0, m[0]-30):m[0]]), "location") {
+			continue // location.href is the redirect lead below
+		}
+		put(m[0], m[1]-1, r.code[m[1]-1:end(r.code, m[1]-1, true)], "is set as an address: a javascript: value runs, another site's opens")
+	}
+	for _, m := range dataSet.FindAllStringIndex(r.code, -1) {
+		put(m[0], m[1]-1, r.code[m[1]-1:end(r.code, m[1]-1, true)], "is set as an address: a javascript: value runs, another site's opens")
 	}
 	for _, m := range codeCall.FindAllStringSubmatchIndex(r.code, -1) {
 		if a := args(r.code, m[1]-1); len(a) > 0 {
