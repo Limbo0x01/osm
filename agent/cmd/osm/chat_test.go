@@ -2434,3 +2434,19 @@ func TestAnotherModelTakesOverWhenTheServerIsGone(t *testing.T) {
 		t.Errorf("still in the config: %s", b)
 	}
 }
+
+// Ctrl+R lists the earlier inputs, newest first, and puts the picked one back on the line.
+func TestCtrlRBringsAnEarlierInputBack(t *testing.T) {
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/fallback\r")
+	r.waitFor(t, "no fallback models")
+	r.typeKeys("/tasks\r", "\x12")
+	r.waitFor(t, "Your earlier inputs")
+	r.typeKeys("fallb", "\r", " off\r") // filter, pick, change it, send
+	r.waitFor(t, "the job stops. /fallback PROVIDER")
+	r.exit(t)
+	if n := strings.Count(r.screen(), "no fallback models: when"); n < 2 {
+		t.Errorf("the picked input ran %d times", n)
+	}
+}

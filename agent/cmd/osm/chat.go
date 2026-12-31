@@ -472,6 +472,16 @@ func (c *chat) prompt() (text string, ok bool) {
 			c.find()
 			c.drawPrompt()
 			continue
+		case term.CtrlR: // an earlier input back on the line, to change or send again
+			items := make([]term.Item, 0, len(c.line.History))
+			for i := len(c.line.History) - 1; i >= 0; i-- {
+				items = append(items, term.Item{Label: term.Cut(strings.Join(strings.Fields(c.line.History[i]), " "), 90), Value: c.line.History[i]})
+			}
+			if pick := c.pick(&term.List{Title: "Your earlier inputs", Note: "Type to filter.", Items: items}); pick != nil {
+				c.line.Set(pick.Value)
+			}
+			c.drawPrompt()
+			continue
 		case term.MsgUp, term.MsgDn:
 			c.jump(map[bool]int{true: -1, false: 1}[k.Code == term.MsgUp])
 			c.drawPrompt()
@@ -1274,6 +1284,7 @@ func (c *chat) help(name string) {
 			"  the agent can hand a sub-task to a helper with its own context, e.g. \"have a helper enumerate the subdomains\"\n"+
 			"  Alt+Enter or \\ then Enter: new line · Esc or Ctrl-C stops a job · Up/Down: history\n"+
 			"  Ctrl+F: search the conversation · Alt+Up/Down: your previous/next message\n"+
+			"  Ctrl+R: your earlier inputs · Ctrl+Left/Right: by word · Ctrl+K/U/W cut, Ctrl+Y puts back · Ctrl+_: undo\n"+
 			"  click a link to open it in your browser · click ● to open a tool's output, right click ● copies all of it\n"+
 			"  drag to select: letting go copies · Ctrl+V or right click pastes · Ctrl+T: terminal selection")
 	}

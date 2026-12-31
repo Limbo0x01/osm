@@ -49,6 +49,10 @@ Names from other agents work too: `/reset` `/model` `/config` `/usage` `/todos` 
 | Esc or Ctrl+C | stop the job; at the input line Ctrl+C copies highlighted text |
 | Ctrl+V | paste into the input line |
 | ↑ ↓ | your earlier messages |
+| Ctrl+R | search your earlier inputs: type to filter, Enter puts one back on the line |
+| Ctrl+← → · Alt+B / Alt+F | a word back or on |
+| Ctrl+W · Ctrl+K · Ctrl+U | cut the word before, to the end of the line, everything; Ctrl+Y puts the last cut back |
+| Ctrl+_ | undo the last change of the input |
 | Alt+↑ ↓ | jump between your messages in the conversation |
 | Ctrl+F | search everything, including hidden output |
 | click a link | open it in your browser |
