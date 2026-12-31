@@ -23,7 +23,7 @@ func crawlSchema(who string) []string {
 	if _, err := Browser(); err != nil {
 		return nil
 	}
-	return []string{`{"type": "function", "function": {"name": "crawl", "description": "Open the app in a real browser, logged in as account (` + who + `), follow its links (up to ` + fmt.Sprint(crawlPages) + ` pages) and list every address its pages and scripts ask for, with forms. It only reads. Call it once early in a hunt, with the start page: it finds addresses that request_as can't see in the scripts.", "parameters": {"type": "object", "properties": {"account": {"type": "string"}, "url": {"type": "string"}}, "required": ["account", "url"]}}}`}
+	return []string{`{"type": "function", "function": {"name": "crawl", "description": "Open the app in a real browser, logged in as account (` + who + `), follow its links (up to ` + fmt.Sprint(crawlPages) + ` pages) and list every address its pages and scripts ask for, with forms, hidden and file fields and fields outside any form marked. It only reads and submits nothing. Call it once early in a hunt, with the start page: it finds addresses that request_as can't see in the scripts.", "parameters": {"type": "object", "properties": {"account": {"type": "string"}, "url": {"type": "string"}}, "required": ["account", "url"]}}}`}
 }
 
 // crawlOpts: what browser.py needs to open pages and only read.
@@ -79,7 +79,8 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 	var got struct {
 		Pages, Left, API, Scripts []string
 		Calls                     [][2]any
-		Unsent, Forms             [][3]any
+		Unsent                    [][3]any
+		Forms                     [][4]any
 		Stop                      string
 	}
 	_, line, ok := strings.Cut(out.String(), "osm-crawl ")
@@ -104,16 +105,14 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 			b.WriteString("\n" + title + ":\n" + strings.Join(l, "\n") + "\n")
 		}
 	}
-	var forms, unsent []string
-	for _, f := range got.Forms {
-		forms = append(forms, fmt.Sprintf("%v %v %v", f[0], f[1], f[2]))
-	}
+	forms := formatForms(got.Forms)
+	var unsent []string
 	for _, u := range got.Unsent {
 		unsent = append(unsent, strings.TrimSpace(fmt.Sprintf("%v %v %v", u[0], u[1], u[2])))
 	}
 	list("Linked, not opened", got.Left)
 	list("API addresses in the scripts it loaded", got.API)
-	list("Forms", forms)
+	list("Forms (nothing was submitted; try their fields, hidden and file ones too, with prove_xss)", forms)
 	list("Held back, as these may change something", unsent)
 	if got.Stop != "" {
 		b.WriteString("\n(the crawl ended early: the target answered HTTP " + got.Stop + ")\n")
@@ -128,4 +127,22 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 		text += t.readScripts(ctx, u, got.Scripts, "")
 	}
 	return Result{Out: text, Input: in, Ran: true, Took: time.Since(start)}
+}
+
+// formatForms names each form's fields and marks what a reader would miss: hidden and file
+// fields, search forms, forms with no submit button, fields outside any form. Deduped, bounded.
+func formatForms(forms [][4]any) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range forms {
+		line := fmt.Sprintf("%v %v %v", f[0], f[1], f[2])
+		if flags := fmt.Sprint(f[3]); flags != "" && flags != "<nil>" {
+			line += " (" + flags + ")"
+		}
+		if !seen[line] && len(out) < 60 {
+			seen[line] = true
+			out = append(out, line)
+		}
+	}
+	return out
 }

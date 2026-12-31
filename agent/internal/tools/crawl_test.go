@@ -172,3 +172,22 @@ func TestLoginsInScriptsCount(t *testing.T) {
 		t.Error("a login that worked doesn't clear the count")
 	}
 }
+
+func TestFormatForms(t *testing.T) {
+	forms := [][4]any{
+		{"GET", "https://acme.test/search", []any{"q(search)", "ref(hidden)"}, "search form, no submit button"},
+		{"POST", "https://acme.test/upload", []any{"avatar(file)", "caption"}, ""},
+		{"GET", "https://acme.test/search", []any{"q(search)", "ref(hidden)"}, "search form, no submit button"},
+		{"INPUTS", "https://acme.test/profile", []any{"#bio", "token(hidden)"}, "fields outside any form"},
+		{"POST", "https://acme.test/hidden", []any{"next(hidden)"}, "hidden form"},
+	}
+	got := formatForms(forms)
+	if len(got) != 4 {
+		t.Fatalf("dedupe: %q", got)
+	}
+	for _, want := range []string{"q(search)", "ref(hidden)", "avatar(file)", "fields outside any form", "hidden form", "no submit button"} {
+		if !strings.Contains(strings.Join(got, "\n"), want) {
+			t.Errorf("no %q in %q", want, got)
+		}
+	}
+}
