@@ -42,12 +42,14 @@ var alias = map[string]string{"sqli": "sql-injection", "sqlmap": "sql-injection"
 	"terraform": "infrastructure-code", "tfstate": "infrastructure-code", "helm": "infrastructure-code", "electron": "desktop-apps", "tauri": "desktop-apps", "xpc": "macos", "scim": "sso-provisioning", "wsdl": "soap",
 	"cypher": "graph-databases", "neo4j": "graph-databases", "csp": "csp-bypass", "webhook": "webhooks", "qdrant": "rag", "hashcat": "password-cracking", "epss": "fix-priority", "kev": "fix-priority", "stride": "threat-model",
 	"retest": "fix-check", "sigma": "detection-rules", "yara": "detection-rules", "suricata": "detection-rules", "evtx": "windows-logs", "sysmon": "windows-logs", "cloudtrail": "cloud-logs", "phishing": "phishing-mail",
+	"citrix": "vpn-appliances", "netscaler": "vpn-appliances", "fortigate": "vpn-appliances", "fortinet": "vpn-appliances", "fortios": "vpn-appliances", "globalprotect": "vpn-appliances", "ivanti": "vpn-appliances", "sonicwall": "vpn-appliances", "vcenter": "vmware", "esxi": "vmware", "vsphere": "vmware", "sip": "voip", "asterisk": "voip", "freepbx": "voip", "pbx": "voip", "ble": "bluetooth", "gatt": "bluetooth", "btsnoop": "bluetooth", "ioc": "threat-intel", "iocs": "threat-intel", "stix": "threat-intel", "misp": "threat-intel", "pci": "compliance-mapping", "soc2": "compliance-mapping", "iso27001": "compliance-mapping", "hipaa": "compliance-mapping", "nist": "compliance-mapping", "netweaver": "sap", "fiori": "sap",
 	"forgot": "password-reset", "reset": "password-reset"}
 
 // builds: words of alias that people also write programs with: a task with one of them and nothing about security gets no playbook.
 var builds = map[string]bool{"redis": true, "elasticsearch": true, "mongodb": true, "laravel": true, "symfony": true, "livewire": true, "django": true, "flask": true, "fastapi": true, "rails": true, "nestjs": true, "express": true,
 	"jira": true, "confluence": true, "salesforce": true, "terraform": true, "helm": true, "electron": true, "tauri": true, "supabase": true, "firebase": true, "webhook": true, "csp": true, "qdrant": true, "neo4j": true,
-	"cypher": true, "woocommerce": true, "smb": true, "nfs": true, "tomcat": true, "pivot": true}
+	"cypher": true, "woocommerce": true, "smb": true, "nfs": true, "tomcat": true, "pivot": true,
+	"vcenter": true, "esxi": true, "vsphere": true, "sip": true, "asterisk": true, "ble": true, "gatt": true, "fiori": true, "stix": true}
 
 var securityRE = regexp.MustCompile(`(?i)\b(tests?|pen-?test\w*|check|secur\w*|vuln\w*|hunt|hack\w*|attack\w*|exploit\w*|audit|review|scan\w*|scope|bugs?|inject\w*|forged?|leak\w*|bypass\w*|open|strangers?|guests?|finding|domain|shell|in this|ctf|flag|challenge|report)\b`)
 
@@ -204,6 +206,9 @@ var signs = []sign{
 	{regexp.MustCompile(`name="authenticity_token"|/rails/active_storage/|Action Controller: Exception caught`), "rails-web", "a Ruby on Rails app", false},
 	{regexp.MustCompile(`csrfmiddlewaretoken|Werkzeug/|Werkzeug Debugger|"loc": ?\["(query|body|path)"`), "python-web", "a Django, Flask or FastAPI app", false},
 	{regexp.MustCompile(`(?im)^x-confluence-request-time: |ajs-version-number|^x-arequestid: `), "enterprise-apps", "a Jira or Confluence server", false},
+	{regexp.MustCompile(`(?im)^set-cookie: (NSC_\w+|SVPNCOOKIE|DSSignInURL|webvpn\w*|MRHSession)=|/global-protect/login\.esp|/\+CSCOE\+/`), "vpn-appliances", "a VPN gateway", false},
+	{regexp.MustCompile(`<apiType>(VirtualCenter|HostAgent)|/ui/vropspluginui|ID_VC_Welcome`), "vmware", "vCenter or ESXi", false},
+	{regexp.MustCompile(`(?im)^server: SAP NetWeaver|^set-cookie: sap-usercontext=|/irj/portal`), "sap", "a SAP system", false},
 	{regexp.MustCompile(`(?im)^(grpc-status: |content-type: application/grpc)`), "grpc", "a gRPC service", false},
 	{regexp.MustCompile(`<wsdl:definitions|<soap(env)?:Envelope`), "soap", "a SOAP service", false},
 	{regexp.MustCompile(`Neo\.ClientError\.`), "graph-databases", "a Neo4j error", true},

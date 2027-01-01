@@ -14,13 +14,13 @@ loads that playbook: the first 4000 characters, plus where to read the rest and 
   <a href="#http-and-proxies"><img src="https://img.shields.io/badge/HTTP%20and%20proxies-9-1f6feb?style=for-the-badge" alt="HTTP and proxies (9)"></a>
   <a href="#apis-and-frameworks"><img src="https://img.shields.io/badge/APIs%20and%20frameworks-16-388bfd?style=for-the-badge" alt="APIs and frameworks (16)"></a>
   <a href="#cloud-and-containers"><img src="https://img.shields.io/badge/Cloud%20and%20containers-6-39c5cf?style=for-the-badge" alt="Cloud and containers (6)"></a>
-  <a href="#apps-and-devices"><img src="https://img.shields.io/badge/Apps%20and%20devices-6-3ddc84?style=for-the-badge" alt="Apps and devices (6)"></a>
+  <a href="#apps-and-devices"><img src="https://img.shields.io/badge/Apps%20and%20devices-8-3ddc84?style=for-the-badge" alt="Apps and devices (8)"></a>
   <a href="#secrets-and-supply-chain"><img src="https://img.shields.io/badge/Secrets%20and%20supply%20chain-5-bf8700?style=for-the-badge" alt="Secrets and supply chain (5)"></a>
   <a href="#ai-apps"><img src="https://img.shields.io/badge/AI%20apps-5-db61a2?style=for-the-badge" alt="AI apps (5)"></a>
   <a href="#recon"><img src="https://img.shields.io/badge/Recon-9-2da44e?style=for-the-badge" alt="Recon (9)"></a>
   <a href="#exploits-and-red-team"><img src="https://img.shields.io/badge/Exploits%20and%20red%20team-8-cf222e?style=for-the-badge" alt="Exploits and red team (8)"></a>
-  <a href="#internal-network"><img src="https://img.shields.io/badge/Internal%20network-11-8b4513?style=for-the-badge" alt="Internal network (11)"></a>
-  <a href="#blue-team"><img src="https://img.shields.io/badge/Blue%20team-15-0969da?style=for-the-badge" alt="Blue team (15)"></a>
+  <a href="#internal-network"><img src="https://img.shields.io/badge/Internal%20network-14-8b4513?style=for-the-badge" alt="Internal network (14)"></a>
+  <a href="#blue-team"><img src="https://img.shields.io/badge/Blue%20team-17-0969da?style=for-the-badge" alt="Blue team (17)"></a>
   <a href="#method"><img src="https://img.shields.io/badge/Method-8-6e7781?style=for-the-badge" alt="Method (8)"></a>
   <a href="#web3"><img src="https://img.shields.io/badge/Web3-2-0e8a7d?style=for-the-badge" alt="Web3 (2)"></a>
   <a href="#ctf"><img src="https://img.shields.io/badge/CTF-11-8250df?style=for-the-badge" alt="CTF (11)"></a>
@@ -35,13 +35,13 @@ loads that playbook: the first 4000 characters, plus where to read the rest and 
 | [**HTTP and proxies**](#http-and-proxies) | 9 | Smuggling, caches, hosts, firewalls and hidden parameters |
 | [**APIs and frameworks**](#apis-and-frameworks) | 16 | GraphQL, gRPC, SOAP, webhooks, WordPress, and the frameworks and products behind a site |
 | [**Cloud and containers**](#cloud-and-containers) | 6 | AWS, Azure, Google Cloud, Supabase, Firebase, Kubernetes, container escape |
-| [**Apps and devices**](#apps-and-devices) | 6 | Android, iOS, desktop and Mac apps, firmware, industrial systems |
+| [**Apps and devices**](#apps-and-devices) | 8 | Android, iOS, desktop and Mac apps, firmware, industrial systems |
 | [**Secrets and supply chain**](#secrets-and-supply-chain) | 5 | Leaked keys, pipelines, packages, open .git folders, infrastructure code |
 | [**AI apps**](#ai-apps) | 5 | Prompt injection, document bots, MCP servers, agents that act, and models as targets |
 | [**Recon**](#recon) | 9 | Domains, hosts, owners, code, scripts and public sources |
 | [**Exploits and red team**](#exploits-and-red-team) | 8 | Exploit development, known CVEs, fuzzing, binaries, first access |
-| [**Internal network**](#internal-network) | 11 | Active Directory, Entra ID, open services, hashes, Wi-Fi, from a shell to root |
-| [**Blue team**](#blue-team) | 15 | Logs, incidents, captures, malware and mails; detection rules, hardening, what to fix first |
+| [**Internal network**](#internal-network) | 14 | Active Directory, Entra ID, open services, hashes, Wi-Fi, from a shell to root |
+| [**Blue team**](#blue-team) | 17 | Logs, incidents, captures, malware and mails; detection rules, hardening, what to fix first |
 | [**Method**](#method) | 8 | How to plan a hunt, read source code and patches, chain small bugs, check and report them |
 | [**Web3**](#web3) | 2 | Smart contracts, and what a token's owner can do |
 | [**CTF**](#ctf) | 11 | Every CTF category, from the first look to the writeup |
@@ -76,7 +76,7 @@ loads that playbook: the first 4000 characters, plus where to read the rest and 
 
 ### Apps and devices
 
-[`android`](android/SKILL.md) · [`ios`](ios/SKILL.md) · [`desktop-apps`](desktop-apps/SKILL.md) · [`macos`](macos/SKILL.md) · [`firmware`](firmware/SKILL.md) · [`industrial`](industrial/SKILL.md)
+[`android`](android/SKILL.md) · [`ios`](ios/SKILL.md) · [`desktop-apps`](desktop-apps/SKILL.md) · [`macos`](macos/SKILL.md) · [`firmware`](firmware/SKILL.md) · [`industrial`](industrial/SKILL.md) · [`bluetooth`](bluetooth/SKILL.md) · [`voip`](voip/SKILL.md)
 
 ### Secrets and supply chain
 
@@ -98,11 +98,11 @@ loads that playbook: the first 4000 characters, plus where to read the rest and 
 
 ### Internal network
 
-[`active-directory`](active-directory/SKILL.md) · [`ad-certificates`](ad-certificates/SKILL.md) · [`entra-id`](entra-id/SKILL.md) · [`lateral-movement`](lateral-movement/SKILL.md) · [`linux-privesc`](linux-privesc/SKILL.md) · [`network-services`](network-services/SKILL.md) · [`open-databases`](open-databases/SKILL.md) · [`password-cracking`](password-cracking/SKILL.md) · [`tls`](tls/SKILL.md) · [`wifi`](wifi/SKILL.md) · [`windows-privesc`](windows-privesc/SKILL.md)
+[`active-directory`](active-directory/SKILL.md) · [`ad-certificates`](ad-certificates/SKILL.md) · [`entra-id`](entra-id/SKILL.md) · [`lateral-movement`](lateral-movement/SKILL.md) · [`linux-privesc`](linux-privesc/SKILL.md) · [`network-services`](network-services/SKILL.md) · [`open-databases`](open-databases/SKILL.md) · [`password-cracking`](password-cracking/SKILL.md) · [`tls`](tls/SKILL.md) · [`wifi`](wifi/SKILL.md) · [`windows-privesc`](windows-privesc/SKILL.md) · [`sap`](sap/SKILL.md) · [`vmware`](vmware/SKILL.md) · [`vpn-appliances`](vpn-appliances/SKILL.md)
 
 ### Blue team
 
-[`alert-triage`](alert-triage/SKILL.md) · [`cloud-hardening`](cloud-hardening/SKILL.md) · [`fix-check`](fix-check/SKILL.md) · [`fix-priority`](fix-priority/SKILL.md) · [`identity-review`](identity-review/SKILL.md) · [`server-hardening`](server-hardening/SKILL.md) · [`threat-model`](threat-model/SKILL.md) · [`cloud-logs`](cloud-logs/SKILL.md) · [`detection-rules`](detection-rules/SKILL.md) · [`incident-response`](incident-response/SKILL.md) · [`log-hunting`](log-hunting/SKILL.md) · [`malware-triage`](malware-triage/SKILL.md) · [`packet-capture`](packet-capture/SKILL.md) · [`phishing-mail`](phishing-mail/SKILL.md) · [`windows-logs`](windows-logs/SKILL.md)
+[`alert-triage`](alert-triage/SKILL.md) · [`cloud-hardening`](cloud-hardening/SKILL.md) · [`fix-check`](fix-check/SKILL.md) · [`fix-priority`](fix-priority/SKILL.md) · [`identity-review`](identity-review/SKILL.md) · [`server-hardening`](server-hardening/SKILL.md) · [`threat-model`](threat-model/SKILL.md) · [`cloud-logs`](cloud-logs/SKILL.md) · [`detection-rules`](detection-rules/SKILL.md) · [`incident-response`](incident-response/SKILL.md) · [`log-hunting`](log-hunting/SKILL.md) · [`malware-triage`](malware-triage/SKILL.md) · [`packet-capture`](packet-capture/SKILL.md) · [`phishing-mail`](phishing-mail/SKILL.md) · [`windows-logs`](windows-logs/SKILL.md) · [`compliance-mapping`](compliance-mapping/SKILL.md) · [`threat-intel`](threat-intel/SKILL.md)
 
 ### Method
 
@@ -142,7 +142,8 @@ Lessons are different: osm writes them itself after a proven win (see `../lesson
   `LICENSES/Anthropic-Cybersecurity-Skills.txt`.
 - `patch-diff`, `infrastructure-code`, `grpc`, `sso-provisioning`: written for osm with ideas from
   [security-agent-skills](https://github.com/UnboundCompute/security-agent-skills), MIT, see `LICENSES/security-agent-skills.txt`.
-- `wordpress`: the same with [recon-skills](https://github.com/uphiago/recon-skills), MIT, see `LICENSES/recon-skills.txt`.
+- `wordpress`, `vpn-appliances`, `vmware`: the same with [recon-skills](https://github.com/uphiago/recon-skills), MIT, see `LICENSES/recon-skills.txt`.
+- `bluetooth`: the same with claude-red, MIT, see `LICENSES/claude-red.txt`.
 - `log-hunting`, `windows-logs`, `cloud-logs`: the same with secskills, MIT, see `LICENSES/secskills.txt`.
 - `malware-triage`: the same with malware-analysis-claude-skills, MIT, see `LICENSES/malware-analysis-claude-skills.txt`.
 - `fix-check`: the same with pentest-ai-agents, MIT, see `LICENSES/pentest-ai-agents.txt`.
