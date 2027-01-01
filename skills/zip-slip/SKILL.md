@@ -8,24 +8,24 @@ metadata:
 # Zip Slip
 
 ## Shortcut
-Craft an archive whose entry names contain `../` so extraction writes outside the intended directory, overwriting a file that grants code exec (webshell in webroot, cron, `authorized_keys`, a startup script). Build it with evilarc/slipit, upload, and check whether the planted file appears at the traversed path.
+Craft an archive whose entry names contain `../` so extraction writes outside the intended directory, for example into the web folder. Start with one step up and a name nobody uses, upload it, and look for it at its web address. Never aim at a file that exists: it is overwritten.
 
 ## Detection
-- Upload an archive with an entry like `../../../../tmp/zipslip_poc` and check if the file lands outside the extraction dir.
-- False positives: extractor that sanitizes/validates entry paths (rejects `..`) is safe. Confirm the file actually wrote to the traversed location.
+- One entry `../osm-q7x.txt`, then `../../`, and so on. Look for the file at its web address, or in another list of the app.
+- A link instead: an entry that points to `/etc/hostname`. Open it in the app after unpacking: its content = read.
 
 ## Payloads
 Malicious archive layout:
 ```
-evil.zip
- └── ../../../../var/www/html/shell.php
- └── ../../../../home/user/.ssh/authorized_keys
+t.zip
+ ├── ok.txt
+ └── ../osm-q7x.txt
 ```
 Build it:
 ```bash
-python evilarc.py shell.php -o unix -f evil.zip -p var/www/html/ -d 10
-# or symlink variant (extractor follows link on read/write):
-ln -s ../../../index.php link.txt && zip --symlinks evil.zip link.txt
+python3 -c "import zipfile as z;f=z.ZipFile('t.zip','w');f.writestr('ok.txt','ok');f.writestr('../osm-q7x.txt','q7x');f.close()"
+python3 -c "import tarfile as t,io;f=t.open('t.tar','w');i=t.TarInfo('../osm-q7x.txt');i.size=3;f.addfile(i,io.BytesIO(b'q7x'));f.close()"
+ln -s /etc/hostname link.txt && zip --symlinks link.zip link.txt
 ```
 
 ## Bypasses
@@ -33,11 +33,17 @@ ln -s ../../../index.php link.txt && zip --symlinks evil.zip link.txt
 - Symlink-following extractors: ship a symlink entry pointing outside the dir.
 
 ## Escalation & Impact
-- Write to webroot -> RCE via dropped webshell; overwrite `authorized_keys`/cron/startup -> persistence/RCE as the service user.
-- Demonstrate with a benign file written outside the extraction dir, then note the webshell/RCE chain (drop an actual shell only in scope).
+- A file of yours in a folder that runs code -> commands on the server (say so in the report; do it in a lab only).
+
+## Proof
+- `osm-q7x.txt` with your text at an address outside the unpack folder, or the content of `/etc/hostname` through the link. Then ask them to delete the file, or delete it.
+
+## Do not report
+- `../osm-q7x.txt` in the app's file list: that is only the name. `unzip`, Python's `zipfile` and PHP's `ZipArchive` cut the `../` off. Python's `tarfile` before 3.14 doesn't by itself.
+- An upload that is accepted, with no file found outside.
 
 ## Tools
-- [evilarc](https://github.com/ptoomey3/evilarc), [slipit](https://github.com/usdAG/slipit), [snyk/zip-slip-vulnerability](https://github.com/snyk/zip-slip-vulnerability) (affected libs).
+- [evilarc](https://github.com/ptoomey3/evilarc) (Python 2), [slipit](https://github.com/usdAG/slipit), [snyk/zip-slip-vulnerability](https://github.com/snyk/zip-slip-vulnerability) (affected libs).
 
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Zip%20Slip

@@ -30,6 +30,8 @@ Cloud metadata
   needs a PUT for a token and a header, so a plain GET hole can't read it).
 - GCP: http://metadata.google.internal/computeMetadata/v1/ with header Metadata-Flavor: Google.
 - Azure: http://169.254.169.254/metadata/instance?api-version=2021-02-01 with header Metadata: true.
+- AWS containers (ECS): http://169.254.170.2 + the path in AWS_CONTAINER_CREDENTIALS_RELATIVE_URI: a plain GET.
+- GCP and Azure want that header: a hole where only the address is yours can't read them.
 - On a real program stop at the role's name; don't read or use the keys.
 
 Filter in the way
@@ -38,13 +40,15 @@ Filter in the way
 - Allowlist: http://allowed.com@127.0.0.1/ http://127.0.0.1#allowed.com http://allowed.com.YOURS/, or an
   open redirect on the allowed host.
 - A page of yours that answers 302 to http://127.0.0.1/: the filter often checks only the first address.
-- Other schemes: file:///etc/passwd, gopher:// (raw bytes to Redis, SMTP), dict://.
+- Other schemes: file:///etc/passwd, dict://, gopher:// (raw bytes to Redis, SMTP; it writes
+  data: lab only).
 
 Proof
 - The callback from the server's address for a one-time name, or the internal page's content in the answer.
 
 Do not report
 - Your URL repeated in an error ("could not fetch http://..."): that is text, not a fetch.
+- Only a DNS lookup came, no HTTP: a lead. A filter or a log tool looks names up too.
 - Another status or a delay for some addresses, with nothing else: a URL check does that too.
 - A call that came from your own browser, or a fetch the feature is there for, with no internal reach.
 

@@ -12,7 +12,8 @@ Probe the common proxy bugs: spoof `X-Forwarded-For`/`X-Real-IP` to bypass IP AC
 
 ## Detection
 - IP spoof: add `X-Forwarded-For: 127.0.0.1` to a blocked/admin endpoint; access/limit change = trusted header.
-- Alias traversal: if `location /assets` + `alias /path/`, request `/assets../` and see if you climb out.
+- A path that answers 401 or 403: request_as with `{bypass}` right behind it, where guessing is allowed.
+- Alias traversal: if `location /assets` + `alias /path/`, `/assets../NAME` is one folder up from the alias. 403 or a listing for `/assets../` and 404 for `/assetsxx/` is the sign.
 - Caddy SSTI: send `Referer: {{now}}` and look for a rendered timestamp in the response.
 - False positives: a proxy that overwrites the header (`proxy_set_header X-Forwarded-For $remote_addr`) isn't spoofable. Confirm your value actually reached the backend logic.
 
@@ -26,7 +27,8 @@ X-Originating-IP: 127.0.0.1
 ```
 Nginx off-by-slash alias traversal:
 ```
-GET /assets../../etc/passwd         # when: location /assets { alias /var/www/; }
+GET /assets../.env                  # when: location /assets { alias /var/www/assets/; }
+GET /assets../.git/HEAD             # only one folder up: nginx resolves a second /../ before it looks
 ```
 Nginx missing-root config read:
 ```
@@ -34,21 +36,29 @@ GET /nginx.conf                     # when root set globally without a / locatio
 ```
 Caddy template injection (reflected header):
 ```
-Referer: {{readFile "/etc/passwd"}}
-Referer: {{env "AWS_SECRET_ACCESS_KEY"}}
-Referer: {{listFiles "/"}}
+Referer: {{now}}
+Referer: {{env "HOME"}}
+Referer: {{listFiles "/"}}            # files below the site's own root, not the disk's
+Referer: {{readFile "/NAME"}}
 ```
+
+A redirect that repeats the path (`$uri` in nginx):
+```
+GET /%0d%0aX-T:%201                 # X-T as a header of its own in the answer: crlf-injection
+```
+Use curl `--path-as-is`: it takes `/../` out otherwise.
 
 ## Bypasses
 - 40x on a path -> path-normalization bypasses: `/admin/`, `/admin;/`, `/admin/.`, `/%2e/admin`, `/./admin` ([bypass-url-parser](https://github.com/laluka/bypass-url-parser)).
 - `..;/` for Nginx-dir vs Tomcat-`/../` desync to reach protected servlets.
 
 ## Escalation & Impact
-- IP-ACL/rate-limit bypass -> reach admin/internal endpoints. Alias traversal / missing root -> arbitrary file read. Caddy template -> file read / env secrets -> often creds -> deeper compromise.
-- Demonstrate with one file read or an accessed restricted endpoint.
+- IP-ACL/rate-limit bypass -> reach admin/internal endpoints. Alias traversal / missing root -> files of one folder. Caddy template -> files of the site / env secrets.
+- Proof: one file that should be private (shortened), or the restricted page's content, beside the refused request.
+- Do not report: a 200 that is the same page as `/`; an `X-Forwarded-For` that only shows up in the text.
 
 ## Tools
-- [gixy](https://github.com/yandex/gixy) (Nginx config audit), [Kyubi](https://github.com/shiblisec/Kyubi) (alias traversal), [bypass-url-parser](https://github.com/laluka/bypass-url-parser).
+- [gixy](https://github.com/dvershinin/gixy) (Nginx config audit, the maintained fork), [Kyubi](https://github.com/shiblisec/Kyubi) (alias traversal), [bypass-url-parser](https://github.com/laluka/bypass-url-parser).
 
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Reverse%20Proxy%20Misconfigurations

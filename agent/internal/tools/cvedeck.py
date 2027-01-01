@@ -134,6 +134,7 @@ def one(id):
         fixed = p["fixed"]
         open.setdefault(p["ecosystem"] + " " + p["name"], []).append("to " + fixed.lstrip("> ") if fixed.startswith(">") else "before " + fixed if fixed else "all versions")
     k.update(about=r["description"], severity=r["severity"], vector=r["cvss_vector"], cwes=r["cwes"], published=r["published"][:10],
+             listed=r["kev_added"] or "" if "kev_added" in r.keys() else "",
              affected=["%s: %s" % (n, ", ".join(vs[:6])) for n, vs in list(open.items())[:6]])
     return {"cves": [k]}
 

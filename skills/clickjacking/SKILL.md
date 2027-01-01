@@ -8,14 +8,16 @@ metadata:
 # Clickjacking
 
 ## Shortcut
-First check if the page frames: put the target in an `<iframe>` on your origin. If it renders (no `X-Frame-Options`, no CSP `frame-ancestors`), it's frameable. Then overlay a transparent framed sensitive action (delete account, change email, transfer, OAuth consent) under a decoy button and line up the click. If a frame-buster script fires, neutralize it with `sandbox`.
+First check if the page frames: put the target in an `<iframe>` on your origin. If it renders and you are still logged in there, it counts. Then overlay a transparent framed sensitive action (delete account, change email, transfer, OAuth consent) under a decoy button and line up the click. If a frame-buster script fires, neutralize it with `sandbox`.
 
 ## Detection
 ```bash
-curl -sI https://target/ | grep -iE 'x-frame-options|content-security-policy'
+curl -s -o /dev/null -D - https://target/settings/delete | grep -iE 'x-frame-options|content-security-policy'
 ```
+- Check the page with the action, with a GET: headers differ from page to page.
 - No `X-Frame-Options: DENY/SAMEORIGIN` and no CSP `frame-ancestors` -> frameable.
-- False positives: a frameable page with no state-changing action, or one that re-checks CSRF/origin on submit, is low/no impact. Needs a one-click sensitive action to matter.
+- Does the login cookie travel? Look at `Set-Cookie`: Chrome sends a cookie without `SameSite=None; Secure` to another site only on a top-level GET, never into a frame. Then the frame shows the login page and there is no finding, except from a subdomain of the same site. Firefox and Safari keep cookies in frames apart too.
+- Open your test page in a browser that is logged in: does the frame show YOUR data? Only then line up the click.
 
 ## Payloads
 Transparent overlay (opacity 0, pointer lands on the iframe):
@@ -28,13 +30,17 @@ Transparent overlay (opacity 0, pointer lands on the iframe):
 Button/form hijack (decoy triggers hidden framed action), and drag-and-drop / "double-click" variants for multi-step confirms.
 
 ## Bypasses
-- JS frame-buster (`if(top!=self)top.location=self.location`): kill scripts with `<iframe sandbox="allow-forms" ...>` (no `allow-scripts`) or IE `security="restricted"`.
-- onBeforeUnload prompt / repeated nav to a `204 No Content` page to cancel the buster's navigation.
-- Legacy XSS filters: inject the start of the buster script via a param so the browser disables it.
+- JS frame-buster (`if(top!=self)top.location=self.location`): kill scripts with `<iframe sandbox="allow-forms" ...>` (no `allow-scripts`).
 
 ## Escalation & Impact
 - Chain one click into: account deletion, email/password change (-> ATO), OAuth app authorization, fund transfer, or toggling a security setting (MFA off).
-- Demonstrate with a working PoC page that performs the action when the victim clicks the decoy. Static framing alone is usually informational.
+
+## Proof
+- Your page on another site, a logged-in test account, one click, and the changed state after it. Name the browser and its version.
+
+## Do not report
+- A missing header alone. Login, logout and public pages.
+- An action that asks for the password again or needs text typed in.
 
 ## Tools
 - Burp (check response headers), [clickjack PoC generator](https://github.com/machine1337/clickjack), browser devtools to tune overlay coordinates.

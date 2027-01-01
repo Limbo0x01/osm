@@ -26,6 +26,7 @@ printf 'def check(s):\n    return s[::-1] == "drowssap"\n' > m.py && python3 -c 
 echo f0VMRgIBAQAAAAAAAAAAAAIAtwABAAAAeABAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAEAAOAABAEAAAAAAAAEAAAAFAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAqwAAAAAAAACrAAAAAAAAAAAQAAAAAAAACAiA0iAAgNKBE4DSAQig8uIBgNIBAADUqAuA0uAAgNIBAADUaGVsbG8gZnJvbSBhcm0K | base64 -d > chal-arm; chmod +x chal-arm
 printf 'ann:%s:1:0:99999:7:::\n' "$(openssl passwd -6 -salt abcd orange)" > shadow
 printf %s 5f4dcc3b5aa765d61d8327deb882cf99 > hash.txt
+mkdir -p conf; printf 'aws_key = "AK''IAQ3EGSZPLWMNTVB7R"\n' > conf/old.ini
 python3 - <<'P'
 import base64, hashlib, hmac, struct, zlib
 b = lambda x: base64.urlsafe_b64encode(x).rstrip(b'=')
@@ -83,7 +84,7 @@ true`
 var tried = map[string]string{
 	"checksec": "NX", "pwn": "uid=", "frida": "bob s3cret", "qemu-aarch64": "write(1,", "john": "ann:orange:", "gdb": "in main ()", "pwndbg": "chal", "ROPgadget": "pop rbp ; ret", "ropper": "pop rbp; ret;", "one_gadget": "/bin/sh", "patchelf": "", "seccomp-tools": "name?",
 	"ghidra": "gets(", "r2": "sym.imp.gets", "angr": "sas!", "ltrace": `strcmp("bob", "s3cret")`, "pycdc": "drowssap", "pyinstxtractor": "Missing cookie", "wasm2wat": "i32.const 2", "upx": "Unpacked 1 file",
-	"sage": "274177 * 67280421310721", "hashcat": "5f4dcc3b5aa765d61d8327deb882cf99:password", "SecLists": "123456", "jwt_tool": "eyJhbGciOiJub25l", "dalfox": "POC",
+	"gitleaks": "aws-access-token", "sage": "274177 * 67280421310721", "hashcat": "5f4dcc3b5aa765d61d8327deb882cf99:password", "SecLists": "123456", "jwt_tool": "eyJhbGciOiJub25l", "dalfox": "POC",
 	"binwalk": "_file.bin.extracted/", "foremost": "png", "tshark": "pass=blue", "exiftool": "JPEG", "zsteg": "the hidden words", "stegseek": "under the picture", "steghide": "under the picture", "vol": "Banner",
 	"jadx": "open sesame", "apktool": "open sesame", "ilspycmd": "NuGet", "zbarimg": "scan me",
 	"objdump": "gets", "strace": `read(0, "bob`, "gdb-multiarch": "pc  ", "qemu-system-x86_64": "booted fine", "RsaCtfTool": "BEGIN RSA PRIVATE KEY", "crypto-attacks": "(239, 379, 5)", "ctf-python": "all there", "qltool": "hello from arm",

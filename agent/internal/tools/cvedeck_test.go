@@ -62,7 +62,7 @@ func TestKnowledgeAsksCVEDeck(t *testing.T) {
 		"leftpad 1.3.0":        {"nothing on that"},
 		"apache traversal":     {"1 known CVEs with these words", "CVE-2020-0001"},
 		`apache " OR 1 --`:     {"nothing on that"},
-		"cve-2020-0001":        {"## CVE-2020-0001 Traversal", "affected: apache http_server: 2.4.49; apache tomcat: from 9.0.0 before 9.0.31", "exploited in the wild", "EDB-50383"},
+		"cve-2020-0001":        {"## CVE-2020-0001 Traversal", "affected: apache http_server: 2.4.49; apache tomcat: from 9.0.0 before 9.0.31", "exploited in the wild", "EPSS 90.0%", "EDB-50383"},
 		"EDB-50383":            {"/install-tools exploitdb"},
 	} {
 		out := call(tl, "knowledge", map[string]string{"query": q}).Out

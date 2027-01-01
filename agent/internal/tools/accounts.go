@@ -218,6 +218,9 @@ func (t *Tools) request(ctx context.Context, a Account, method, rawURL, body str
 	if most > 0 { // the last -m counts; and give up after 5 silent seconds
 		argv = append(argv, "-m", "90", "-Y", "1", "-y", "5")
 	}
+	if ctx.Value(asIsKey{}) != nil {
+		argv = append(argv, "--path-as-is")
+	}
 	argv = append(argv, "-X", method)
 	if method == "HEAD" {
 		argv = append(argv[:len(argv)-2], "-I")
@@ -301,6 +304,9 @@ func noWrite(in string) Result {
 func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string) Result {
 	if method = strings.ToUpper(method); method == "" {
 		method = "GET"
+	}
+	if strings.Contains(rawURL, Bypass) {
+		return t.bypass(ctx, name, method, rawURL, body)
 	}
 	if t.sweeps(name, rawURL) {
 		return t.sweep(ctx, name, method, rawURL, body)

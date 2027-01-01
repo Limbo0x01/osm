@@ -15,11 +15,16 @@ program says otherwise.
 GitHub Actions: read .github/workflows/*.yml
 1. Who can start it with secrets? pull_request_target, workflow_run, issue_comment, issues, discussion: strangers can.
    pull_request from a fork has no secrets and a read-only token.
+   Since 2 December 2026 public repositories block pull_request_target unless a policy allows it: are there runs after that
+   date? It takes its workflow from the default branch, so a file in an old branch doesn't count.
 2. Does a stranger's text get into a script? ${{ github.event.issue.title }}, .body, .pull_request.head.ref (the branch's
    name), .comment.body, head_commit.message, github.head_ref inside run: or actions/github-script: that is a hole. Put in
    env: first and used as "$TITLE", it is not.
 3. Does it check out the stranger's code (ref: head.sha or head.ref) under 1, and then run anything from it: npm install,
    make, tests, a local action? That is enough, without 2.
+   actions/checkout refuses a fork's code under pull_request_target and workflow_run (v7, and @v4 or @v5 by tag since July
+   2026). Still open: an older one pinned by commit or full version, allow-unsafe-pr-checkout: true, git fetch or gh pr
+   checkout in run:, and issue_comment.
 4. A guard that helps? An if: on author_association, a label (can code change after the label?), an environment with
    approval, permissions: read.
 5. runs-on: self-hosted in a public repository. uses: of an action by tag or branch, not by commit; its owner's name free?

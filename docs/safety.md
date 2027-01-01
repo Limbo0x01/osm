@@ -27,6 +27,9 @@
 - **`/scope import`** also leaves from your machine: to GitHub only, for a list of all programs, so the name of yours isn't sent. Only you can run it.
 - **HackerOne** ([its tools](tools.md#hackerone)) also works outside the sandbox: it only reads, from hackerone.com and api.hackerone.com, and follows no redirects.
 - **Not sandboxed:** your own `!cmd` commands, and MCP servers you add. Those run as you, also in goals another agent gives (`osm -mcp`).
+  osm checks what the agent sends them: addresses, and fields such as `host`, `target` or `domain`, must be in your scope, except for servers that only
+  say what others saw (`"hearsay"`: Shodan, VirusTotal). A server you start by command gets
+  your environment without the variables named like a key, token or password; what it needs goes into its `env` ([MCP servers](tools.md#mcp-servers)).
 
 ---
 

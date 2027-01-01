@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,13 +29,49 @@ const protocol = "2025-06-18"
 type Server struct {
 	URL     string   `json:"url,omitempty"`
 	Command []string `json:"command,omitempty"`
-	// Env is added to osm's own environment for the command: "HOPPER_LAUNCHER_PATH": "/opt/..."
+	// Env is added to osm's own environment for the command, which goes without its keys (see environ):
+	// "HOPPER_LAUNCHER_PATH": "/opt/...", "SHODAN_API_KEY": "{env:SHODAN_API_KEY}"
 	Env map[string]string `json:"env,omitempty"`
 	// Hide keeps tools away from the model, by name or pattern: "*gdb*"
 	Hide []string `json:"hide,omitempty"`
 	// About says in a line what the server is for; osm keeps what the server says of itself when it is empty
 	About string `json:"about,omitempty"`
 	Off   bool   `json:"off,omitempty"` // kept in config.json, but not used
+	// Hearsay: its answers are what others say (Shodan, VirusTotal), so they are no evidence about the target,
+	// and it may be asked about any host: it sends that host nothing
+	Hearsay bool `json:"hearsay,omitempty"`
+}
+
+var (
+	secretName = regexp.MustCompile(`(?i)key|token|secret|passw|credential`)
+	envRef     = regexp.MustCompile(`^\{env:(\w+)\}$`)
+)
+
+func value(v string) string {
+	if m := envRef.FindStringSubmatch(v); m != nil {
+		return os.Getenv(m[1])
+	}
+	return v
+}
+
+// Secrets are the keys in the server's own settings, to be masked.
+func (s Server) Secrets() (out []string) {
+	for k, v := range s.Env {
+		if v = value(v); v != "" && secretName.MatchString(k) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// environ is what the server's process gets: osm's environment without what is named like a key, since most servers are
+// other people's packages, and then the entry's own env.
+func environ(env map[string]string) []string {
+	out := slices.DeleteFunc(os.Environ(), func(kv string) bool { k, _, _ := strings.Cut(kv, "="); return secretName.MatchString(k) })
+	for k, v := range env {
+		out = append(out, k+"="+value(v))
+	}
+	return out
 }
 
 // UnmarshalJSON also takes an entry as other agents write it: Claude Code's command string with args, OpenCode's
@@ -45,13 +82,13 @@ func (s *Server) UnmarshalJSON(b []byte) error {
 		Command          json.RawMessage
 		Args, Hide       []string
 		About            string
-		Off              bool
+		Off, Hearsay     bool
 		Env, Environment map[string]string
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
 		return err
 	}
-	*s = Server{URL: r.URL, Env: r.Env, Hide: r.Hide, About: r.About, Off: r.Off}
+	*s = Server{URL: r.URL, Env: r.Env, Hide: r.Hide, About: r.About, Off: r.Off, Hearsay: r.Hearsay}
 	if s.Env == nil {
 		s.Env = r.Environment
 	}
@@ -258,10 +295,7 @@ type stdioT struct {
 
 func startStdio(argv []string, env map[string]string) (*stdioT, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Env = os.Environ()
-	for k, v := range env {
-		cmd.Env = append(cmd.Env, k+"="+v)
-	}
+	cmd.Env = environ(env)
 	s := &stdioT{cmd: cmd, lines: make(chan []byte, 16), exited: make(chan struct{})}
 	cmd.Stderr = &s.stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

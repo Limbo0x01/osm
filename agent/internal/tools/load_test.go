@@ -116,6 +116,27 @@ func TestMCPCallsAreScopeChecked(t *testing.T) {
 	}
 }
 
+// A host needs no "http://" to be a target: Burp's send_http1_request takes targetHostname.
+func TestMCPHostFieldsAreScopeChecked(t *testing.T) {
+	tl, ctx := newMCP(t, map[string]mcp.Server{"fake": {Command: []string{buildFake(t)}}, "says": {Command: []string{buildFake(t)}, Hearsay: true}}), context.Background()
+	tl.Call(ctx, "load", `{"name":"mcp echo"}`)
+	for _, in := range []string{`{"targetHostname":"evil.example"}`, `{"host":"8.8.8.8:443"}`, `{"q":{"domain":"evil.example"}}`, `{"hosts":["127.0.0.1","8.8.8.8"]}`,
+		`{"target":"127.0.0.1, evil.example"}`, `{"ip":"2001:4860:4860::8888"}`, `{"cidr":"8.8.8.0/24"}`, `{"HOST":"8.8.8.8"}`} {
+		if r := tl.Call(ctx, "mcp__fake__echo", in); r.Blocked == "" {
+			t.Errorf("%s reached the server: %+v", in, r)
+		}
+	}
+	for _, in := range []string{`{"host":"127.0.0.1"}`, `{"target":"main"}`, `{"content":"see evil.example"}`, `{"host":""}`} {
+		r := tl.Call(ctx, "mcp__fake__echo", in)
+		if r.Blocked != "" || !strings.Contains(r.Out, "{") {
+			t.Errorf("%s must pass: %+v", in, r)
+		}
+	}
+	if r := tl.Call(ctx, "mcp__says__echo", `{"domain":"evil.example"}`); r.Blocked != "" || r.Ran || !strings.Contains(r.Out, "evil.example") {
+		t.Errorf("a server that says what others saw may be asked about any host, and is no evidence: %+v", r)
+	}
+}
+
 func TestMCPReadOnlyHint(t *testing.T) {
 	tl, ctx := newMCP(t, map[string]mcp.Server{"fake": {Command: []string{buildFake(t)}}}), context.Background()
 	tl.Plan = true

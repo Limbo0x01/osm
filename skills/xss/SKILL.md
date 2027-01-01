@@ -30,14 +30,16 @@ Find it
    Other tags and events: <details open ontoggle=...>, <input autofocus onfocus=...>, <video><source
    onerror=...>; no space: <svg/onload=...>; no brackets: onerror=alert`1`; word removed once:
    <scr<script>ipt>; word forbidden: top['al'+'ert'](1), \u0061lert(1); HTML entities inside an attribute.
-5. CSP header? A payload that is there but doesn't run is blocked: look for a JSONP or upload on an allowed
-   host, a missing base-uri, an old library.
+5. CSP header? A payload that is there but doesn't run is blocked: csp-bypass. postMessage: postmessage.
+   Saved here, shown elsewhere: second-order.
 6. Blind: a payload that calls an address of yours, another name per field, in what staff read: names,
    tickets, user agent, file names.
 
 Proof
 - The script ran in a browser. In osm: prove_xss, with {{osm}} where the JavaScript goes. Raw brackets in
   the answer are only a lead: content type, CSP or the context can still stop it.
+- An uploaded file or a page on another domain (usercontent, a CDN) runs without the app's login: show
+  alert(origin) and say which origin it is.
 - Then what it gives: another user's page read or action done, from a second account of yours.
 
 Do not report

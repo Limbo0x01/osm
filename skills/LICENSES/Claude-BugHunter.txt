@@ -4,4 +4,4 @@ License: Creative Commons Attribution 4.0 International, https://creativecommons
 Used and changed: the "Start here" parts of skills/{ssrf,oauth,sql-injection,xss,race-condition,jwt,rce}/SKILL.md
 take ideas from its hunt-* skills, rewritten and shortened for osm.
 skills/{mfa-bypass,session-management,subdomain-takeover,host-header,nextjs,spring-boot,ci-cd}/SKILL.md are written for osm,
-with ideas and facts from its hunt-* skills.
+with ideas and facts from its hunt-* skills. So are skills/{rag,dotnet-web}/SKILL.md.

@@ -42,11 +42,12 @@ for a in out: print(a.split(b"\r\n")[0], a[-80:])
    A GET has no body: its last byte is the final \n. HTTP/2: Burp's "send group in parallel".
 3. Read the state after. Repeat up to 10 rounds: a narrow window rarely opens the first time.
 4. Two different requests: give half of the threads the other one. Pay and add to cart; register and
-   confirm with an empty token; change the email and ask for the reset; upload and fetch before the check.
+   confirm with an empty token; log in and open /account in the same session, before the password is checked; change the email and ask for the reset; upload and fetch before the check.
 5. All refused in step? One session may be locked (PHP does that): a session per thread, same account.
 
 Proof
-- The state: balance, number of uses, two orders. Before, after, and what the rule allows.
+- The state: balance, number of uses, two orders. Before, after, and what the rule allows. Say in how many of how
+  many rounds it worked.
 
 Do not report
 - Several 200s alone: the server may count only one. Look at the state.

@@ -16,6 +16,7 @@ description: Decide whether a domain, network or host really belongs to the targ
 | same Microsoft tenant (`tenant` on both) | strong; osm confirms it by itself |
 | same organisation in CAIDA (`related`) as a confirmed network | strong |
 | network with their name, and their hosts are in it (`dns`) | strong |
+| the same company as registrant (`owner` on both; often hidden for privacy, which says nothing) | good |
 | its mail or name servers are hosts of theirs (`dns`) | good |
 | certificate that names their company as organisation (`certs` by name) | good: a CA checked it |
 | redirects to them | medium: agencies and customers do that too |

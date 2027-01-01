@@ -12,9 +12,10 @@ osm investigates what belongs to a target: it looks something up, asks what the 
 server's network gives the company's registered name, that name gives its address space, a sister network a firm it once bought. It keeps a map of
 domains, networks, hosts and how each was found, with the leads still open, in `~/.osm/recon/`. Run `/recon acme.test` again next month and it goes on.
 
-- **The target sees nothing** of the lookups. They go to public services: crt.sh, Cert Spotter, CAIDA, RIPEstat, Cloudflare DNS, Shodan
+- **The target sees nothing** of the lookups. They go to public services: crt.sh, Cert Spotter, CAIDA, RIPEstat, rdap.org and the registries behind it (who registered a name or address, and when), Cloudflare DNS, Shodan
   InternetDB, Microsoft and GitHub. Those services do see the names osm asks about, and your address. DNS questions go through public
   resolvers, which pass them on to the target's name servers.
+  InternetDB is free for non-commercial use only: if you hunt for money, ask Shodan whether that covers you.
 - **Subdomains** come from [subfinder](https://github.com/projectdiscovery/subfinder), [BBOT](https://github.com/blacklanternsecurity/bbot) (passive
   modules only) and [Amass](https://github.com/owasp-amass/amass), whichever you have, side by side. That takes up to two minutes for a domain.
 - **Something missing?** `/tools` shows it and `/install-tools` installs it: Go programs into `~/go/bin`, BBOT with `uv` or `pipx`, the rest with your

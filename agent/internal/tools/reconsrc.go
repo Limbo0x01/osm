@@ -53,7 +53,8 @@ func (a *answer) name(m *recon.Map, from, rel, n, note string) {
 }
 
 var reconSources = map[string]func(*Tools, context.Context, *recon.Map, string) answer{
-	"asn": (*Tools).srcASN, "related": (*Tools).srcRelated, "ranges": (*Tools).srcRanges, "dns": (*Tools).srcDNS,
+	"owner": (*Tools).srcOwner,
+	"asn":   (*Tools).srcASN, "related": (*Tools).srcRelated, "ranges": (*Tools).srcRanges, "dns": (*Tools).srcDNS,
 	"certs": (*Tools).srcCerts, "subdomains": (*Tools).srcSubdomains, "ports": (*Tools).srcPorts,
 	"tenant": (*Tools).srcTenant, "github": (*Tools).srcGitHub, "archive": (*Tools).srcArchive,
 }
@@ -156,6 +157,14 @@ func reconOne(m *recon.Map, source, about string) (q, why string) {
 		return "", reconPrivate
 	}
 	switch source {
+	case "owner":
+		switch kind {
+		case "domain", "host":
+			return recon.Apex(one), ""
+		case "ip", "asn":
+			return one, ""
+		}
+		return "", "owner takes a domain, an IP address or an AS number"
 	case "asn":
 		if kind == "ip" {
 			return one, ""
@@ -288,7 +297,7 @@ func (t *Tools) ask(ctx context.Context, method, rawURL, body string, headers ..
 		return nil, 0, ctx.Err()
 	}
 	c := &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if len(via) > 3 || r.URL.Host != via[0].URL.Host { // a login or a token header goes nowhere else
+		if len(via) > 3 || r.URL.Host != via[0].URL.Host && (via[0].URL.Host != "rdap.org" || r.URL.Scheme != "https") { // a login or a token header goes nowhere else; rdap.org only names the registry
 			return http.ErrUseLastResponse
 		}
 		return nil

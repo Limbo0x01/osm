@@ -19,19 +19,21 @@ First
 Look for
 - Access: a function without its modifier, initialize() still open on the proxy or the implementation, tx.origin, roles that can be given away.
 - Accounting: two functions that should change the same number and only one does; rounding in the caller's favor; division before multiplication;
+  an early return that skips one of the updates; pairs that don't undo each other (deposit and withdraw, open and close);
   a token that takes a fee or changes balances by itself; tokens sent in directly (the first depositor of a vault, ERC-4626).
 - Order: an outside call before the state is written, also through ERC-721, ERC-777 and ERC-1155 hooks, in another function, or in a view that others read.
-- Price: a pool's price of this moment, moved by a flash loan; an oracle's old, zero or wrongly scaled answer.
+- Price: a pool's price of this moment, moved by a flash loan; an oracle's old, zero or wrongly scaled answer; on an L2, no check that the sequencer was up.
 - Signatures: no nonce, no chain id, no contract address, no end date; ecrecover that gives 0.
 - Return values of tokens that don't revert; loops over lists that others can lengthen; a transfer that fails and blocks everybody.
 - Upgrades: storage in another order, a missing _authorizeUpgrade, selfdestruct or delegatecall to a given address.
-- The unhappy ways: pause, liquidation, zero, the last user who leaves, the same address twice.
+- The unhappy ways: pause, liquidation, zero, the last user who leaves, the same address twice, exactly at a limit (> or >=).
 
 Tools: slither . (its hits are leads), forge test -vvv, forge fuzz and invariant tests made from your sentences.
 
 Proof
 - A Foundry test against a fork at a fixed block (vm.createSelectFork) that starts with an ordinary address and ends with its balance before and
   after. Count what the attack costs: fees, flash loan, how much liquidity there is.
+- No vm.prank as the owner and no vm.store in the attack itself: with those it proves nothing.
 
 Do not report
 - What only the trusted owner can do, when the documents say so. Gas, style, a missing event. A theory without a test.

@@ -26,7 +26,8 @@ Test, the cheap ones first
    digit. Stay in one session: a new login makes a new code.
 7. One code from many requests at once: playbook race-condition.
 8. Turning it off or changing the phone: without the password or a code? By CSRF? Are the sessions from before it was
-   turned on still valid?
+   turned on still valid? Which actions ask for the code again (new password, API key, payout), and is it the server that
+   asks or only the page?
 9. "Remember this device": does the cookie work for another account? Is it guessable, or valid after a password change?
 10. Backup codes: reusable, short, readable again through the API?
 

@@ -95,7 +95,7 @@ var commands = []term.Item{
 	{Label: "/hooks", Detail: "your scripts that check or log tool calls (config.json)"},
 	{Label: "/rules", Detail: "[header NAME: VALUE | rate N | note TEXT | onebug | guess | done HOST BUG | callback ADDRESS | clear]  what the program asks: header, requests a second, rule in words, callbacks"},
 	{Label: "/caido", Detail: "[connect | scope | off]  your Caido proxy: the agent reads your history there, its requests show up in it"},
-	{Label: "/mcp", Detail: "[add rea | add NAME URL|COMMAND]  MCP servers (REA, Burp, IDA, ...)"},
+	{Label: "/mcp", Detail: "[add rea|burp|shodan... | add NAME URL|COMMAND]  MCP servers"},
 	{Label: "/tools", Detail: "the programs and tools the agent can use: installed, missing, version"},
 	{Label: "/install-tools", Detail: "[all | NAME... | exploitdb [FOLDER]]  install what recon misses (all: the others in /tools; exploitdb: public exploits)"},
 	{Label: "/ctf-tools", Detail: "[CATEGORY...]  programs for CTFs: shows them, installs the missing"},
@@ -1086,7 +1086,7 @@ func (c *chat) mcp(arg string) {
 	if len(f) == 0 {
 		s := c.extra.Servers()
 		if len(c.extra.MCP) == 0 {
-			c.say(term.Dim, "no MCP servers of yours: /mcp add rea (reverse engineering), /mcp add burp http://127.0.0.1:9876/mcp, or /mcp add ida uv run idalib-mcp --stdio. "+
+			c.say(term.Dim, "no MCP servers of yours: /mcp add "+strings.Join(presetNames(), ", /mcp add ")+", or one of your own: /mcp add ida uv run idalib-mcp --stdio. "+
 				"Nothing starts until a job loads their tools.")
 		}
 		for _, x := range s {
@@ -1098,9 +1098,9 @@ func (c *chat) mcp(arg string) {
 		}
 		return
 	}
-	rea := slices.Equal(f, []string{"add", "rea"})
-	if !rea && (f[0] != "add" || len(f) < 3) {
-		c.say(term.Red, "usage: /mcp [add rea | add NAME URL|COMMAND...]")
+	pre, known := presets[strings.Join(f[min(1, len(f)):min(2, len(f))], "")]
+	if f[0] != "add" || len(f) < 2 || len(f) < 3 && !known {
+		c.say(term.Red, "usage: /mcp [add "+strings.Join(presetNames(), " | add ")+" | add NAME URL|COMMAND...]")
 		return
 	}
 	if !serverName.MatchString(f[1]) {
@@ -1108,13 +1108,19 @@ func (c *chat) mcp(arg string) {
 		return
 	}
 	var s mcp.Server
-	if rea {
-		if _, err := exec.LookPath("npx"); err != nil {
-			c.say(term.Red, "REA needs Node.js (npx), which isn't installed")
-			return
+	known = known && (len(f) == 2 || pre.server().URL != "" && isURL(f[2])) // with an address of yours: what is hidden stays hidden
+	if known {
+		s = pre.server()
+		if len(s.Command) > 0 {
+			if _, err := exec.LookPath(s.Command[0]); err != nil {
+				c.say(term.Red, f[1]+" needs Node.js (npx), which isn't installed")
+				return
+			}
 		}
-		s = reaServer()
-	} else if s.URL = f[2]; !strings.HasPrefix(f[2], "http") {
+	}
+	if len(f) > 2 && isURL(f[2]) {
+		s.URL = f[2]
+	} else if len(f) > 2 {
 		s = mcp.Server{Command: f[2:]}
 		for i, a := range s.Command { // no shell runs it, so expand ~ here
 			if rest, ok := strings.CutPrefix(a, "~/"); ok {
@@ -1134,26 +1140,18 @@ func (c *chat) mcp(arg string) {
 		return
 	}
 	c.say(term.Dim, "saved "+f[1]+": the agent loads its tools when a job needs them")
-	if rea {
-		c.say(term.Dim, "It runs outside the sandbox, as you, so its tools that run or change a target (gdb, Frida, devices) are hidden: "+
-			"\"hide\" in "+tilde(c.o.CfgPath, c.o.Home)+".")
-		if s.Env == nil {
-			c.say(term.Yellow, "Hopper isn't installed, so there is no decompiler: npx "+reaPackage+" setup")
+	if known {
+		c.say(term.Dim, pre.note)
+		if len(s.Hide) > 0 {
+			c.say(term.Dim, "Hidden from the model: \"hide\" in "+tilde(c.o.CfgPath, c.o.Home)+".")
+		}
+		if pre.key != "" && os.Getenv(pre.key) == "" {
+			c.say(term.Yellow, "It needs a key: export "+pre.key+"=... before you start osm")
 		}
 	}
-}
-
-const reaPackage = "rea-agents@6.7.0"
-
-// reaServer: REA as its own setup registers it with other agents, without the tools that run code or change a device:
-// it isn't in the jail, and in yolo mode nobody would be asked.
-func reaServer() mcp.Server {
-	s := mcp.Server{Command: []string{"npx", "-y", reaPackage, "mcp"}, Hide: []string{"*gdb*", "*frida*", "*rizin*", "cutter_command",
-		"capture_*", "observe_*", "push_adb_file", "install_adb_package", "uninstall_adb_package", "start_adb_*", "stop_adb_app"}}
-	if h := "/opt/hopper/bin/Hopper"; exists(h) {
-		s.Env = map[string]string{"HOPPER_LAUNCHER_PATH": h}
+	if name == "rea" && known && s.Env == nil {
+		c.say(term.Yellow, "Hopper isn't installed, so there is no decompiler: npx "+reaPackage+" setup")
 	}
-	return s
 }
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
@@ -1545,6 +1543,9 @@ func (c *chat) system() model.Msg {
 // apiKeys: every configured provider's key and the HackerOne token, masked out of whatever a hosted API is sent.
 func (c *chat) apiKeys() []string {
 	ks := []string{tools.HackerOneToken(c.cfg.MCP["hackerone"])}
+	for _, s := range c.cfg.MCP {
+		ks = append(ks, s.Secrets()...)
+	}
 	for _, p := range c.cfg.Provider {
 		if k, err := p.Key(); err == nil && k != "" {
 			ks = append(ks, k)

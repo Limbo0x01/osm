@@ -7,51 +7,40 @@ metadata:
 
 # Account Takeover
 
-## Shortcut
-Target the password-reset flow first. Try: (1) add a second email param or cc/bcc so the victim's reset mail also reaches you; (2) spoof `Host`/`X-Forwarded-Host` so the reset link points to your domain; (3) check the reset response body for the token; (4) IDOR the change-password/email API by swapping the userId/email. Secondary: steal a session via XSS on a cookie-scoped subdomain, or forge the change-email request via CSRF.
+Two accounts of yours: alice is the attacker, bob the victim, each with a mailbox you read. All ways end in bob's account.
 
-## Detection
-- Register two accounts (victim, attacker). Trigger reset for the victim and watch every request/response in Burp.
-- Reset token in the response JSON, in the `Referer` to third-party links, or derivable from time/userID = broken.
-- False positives: a 200 on a tampered request that still emails the *original* address is not ATO. Confirm you actually control the token delivery or the account state changed.
+Test
+1. Password reset: playbook password-reset. First the email twice or as a list, a changed Host (host-header), the token in the answer.
+2. Email change, as alice and then in bob's session: without the password or a code? Does the old address get a warning, and does the
+   new one work before it is confirmed? Then a reset goes to it, and a stolen session becomes the account.
+   Alice's request with bob's id or email in it: idor. From another site: cross-site-request-forgery.
+3. Before the victim signs up: register bob's address with a password and don't confirm it. Then sign bob up with Google or SSO. Does the
+   first password, or the session from before, still open the account?
+4. Login by link or code: does asking for it already give a session? Is the code in the answer, does it work for another address, or twice?
+5. SSO: does the app join accounts by an email that nobody verified (oauth, saml-injection)?
+6. Names that fall together: "bob ", BOB, a dot, wide or ringed letters (demⓞ@ becomes demo@ with NFKC). Only for names you own: register
+   the variant of bob's, then log in or reset. Example: CTFd CVE-2020-7245, "admin " with a space.
+7. Invites and phone numbers: can alice accept bob's invite, or move bob's number to herself?
+8. Steal the session: xss, a cookie for all subdomains with subdomain-takeover, cors-misconfiguration, web-cache-deception.
+9. Guess it: session-management, insecure-randomness, brute-force-rate-limit, mfa-bypass.
 
-## Payloads
-Email parameter abuse (get the victim's reset to you):
+Payloads for the email field
 ```
-email=victim@mail.com&email=hacker@mail.com          # param pollution
-{"email":["victim@mail.com","hacker@mail.com"]}      # array
-email=victim@mail.com%0a%0dcc:hacker@mail.com        # CRLF cc/bcc
-email=victim@mail.com,hacker@mail.com                # separators: , space |
+email=bob@a.test&email=alice@a.test          {"email":["bob@a.test","alice@a.test"]}
+email=bob@a.test,alice@a.test                email=bob@a.test%0d%0acc:alice@a.test
+POST /api/changepass {"email":"bob@a.test","password":"..."}         PUT /api/user/BOB_ID {"email":"alice2@a.test"}
 ```
-Host-header reset poisoning (link points to you):
-```http
-POST /reset.php HTTP/1.1
-Host: attacker.tld
-X-Forwarded-Host: attacker.tld
-```
-IDOR on change-password/email:
-```
-POST /api/changepass    {"email":"victim@email.com","password":"pwned"}
-PUT  /api/user/<victim_id>   {"email":"attacker@evil.com"}
-```
-Username collision (whitespace-trim bug, CTFd CVE-2020-7245): register `"admin "`, reset it, token unlocks `admin`.
-Unicode normalization: `demⓞ@gmail.com` normalizes to `demo@gmail.com` (use [unisub](https://github.com/tomnomnom/hacks/tree/master/unisub)).
 
-## Bypasses
-- Weak/predictable token: test for timestamp, userID, email, DOB, numeric-only, short (<6), reuse, no-expiry.
-- Referer token leak: click the reset link, then any outbound link, check `Referer` for the token.
-- Reset for your account, then replace only the token/email in the final URL with the victim's.
+Proof
+- You are in bob's account with what alice has: show something only bob sees (/api/me), and the steps without the flaw refused beside it.
+- A 200 or "mail sent" proves nothing: whose mailbox got what?
 
-## Escalation & Impact
-- Full ATO = critical. Demonstrate by logging in as the victim and showing an account-scoped identifier (not just a 200).
-- Chain XSS on `*.domain.com` -> steal session cookie -> authenticate as victim.
-- HTTP request smuggling (CL/TE) can mass-capture reset tokens/sessions -> mass ATO (HackerOne 737140, 771666).
-
-## Tools
-- Burp Suite (intercept reset flow, Repeater, Comparer for response diffs).
-- [smuggler](https://github.com/defparam/smuggler) for the smuggling-based ATO variant.
-- [Unicode pentester cheatsheet](https://gosecure.github.io/unicode-pentester-cheatsheet/) for normalization collisions.
+Do not report
+- What needs bob's password, his open session or his phone: say so, and don't call it a full takeover.
+- A changed request after which the mail still goes to the first address only.
+- The token in the address of the reset page, alone. Browsers send other sites only the origin in the Referer, unless the page sets
+  Referrer-Policy: unsafe-url or no-referrer-when-downgrade.
 
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Account%20Takeover
-- 10 Password Reset Flaws - Anugrah SR
+- [unisub](https://github.com/tomnomnom/hacks/tree/master/unisub), [Unicode pentester cheatsheet](https://gosecure.github.io/unicode-pentester-cheatsheet/)

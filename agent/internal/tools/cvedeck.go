@@ -50,6 +50,7 @@ type deckCVE struct {
 	GitHub              string      // else a proof of concept
 	About, Vector       string      // for one that was asked for by its id
 	Severity, Published string
+	Listed              string // the day CISA put it on its list
 	CWEs                string
 	Affected            []string
 }
@@ -128,7 +129,10 @@ func (c deckCVE) whole(date string) string {
 	}
 	l = append(l, strings.TrimSpace(fmt.Sprintf("%.1f %s %s %s", c.CVSS, c.Severity, c.Vector, c.CWEs)))
 	if c.Attacked {
-		l = append(l, "exploited in the wild (CISA's list)")
+		l = append(l, strings.TrimSpace("exploited in the wild (CISA's list) "+c.Listed))
+	}
+	if c.EPSS > 0 {
+		l = append(l, fmt.Sprintf("EPSS %.1f%%: how likely an attack on it is within 30 days", c.EPSS*100))
 	}
 	if e := c.exploits(6); e != "" {
 		l = append(l, "exploit: "+e)

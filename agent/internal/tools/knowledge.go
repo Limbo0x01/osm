@@ -415,6 +415,10 @@ func (t *Tools) cve(ctx context.Context, id string) string {
 					BaseScore                  float64
 					BaseSeverity, VectorString string
 					Type                       string
+					Content                    struct {
+						DateAdded string
+						Options   []map[string]string
+					}
 				}
 				if json.Unmarshal(raw, &v) != nil {
 					continue
@@ -422,7 +426,15 @@ func (t *Tools) cve(ctx context.Context, id string) string {
 				if strings.HasPrefix(k, "cvss") {
 					l = append(l, fmt.Sprintf("%.1f %s %s", v.BaseScore, v.BaseSeverity, v.VectorString))
 				} else if v.Type == "kev" {
-					l = append(l, "exploited in the wild (CISA's list)")
+					l = append(l, strings.TrimSpace("exploited in the wild (CISA's list) "+v.Content.DateAdded))
+				} else if v.Type == "ssvc" {
+					s := "CISA's SSVC:"
+					for _, o := range v.Content.Options {
+						for k, x := range o {
+							s += " " + k + " " + x + ";"
+						}
+					}
+					l = append(l, cut(strings.TrimSuffix(s, ";"), 200))
 				}
 			}
 		}

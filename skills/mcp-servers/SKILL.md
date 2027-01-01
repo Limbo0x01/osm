@@ -48,4 +48,5 @@ Proof
   made without being asked, in your own account, with a value you made up.
 
 Do not report
+- HTTP 200 alone: look for error, or isError in the result.
 - A public list of tools, or a server without a login that only gives public data. A model that repeats your text but does nothing.

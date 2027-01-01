@@ -122,7 +122,7 @@ func (t *Tools) commonHow() string {
 	if !t.MayGuess() {
 		return ""
 	}
-	return " {common} at its end tries the usual unlinked staff lists: /api/{common}."
+	return " {common} at its end tries the usual unlinked staff lists: /api/{common}. After a 401 or 403, {bypass} right behind the path tries its other spellings: /admin{bypass}."
 }
 
 // expand: the URLs of one {1-20} range, of {common} or of a list; the URL itself without one.

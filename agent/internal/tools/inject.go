@@ -8,6 +8,7 @@ import (
 	"html"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ import (
 // prove_injection proves that a value reaches the database, the server's shell, its templates or its files. osm writes every payload
 // itself: they compare two numbers, multiply two numbers, wait, or read a file every system has. None changes anything.
 
-const injectionSchema = `{"type": "function", "function": {"name": "prove_injection", "description": "Prove SQL injection, command execution, template injection or file reading. Put {{osm}} right after a value that works, e.g. /items?id=3{{osm}} or ?sort=name{{osm}} (kind sql, command, and template for text that a page is built with) or in place of a file name, e.g. /view?file={{osm}} (kind file): osm tries its own harmless payloads there, up to 45 requests, also blind ones by time. Such a bug only counts once this says PROVEN.", "parameters": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["sql", "command", "template", "file"]}, "account": {"type": "string", "description": "account, or anonymous"}, "method": {"type": "string"}, "url": {"type": "string"}, "body": {"type": "string", "description": "JSON, form or XML"}}, "required": ["kind", "account", "url"]}}}`
+const injectionSchema = `{"type": "function", "function": {"name": "prove_injection", "description": "Prove SQL injection, command execution, template injection, file reading, or a redirect or response header that an attacker sets. Put {{osm}} right after a value that works, e.g. /items?id=3{{osm}} or ?sort=name{{osm}} (kind sql, command, and template for text that a page is built with) or in place of a file name or address, e.g. /view?file={{osm}} (kind file), /login?next={{osm}} (kind redirect), /lang?set=en{{osm}} (kind header): osm tries its own harmless payloads there, up to 45 requests, also blind ones by time. Such a bug only counts once this says PROVEN.", "parameters": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["sql", "command", "template", "file", "redirect", "header"]}, "account": {"type": "string", "description": "account, or anonymous"}, "method": {"type": "string"}, "url": {"type": "string"}, "body": {"type": "string", "description": "JSON, form or XML"}}, "required": ["kind", "account", "url"]}}}`
 
 const slowBy = 4 // seconds a blind payload waits
 
@@ -234,6 +235,79 @@ func (i *injection) file() (proof, why string) {
 	return "", "no file outside came back"
 }
 
+// redirect: the answer sends a browser to a host of osm's that can't exist. Nobody follows it.
+func (i *injection) redirect() (proof, why string) {
+	for _, p := range []string{"https://%s/", "//%s/", `/\%s/`, `\/\/%s/`, "https:%s/", "@%s/", ".%s/"} {
+		for n := 0; ; n++ {
+			if i.over() {
+				return "", "stopped"
+			}
+			host := fmt.Sprintf("osm%d.example", number())
+			i.send(fmt.Sprintf(p, host))
+			to := sentTo(i.lastU, i.last)
+			if to != host && (p[0] != '.' || !strings.HasSuffix(to, "."+host)) {
+				break
+			}
+			if n == 1 {
+				return fmt.Sprintf("With %q the answer sends the browser to %s, a host that osm made up. Twice, with new names.", fmt.Sprintf(p, host), to), ""
+			}
+		}
+	}
+	return "", "no answer's Location named osm's host. A redirect by the page's script or a meta tag isn't seen here: look in the page"
+}
+
+// sentTo: the host a browser goes to after this answer, "" if it stays. To a browser \ is /, and https:host is https://host from a page
+// with another scheme.
+func sentTo(from, answer string) string {
+	if !strings.HasPrefix(status(answer), "3") {
+		return ""
+	}
+	base, err := url.Parse(from)
+	m := locationRE.FindStringSubmatch(headOf(answer))
+	if err != nil || m == nil {
+		return ""
+	}
+	to, err := base.Parse(strings.ReplaceAll(strings.TrimSpace(m[1]), `\`, "/"))
+	if err != nil || to.Opaque != "" && to.Scheme == base.Scheme {
+		return ""
+	}
+	if to.Opaque != "" {
+		to, err = url.Parse(to.Scheme + "://" + to.Opaque)
+		if err != nil {
+			return ""
+		}
+	}
+	return to.Hostname()
+}
+
+var locationRE = regexp.MustCompile(`(?im)^location:([^\r\n]*)`)
+
+// headOf: the status line and headers of an answer.
+func headOf(answer string) string {
+	head, _, _ := strings.Cut(strings.ReplaceAll(answer, "\r\n", "\n"), "\n\n")
+	return head
+}
+
+// header: a line break in the value starts a header of osm's in the answer.
+func (i *injection) header() (proof, why string) {
+	for _, br := range []string{"\r\n", "\n", "\r", "%0d%0a", "\u560d\u560a"} { // the last: two letters whose low bytes are a line break
+		for n := 0; ; n++ {
+			if i.over() {
+				return "", "stopped"
+			}
+			h := fmt.Sprintf("X-Osm-%d: %d", number(), number())
+			i.send(br + h)
+			if !slices.Contains(strings.Split(headOf(i.last), "\n"), h) {
+				break
+			}
+			if n == 1 {
+				return fmt.Sprintf("After a line break (%q) the answer had %q as a header of its own. Twice, with new names.", br, h), ""
+			}
+		}
+	}
+	return "", "no line break got into the answer's headers"
+}
+
 var passwordRE = regexp.MustCompile(`(?i)(passw|pwd|pin|otp)\w*["']?\s*[=:>]\s*["']?[^&,"'\s]*(\{\{|%7B%7B)osm`)
 
 var injectionClaims = map[string]string{
@@ -241,6 +315,8 @@ var injectionClaims = map[string]string{
 	"command":  "Command execution: %s can run commands on the target's server with %s %s",
 	"template": "Template injection: %s can have the target's server work out template code of their own with %s %s",
 	"file":     "File reading: %s can read files of the target's server with %s %s",
+	"redirect": "Open redirect: %s can make a link of the target's that leads to any site with %s %s",
+	"header":   "Header injection: %s can put headers of their own in the target's answer with %s %s",
 }
 
 func (t *Tools) proveInjection(ctx context.Context, kind, name, method, rawURL, body string) Result {
@@ -254,7 +330,7 @@ func (t *Tools) proveInjection(ctx context.Context, kind, name, method, rawURL, 
 	probe, _, n := place(rawURL, body, "x")
 	switch {
 	case claim == "":
-		return t.refuse(in, "kind is sql, command, template or file. For NoSQL and others test by hand and report a lead")
+		return t.refuse(in, "kind is sql, command, template, file, redirect or header. For NoSQL and others test by hand and report a lead")
 	case !headerName.MatchString(method):
 		return t.refuse(in, "bad method")
 	case passwordRE.MatchString(rawURL + "\n" + body):
@@ -262,7 +338,7 @@ func (t *Tools) proveInjection(ctx context.Context, kind, name, method, rawURL, 
 	case t.Ask == nil && writes(method, rawURL, body):
 		return t.refuse(in, "it would send this up to 45 times, which may change or delete something, and there is nobody to ask. Report it as a lead")
 	case n != 1:
-		return t.refuse(in, "put "+marker+" once in the url or the body: after a value that works, or for a file in place of its name")
+		return t.refuse(in, "put "+marker+" once in the url or the body: after a value that works, or for a file or a redirect in place of it")
 	}
 	a, err := t.login(name, probe)
 	if err != nil {
@@ -275,11 +351,15 @@ func (t *Tools) proveInjection(ctx context.Context, kind, name, method, rawURL, 
 		t.changed(rawURL, body)
 	}
 	i, start := &injection{t: t, ctx: ctx, a: a, method: method, url: rawURL, body: body}, time.Now()
-	proof, why := map[string]func() (string, string){"sql": i.sql, "command": i.command, "template": i.template, "file": i.file}[kind]()
+	proof, why := map[string]func() (string, string){"sql": i.sql, "command": i.command, "template": i.template, "file": i.file, "redirect": i.redirect, "header": i.header}[kind]()
 	v := evidence.Verdict{Claim: fmt.Sprintf(claim, name, method, rawURL), OK: proof != "", Reason: why}
 	head := fmt.Sprintf("NOT PROVEN: %s (%d requests). It may still be there behind a filter: knowledge has bypasses; what you find that way is a lead", why, i.sent)
 	if v.OK {
-		head = "PROVEN: " + v.Claim + chainNote(v.Claim) + "\n" + proof + "\nThat is enough to report it: read no data and run nothing more there."
+		enough := "\nThat is enough to report it: read no data and run nothing more there."
+		if kind == "redirect" || kind == "header" {
+			enough = "\nAlone this is worth little, and many programs don't accept it: show what it leads to (a login token sent along, a cookie set, a cached page), or say that it stands alone."
+		}
+		head = "PROVEN: " + v.Claim + chainNote(v.Claim) + "\n" + proof + enough
 	}
 	text := head + "\n\n--- the last request: " + method + " " + i.lastU + "\n" + i.lastB + "\n--- got\n" + t.Box.Limit(brief(i.last), 0)
 	if v.OK {

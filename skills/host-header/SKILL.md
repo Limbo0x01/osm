@@ -29,7 +29,8 @@ What to do with it
 - Access by name: an admin page that opens with Host: localhost.
 
 Proof
-- Reset: the mail you received, with the token in a link to your host. An answer "mail sent" proves nothing.
+- Reset: the mail you received, with the token in a link to your host. An answer "mail sent" proves nothing. A click on the
+  link may come from a mail scanner: whose address is it?
 - Cache: a clean request from another client that gets your marker. Routing: content that the normal host doesn't show.
 
 Do not report

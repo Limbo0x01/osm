@@ -33,8 +33,23 @@ var alias = map[string]string{"sqli": "sql-injection", "sqlmap": "sql-injection"
 	"spring": "spring-boot", "springboot": "spring-boot", "actuator": "spring-boot", "jenkins": "ci-cd", "cicd": "ci-cd",
 	"ipa": "ios", "iphone": "ios", "solidity": "smart-contracts", "defi": "smart-contracts", "honeypot": "token-contracts", "pii": "personal-data",
 	"bfla": "admin-functions", "k8s": "kubernetes", "kubectl": "kubernetes", "kubelet": "kubernetes", "kubeconfig": "kubernetes", "apk": "android",
-	"aws": "cloud-misconfiguration", "azure": "cloud-misconfiguration", "gcp": "cloud-misconfiguration", "s3": "cloud-misconfiguration", "iam": "cloud-misconfiguration", "cognito": "cloud-misconfiguration", "firebase": "cloud-misconfiguration",
+	"aws": "cloud-misconfiguration", "azure": "cloud-misconfiguration", "gcp": "cloud-misconfiguration", "s3": "cloud-misconfiguration", "iam": "cloud-misconfiguration", "cognito": "cloud-misconfiguration", "firebase": "backend-service", "supabase": "backend-service", "pocketbase": "backend-service", "appwrite": "backend-service",
+	"kerberoasting": "active-directory", "kerberos": "active-directory", "bloodhound": "active-directory", "adcs": "ad-certificates", "certipy": "ad-certificates",
+	"entra": "entra-id", "m365": "entra-id", "pivot": "lateral-movement", "suid": "linux-privesc", "seimpersonate": "windows-privesc", "smb": "network-services", "snmp": "network-services", "nfs": "network-services",
+	"redis": "open-databases", "elasticsearch": "open-databases", "mongodb": "open-databases", "memcached": "open-databases", "wpa2": "wifi", "wlan": "wifi", "plc": "industrial", "scada": "industrial", "modbus": "industrial",
+	"woocommerce": "wordpress", "laravel": "php-frameworks", "symfony": "php-frameworks", "livewire": "php-frameworks", "django": "python-web", "flask": "python-web", "fastapi": "python-web", "nestjs": "node-web", "rails": "rails-web", "express": "node-web",
+	"sharepoint": "dotnet-web", "viewstate": "dotnet-web", "confluence": "enterprise-apps", "jira": "enterprise-apps", "weblogic": "enterprise-apps", "tomcat": "enterprise-apps", "salesforce": "saas-platforms", "servicenow": "saas-platforms",
+	"terraform": "infrastructure-code", "tfstate": "infrastructure-code", "helm": "infrastructure-code", "electron": "desktop-apps", "tauri": "desktop-apps", "xpc": "macos", "scim": "sso-provisioning", "wsdl": "soap",
+	"cypher": "graph-databases", "neo4j": "graph-databases", "csp": "csp-bypass", "webhook": "webhooks", "qdrant": "rag", "hashcat": "password-cracking", "epss": "fix-priority", "kev": "fix-priority", "stride": "threat-model",
+	"retest": "fix-check", "sigma": "detection-rules", "yara": "detection-rules", "suricata": "detection-rules", "evtx": "windows-logs", "sysmon": "windows-logs", "cloudtrail": "cloud-logs", "phishing": "phishing-mail",
 	"forgot": "password-reset", "reset": "password-reset"}
+
+// builds: words of alias that people also write programs with: a task with one of them and nothing about security gets no playbook.
+var builds = map[string]bool{"redis": true, "elasticsearch": true, "mongodb": true, "laravel": true, "symfony": true, "livewire": true, "django": true, "flask": true, "fastapi": true, "rails": true, "nestjs": true, "express": true,
+	"jira": true, "confluence": true, "salesforce": true, "terraform": true, "helm": true, "electron": true, "tauri": true, "supabase": true, "firebase": true, "webhook": true, "csp": true, "qdrant": true, "neo4j": true,
+	"cypher": true, "woocommerce": true, "smb": true, "nfs": true, "tomcat": true, "pivot": true}
+
+var securityRE = regexp.MustCompile(`(?i)\b(tests?|pen-?test\w*|check|secur\w*|vuln\w*|hunt|hack\w*|attack\w*|exploit\w*|audit|review|scan\w*|scope|bugs?|inject\w*|forged?|leak\w*|bypass\w*|open|strangers?|guests?|finding|domain|shell|in this|ctf|flag|challenge|report)\b`)
 
 // fitting: up to 3 playbooks for a text, best first. sure: the text names the bug (or the server) itself.
 func (x *Extra) fitting(text string) (out []Skill, sure bool) {
@@ -42,6 +57,9 @@ func (x *Extra) fitting(text string) (out []Skill, sure bool) {
 	text = domains.ReplaceAllString(text, " ") // sql.example.com is no SQL injection
 	has := map[string]bool{}
 	for _, w := range docWord.FindAllString(strings.ToLower(text), -1) {
+		if builds[w] && !securityRE.MatchString(text) {
+			return nil, false
+		}
 		has[alias[w]] = true
 	}
 	for _, w := range docWords(text) {
@@ -159,7 +177,7 @@ var signs = []sign{
 	{regexp.MustCompile(`jinja2\.exceptions|TemplateSyntaxError|freemarker\.(core|template)|Twig\\Error|org\.thymeleaf`), "ssti", "a template engine's error", true},
 	{regexp.MustCompile(`(?i)failed to open stream|failed opening (required )?'|include\(\): `), "file-inclusion", "a PHP include error", true},
 	{regexp.MustCompile(`(?m)^ref: refs/heads/`), "insecure-source-code-management", "a readable .git folder", false},
-	{regexp.MustCompile(`rO0AB[A-Za-z0-9+/]|name="__VIEWSTATE"|\bO:\d+:"[\w\\]+":\d+:\{`), "insecure-deserialization", "a serialized object", false},
+	{regexp.MustCompile(`rO0AB[A-Za-z0-9+/]|\bO:\d+:"[\w\\]+":\d+:\{`), "insecure-deserialization", "a serialized object", false},
 	{regexp.MustCompile(`name="?SAML(Request|Response)|[?&]SAMLRequest=`), "saml-injection", "a SAML login", false},
 	{regexp.MustCompile(`(?i)"__typename"|must have a selection of subfields|must provide (a )?query string|["'/]graphql\b`), "graphql", "a GraphQL endpoint", false},
 	{regexp.MustCompile(`\.nocache\.js`), "google-web-toolkit", "a GWT app", false},
@@ -168,7 +186,7 @@ var signs = []sign{
 	{regexp.MustCompile(`(?im)^x-jenkins: `), "ci-cd", "a Jenkins server", false},
 	{regexp.MustCompile(`(?im)^mcp-session-id: |io\.modelcontextprotocol/|must accept both application/json and text/event-stream`), "mcp-servers", "an MCP server", false},
 	{regexp.MustCompile(`system:(anonymous|serviceaccount:)|"kind": ?"PodList"`), "kubernetes", "a Kubernetes API", false},
-	{regexp.MustCompile(`"AccessKeyId" ?: ?"A[KS]IA|\b[a-z]{2}-[a-z]+-\d:[0-9a-f]{8}-[0-9a-f]{4}-|\.firebaseio\.com|\.firebasedatabase\.app`), "cloud-misconfiguration", "a cloud account's key, Cognito pool or Firebase database", false},
+	{regexp.MustCompile(`"AccessKeyId" ?: ?"A[KS]IA|\b[a-z]{2}-[a-z]+-\d:[0-9a-f]{8}-[0-9a-f]{4}-`), "cloud-misconfiguration", "a cloud account's key or Cognito pool", false},
 	{regexp.MustCompile(`(?i)autocomplete=["']?one-time-code|name=["']?(otp|totp|mfa|2fa)(_?code)?\b`), "mfa-bypass", "a login's second step", false},
 	{regexp.MustCompile(`(?i)[?&"](redirect_uri|response_type)=|openid-configuration`), "oauth", "an OAuth login", false},
 	{regexp.MustCompile(`(?i)<input[^>]+type=["']?file\b`), "file-upload", "a file upload", false},
@@ -179,6 +197,18 @@ var signs = []sign{
 	{regexp.MustCompile(`(?i)access-control-allow-credentials: *true`), "cors-misconfiguration", "CORS with credentials", false},
 	{regexp.MustCompile(`(?i)forgot[-_/ ]?password|reset[-_/ ]?(your )?password|password[-_/ ]?reset`), "password-reset", "a password reset flow", false},
 	{regexp.MustCompile(`\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.`), "jwt", "a JWT", false},
+	{regexp.MustCompile(`\.supabase\.co\b|sb_publishable_|\.firebaseio\.com|\.firebasedatabase\.app|firebaseConfig\b`), "backend-service", "a hosted database that the page talks to", false},
+	{regexp.MustCompile(`/wp-content/|/wp-json/`), "wordpress", "a WordPress site", false},
+	{regexp.MustCompile(`name="__VIEWSTATE"|(?im)^(x-aspnet-version|microsoftsharepointteamservices): |/_layouts/15/`), "dotnet-web", "an ASP.NET or SharePoint site", false},
+	{regexp.MustCompile(`(?i)laravel_session|livewire/livewire|sf-toolbar|/_profiler/`), "php-frameworks", "a Laravel or Symfony app", false},
+	{regexp.MustCompile(`name="authenticity_token"|/rails/active_storage/|Action Controller: Exception caught`), "rails-web", "a Ruby on Rails app", false},
+	{regexp.MustCompile(`csrfmiddlewaretoken|Werkzeug/|Werkzeug Debugger|"loc": ?\["(query|body|path)"`), "python-web", "a Django, Flask or FastAPI app", false},
+	{regexp.MustCompile(`(?im)^x-confluence-request-time: |ajs-version-number|^x-arequestid: `), "enterprise-apps", "a Jira or Confluence server", false},
+	{regexp.MustCompile(`(?im)^(grpc-status: |content-type: application/grpc)`), "grpc", "a gRPC service", false},
+	{regexp.MustCompile(`<wsdl:definitions|<soap(env)?:Envelope`), "soap", "a SOAP service", false},
+	{regexp.MustCompile(`Neo\.ClientError\.`), "graph-databases", "a Neo4j error", true},
+	{regexp.MustCompile(`[?&]X-(Amz|Goog)-Signature=`), "presigned-urls", "a signed storage link", false},
+	{regexp.MustCompile(`addEventListener\(["']message["']`), "postmessage", "a page that listens to other windows", false},
 	{regexp.MustCompile(`/_next/static/|id="__NEXT_DATA__"|self\.__next_f`), "nextjs", "a Next.js app", false},
 }
 

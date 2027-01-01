@@ -13,7 +13,6 @@ If your input is compiled into a PDF/document, test file read with `\input{/etc/
 ## Detection
 - Submit `\input{/etc/hostname}` or `\verbatiminput{/etc/passwd}`; check if file content appears in the output PDF.
 - Submit `\immediate\write18{id}\input{output}` — if `uid=` appears, shell-escape is on (RCE).
-- False positives: input HTML-escaped or rendered literally (not compiled) isn't LaTeX injection. Confirm TeX macros execute.
 
 ## Payloads
 File read:
@@ -44,8 +43,15 @@ XSS (LaTeX->HTML / MathJax):
 - Blacklisted keyword: `^^`-hex a char, e.g. `\lstin^^70utlisting{/etc/passwd}` (`^^70`=`p`).
 
 ## Escalation & Impact
-- `\write18` RCE -> shell on the rendering server (`id`, then reverse shell in scope).
-- File read -> source/secret disclosure. Report with `id` or one secret file as proof.
+- `\write18` -> commands on the rendering server. File read -> source and secrets of the project.
+
+## Proof
+- The content of `/etc/hostname` or the line of `id` in the PDF. Nothing more: no reverse shell, no secrets.
+
+## Do not report
+- Your text shown as it is, not compiled. MathJax or KaTeX in the browser: nothing is read on the server there, only the xss question is left.
+- `\write18` that does nothing. A default TeX Live allows a few listed programs only. Test file reading apart from it.
+- A failed `/etc/passwd` doesn't show that the app is safe: TeX can refuse absolute paths. Try a file of the project, such as `\input{main}`.
 
 ## Tools
 - [SSTImap](https://github.com/vladko312/SSTImap) can help detect; otherwise manual Repeater.
