@@ -136,6 +136,7 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 		seen = append(seen, fmt.Sprint(c[0]))
 	}
 	var ssrfExtra []string
+	var redirectExtra []string
 	for _, f := range got.Forms {
 		var fields []string
 		if list, ok := f[2].([]any); ok {
@@ -144,8 +145,12 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 			}
 		}
 		ssrfExtra = append(ssrfExtra, ssrfFormLeads(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields)...)
+		redirectExtra = append(redirectExtra, redirectFormLeads(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields)...)
 	}
 	if note := ssrfNote(seen, ssrfExtra); note != "" {
+		b.WriteString(note + "\n")
+	}
+	if note := redirectNote(seen, redirectExtra); note != "" {
 		b.WriteString(note + "\n")
 	}
 	if got.Stop != "" {

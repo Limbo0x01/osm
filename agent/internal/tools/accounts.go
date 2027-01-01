@@ -351,6 +351,9 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 	if note := ssrfNote([]string{rawURL}, ssrfBodyLeads(method, rawURL, body)); note != "" {
 		r.Out += note
 	}
+	if note := redirectNote([]string{rawURL}, redirectBodyLeads(method, rawURL, body)); note != "" {
+		r.Out += note
+	}
 	r.Took = time.Since(start)
 	return r
 }
