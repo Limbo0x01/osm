@@ -116,6 +116,32 @@ database follows them counts.
   <a href="../docs/proving-bugs.md#prove-access-bugs-with-two-test-accounts"><img src="assets/put-back.svg" alt="osm shows the request that changes bob's nickname as alice and asks; after a yes it proves the bug and puts the old nickname back" width="100%"></a>
 </p>
 
+## Knows how bug bounty platforms work
+
+<p align="center">
+  <b>Imports a public program's scope</b>, with <code>/scope import h1:acme</code><br><br>
+  <a href="../docs/hunting.md#from-a-bug-bounty-program"><img src="assets/platform-hackerone.svg" alt="HackerOne" height="36"></a>
+  <a href="../docs/hunting.md#from-a-bug-bounty-program"><img src="assets/platform-bugcrowd.svg" alt="Bugcrowd" height="36"></a>
+  <a href="../docs/hunting.md#from-a-bug-bounty-program"><img src="assets/platform-intigriti.svg" alt="Intigriti" height="36"></a>
+  <a href="../docs/hunting.md#from-a-bug-bounty-program"><img src="assets/platform-yeswehack.svg" alt="YesWeHack" height="36"></a>
+</p>
+
+<p align="center">
+  <b>You set the scope and rules by hand</b><br><br>
+  <a href="../docs/hunting.md#from-a-bug-bounty-program"><img src="assets/platform-synack.svg" alt="Synack" height="36"></a>
+  <a href="../docs/hunting.md#from-a-bug-bounty-program"><img src="assets/platform-immunefi.svg" alt="Immunefi" height="36"></a>
+  <a href="../docs/hunting.md#from-a-bug-bounty-program"><img src="assets/platform-hackenproof.svg" alt="HackenProof" height="36"></a>
+  <a href="../docs/hunting.md#from-a-bug-bounty-program"><img src="assets/platform-yogosha.svg" alt="Yogosha" height="36"></a>
+  <a href="../docs/hunting.md#from-a-bug-bounty-program"><img src="assets/platform-openbugbounty.svg" alt="Open Bug Bounty" height="36"></a>
+  <a href="../docs/hunting.md#from-a-bug-bounty-program"><img src="assets/platform-google.svg" alt="Google" height="36"></a>
+  <a href="../docs/hunting.md#from-a-bug-bounty-program"><img src="assets/platform-microsoft.svg" alt="Microsoft" height="36"></a>
+</p>
+
+osm sends the header a program asks for, keeps to its rate limit, can stop at the first proven bug, and writes the report for you to check and send. On
+HackerOne it also [reads the policy and looks for duplicates](../docs/tools.md#hackerone).
+
+<sub>osm isn't affiliated with or endorsed by these platforms. Check that a program allows automated tools. Logos belong to their owners.</sub>
+
 ## How a hunt goes
 
 ```mermaid

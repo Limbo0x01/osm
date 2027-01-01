@@ -57,11 +57,12 @@ th,td{text-align:left;padding:14px 18px 14px 0;border-bottom:1px solid var(--lin
 th{font:700 15px var(--mono);color:var(--dim)}td b{font:700 24px/1.2 var(--mono)}
 ul{margin:26px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px 40px}
 li b{display:block;font:700 17px/1.35 var(--mono);margin-bottom:6px}
-.sites{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-block:1px solid var(--line);margin-top:34px}
-.sites div{padding:26px 12px 26px 0}.sites b{display:block;font:700 clamp(20px,2.1vw,27px)/1.2 var(--mono)}.sites code{display:block;margin-top:10px;font-size:13px;color:var(--dim);overflow-wrap:anywhere}
+.sites{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:22px}
+.by{margin-top:18px;font-size:17px}.boxes{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.sites div{padding:12px 12px 12px 0}.sites code{display:block;margin-top:10px;font-size:13px;color:var(--dim);overflow-wrap:anywhere}
 .red{background:var(--red);color:#fff}.red :focus-visible{outline-color:#fff}
 footer{font-size:15px;color:var(--dim);padding-block:36px}footer a{color:var(--ink);display:inline-block;padding:10px 18px 10px 0}
-@media(max-width:820px){.hero,.row{grid-template-columns:minmax(0,1fr)}.hero img{width:min(78%,360px);margin:auto}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}dl,ul{grid-template-columns:minmax(0,1fr);gap:22px}.sites{grid-template-columns:repeat(2,minmax(0,1fr))}.sites div{padding-block:16px}.shot img{max-width:none;width:680px}.shot .fit{width:100%}}
+@media(max-width:820px){.hero,.row{grid-template-columns:minmax(0,1fr)}.hero img{width:min(78%,360px);margin:auto}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}dl,ul{grid-template-columns:minmax(0,1fr);gap:22px}.sites{grid-template-columns:repeat(2,minmax(0,1fr))}.shot img{max-width:none;width:680px}.shot .fit{width:100%}}
 @media(max-width:600px){.cards{grid-template-columns:minmax(0,1fr)}nav{gap:0 14px;font-size:14px}nav a[href="#results"]{display:none}table{min-width:600px}td:first-child{width:150px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
@@ -99,10 +100,20 @@ cd osm/agent &amp;&amp; ./setup.sh</code></pre><button id="copy" type="button" a
   <h2>It knows how bug bounty platforms work</h2>
   <p>Name a public program and osm builds the scope from what it publishes, with what is out of scope. It shows you the result and waits for your yes.</p>
   <div class="sites">
-    <div><b>HackerOne</b><code>/scope import h1:acme</code></div>
-    <div><b>Bugcrowd</b><code>/scope import bugcrowd:acme</code></div>
-    <div><b>Intigriti</b><code>/scope import intigriti:acme</code></div>
-    <div><b>YesWeHack</b><code>/scope import yeswehack:acme</code></div>
+    <div><img src="assets/platform-hackerone.svg" alt="HackerOne" width="154" height="40"><code>/scope import h1:acme</code></div>
+    <div><img src="assets/platform-bugcrowd.svg" alt="Bugcrowd" width="146" height="40"><code>/scope import bugcrowd:acme</code></div>
+    <div><img src="assets/platform-intigriti.svg" alt="Intigriti" width="126" height="40"><code>/scope import intigriti:acme</code></div>
+    <div><img src="assets/platform-yeswehack.svg" alt="YesWeHack" width="158" height="40"><code>/scope import yeswehack:acme</code></div>
+  </div>
+  <h3 class="by">Set the scope and rules by hand</h3>
+  <div class="boxes">
+    <img src="assets/platform-synack.svg" alt="Synack" width="122" height="40">
+    <img src="assets/platform-immunefi.svg" alt="Immunefi" width="141" height="40">
+    <img src="assets/platform-hackenproof.svg" alt="HackenProof" width="170" height="40">
+    <img src="assets/platform-yogosha.svg" alt="Yogosha" width="133" height="40">
+    <img src="assets/platform-openbugbounty.svg" alt="Open Bug Bounty" width="210" height="40">
+    <img src="assets/platform-google.svg" alt="Google" width="121" height="40">
+    <img src="assets/platform-microsoft.svg" alt="Microsoft" width="142" height="40">
   </div>
   <ul>
     <li><b>The program’s rules</b>Its header goes on every request, and its rate limit holds for scripts and scans too: <code>/rules header</code>, <code>/rules rate 5</code>.</li>
@@ -110,9 +121,9 @@ cd osm/agent &amp;&amp; ./setup.sh</code></pre><button id="copy" type="button" a
     <li><b>The report</b><code>/report</code> writes up the proven bugs straight from the evidence. You check it and send it yourself.</li>
     <li><b>Duplicates, on HackerOne</b>Ask “is this a duplicate?” and it searches the program’s public reports. Most reports are never public, so no match doesn’t mean it’s new.</li>
     <li><b>Policy, on HackerOne</b>It reads a program’s policy for you. With your API token it reads your private programs and own reports too.</li>
-    <li><b>Everywhere else</b>Private programs, Synack, Immunefi, HackenProof, Yogosha, Open Bug Bounty, Google and Microsoft: set the scope and rules by hand.</li>
+    <li><b>Private programs</b>They work too. Set the scope by hand, and each program keeps its own workspace with its scope, rules and test accounts.</li>
   </ul>
-  <p class="small">osm isn’t affiliated with or endorsed by these platforms. Scopes come from a <a href="https://github.com/arkadiyt/bounty-targets-data">public copy</a>, so compare them with the program’s page, and check that the program allows automated tools. <a href="https://github.com/Limbo0x01/osm/blob/main/docs/hunting.md#from-a-bug-bounty-program">How the import works</a></p>
+  <p class="small">osm isn’t affiliated with or endorsed by these platforms. Logos belong to their owners. Scopes come from a <a href="https://github.com/arkadiyt/bounty-targets-data">public copy</a>, so compare them with the program’s page, and check that the program allows automated tools. <a href="https://github.com/Limbo0x01/osm/blob/main/docs/hunting.md#from-a-bug-bounty-program">How the import works</a></p>
 </section>
 
 <section>
