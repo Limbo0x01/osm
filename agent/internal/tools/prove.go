@@ -89,7 +89,7 @@ func (t *Tools) offerProofs(ctx context.Context, task string) string {
 	}
 	t.load(ctx, "proofs")
 	return "First open every page the app links to, several request_as calls in one reply: osm lists under each what its scripts take " +
-		"from the address or send as one. Try each of those at once with prove_xss or prove_callback, and values that go to a database, a command, a template or a file with prove_injection. Then form fields and stored text " +
+		"from the address or send as one. Try each of those at once with prove_xss or prove_callback, and values that go to a database, a command, a template or a file with prove_injection. Then form fields, stored text, and guess_xss_params on promising pages that show no parameters of their own, " +
 		"that come back in a page, and requests that take an address, a file to import or XML. Trying is quicker than reading source: " +
 		"read it only when a proof fails and you need to know why. Only PROVEN counts."
 }
