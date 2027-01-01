@@ -12,12 +12,12 @@ Send `Origin: https://evil.com` to a credentialed API endpoint and read the resp
 
 ## Detection
 ```bash
-curl -s -I https://target/api/me -H "Origin: https://evil.com" | grep -i access-control
+curl -s -o /dev/null -D - https://target/api/me -H "Origin: https://evil.com" -b "$COOKIE" | grep -i access-control
 ```
+- Use GET, not HEAD (`-I`), and send your login: some apps set the headers only then. Try a second made-up origin too: a name that is on a list is no reflection.
 - `ACAO: https://evil.com` + `ACAC: true` -> reflected origin, exploitable.
 - `ACAO: null` + `ACAC: true` -> exploit from a sandboxed iframe.
-- False positives: `ACAO: *` is NOT sent with credentials by the browser (no cookie theft) — only matters for unauth-but-internal data. A reflected origin without `ACAC: true` leaks only public, non-credentialed responses.
-- Does the cookie travel? A session cookie with `SameSite=Lax` (the default in Chrome) or `Strict` isn't sent by a `fetch` from another site: then only a same-site origin (a subdomain with XSS or a takeover) works. It needs `SameSite=None; Secure`. A token in an `Authorization` header is never sent by itself.
+- Does the cookie travel? A session cookie with `SameSite=Lax` (the default in Chrome) or `Strict` isn't sent by a `fetch` from another site: then only a same-site origin (a subdomain with XSS or a takeover) works. It needs `SameSite=None; Secure`. Firefox and Safari keep third-party cookies apart even then: say in which browser it worked. A token in an `Authorization` header is never sent by itself.
 
 ## Payloads
 Reflected-origin exfil (host on evil.com):
@@ -47,7 +47,12 @@ Trusted subdomain with XSS -> run the CORS exploit from there.
 
 ## Escalation & Impact
 - Read the victim's API response = PII/token/CSRF-token theft. Chain a stolen CSRF token into state-changing requests -> ATO.
-- Demonstrate by exfiltrating one account-scoped value (email, API key) to your server.
+
+## Proof
+- Your page on another site shows one value of your test account (mail address, id) in a real browser.
+
+## Do not report
+- The headers in curl alone. `*` without credentials on public data. A reflected origin where no cookie travels.
 
 ## Tools
 - [Corsy](https://github.com/s0md3v/Corsy), [CORScanner](https://github.com/chenjj/CORScanner), Burp (manually tamper `Origin`).

@@ -13,7 +13,9 @@ Find a front-end `fetch`/`axios` call whose URL path includes your input unencod
 ## Detection
 - Grep JS for `fetch("/api/.../" + userInput)` / template literals building a path from params or URL fragments.
 - Put `../../x` in the source param, watch the Network tab: if the actual request path changed, it's CSPT.
-- False positives: input used only in the query string (not the path), or encoded with `encodeURIComponent`, won't traverse. The request must re-route to a different endpoint.
+
+- `encodeURIComponent` leaves `..` alone: a value that is only `..` still climbs one step.
+- A router often decodes a route parameter once: `..%2f` in the page's address becomes `../` in the fetch. In the fetch itself `%2e%2e/` climbs, `..%2f` doesn't (only if the server decodes it).
 
 ## Payloads
 Redirect the fetch path:
@@ -30,11 +32,19 @@ Mattermost CSPT2CSRF (POST sink, CVE-2023-45316):
 ## Bypasses
 - WAF strips `../`: use encoded (`%2e%2e%2f`, `..%2f`), double-encoded, or mixed-level encoding (Matan Berson).
 - Need a specific sink: enumerate reflected-input endpoints (JSONP, JS files with a reflected `cb`) to land XSS; enumerate GET/DELETE state-changers for CSRF.
+- An open redirect on the API's host is a good landing place: fetch follows it to your server, and your JSON (sent with `Access-Control-Allow-Origin`) is used as the answer. The page's CSP `connect-src` must allow it.
 - File-upload content can act as the traversal source too.
 
 ## Escalation & Impact
 - CSPT->XSS: full XSS with the victim's session (session theft, ATO).
 - CSPT->CSRF: works *with* anti-CSRF tokens and `SameSite=Lax`, supports GET/PATCH/PUT/DELETE, 1-click. Body isn't controllable — pick a sink that needs no body (cache invalidate, toggle, delete).
+
+## Proof
+- The Network tab: the request went to the other endpoint, with the victim's login. Then the effect: a script that ran, or a harmless change in your second account after one click on your link.
+
+## Do not report
+- A changed path that only gives a 404, with no endpoint to reach. Say it is a lead and look for one.
+- Input that is used only after the `?`, or that comes out encoded.
 
 ## Tools
 - [CSPTBurpExtension](https://github.com/doyensec/CSPTBurpExtension), [CSPTPlayground](https://github.com/doyensec/CSPTPlayground), Eval Villain (DevTools).

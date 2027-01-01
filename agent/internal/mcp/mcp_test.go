@@ -167,3 +167,17 @@ func TestServerAsOtherAgentsWriteIt(t *testing.T) {
 		t.Errorf("tools: %s", got)
 	}
 }
+
+func TestServerGetsNoKeysOfOthers(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sk-other")
+	t.Setenv("GITHUB_TOKEN", "gh-other")
+	t.Setenv("SHODAN_API_KEY", "its-own")
+	s := Server{Env: map[string]string{"SHODAN_API_KEY": "{env:SHODAN_API_KEY}", "MODE": "x", "NONE_KEY": "{env:NOT_SET_HERE}"}}
+	env := strings.Join(environ(s.Env), "\n")
+	if strings.Contains(env, "other") || strings.Contains(env, "{env:") || !strings.Contains(env, "SHODAN_API_KEY=its-own") || !strings.Contains(env, "MODE=x") || !strings.Contains(env, "PATH=") {
+		t.Fatalf("environment: %s", env)
+	}
+	if got := s.Secrets(); len(got) != 1 || got[0] != "its-own" {
+		t.Fatalf("secrets: %q", got)
+	}
+}

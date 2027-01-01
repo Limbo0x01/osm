@@ -22,7 +22,9 @@ Find it
    Use AND, not OR, on a real target: OR 1=1 in an UPDATE or DELETE hits every row.
 4. Nothing visible: time. Ask for 0 and for 5 seconds; only a delay that follows the number counts.
    MySQL ' AND SLEEP(5)-- -     Postgres ' AND 1=(SELECT 1 FROM pg_sleep(5))-- -
-   MSSQL '; WAITFOR DELAY '0:0:5'-- -     SQLite has none: use true/false.
+   MSSQL '; WAITFOR DELAY '0:0:5'-- -     Oracle ' AND 1=DBMS_PIPE.RECEIVE_MESSAGE('a',5)-- - (needs the right)
+   SQLite has none: use true/false. AND SLEEP runs only where the part before it is true: use a value that exists.
+   It sleeps once per row found; once in all: ' AND (SELECT 1 FROM (SELECT SLEEP(5))x)-- -
 In osm, prove_injection (kind sql) does steps 2 to 4 for one parameter.
 
 Get data out, the fastest way that works
@@ -36,7 +38,7 @@ Get data out, the fastest way that works
 - A login: admin'-- - as the name.
 - Words are filtered: SeLeCt, selselectect, /**/ for a space, 0x61 or char() for a string; see waf-bypass.
 - sqlmap -u URL -p PARAM --batch for a parameter you have confirmed; not over a whole site.
-- Stored first, used later: a name such as x'y saved here can break another page.
+- Stored first, used later: a name such as x'y saved here can break another page (second-order).
 
 Proof
 - The database's version or current user in the answer, or a repeated true/false or 0/5 s difference. On a

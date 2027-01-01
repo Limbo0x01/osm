@@ -7,39 +7,31 @@ metadata:
 
 # Password Reset Testing
 
-Test only with your own test accounts. Prove each flaw on an account you own; never take over anyone else's.
+Two accounts of yours, alice and bob, each with a mailbox you read. Never ask for a reset of anybody else.
 
-## Token quality
-- Weak or predictable tokens: short, sequential, timestamp- or user-id-derived, low entropy. Request several resets for your own account and compare.
-- Token not expiring, or reusable after a successful reset. Use the same link twice on your own account.
-- Token bound to the wrong account, or accepted with a different email/user parameter.
+Test
+1. Ask for a reset and read everything: is the token or code in the answer, a header, a cookie? Is the link plain http?
+2. Where does it go? Email twice, as a list (email[]=bob&email[]=alice), with a comma, a space or a line break; one in the address and one in
+   the body. Did alice's mailbox get bob's link?
+3. Whose host is in the link? Host, X-Forwarded-Host (host-header), on your own reset. The link was opened at once? That may be a mail
+   scanner, not the victim.
+4. The last step: alice's valid token with bob's id or email. Token empty, missing, null, 0, []. An expires= or a user in the link changed.
+5. The token: ask five times for alice and compare. Time, counter, user id, a hash of the email (insecure-randomness)? A code of
+   4 to 6 digits: how many tries (brute-force-rate-limit), and is it bound to the account it was sent to?
+6. Its life: used twice? After a day? Does the second mail kill the first link? Two uses at the same moment: race-condition.
+7. After the reset: are the old sessions and other links dead, does a pending email change die, is MFA still asked?
+8. Around it: change password without the old one, or by CSRF; a redirect parameter (open-redirect); the new password in an answer or a log.
+9. Does the answer or its time say whether an address exists?
 
-## Leakage
-- Token in the URL leaks via Referer to third-party resources, browser history, and server/proxy logs.
-- Token returned in the API response to the reset request itself.
-- Reset link sent over plain HTTP, or token visible in page source/analytics.
+Leaks of the address with the token: scripts of other companies on the reset page can read it; look at what they send in the browser's
+network list. The Referer carries it to other sites only if the page sets Referrer-Policy: unsafe-url or no-referrer-when-downgrade.
 
-## Host-header poisoning
-- Reset email link built from the Host or X-Forwarded-Host header: request a reset for your own account with a poisoned host and see where the link points. Only your own mailbox.
+Proof
+- Bob's password set by alice without bob's mailbox, then logged in as bob; or bob's link in alice's mailbox; or the mail with your host
+  in the link. With the normal request refused beside it.
+- For lifetime and sessions: before, the event, after, with the times.
 
-## Parameter tampering
-- Email parameter changed, duplicated, or sent as an array (email[]=victim&email[]=you) so the token goes to the wrong inbox.
-- Parameter pollution, JSON vs form body confusion, unicode/whitespace in the email.
-- Missing old-password check on the change-password form while logged in.
-- CSRF on change-password and on the reset submission.
-
-## Enumeration and limits
-- Different responses or timing for existing vs non-existing emails.
-- No rate limit on reset requests (email bombing) or on token/OTP guesses.
-- OTP: short codes, no attempt limit, no expiry, code reusable, code not bound to the session/account.
-
-## Session and flow
-- Sessions not invalidated after reset: old cookies keep working.
-- Reset does not require the token at all, or a blank/null/zero token is accepted.
-- Race conditions: parallel token use, or requesting many tokens so several stay valid.
-- Open redirect after reset, or redirect parameter honored on the reset page.
-- Password policy not enforced on reset, or the new password echoed/logged.
-
-## Safe proof
-- Two accounts you own: request, tamper, and complete resets only between them.
-- Show the flaw (link points to your host, token reused, session survives) and stop; report impact without touching real users.
+Do not report
+- Reset mails without a limit, or a name that can be told from the answer, where the program doesn't want them.
+- A token in the address, a long lifetime or a link that stays valid until used, if nothing follows from it.
+- "Mail sent" for a changed request, without the mail.

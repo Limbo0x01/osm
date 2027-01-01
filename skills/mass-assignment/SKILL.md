@@ -8,10 +8,11 @@ metadata:
 # Mass Assignment
 
 ## Shortcut
-On any create/update endpoint, add extra fields the UI doesn't send and see if they stick. Learn the full object shape from a GET response, then re-POST with `isAdmin`, `role`, `verified`, `balance`, `userId`, etc. Common in Rails/Django/Laravel/Spring autobinding.
+On any create/update endpoint, add extra fields the UI doesn't send and see if they stick. Learn the full object shape from a GET response, then re-POST with `isAdmin`, `role`, `verified`, `balance`, `userId`, etc. Common in Rails/Django/Laravel/Spring autobinding. Start with sign-up, profile and invite; your own accounts only.
 
 ## Detection
 - GET the object to learn all its fields, then add the sensitive ones to your update request.
+- One field at a time: an unknown one may refuse the whole request. First a harmless one that the page doesn't let you set (created_at, verified). Errors such as "unknown property" name the fields that exist.
 - Re-GET after the update: if the injected field persisted/changed state, it's mass assignment.
 - False positives: the API returns your injected field in the response echo but didn't actually store it. Confirm via a fresh GET or an observable privilege change, not the echo.
 
@@ -21,8 +22,7 @@ Add privileged fields to the body:
 {"username":"me","email":"me@x.com","isAdmin":true}
 {"...":"...","role":"admin"}        {"role":{"id":1}}      # nested
 {"...":"...","verified":true,"email_verified":true}
-{"...":"...","balance":999999,"credit":999999}
-{"...":"...","user_id":<victim_id>,"owner":"<victim>"}     # reassign ownership
+{"...":"...","user_id":BOB_ID}                # your second account
 ```
 If JSON is filtered, retry as form-encoded or query params; try alternate casings (`isadmin`, `is_admin`, `admin`).
 
@@ -32,7 +32,8 @@ If JSON is filtered, retry as form-encoded or query params; try alternate casing
 
 ## Escalation & Impact
 - Privilege escalation (`role`/`isAdmin`), payment/logic abuse (`balance`/`price`), account takeover (`email`/`user_id` reassignment), bypassing verification.
-- Demonstrate the resulting privileged state (e.g. access an admin-only endpoint afterward).
+- Proof: the new right at work (one read of an admin-only address), then put the field back. Money, credit or a plan only if the program allows it, by the smallest step.
+- Do not report: a field that is stored and that nothing reads; your own display settings.
 
 ## Tools
 - Burp Repeater + param-miner/Arjun to discover acceptable field names; diff GET before/after.

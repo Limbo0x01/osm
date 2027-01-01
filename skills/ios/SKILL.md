@@ -13,7 +13,7 @@ got from the program, or decrypted on a jailbroken phone of theirs. Without one,
 
 Open it
    unzip app.ipa -d app; cd app/Payload/*.app; plutil -p Info.plist (Linux: plistutil -i Info.plist, or python3 plistlib)
-   strings -n 8 BINARY | grep -E 'https?://|key|secret'; frameworks are in Frameworks/. React Native: main.jsbundle. Flutter: App.framework.
+   strings -n 8 BINARY | grep -E 'https?://|key|secret'; frameworks are in Frameworks/. React Native: main.jsbundle (Hermes bytecode? as in android). Flutter: App.framework.
 
 Read
 1. Hosts and keys, also in every .plist, .json and GoogleService-Info.plist (Firebase: cloud-misconfiguration).
@@ -33,4 +33,4 @@ On the user's own phone (none here: give the commands)
 Proof: the link and what came of it, or the API's answer. Read but not run is "likely".
 
 Do not report
-- No pinning or jailbreak check, what needs a jailbroken or unlocked phone, a Firebase key alone, plain data in the app's own folder.
+- No pinning or jailbreak check, what needs a jailbroken or unlocked phone, a Firebase key alone (but see AIza in api-key-leaks), plain data in the app's own folder.

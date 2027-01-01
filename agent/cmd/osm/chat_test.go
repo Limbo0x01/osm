@@ -2235,6 +2235,36 @@ func TestMCPAddRea(t *testing.T) {
 	}
 }
 
+func TestMCPAddPresets(t *testing.T) {
+	r := newChat(t, "")
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "npx"), []byte("#!/bin/sh\n"), 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("SHODAN_API_KEY", "")
+	r.start()
+	r.typeKeys("/mcp add shodan\r")
+	r.waitFor(t, "export SHODAN_API_KEY=")
+	r.typeKeys("/mcp add burp http://127.0.0.1:9999/mcp\r")
+	r.waitFor(t, "inside your scope")
+	r.typeKeys("/mcp add mine httpx-mcp\r")
+	r.typeKeys("/mcp\r")
+	r.waitFor(t, "httpx-mcp")
+	r.exit(t)
+	cfg, err := config.Load(r.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := cfg.MCP["burp"]; s.URL != "http://127.0.0.1:9999/mcp" || !slices.Contains(s.Hide, "send_*") {
+		t.Errorf("burp at an address of the user's must keep its hide list: %+v", s)
+	}
+	if s := cfg.MCP["shodan"]; !s.Hearsay || s.Env["SHODAN_API_KEY"] != "{env:SHODAN_API_KEY}" {
+		t.Errorf("shodan: %+v", s)
+	}
+	if s := cfg.MCP["mine"]; s.URL != "" || len(s.Command) != 1 {
+		t.Errorf("httpx-mcp is a command, no address: %+v", s)
+	}
+}
+
 // Every other tool runs freely in yolo mode; a request as a test account that may change something asks, until it is
 // allowed for the conversation, and a write to another account's data always does.
 func TestYoloStillAsksBeforeAChange(t *testing.T) {

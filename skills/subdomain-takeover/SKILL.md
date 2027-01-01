@@ -15,12 +15,14 @@ Find it
    nobody serves (SERVFAIL); a cloud address that isn't theirs any more.
 3. What the provider says for a name that nobody holds:
    GitHub Pages "There isn't a GitHub Pages site here"     S3 "NoSuchBucket" (the bucket's name is the host name)
-   Fastly "Fastly error: unknown domain"                   Heroku "No such app"
-   Azure: NXDOMAIN for *.azurewebsites.net, *.cloudapp.azure.com, *.trafficmanager.net
+   NXDOMAIN for *.elasticbeanstalk.com, and Azure's *.azurewebsites.net, *.cloudapp.azure.com, *.blob.core.windows.net,
+   *.azureedge.net, *.azure-api.net, *.trafficmanager.net
+   Mostly not claimable: Fastly "Fastly error: unknown domain", CloudFront; only sometimes: Heroku "No such app", GitHub Pages, Netlify
    A CNAME's own domain can have expired too: whois the domain at its end.
    nuclei -t http/takeovers/ finds many; each hit still needs the check below.
 4. Can it really be claimed? Many providers now want proof of the domain, or give out random names, and then the same
-   text means nothing. Look the provider up in the list "can-i-take-over-xyz" and in its own documentation.
+   text means nothing. Look the provider up in the list "can-i-take-over-xyz" and in its own documentation
+   (this and whois need the user's internet).
 
 Dead links are the same bug one step further out: what the target's pages load or link that nobody owns any more.
 - From every page: script src, link href, iframe, img, then links to social media, app stores, docs and package names.
@@ -42,5 +44,6 @@ Proof
   the name is free, and then call it "likely", not proven.
 
 Do not report
-- A 404 or a parked page alone. NXDOMAIN for the name itself (there is no record that dangles).
+- A 404 or a parked page alone. NXDOMAIN and no CNAME (dig CNAME NAME is empty): nothing dangles. With a CNAME
+  whose target is gone the answer is NXDOMAIN too, and that is the bug.
 - A provider where the name can't be claimed by another customer.

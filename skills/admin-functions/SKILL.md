@@ -18,13 +18,15 @@ Setup
 Find the functions
 1. As the higher role, use every menu and note each request. Without one: the scripts name the routes of all roles (search
    for admin, role, isAdmin, can(, permission), the API description (openapi.json, swagger), GraphQL mutations.
-2. Roles of a team count as much as the site's: billing, invites, export, API keys, audit log, settings, single sign-on.
-3. Guessed addresses (/admin/users, /internal/...) only where the program allows guessing.
+2. The neighbours of a guarded function (edit, export, bulk, restore) are often the ones without the check.
+3. Roles of a team count as much as the site's: billing, invites, export, API keys, audit log, settings, single sign-on.
+4. Guessed addresses (/admin/users, /internal/...) only where the program allows guessing.
 
 Test, reading first
 1. Each GET of the higher role with the ordinary session, then without any.
 2. Refused? The same function another way: /v1/ for /v2/, the mobile or internal API, GraphQL for REST, a trailing slash,
    other case, /admin;x/, GET for POST, X-HTTP-Method-Override, X-Original-URL, .json at the end.
+   request_as with {bypass} right behind the path tries the spellings for you, where guessing is allowed.
 3. An action: does the server check the role before it reads the body? Send it with a required field left out, or for an
    object that doesn't exist: 403 for the ordinary user is right, 400, 404 or 422 is a lead: the role wasn't asked.
    Never try it on real users, and never with delete, ban, reset, refund or a global setting. In your own team run it for

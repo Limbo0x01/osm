@@ -24,12 +24,12 @@ Test, the best first
    CB/../other/page            CB?x=y  CB#x  CB/extra          https://any.legit.com/
    redirect_uri=CB&redirect_uri=https://evil.com               http:// for https://, another port
    Only paths of the same site allowed? Find an open redirect, or a page there that leaks its URL
-   (Referer, postMessage), and send the code to it.
+   (postMessage, a script's log, a Referer under a lax Referrer-Policy), and send the code to it.
 2. state: drop it, change it, use A's in B's session. If B's browser accepts A's code, B's account gets
    linked to A's login (login CSRF). PKCE or a checked nonce can still stop that: try it to the end.
 3. The code: use it twice; with another client_id; with another redirect_uri at /token; without
    code_verifier although a code_challenge was sent.
-4. Who you are: does the app believe an email or id that the browser posts next to the token? Change it
+4. Who you are: does the app know people by email instead of sub? Does it believe an email or id that the browser posts next to the token? Change it
    to B's. Does it link accounts by an email that the provider never verified?
 5. Token for another app: is an access or id_token made for client X accepted by client Y (aud, azp, iss
    unchecked)? Is an id_token accepted as an access token?
@@ -46,6 +46,7 @@ Proof
 Do not report
 - A missing state, nonce or PKCE alone, without the attack that it allows.
 - A redirect_uri that is echoed, but where no code or token arrives.
+- /authorize that takes a missing or changed state: the app has to check it, at its callback.
 - client_id being visible: it is public. So is the secret of a mobile app that uses PKCE.
 
 ## Hunt

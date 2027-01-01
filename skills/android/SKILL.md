@@ -13,12 +13,13 @@ to be in scope.
 
 Open it
    apktool d app.apk -o app; jadx -d src app.apk      (.xapk or .apks: unzip it first, the base APK has the code)
-   React Native: assets/index.android.bundle, it is JavaScript. Flutter: strings lib/*/libapp.so. Cordova: assets/www/.
+   React Native: assets/index.android.bundle; file says Hermes bytecode? hbc-decompiler FILE out.js (hermes-dec), or strings. Flutter: strings lib/*/libapp.so. Cordova: assets/www/.
 
 Read
 1. Addresses and keys: grep -rhoE 'https?://[^" <>]+' src app/res | sort -u; app/res/values/strings.xml; then
    grep -rnE 'AKIA|AIza|sk_live_|secret|firebaseio|amazonaws' src app/res. Old versions of the API (/v1/) and staging hosts
    are the best finds. Requests signed in the app: the key is in there, so sign your own.
+   Ask the user for older versions of the app too: keys taken out of a new one often still work.
 2. app/AndroidManifest.xml: what can another app or a web page reach?
    - exported="true" on an activity, service, receiver or provider, without a permission. An intent-filter also exports it
      when targetSdkVersion (app/apktool.yml) is below 31.
@@ -48,4 +49,4 @@ Proof
 
 Do not report
 - No certificate pinning, root detection or obfuscation. What needs root or the unlocked phone.
-- An exported launcher activity, a Firebase or Maps key alone, allowBackup, a token in the app's own private folder.
+- An exported launcher activity, a Firebase or Maps key alone (but see AIza in api-key-leaks), allowBackup, a token in the app's own private folder.

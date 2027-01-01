@@ -12,15 +12,18 @@ Test
    query (?id=123), JSON body ({"user_id":123}), form fields, headers (X-User-Id) and cookies.
 2. Try id variants: number +1/-1, the uuid from B, an email or username instead of the id, an array
    ([123,124]), a second copy of the parameter (id=A&id=B), and the old API version (/v1/ for /v2/).
-3. Reads: does A see B's object? Writes: can A change or delete B's object (PUT/PATCH/DELETE/POST)?
+3. Put B's id into A's own object (attachment_ids, label_ids, parent_id, a webhook, an export) and open A's object:
+   the check is often only on the front door.
+4. Reads: does A see B's object? Writes: can A change or delete B's object (PUT/PATCH/DELETE/POST)?
    In osm, prove a write with prove_change, which puts the value back. Only a harmless text field of B's
    object: never a password, email, login, role or price, and nothing that deletes.
-4. Check every response: the status alone lies. A 200 with an empty body or A's own data is not a bug.
+5. Check every response: the status alone lies. A 200 with an empty body or A's own data is not a bug.
 
 Proof
 - For each finding keep the exact request and response pair: A's session, B's id, and B's data (or the
   change to B's object) in the response or in B's own view afterwards.
 - Show the same request with A's own id as the baseline.
+- Where could an attacker get the id? Counting up, a list, a public page, an invite. If nowhere, say so: it lowers the severity.
 
 Do not report
 - Ids that are public by design (profile pages, product ids).

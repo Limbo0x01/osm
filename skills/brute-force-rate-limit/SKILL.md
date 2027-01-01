@@ -1,48 +1,45 @@
 ---
 name: brute-force-rate-limit
-description: "Brute force & rate-limit bypass. Use when attacking a login/OTP/token endpoint, or when 429/blocks stop you and you need IP/TLS rotation to keep going."
+description: "Brute force & rate-limit bypass. Use when attacking a login/OTP/token endpoint, or when 429/blocks stop you and you want to know what the limit counts."
 metadata:
   user-invocable: "true"
 ---
 
 # Brute Force & Rate Limit
 
-## Shortcut
-Confirm there's no lockout/CAPTCHA, then brute-force with ffuf/Intruder. If you hit 429/blocks, rotate the source: add `X-Forwarded-For`/`X-Real-IP` with per-request IPs, use HTTP pipelining / single-connection bursts, rotate real IPs via proxychains or cloud /64 IPv6, and spoof the TLS fingerprint (JA3) with curl-impersonate if blocked at the TLS layer.
+On your own accounts, with few requests: the question is what the limit counts, not whether you can guess a stranger's password.
 
-## Detection
-- Send 20 bad logins fast. No lockout/delay/CAPTCHA and consistent response = brute-forceable.
-- Check whether `X-Forwarded-For: 1.2.3.4` resets the counter -> header-based rate limit is bypassable.
-- False positives: a stable 200 that returns "invalid" is not success. Diff response length/body/redirect, and watch for a different Location/Set-Cookie on the correct creds.
+Test
+1. Send 15 wrong values for your own account, then the right one. No block: no limit. Accepted although the others got 429? Then the
+   limit only hides the answer, and guessing goes on. Compare length, text, redirect and Set-Cookie, not only the status.
+2. What does it count? After a block change one thing; if the count starts again, that is the bypass:
+   - the address it believes: X-Forwarded-For: 1.2.3.4, X-Real-IP, True-Client-IP, CF-Connecting-IP, another value each time
+   - the path: /v1/, other case, a slash or ?x=1 at the end, the mobile API
+   - the account as text: a space, upper case, user+1@
+   - the session or the CSRF token: a new one for each try; a resend that gives new tries
+   - many values in one request: a list ["0001","0002"], several GraphQL aliases, JSON for a form
+   - many requests at the same moment: race-condition
+3. Is the lock for one account, one address or everybody? With invented names, and stop at the first sign that it is everybody.
+   A lock that a stranger can put on any account is a bug of its own, if the program wants it.
+4. Other doors to the same secret: the login of the old API, password change, MFA, reset codes, coupon and invite codes.
 
-## Payloads
-ffuf credential spray + IP rotation:
+A short list with your own right value in it (pairs, one address for each line; the three files have the same number of lines):
 ```bash
-ffuf -w users.txt:USER -w pass.txt:PASS \
-  -u https://t/login -X POST -d "username=USER&password=PASS" \
-  -H "Content-Type: application/x-www-form-urlencoded" \
-  -H "X-Forwarded-For: FUZZIP" -w ips.txt:FUZZIP -mc all -fr "invalid"
+ffuf -mode pitchfork -w users.txt:USER -w pass.txt:PASS -w ips.txt:IP -rate 5 \
+  -u https://t/login -X POST -d 'username=USER&password=PASS' \
+  -H 'Content-Type: application/x-www-form-urlencoded' -H 'X-Forwarded-For: IP' -mc all -fr 'invalid'
 ```
-Proxychains rotation (`/etc/proxychains.conf`: `random_chain`, `chain_len = 1`, list socks5/http proxies):
-```bash
-proxychains ffuf -w wordlist.txt -u https://t/FUZZ
-```
-Burp Intruder modes: Sniper (1 field), Pitchfork (user[n]:pass[n]), Cluster bomb (all combos).
+Without -mode pitchfork ffuf tries every combination of the three lists.
 
-## Bypasses
-- Rate limit keyed on IP -> rotate `X-Forwarded-For`, `X-Real-IP`, `True-Client-IP`, `X-Originating-IP`.
-- Keyed on account -> password-spray (one password across many users) instead of many passwords per user.
-- OTP/limit resets on a new session/token -> fetch a fresh CSRF/session per attempt.
-- JA3/TLS fingerprint block -> [curl-impersonate](https://github.com/lwthiker/curl-impersonate), Playwright, or JA3 randomization.
+Proof
+- Numbers: tries allowed in a minute x lifetime of the code, against how many codes there are. And one right value of yours, found
+  from the short list after the point where the limit should have stopped it.
+- Never run all codes, never other people's accounts.
 
-## Escalation & Impact
-- Valid creds -> account takeover. OTP bypass -> auth bypass. Show the successful login, not just the brute-force job.
-- Note: account-lockout brute force can DoS users and is often out of scope — confirm scope first.
-
-## Tools
-- [ffuf](https://github.com/ffuf/ffuf) (`-mc all -fr <fail-string>` to isolate hits), Burp Intruder.
-- [OmniProx](https://github.com/ZephrFish/OmniProx) (multi-cloud IP rotation), [curl-impersonate](https://github.com/lwthiker/curl-impersonate).
+Do not report
+- No limit on something harmless, or on a long random token. A 429 that you can avoid by waiting.
+- A new real address for each try: everybody can do that, and it is no flaw of the app alone.
+- No captcha. A code that dies long before it can be guessed.
 
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Brute%20Force%20Rate%20Limit
-- https://portswigger.net/burp/documentation/desktop/tools/intruder/configure-attack/attack-types

@@ -42,7 +42,12 @@ func Servers(conf map[string]mcp.Server) (theirs map[string]mcp.Server, own *mcp
 	if set.Off || !builtin {
 		return theirs, nil
 	}
-	return theirs, &mcp.Server{Command: []string{"python3", "-I", "-c", hackeronePy}, Env: set.Env, Hide: set.Hide}
+	env := maps.Clone(set.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	env[h1Token] = HackerOneToken(set) // a server gets no key from osm's environment by itself
+	return theirs, &mcp.Server{Command: []string{"python3", "-I", "-c", hackeronePy}, Env: env, Hide: set.Hide}
 }
 
 // HackerOneToken is the user's API token, to be masked; "" = none.

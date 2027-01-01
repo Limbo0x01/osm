@@ -8,32 +8,30 @@ metadata:
 # Virtual Hosts
 
 ## Shortcut
-Fuzz the `Host` header against the target IP with gobuster/ffuf and diff responses — a different title/length/status means a distinct vhost (admin, staging, internal apps). To bypass a CDN/WAF, find the origin IP (DNS history) and spray the real domain as `Host` against it to hit the backend directly.
+Fuzz the `Host` header against the target IP with gobuster/ffuf and diff responses — a different title/length/status means a distinct vhost (admin, staging, internal apps). To get past a CDN/WAF, ask the origin's own address for the real domain. Every address must be in scope before you ask it.
 
 ## Detection
 - Baseline the default-host response, then fuzz vhosts; flag responses that differ in length/status/title.
+- Is it the origin? The same page for the name, another one for an invented name, and no CDN header.
 - False positives: catch-all vhosts return the same page for everything. Require a *meaningfully different* response (new app, different cert SAN, different error page), not minor byte changes.
 
 ## Payloads
 ```bash
-gobuster vhost -u http://10.10.10.10 -w subdomains.txt --append-domain
+gobuster vhost -u http://10.10.10.10 -w subdomains.txt --append-domain --domain target.com
 ffuf -w vhosts.txt -u http://10.10.10.10/ -H "Host: FUZZ.target.com" -ac
 curl -H "Host: admin.target.com" http://10.10.10.10/
-```
-Origin discovery behind a proxy/WAF:
-```bash
-prips 1.2.3.0/24 | hakoriginfinder -h https://target.com:443/
-curl -H "Host: target.com" https://<origin-ip>/ -k      # spray real domain at found IP
+curl -k --resolve admin.target.com:443:10.10.10.10 https://admin.target.com/   # https: the name goes into TLS too
 ```
 Indicators of a distinct vhost: different HTML title/meta, different Content-Length/status, custom error page, cert SANs listing other domains.
 
 ## Bypasses
-- WAF/CDN fronting: use old A records (SecurityTrails/crt.sh/Shodan) as candidate origins; whichever serves the real app with `Host: target.com` is the bypass.
+- WAF/CDN in front: the user looks up old addresses (SecurityTrails, crt.sh, Shodan: not reachable from here); mail headers and subdomains without the CDN give more.
 - Blocked default host -> try `localhost`, internal names, `127.0.0.1`, or the raw IP as Host.
 
 ## Escalation & Impact
-- Hidden admin/staging/internal vhosts -> unauthenticated functionality, debug endpoints, secrets. Origin-IP discovery -> bypass WAF/DDoS/rate-limit protection and attack the backend directly.
-- Demonstrate by reaching a non-public vhost or the origin behind the CDN.
+- Hidden admin/staging/internal vhosts -> unauthenticated functionality, debug endpoints, secrets. Origin found -> the filter's rules no longer apply.
+- Proof: a non-public site's content, or a request that the CDN blocks and the origin answers.
+- Do not report: an origin address alone, a default page, a name that answers the same as an invented one.
 
 ## Tools
 - [gobuster](https://github.com/OJ/gobuster) vhost, ffuf (`-ac` auto-calibrate), [VhostFinder](https://github.com/wdahlenburg/VhostFinder), [hakoriginfinder](https://github.com/hakluke/hakoriginfinder).

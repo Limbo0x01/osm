@@ -18,6 +18,14 @@ Test
    login, again with the header x-middleware-subrequest:
    middleware:middleware:middleware:middleware:middleware     or src/middleware, five times as well
    older: middleware     pages/_middleware
+   Newer ways past it (middleware is called proxy since 16):
+   - the page's other addresses, /admin.rsc, /admin.segments/_tree.segment.rsc: app router, 15.2.0 and later, fixed in 15.5.16 and
+     16.2.5, with Turbopack in 15.5.18 and 16.2.6 (CVE-2026-44575, CVE-2026-45109)
+   - pages router with languages: /_next/data/BUILDID/admin.json without the language (CVE-2026-44573,
+     12.2.0 and later, same fix)
+   - a query that it checks, sent twice: ?team=mine&team=other (fixed in 15.5.31, 16.5.2)
+   Next.js calls these bugs, not vulnerabilities, since December 2026: the finding is the app's missing check in the page itself.
+   CVE-2025-57822 (below 14.2.32, 15.4.7): middleware that hands request headers on: send Location: with your address (ssrf).
 2. React Server Components, CVE-2025-55182 "React2Shell": code runs before any login, app router with React 19
    (fixed in Next 15.0.5, 15.1.9, 15.2.6, 15.3.6, 15.4.8, 15.5.7, 16.0.7). knowledge CVE-2025-55182 has more. On a real
    program a check that only calculates something, or the version alone as a lead.

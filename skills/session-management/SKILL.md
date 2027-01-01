@@ -23,7 +23,7 @@ Test
 5. Ids: collect 20. Counters, times, user ids, base64 or a signed cookie with a weak key (Flask, Express, Rails)?
    Playbooks insecure-randomness, jwt.
 6. Cookie: HttpOnly, Secure, SameSite, Domain (a whole .acme.com hands it to every subdomain), lifetime.
-7. The session in the address: goes out in the Referer and into logs.
+7. The session in the address: goes into logs, and to other sites in the Referer if the page's Referrer-Policy is lax.
 
 Proof
 - The old session gets the account's own data after the event that had to end it: answer before, event, answer after,
@@ -32,6 +32,7 @@ Proof
 
 Do not report
 - A missing HttpOnly or SameSite alone: it only makes an XSS or CSRF worse.
+- A new session after logout that single sign-on gave you: send the old cookie without following redirects.
 - A 200 without the account's data, such as a page's shell or a cached answer.
 - A JWT that lives on for a few minutes after logout: known and accepted by many; low, and say how long.
 - Several sessions at once: that is normal.

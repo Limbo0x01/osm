@@ -16,9 +16,11 @@ Test
    version 2 without a folder: /env, /heapdump, /trace. /actuator lists what is on. A 200 counts only with the endpoint's
    own JSON, not with a login page.
    - /env, /configprops: addresses and names; values are often masked as ******
-   - /heapdump: the app's memory: passwords, tokens, sessions. Ask for its first bytes only (curl -r 0-31: "JAVA
-     PROFILE"): all of it holds customers' data and may be huge. Take it whole only in a lab, or if the user says so.
+   - /heapdump: the app's memory: passwords, tokens, sessions. Every request, even for its first bytes, makes the server write
+     a whole dump and stop for it. On a real target let the list in /actuator name it and ask the user; once at most. All of it
+     holds customers' data. Take it whole only in a lab, or if the user says so.
      Then: strings heap | grep -iE 'password|secret|bearer|jdbc:|AKIA'
+   - Current versions show only /health, mask all values and keep heapdump and shutdown off: what is open was opened by somebody.
    - /mappings: every route of the app: test those (idor, no login). /httptrace, /httpexchanges, /sessions: other
      people's cookies. /loggers, /threaddump, /jolokia (JMX over HTTP), /gateway/routes.
    - Blocked? /actuator;/env, /actuator/..;/actuator/env, /%61ctuator/env, //actuator/env with --path-as-is.

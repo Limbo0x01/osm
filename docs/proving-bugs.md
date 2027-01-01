@@ -69,7 +69,9 @@ the API addresses in them, with the scripts that load later and the original cod
 agent gets what matters out of them: requests with their fields, GraphQL operations, roles, flags, keys left in the code, and
 browser code that trusts the address or a message. An OpenAPI description is read the same way. `{common}` at the end of an API's root
 (`/api/{common}`) tries 28 usual staff lists that apps often don't link, such as `admin/users`. Many programs don't want guessed
-addresses, so outside your own machine that is off until you allow it for a target with `/rules guess` (or `-guess` for one run). All of these are GET requests inside your scope, at most 4 at a time, or 16 on your own machine.
+addresses, so outside your own machine that is off until you allow it for a target with `/rules guess` (or `-guess` for one run). The same permission covers
+`{bypass}` right behind a path that answers 401 or 403 (`/admin{bypass}`): osm asks for it in up to 12 other spellings (`/admin/.`, `//admin`, `/%61dmin`, …) that
+a proxy and the app may read differently. An answer counts as a lead only when a name that doesn't exist, spelled the same way, gets none. All of these are GET requests inside your scope, at most 4 at a time, or 16 on your own machine.
 osm also remembers which links each account gets. Add a staff account of your own (for its links osm needs no private values), and it names the pages
 that only staff get linked, and tells you when one of them opens for a customer with the same content: a strong lead, which you confirm. What the staff
 account itself reads there is its work, not a proven bug.
@@ -108,6 +110,8 @@ requests at your `/rules rate`.
   are timed: 4 seconds, 0, 6, 0 and 4 again. In a sort order (`?sort=name`) a false condition makes the query fail. Checked on MariaDB, MySQL,
   PostgreSQL and SQLite.
 - **Templates**: ten ways to write an expression. Checked on Jinja2, Twig, Nunjucks, Smarty, Mako, FreeMarker, Velocity, ERB, EJS and Pug.
+- **Redirects and headers**: `/login?next={{osm}}` must send the browser to a made-up host, `/lang?set=en{{osm}}` must give the answer a header of
+  osm's own, both twice with new names. Nothing is followed. Alone they are worth little, and osm tells the model to look for what they lead to.
 - "Not proven" doesn't mean safe: a filter may stand in the way, or the value may go into a part of the query osm doesn't try, such as a
   table's name. What the model finds by hand there is a lead.
 

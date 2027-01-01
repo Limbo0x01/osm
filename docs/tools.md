@@ -53,15 +53,37 @@ The model never sees the token. It does see what it reads with it (titles of you
 
 **Turn it off:** `"mcp": {"hackerone": {"off": true}}`; `"off"` works for every server there. A server of your own with the name `hackerone` takes its place.
 
+## MCP servers
+
+`/mcp add NAME` connects one of these, with the tools that send, attack or change something hidden from the model:
+
+| Name | Gives the agent | Needs |
+|---|---|---|
+| `burp` | your running Burp's proxy history, scanner issues and Collaborator hits | PortSwigger's MCP extension in Burp |
+| `rea` | reverse engineering of programs and apps | Node.js |
+| `shodan` | open ports, services and DNS names, seen from outside | Node.js, `SHODAN_API_KEY` |
+| `virustotal` | what is known of a file's hash, a domain or an address | Node.js, `VIRUSTOTAL_API_KEY` |
+| `programs` | bug bounty programs and disclosure contacts | Node.js |
+
+Another address for Burp: `/mcp add burp http://127.0.0.1:9999/mcp`. Any other server: `/mcp add NAME URL` or `/mcp add NAME COMMAND...`.
+
+They run outside the sandbox, as you. `shodan`, `virustotal` and `programs` are other people's npm packages, held at one version. We read their source, and have not
+tried them with a real key. In `~/.osm/config.json`, under `"mcp"`, each server can have:
+
+- `"env": {"SOME_KEY": "{env:SOME_KEY}"}`: a server doesn't get the keys in your environment by itself, only what stands here. These are hidden from the model.
+- `"hide": ["send_*"]`: tools the model doesn't see.
+- `"hearsay": true`: it only says what others saw. That is never evidence, and it may be asked about hosts outside your scope, which it sends nothing.
+- `"off": true`: kept, but not used.
+
 ## What osm knows
 
-Besides the bugs [it can prove](../.github/README.md#what-it-can-prove), osm looks for others, with **118 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
+Besides the bugs [it can prove](../.github/README.md#what-it-can-prove), osm looks for others, with **172 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
 see [`skills`](../skills)). Those it reports as leads for you to confirm.
 
 **It picks the playbook itself.** Ask for "sqli in the search" and the steps come with your question. When an answer shows something
 (a database error, a GraphQL endpoint, a parameter that names a file), osm tells the model which playbook that is.
 
-**It works with 78 tools:** the 17 that `/tools` lists for recon and hunting, and 61 for CTFs, wordlists and payload collections included.
+**It works with 79 tools:** the 17 that `/tools` lists for recon and hunting, and 62 for CTFs, wordlists and payload collections included.
 
 **It knows your tools for CTFs.** With a CTF playbook, or when the files of a challenge call for it (a program, a capture, a picture, an `.apk`,
 crypto code), the model gets commands for the programs you have, and only for those: gdb with pwndbg, pwntools, checksec, ROPgadget, ropper, one_gadget, patchelf,

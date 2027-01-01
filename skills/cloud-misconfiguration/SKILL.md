@@ -32,6 +32,7 @@ Without credentials
 
 Whose are they?
    aws sts get-caller-identity (needs no right)   az account show   gcloud auth list
+   A found key may be bait (a canary token): then this one call raises the owner's alarm. Note the time and tell the user.
    Google token: curl "https://oauth2.googleapis.com/tokeninfo?access_token=TOKEN"
 
 With leave: one step up (read the policies, match them with this)
@@ -52,5 +53,5 @@ Proof
   one file with a harmless name if the program allows it. Roles: the policy's text and the path, not the takeover.
 
 Do not report
-- A bucket of public pictures, a Firebase apiKey or a Cognito client id (made to be public), guest credentials that can
+- A bucket of public pictures, a Firebase apiKey (but see AIza in api-key-leaks) or a Cognito client id (made to be public), guest credentials that can
   do nothing, AccessDenied with a bucket's name in it.
