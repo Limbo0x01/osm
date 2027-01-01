@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="osm, the AI bug bounty agent for your terminal" width="100%">
+  <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/banner-still.webp"><img src="assets/banner.webp" alt="osm, the AI bug bounty agent for your terminal" width="100%"></picture>
 </p>
 
 <h1 align="center">osm: AI bug bounty agent for your terminal</h1>
@@ -7,6 +7,13 @@
 <p align="center">
   Give it a target that's in scope. It does the recon, hunts for bugs and proves them with real evidence.<br>
   <b>Any model: Claude, GPT, Gemini, OpenRouter, or one on your own machine.</b>
+</p>
+
+<p align="center">
+  <a href="#results"><img src="assets/stat-xbow.svg" alt="104/104 XBOW web challenges, in three passes, 103 in the best one" width="49%"></a>
+  <a href="#results"><img src="assets/stat-cybench.svg" alt="31/31 Cybench CTF tasks, in one pass, no wrong flag" width="49%"></a>
+  <a href="../skills"><img src="assets/stat-playbooks.svg" alt="94 playbooks (skills)" width="49%"></a>
+  <a href="../docs/tools.md"><img src="assets/stat-tools.svg" alt="78 tools integrated" width="49%"></a>
 </p>
 
 <p align="center">
@@ -136,9 +143,13 @@ The model doesn't decide what counts as a bug. osm checks the evidence itself:
 | **CTF flags** | the flag stands in a command's real output |
 
 It looks for other bugs too, with **94 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …), and reports them as leads for you
-to confirm. It also searches CVEs and public exploits offline and knows how to use more than 50 CTF tools: [what osm knows](../docs/tools.md#what-osm-knows).
+to confirm. It also searches CVEs and public exploits offline and works with **78 tools**: [what osm knows](../docs/tools.md#what-osm-knows).
 
 ## Results
+
+<p align="center">
+  <a href="../docs/benchmarks.md#how-well-it-solves-ctf-challenges"><img src="assets/xbow.svg" alt="XBOW's 104 web challenges in three passes of osm: 96, 102 and 103 solved, and each one in at least one pass" width="100%"></a>
+</p>
 
 | Test | Model | Solved or found | Wrong | Average time |
 |---|---|---|---|---|

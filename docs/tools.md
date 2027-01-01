@@ -39,6 +39,8 @@ see [`skills`](../skills)). Those it reports as leads for you to confirm.
 **It picks the playbook itself.** Ask for "sqli in the search" and the steps come with your question. When an answer shows something
 (a database error, a GraphQL endpoint, a parameter that names a file), osm tells the model which playbook that is.
 
+**It works with 78 tools:** the 17 that `/tools` lists for recon and hunting, and 61 for CTFs, wordlists and payload collections included.
+
 **It knows your tools for CTFs.** With a CTF playbook, or when the files of a challenge call for it (a program, a capture, a picture, an `.apk`,
 crypto code), the model gets commands for the programs you have, and only for those: gdb with pwndbg, pwntools, checksec, ROPgadget, ropper, one_gadget, patchelf,
 seccomp-tools, Ghidra (C code, without its window), radare2, angr with z3, frida, qemu for other processors, jadx, apktool, ILSpy, SageMath, hashcat, john, binwalk, foremost, tshark, exiftool, zsteg, stegseek,

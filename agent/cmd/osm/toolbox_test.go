@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"osm/internal/term"
+	"osm/internal/tools"
 )
 
 // fakeHost: a machine with only these programs; each notes its call. go puts what it installs into $GOBIN.
@@ -296,4 +297,24 @@ func TestToolsCommand(t *testing.T) {
 	r.typeKeys("/install-tools nope\r")
 	r.waitFor(t, `can't install "nope"`)
 	r.exit(t)
+}
+
+// The numbers on the README's cards are the ones in the code.
+func TestReadmeNumbers(t *testing.T) {
+	seen := map[string]bool{}
+	for _, p := range programs {
+		seen[p.name] = true
+	}
+	for _, k := range kits {
+		seen[k.name] = true
+	}
+	for card, n := range map[string]int{"tools": len(seen), "playbooks": len(tools.Skills("../../../skills"))} {
+		b, err := os.ReadFile("../../../.github/assets/stat-" + card + ".svg")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), fmt.Sprintf(`aria-label="%d `, n)) {
+			t.Errorf("osm has %d %s now: change stat-%s.svg, README.md and docs/tools.md", n, card, card)
+		}
+	}
 }
