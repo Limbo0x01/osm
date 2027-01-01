@@ -366,7 +366,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 			}
 			continue
 		}
-		if strings.TrimSpace(text) != "" {
+		if strings.TrimSpace(text) != "" && !c.runWhat(text) {
 			if c.msgs == nil { // plain chat (not /ctf, which keeps the trained wording): who it is, and to answer directly
 				c.msgs = []model.Msg{c.system()}
 			}

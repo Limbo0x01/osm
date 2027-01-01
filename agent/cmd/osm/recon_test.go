@@ -285,3 +285,34 @@ func TestGraphStartsOnScripts(t *testing.T) {
 	r.typeKeys("/graph\r")
 	r.exit(t)
 }
+
+// "run" with a target in the scope was taken for the folder: osm built and tested itself.
+func TestABareRunOffersTheTargetOfTheScope(t *testing.T) {
+	r := newChat(t, "", reply("Mapped it.", ""))
+	r.start()
+	r.typeKeys("/scope *.acme.test acme.test\r", "Run!\r")
+	r.waitFor(t, "run what?")
+	if n := r.fake.count(); n != 0 {
+		t.Errorf("%d requests reached the model before the user chose", n)
+	}
+	r.typeKeys("\r") // what the input line holds now
+	r.waitFor(t, "Mapped it.")
+	r.waitFor(t, "done in")
+	r.typeKeys("/recon\r")
+	r.waitFor(t, "/recon acme.test goes on with it")
+	r.exit(t)
+	if !strings.Contains(r.fake.sent(t, 0), "Do recon on acme.test") {
+		t.Error("Enter did not start recon on the target")
+	}
+}
+
+func TestABareRunWithoutATargetIsAMessage(t *testing.T) {
+	r := newChat(t, "", reply("Run what?", ""))
+	r.start() // the scope is this machine
+	r.typeKeys("run\r")
+	r.waitFor(t, "done in")
+	r.exit(t)
+	if r.fake.count() == 0 {
+		t.Error("the message did not reach the model")
+	}
+}

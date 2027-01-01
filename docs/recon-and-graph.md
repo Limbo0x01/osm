@@ -5,6 +5,7 @@
 ```
 /recon acme.test              # or "Acme Corp", or AS64500
 /recon                        # the map so far
+run                           # in a new conversation: puts /recon with the target of your scope on the input line
 /fast-hunt acme.test          # no investigation: live hosts, old addresses with parameters, then a tool per kind of bug
 ```
 
