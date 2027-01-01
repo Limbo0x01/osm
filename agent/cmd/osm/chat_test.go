@@ -2520,6 +2520,7 @@ func TestCtrlGWritesTheInputInTheEditor(t *testing.T) {
 		}
 		return os.WriteFile(p, []byte("from the editor\r\nsecond line\n\n"), 0o600)
 	}
+	r.opts.Color = true // for the tab's title, which says when a job has ended
 	r.start()
 	r.typeKeys("draft", "\x07")
 	first := <-seen
@@ -2531,6 +2532,11 @@ func TestCtrlGWritesTheInputInTheEditor(t *testing.T) {
 	r.waitFor(t, "got-it")
 	if b, _ := json.Marshal(r.fake.bodies); !strings.Contains(string(b), `from the editor\nsecond line"`) {
 		t.Fatalf("not what was saved: %s", b)
+	}
+	for end := time.Now().Add(15 * time.Second); !strings.Contains(r.out.String(), "\x1b]0;○ from the editor"); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) { // Ctrl+G does nothing while the job still ends
+			t.Fatal("the job didn't end")
+		}
 	}
 	r.typeKeys("old text", "\x07")
 	<-seen
