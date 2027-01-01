@@ -466,6 +466,8 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 			return t.proveXSS(ctx, str("victim"), str("url"), str("attacker"), str("method"), str("inject_url"), str("body"))
 		case "guess_xss_params":
 			return t.guessXSSParams(ctx, str("account"), str("url"))
+		case "xss_spots":
+			return t.xssSpots(ctx, str("account"), str("url"))
 		case "prove_callback":
 			return t.proveCallback(ctx, str("account"), str("method"), str("url"), str("body"))
 		case "prove_injection":
