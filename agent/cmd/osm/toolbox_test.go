@@ -318,3 +318,30 @@ func TestReadmeNumbers(t *testing.T) {
 		}
 	}
 }
+
+// Every playbook is in one category of skills/README.md, and the labels there and on the README have the right numbers.
+func TestPlaybookCategories(t *testing.T) {
+	b, err := os.ReadFile("../../../skills/README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, err := os.ReadFile("../../../.github/README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(b)
+	for _, s := range tools.Skills("../../../skills") {
+		if n := strings.Count(page, "]("+s.Name+"/SKILL.md)"); n != 1 {
+			t.Errorf("skills/README.md lists %s %d times: put it in one category", s.Name, n)
+		}
+	}
+	for _, part := range strings.Split(page, "\n### ")[1:] {
+		part, _, _ = strings.Cut(part, "\n## ")
+		name, list, _ := strings.Cut(part, "\n")
+		n := strings.Count(list, "/SKILL.md)")
+		label := fmt.Sprintf(`alt="%s (%d)"`, name, n)
+		if !strings.Contains(page, label) || !strings.Contains(string(main), label) || !strings.Contains(page, fmt.Sprintf("[**%s**](#%s) | %d |", name, strings.ToLower(strings.ReplaceAll(name, " ", "-")), n)) {
+			t.Errorf("%s has %d playbooks now: change its labels in skills/README.md and .github/README.md", name, n)
+		}
+	}
+}
