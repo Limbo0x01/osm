@@ -25,6 +25,8 @@ func TestTaskFindsItsPlaybook(t *testing.T) {
 		"What input makes ./crackme print access granted?":                       "ctf-reverse",
 		"look for race conditions in the checkout":                               "race-condition",
 		"test the password reset flow":                                           "account-takeover",
+		"can I chain these two low findings":                                     "exploit-chaining",
+		"exploit chaining for the open redirect":                                 "exploit-chaining",
 		"find subdomains of example.com":                                         "recon-names",
 		"hi":                                                                     "", "write simple python code": "", "test ssrf.example.com": "", "push the new update to github": "",
 		"make a todo app in go": "", "review this code for bugs": "", "write a bug report": "", "can I see a php file": "",
