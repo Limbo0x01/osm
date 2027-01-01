@@ -66,6 +66,21 @@ after a change. One entry it can't read, and the old scope stays.
 | `10.10.11.5`, `10.10.11.0/24` | an address, a network |
 | `app.acme.test *.acme.test 10.10.11.0/24` | all of them: spaces or commas between |
 
+### From a bug bounty program
+
+`/scope import h1:acme` makes the scope from what a public program publishes. Also `bugcrowd:`, `intigriti:` and `yeswehack:`, or the program's address.
+osm shows what it would allow, exclude and leave out, and why. Only when you type `yes` does it replace the scope.
+
+- The data is the public copy at [bounty-targets-data](https://github.com/arkadiyt/bounty-targets-data), not the platform itself, so compare it with the
+  program's page. Private programs aren't in it: set their scope by hand.
+- **Left out:** whatever isn't clearly a host or a network, and whatever osm could only take wider than it is written: a path, a port other than
+  80 and 443, `dev-*.acme.test`, apps and code, shared endings such as `*.co.uk`, private addresses, and entries whose note names exceptions.
+- **Your own network stays out:** private addresses are excluded, also when a host of the program resolves to one.
+- **Exclusions win.** An excluded host takes the names under it along, unless the program lists one of those. Is only a path or a port excluded,
+  the whole host is. For a pattern such as `dev-*.acme.test`, or an entry blacked out in the data, every wildcard that could hold such a host is left out.
+- **Exclusions in words** ("our partners' shops") are shown in yellow: osm can't enforce them, so keep to them yourself, or tell the agent with `/rules note`.
+- An excluded name inside an allowed network can still be reached by its address. More than 1000 entries are refused: pick the part you want.
+
 The network of Docker containers on this computer, such as `172.18.0.0/16`, counts as this machine: osm treats what runs there as your own lab.
 
 Not accepted: URLs, ports. List each host a wildcard doesn't cover, including the ones the app needs, such as

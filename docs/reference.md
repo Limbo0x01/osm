@@ -12,7 +12,7 @@ typo.
 | `/workspace`, `/ws` | [one for each target](hunting.md#workspaces): pick, `new NAME`, `show`, `delete NAME` |
 | `/new`, `/clear` | fresh conversation (`/clear` also empties the screen); `/resume` brings old ones back |
 | `/resume`, `/retry` | continue an earlier conversation; send your last message again |
-| `/scope [targets]`, `/scope file PATH`, `/mode [mode]`, `/plan <task>` | what it may touch, what runs without asking, plan first |
+| `/scope [targets]`, `/scope file PATH`, [`/scope import PROGRAM`](hunting.md#from-a-bug-bounty-program), `/mode [mode]`, `/plan <task>` | what it may touch, what runs without asking, plan first |
 | `/goal <text>`, `/goal max N`, `/goal resume` | [work in rounds until the goal is reached](automation.md#goals); the most rounds it may take; go on with one that stopped |
 | `/think [level]`, `/steps [N]` | reasoning effort; tool steps per message |
 | `/recon [target]` | map what belongs to a domain, AS number or "company" from public sources; bare: the map so far |
@@ -32,7 +32,7 @@ typo.
 | `/agents`, `/agents N`, `/agents stop N`, `/agents max N` | the helpers at work: status, time, calls and report of each; stop one |
 | `/jobs`, `/checkpoint`, `/undo` | background commands; save and restore the work folder |
 | `/skills`, `/lessons`, `/memory` | playbooks, learned lessons, notes kept across sessions |
-| `/mcp`, `/hooks` | MCP servers (`/mcp add rea` for reverse engineering, Burp, IDA, …), your own scripts that check or log tool calls |
+| `/mcp`, `/hooks` | MCP servers ([HackerOne](tools.md#hackerone) comes with osm, `/mcp add rea` for reverse engineering, Burp, IDA, …), your own scripts that check or log tool calls |
 | `/btw <question>` | a side question that doesn't touch the main conversation |
 | `/ctf [URL] [description]` | solve the challenge in this folder, or at URL |
 | `/help [command]`, `/exit` | |

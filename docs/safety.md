@@ -24,6 +24,8 @@
   written before it runs (`audit.jsonl`), the agent's state and the conversation.
 - **Recon lookups** (`/recon`) leave from your machine, outside the sandbox: only to a fixed list of public services, never to the target, and only
   with names from the investigation. Private addresses, internal names and your accounts' logins are refused.
+- **`/scope import`** also leaves from your machine: to GitHub only, for a list of all programs, so the name of yours isn't sent. Only you can run it.
+- **HackerOne** ([its tools](tools.md#hackerone)) also works outside the sandbox: it only reads, from hackerone.com and api.hackerone.com, and follows no redirects.
 - **Not sandboxed:** your own `!cmd` commands, and MCP servers you add. Those run as you, also in goals another agent gives (`osm -mcp`).
 
 ---

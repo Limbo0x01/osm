@@ -1602,7 +1602,8 @@ func TestMCPAddSavesTheServer(t *testing.T) {
 	r := newChat(t, "")
 	r.start()
 	r.typeKeys("/mcp\r")
-	r.waitFor(t, "no MCP servers")
+	r.waitFor(t, "no MCP servers of yours")
+	r.waitFor(t, "comes with osm") // HackerOne
 	r.typeKeys("/mcp add ida uv run --project ~/ida idalib-mcp --stdio\r")
 	r.typeKeys("/mcp add burp http://127.0.0.1:9876/mcp\r")
 	r.typeKeys("/mcp add bad.name x\r")
@@ -1613,6 +1614,38 @@ func TestMCPAddSavesTheServer(t *testing.T) {
 	cfg, err := config.Load(r.cfgPath)
 	if err != nil || cfg.MCP["burp"].URL != "http://127.0.0.1:9876/mcp" || strings.Join(cfg.MCP["ida"].Command, " ") != "uv run --project "+filepath.Join(r.opts.Home, "ida")+" idalib-mcp --stdio" || len(cfg.MCP) != 2 {
 		t.Fatalf("saved %+v %v", cfg.MCP, err)
+	}
+}
+
+// The server osm brings along is there without a line in config.json, and no command writes one.
+func TestHackerOneStaysOutOfTheConfig(t *testing.T) {
+	r := newChat(t, "")
+	r.start()
+	r.typeKeys("/mcp add burp http://127.0.0.1:9876/mcp\r", "/scope 10.0.0.1\r")
+	r.waitFor(t, "scope: 10.0.0.1")
+	r.typeKeys("/status\r")
+	r.waitFor(t, "hackerone (not connected)")
+	r.exit(t)
+	if b, _ := os.ReadFile(r.cfgPath); !strings.Contains(string(b), "burp") || strings.Contains(string(b), "hackerone") {
+		t.Fatalf("config.json: %s", b)
+	}
+}
+
+// "bug report" in a question about duplicates is no wish for a report: the model may look.
+func TestADuplicateCheckIsNoReport(t *testing.T) {
+	for msg, stops := range map[string]bool{"is this bug report a duplicate on hackerone?": false, "write a hackerone bug report": true} {
+		r := newChat(t, "")
+		r.start()
+		r.typeKeys(msg + "\r")
+		r.waitFor(t, "done in")
+		r.exit(t)
+		r.fake.mu.Lock()
+		ms := r.fake.bodies[0]["messages"].([]any)
+		r.fake.mu.Unlock()
+		last := ms[len(ms)-1].(map[string]any)["content"].(string)
+		if strings.Contains(last, "Nothing is proven") != stops || !strings.Contains(last, "search_disclosed_reports") {
+			t.Errorf("%q: %s", msg, last)
+		}
 	}
 }
 

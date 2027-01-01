@@ -58,6 +58,9 @@ func (t *Tools) Offer(ctx context.Context, task string) string {
 		t.guided = true
 		how = append(how, strings.TrimSpace(caidoGuide))
 	}
+	if s := t.offerHackerOne(task); s != "" {
+		how = append(how, s)
+	}
 	whole := t.offerRecon(ctx, task)
 	if whole != "" {
 		how = append(how, whole)

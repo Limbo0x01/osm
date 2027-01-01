@@ -159,6 +159,9 @@ func (b Box) netCommand(ctx context.Context, jail []string) (string, []string, e
 		deny = fmt.Sprintf("tcp flags & (syn|ack) == syn limit rate over %d/second burst %d packets drop\n", b.Rate, b.Rate)
 	}
 	for _, p := range b.Scope.Excluded() {
+		if p.Addr().IsLoopback() && !slices.ContainsFunc(nets, p.Overlaps) { // in here that is the jail's own, and none of the host's is forwarded
+			continue
+		}
 		deny += fmt.Sprintf("%s daddr %s reject\n", map[bool]string{true: "ip", false: "ip6"}[p.Addr().Is4()], p.Masked())
 	}
 	if b.Deny > 0 {
