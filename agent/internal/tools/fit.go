@@ -88,6 +88,9 @@ func (x *Extra) fitting(text string) (out []Skill, sure bool) {
 		}
 		parts := docWords(strings.ReplaceAll(s.Name, "-", " "))
 		e.named = has[s.Name] || len(parts) > 0 && !slices.ContainsFunc(parts, func(w string) bool { return !has[w] })
+		if x.aside(s.Name) && !e.named {
+			continue
+		}
 		if s.Name == "rea" && has["ctf-reverse"] { // the server that decompiles is here: before the general playbook
 			e.named = true
 		}

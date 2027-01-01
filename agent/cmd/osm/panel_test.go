@@ -425,6 +425,7 @@ func TestEmptyGraphTakesAMap(t *testing.T) {
 	if _, err := exec.LookPath("osm-graph"); err != nil {
 		t.Skip("osm-graph is not in the PATH")
 	}
+	fakeNpx(t)
 	ann := t.TempDir()
 	m, err := recon.Open(ann, "acme.test")
 	if err != nil {
@@ -437,8 +438,7 @@ func TestEmptyGraphTakesAMap(t *testing.T) {
 	}
 	r := newChat(t, "")
 	r.start()
-	r.typeKeys("/workspace new one\r")
-	r.waitFor(t, "workspace one")
+	r.makeWorkspace(t, "one")
 	r.typeKeys("/graph\r")
 	v := r.panel(t)
 	on := func(target string) func() bool { return func() bool { return v.state.Target == target } }
@@ -480,7 +480,7 @@ func TestEmptyGraphTakesAMap(t *testing.T) {
 	if code, said := ask("GET", ""); code != 200 || said != "" {
 		t.Error("a graph with something in it calls itself empty:", said)
 	}
-	r.typeKeys("/workspace new two\r")
+	r.makeWorkspace(t, "two")
 	v.until("the next workspace starts empty", on("empty graph"))
 	r.typeKeys("/workspace one\r")
 	v.until("the first one remembers", on("acme.test"))

@@ -16,6 +16,8 @@ import (
 // Target is what osm keeps for one target. It is a workspace's own file, ~/.osm/workspaces/NAME/target.json; before
 // the first workspace is made, it is a part of config.json.
 type Target struct {
+	Kind     string                   `json:"kind,omitempty"`     // what it is for: tools.Bounty or tools.CTF; "" = made before osm asked
+	Platform string                   `json:"platform,omitempty"` // who manages the bug bounty program
 	Scope    string                   `json:"scope,omitempty"`
 	Map      string                   `json:"map,omitempty"`       // whose map came in through Import, before the scope named anything
 	Accounts map[string]tools.Account `json:"accounts,omitempty"`  // test accounts on the target (/accounts)
@@ -54,6 +56,14 @@ func Workspaces(path string) (names []string) {
 // Open is the workspace these settings are of, "" for none.
 func (c *Config) Open() string { return c.open }
 
+// Focus is what the open workspace is for; "" without one.
+func (c *Config) Focus() string {
+	if c.open == "" || c.Kind == tools.CTF {
+		return c.Kind
+	}
+	return tools.Bounty
+}
+
 // Take has c work on o's target from now on; the model and the rest stay c's.
 func (c *Config) Take(o *Config) { c.Target, c.open = o.Target, o.open }
 
@@ -69,7 +79,7 @@ func (c *Config) NotesFile(path string) string {
 // exist. The last one opened may be gone: then its scope is this machine only.
 func (c *Config) loadTarget(path, name string, named bool) error {
 	if !workspaceRE.MatchString(name) {
-		return fmt.Errorf("%q can't be a workspace's name: letters, digits, dots, - and _ only, at most 64", name)
+		return badName(name)
 	}
 	c.open, c.Target = name, Target{}
 	b, err := os.ReadFile(targetFile(path, name))
@@ -92,25 +102,37 @@ func (c *Config) loadTarget(path, name string, named bool) error {
 	return nil
 }
 
+// Free says why a new workspace can't have this name; nil: it can.
+func Free(path, name string) error {
+	if !workspaceRE.MatchString(name) {
+		return badName(name)
+	}
+	if _, err := os.Stat(targetFile(path, name)); err == nil {
+		return fmt.Errorf("there is a workspace %s already", name)
+	}
+	return nil
+}
+
+func badName(name string) error {
+	return fmt.Errorf("%q can't be a workspace's name: letters, digits, dots, - and _ only, at most 64", name)
+}
+
 // Create makes a workspace. The first one takes over the target that config.json had, and the notes; every later one
 // starts with this machine as its scope.
-func Create(path, name string) error {
+func Create(path, name, kind, platform string) error {
 	c, err := Load(path)
 	if err != nil {
 		return err
 	}
-	if !workspaceRE.MatchString(name) {
-		return c.loadTarget(path, name, true)
-	}
-	if _, err := os.Stat(targetFile(path, name)); err == nil {
-		return fmt.Errorf("there is a workspace %s already", name)
+	if err := Free(path, name); err != nil {
+		return err
 	}
 	old := c.NotesFile(path)
 	first := c.open == "" && len(Workspaces(path)) == 0
 	if !first {
 		c.Target = Target{Scope: defaultScope}
 	}
-	c.open = name
+	c.open, c.Kind, c.Platform = name, kind, platform
 	if err := c.Save(path); err != nil || !first {
 		return err
 	}

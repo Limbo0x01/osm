@@ -69,7 +69,7 @@ var commands = []term.Item{
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
 	{Label: "/scope", Detail: "[TARGETS | file PATH | import PROGRAM]  what the agent may touch (replaces the list; !HOST leaves one out)"},
-	{Label: "/workspace", Detail: "[NAME | new NAME | show | delete NAME]  each target's scope, rules, chats"},
+	{Label: "/workspace", Detail: "[NAME | new NAME | setup | show | delete NAME]  each target's scope, rules, chats"},
 	{Label: "/accounts", Detail: "[add NAME | from ID NAME | private NAME VALUE | renew NAME COMMAND | forget NAME]  your test accounts on the target, to prove access bugs; from: a login in your Caido history"},
 	{Label: "/mode", Detail: "[yolo|auto|ask|plan]  run every command, ask for those that may change something, ask for all, or only look"},
 	{Label: "/plan", Detail: "<task>  look only: the agent reads and plans, changes nothing until you say yes"},
@@ -302,7 +302,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Kit: func(book string) string { return kit(o.Home, book) }, Skills: filepath.Join(o.Home, ".osm", "skills"), Lessons: filepath.Join(o.Home, ".osm", "lessons"), Knowledge: filepath.Join(o.Home, ".osm", "knowledge"),
 			CVEDeck: tools.CVEDeck(o.Home), ExploitDB: filepath.Join(o.Home, ".osm", exploitDB),
 			ReconDir: reconDir(o.Home), ReconBase: os.Getenv("OSM_RECON_BASE"), Caido: openCaido(cfg, o.CfgPath)}}
-	c.extra.MCP, c.extra.HackerOne = tools.Servers(cfg.MCP)
+	c.extra.MCP, c.extra.HackerOne = servers(cfg)
 	c.useTarget()
 	c.extra.OnDone, c.extra.OnAbout = saveDone(o.CfgPath), saveAbout(o.CfgPath)
 	defer c.extra.Close() // the MCP servers osm started
@@ -800,7 +800,7 @@ func (c *chat) workspacePiece() []piece {
 	if c.cfg.Open() == "" {
 		return nil
 	}
-	return []piece{{term.Cyan, "workspace " + c.cfg.Open()}}
+	return []piece{{term.Cyan, "workspace " + c.cfg.Open() + " (" + about(c.cfg) + ")"}}
 }
 
 // modeBadge: the /mode, loud when commands run without asking.
@@ -893,7 +893,7 @@ func (c *chat) command(text string) bool {
 		c.mu.Unlock()
 		c.say(term.Plain, strings.Join(contextReport(c.msgs, schema, used, win), "\n"))
 	case "/skills": // human-written playbooks only; learned lessons have their own /lessons
-		sk := tools.Skills(c.extra.Skills)
+		sk := c.extra.Offered()
 		if len(sk) == 0 {
 			c.say(term.Dim, "no playbooks yet: put one in ~/.osm/skills/<name>/SKILL.md (first line: what it's for); agent/setup.sh installs the bundled ones")
 		}
@@ -1129,17 +1129,7 @@ func (c *chat) mcp(arg string) {
 		}
 	}
 	name := f[1]
-	c.extra.AddServer(name, s)
-	if err := config.Update(c.o.CfgPath, func(f *config.Config) {
-		if f.MCP == nil {
-			f.MCP = map[string]mcp.Server{}
-		}
-		f.MCP[name] = s
-	}); err != nil {
-		c.say(term.Red, err.Error())
-		return
-	}
-	c.say(term.Dim, "saved "+f[1]+": the agent loads its tools when a job needs them")
+	c.addServer(name, s)
 	if known {
 		c.say(term.Dim, pre.note)
 		if len(s.Hide) > 0 {
@@ -1272,7 +1262,11 @@ func (c *chat) help(name string) {
 	}
 	name = cmp.Or(aliases[name], name)
 	shown := false
-	for _, it := range commands {
+	list := commands // one that is asked for by name shows in any workspace
+	if name == "" {
+		list = commandsFor(c.cfg.Focus())
+	}
+	for _, it := range list {
 		if name == "" || it.Label == name {
 			also := ""
 			if a := alsoNamed(it.Label); a != nil {
@@ -1524,7 +1518,7 @@ func (c *chat) ask(question string, mask bool) (answer string, ok bool) {
 // instructions for the project. Not AGENTS.md or CLAUDE.md: OSM works inside target folders, where a file with
 // those common names is the target's text (prompt injection).
 func (c *chat) system() model.Msg {
-	content := identity + "\n" + guide(c.o.Home, c.cfg.Scope, c.modelName()) + rulesNote(c.cfg.Target)
+	content := identity + "\n" + guide(c.o.Home, c.cfg.Scope, c.modelName(), c.cfg.Focus()) + focusNote(c.cfg) + rulesNote(c.cfg.Target)
 	if c.workDir(filepath.Join(c.o.Home, ".osm", "runs", "x")) == c.o.Cwd {
 		if f, err := tools.OpenPlain(filepath.Join(c.o.Cwd, "OSM.md")); err == nil { // a link there could show the model any file of yours
 			b, _ := io.ReadAll(io.LimitReader(f, 4096))
@@ -1561,6 +1555,9 @@ func (c *chat) ctf(arg string) {
 		url, desc = f[0], strings.TrimSpace(strings.TrimPrefix(arg, f[0]))
 	}
 	c.endConversation()
+	if c.extra.Focus != "" { // in a bug bounty workspace too
+		c.extra.Focus = tools.CTF
+	}
 	if url == "" {
 		if c.workDir(filepath.Join(c.o.Home, ".osm", "runs", "x")) != c.o.Cwd {
 			c.say(term.Red, "cd into the challenge folder first (or give /ctf a URL)")
@@ -1588,6 +1585,7 @@ func (c *chat) endConversation() {
 	c.eng, c.msgs, c.net, c.verdicts, c.asked, c.run, c.from, c.hunting = nil, nil, false, nil, map[string]bool{}, "", "", false
 	if c.extra != nil {
 		c.extra.Recon = nil // it is saved: /recon TARGET goes on with it
+		c.extra.Focus = c.cfg.Focus()
 	}
 	c.side = sidePanel{}
 	c.scr.SetSide(c.sideLines())
@@ -1634,6 +1632,7 @@ func (c *chat) begin(task string) error {
 		Hooks: c.cfg.Hooks,
 		Cfg:   loop.Config{Attempts: 1, Log: c.render, Delegate: true, Live: c.startLive, Agents: tools.Agents(c.agentDir()), Inbox: c.takeAdded},
 	}
+	c.eng.Tools.PreloadFocus()
 	if _, err := c.checkpoint(); err != nil {
 		c.say(term.Dim, "no automatic checkpoint: "+err.Error())
 	}
@@ -2262,6 +2261,7 @@ func (c *chat) job(msg string) {
 			return
 		}
 	}
+	files := c.eng == nil && len(c.msgs) < 2 && c.extra.Focus == tools.CTF
 	if c.eng == nil {
 		if err := c.begin(msg); err != nil {
 			c.say(term.Red, err.Error())
@@ -2285,6 +2285,11 @@ func (c *chat) job(msg string) {
 	sent := msg
 	if how := e.Tools.Offer(context.Background(), msg); how != "" {
 		sent += "\n\n" + how
+	}
+	if files && e.Tools.Box.Dir == c.o.Cwd { // the challenge's files
+		if how := filesKit(c.o.Home, c.o.Cwd, c.net); how != "" {
+			sent += "\n\n" + how
+		}
 	}
 	if e.Tools.Recalled != "" {
 		c.say(term.Dim, "from memory: "+term.Clean(e.Tools.Recalled)+" (/recon shows the map)")
@@ -2316,7 +2321,7 @@ func (c *chat) job(msg string) {
 	e.State.Task = msg
 	before := len(e.State.Execs)
 	e.Tools.Resume() // the user read why osm stopped, and wrote again
-	flags := flagTalk.MatchString(msg) || slices.ContainsFunc(c.msgs, func(m model.Msg) bool {
+	flags := c.extra.Focus == tools.CTF || flagTalk.MatchString(msg) || slices.ContainsFunc(c.msgs, func(m model.Msg) bool {
 		return m.Role == "user" && flagTalk.MatchString(m.Content)
 	})
 	e.Cfg.NoFlagCheck = !flags

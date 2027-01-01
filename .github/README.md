@@ -81,7 +81,9 @@ finds llama.cpp, Ollama, LM Studio and vLLM on your machine by itself. [More on 
 **3. Hunt.**
 
 ```
-acme                                    osm asks for a name first: a workspace for this target
+Bug bounty                              osm asks first: bug bounty or CTF
+acme                                    a name: the workspace for this target
+HackerOne                               who manages the program; osm can read its public scope
 /scope app.acme.test                    what it may touch
 /mode auto                              ask me before anything that changes something
 find access-control bugs on https://app.acme.test
@@ -89,7 +91,7 @@ find access-control bugs on https://app.acme.test
 
 `/fast-hunt acme.test` is the quick version: live hosts, old addresses from the web archives, nuclei, and the proofs.
 
-**For CTFs**, `osm -ctf-tools` shows the usual programs by category (pwn, reverse, crypto, web, forensics, misc, malware, OSINT, AI/ML) and installs what you
+**For CTFs**, pick CTF instead: the agent goes for the flag, with [the playbooks and tools for it](../docs/hunting.md#bug-bounty-or-ctf). `osm -ctf-tools` shows the usual programs by category (pwn, reverse, crypto, web, forensics, misc, malware, OSINT, AI/ML) and installs what you
 don't have. The model gets a tested command for those that run in its sandbox. [Tools for CTFs](../docs/tools.md#tools-for-ctfs).
 
 Something wrong? `/doctor` checks the setup, and [Troubleshooting](../docs/troubleshooting.md#troubleshooting) has the fixes. `/update` installs the newest version.

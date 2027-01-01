@@ -17,6 +17,7 @@ import (
 // starts with none of their schemas: the model asks for a group with load, so the first job's prompt stays small.
 // nil (one-shot) offers only the trained tools.
 type Extra struct {
+	Focus     string                   // Bounty or CTF: what the workspace is for; "" = anything
 	Skills    string                   // folder of playbooks (human-written), <name>/SKILL.md
 	Kit       func(book string) string // commands for the programs that are here and go with a playbook
 	Lessons   string                   // folder of learned lessons (agent-written), same shape
@@ -152,7 +153,7 @@ func (t *Tools) loadSchema() string {
 	if t.Extra.HackerOne != nil {
 		parts = append(parts, h1+" ("+h1Blurb+")")
 	}
-	sk, ls := Skills(t.Extra.Skills), Skills(t.Extra.Lessons)
+	sk, ls := t.Extra.Offered(), Skills(t.Extra.Lessons)
 	lead := "Load more tools into this conversation."
 	if len(sk)+len(ls) > 0 {
 		lead = "Load more tools, a playbook or a learned lesson into this conversation."
@@ -171,7 +172,7 @@ func (t *Tools) loadSchema() string {
 	if len(t.Extra.MCP) > 0 {
 		mcpPart = ` MCP tools of your servers (` + strings.Join(servers, "; ") + `): "mcp" plus words, e.g. "mcp decompile", loads those whose name or description holds every word, or several by exact name; "mcp" alone lists them.`
 	}
-	desc, _ := json.Marshal(lead + " Tools: " + strings.Join(parts, ", ") + "." + mcpPart + playbookList(sk) + lessonList(ls))
+	desc, _ := json.Marshal(lead + " Tools: " + strings.Join(parts, ", ") + "." + mcpPart + playbookList(sk, t.Extra.starters()) + lessonList(ls))
 	return `{"type": "function", "function": {"name": "load", "description": ` + string(desc) +
 		`, "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}}`
 }
@@ -214,5 +215,5 @@ func (t *Tools) load(ctx context.Context, name string) Result {
 	if text, ok := t.playbook(name); ok {
 		return Result{Out: text, Input: name}
 	}
-	return Result{Out: fmt.Sprintf("nothing called %q. Can load: %s.%s%s", name, t.loadable(), playbookList(Skills(t.Extra.Skills)), lessonList(Skills(t.Extra.Lessons))), Input: name}
+	return Result{Out: fmt.Sprintf("nothing called %q. Can load: %s.%s%s", name, t.loadable(), playbookList(t.Extra.Offered(), t.Extra.starters()), lessonList(Skills(t.Extra.Lessons))), Input: name}
 }

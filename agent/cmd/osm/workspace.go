@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"os"
 	"osm/internal/config"
 	"osm/internal/term"
+	"osm/internal/tools"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,9 +21,12 @@ func (c *chat) workspace(arg string) {
 	case arg == "":
 		c.chooseWorkspace()
 	case verb == "new":
-		c.newWorkspace(name)
+		c.newWorkspace(name, "")
+	case arg == "setup":
+		c.setup()
 	case verb == "show" && name == "":
 		c.say(term.Bold, "workspace "+shownWorkspace(c.cfg))
+		c.say(term.Plain, "  for: "+cmp.Or(about(c.cfg), "anything"))
 		c.say(term.Plain, "  scope: "+c.cfg.Scope)
 		c.rules("")
 		c.accounts("")
@@ -33,7 +38,7 @@ func (c *chat) workspace(arg string) {
 			c.say(term.Red, err.Error())
 		}
 	default:
-		c.say(term.Red, "usage: /workspace [NAME | new NAME | show | delete NAME]")
+		c.say(term.Red, "usage: /workspace [NAME | new NAME | setup | show | delete NAME]")
 	}
 }
 
@@ -47,28 +52,46 @@ func shownWorkspace(cfg *config.Config) string {
 	return cfg.Open()
 }
 
-// chooseWorkspace asks which workspace to open; with none yet, for the name of the first. false: the user left.
+// chooseWorkspace asks what to work on, then which of its workspaces to open. false: the user left.
 func (c *chat) chooseWorkspace() bool {
 	for {
-		names := config.Workspaces(c.o.CfgPath)
-		if len(names) == 0 {
-			return c.newWorkspace("")
+		focus, ok := c.chooseFocus()
+		if !ok {
+			return false
 		}
+		if c.chooseIn(focus) {
+			return true
+		}
+	}
+}
+
+// chooseIn asks which workspace of a kind to open; with none yet, for the name of its first. false: the user went back.
+func (c *chat) chooseIn(focus string) bool {
+	for {
 		var items []term.Item
-		for _, n := range names {
+		for _, n := range config.Workspaces(c.o.CfgPath) {
 			it := term.Item{Label: n, Value: n, Detail: "can't be read", Now: n == c.cfg.Open()}
 			if cfg, err := config.LoadIn(c.o.CfgPath, n); err == nil {
+				if cfg.Focus() != focus {
+					continue
+				}
 				it.Detail = "scope " + term.Cut(cfg.Scope, 60)
+				if cfg.Platform != "" {
+					it.Detail = cfg.Platform + " · " + it.Detail
+				}
 			}
 			items = append(items, it)
 		}
+		if len(items) == 0 {
+			return c.newWorkspace("", focus)
+		}
 		items = append(items, term.Item{Label: "+ new workspace"})
-		pick := c.pick(&term.List{Title: "Workspace", Note: "one for each target: its scope, rules, test accounts, notes and chats", Items: items})
+		pick := c.pick(&term.List{Title: "Workspace (" + focusName(focus) + ")", Note: "one for each target: its scope, rules, test accounts, notes and chats", Items: items})
 		if pick == nil {
 			return false
 		}
 		if pick.Value == "" {
-			if c.newWorkspace("") {
+			if c.newWorkspace("", focus) {
 				return true
 			}
 			continue
@@ -81,10 +104,19 @@ func (c *chat) chooseWorkspace() bool {
 	}
 }
 
-// newWorkspace makes a workspace and opens it; without a name it asks for one. false: none was made.
-func (c *chat) newWorkspace(name string) bool {
+// newWorkspace makes a workspace and opens it; it asks for what isn't given. false: none was made.
+func (c *chat) newWorkspace(name, focus string) bool {
+	if focus == "" {
+		var ok bool
+		if focus, ok = c.chooseFocus(); !ok {
+			return false
+		}
+	}
 	first := len(config.Workspaces(c.o.CfgPath)) == 0
 	question := "name of the new workspace, e.g. acme: "
+	if focus == tools.CTF {
+		question = "name of the event, e.g. picoctf: "
+	}
 	if first && name == "" {
 		c.say(term.Plain, "A workspace keeps what belongs to one target: scope, rules, test accounts, notes and chats.")
 		if d := config.Default(); c.cfg.Scope != d.Scope || len(c.cfg.Accounts)+len(c.cfg.Headers) > 0 {
@@ -102,7 +134,19 @@ func (c *chat) newWorkspace(name string) bool {
 				name = "default"
 			}
 		}
-		err := config.Create(c.o.CfgPath, name)
+		err, platform := config.Free(c.o.CfgPath, name), ""
+		if err == nil && focus == tools.Bounty {
+			var ok bool
+			if platform, ok = c.choosePlatform(); !ok {
+				if asked {
+					continue
+				}
+				return false
+			}
+		}
+		if err == nil {
+			err = config.Create(c.o.CfgPath, name, focus, platform)
+		}
 		if err == nil {
 			if first { // the chats so far were about what is in it
 				runs, _ := filepath.Glob(filepath.Join(c.o.Home, ".osm", "runs", "*"))
@@ -115,9 +159,7 @@ func (c *chat) newWorkspace(name string) bool {
 			err = c.openWorkspace(name)
 		}
 		if err == nil {
-			if c.cfg.Scope == config.Default().Scope {
-				c.say(term.Dim, "It may touch only this machine so far: /scope *.acme.com acme.com says what else")
-			}
+			c.getReady()
 			return true
 		}
 		c.say(term.Red, err.Error())
@@ -139,10 +181,12 @@ func (c *chat) openWorkspace(name string) error {
 	c.closeGraph()
 	c.fresh()
 	c.cfg.Take(cfg)
+	c.cfg.MCP = cfg.MCP
+	c.extra.MCP, c.extra.HackerOne = servers(c.cfg)
 	c.news, c.btws = "", nil
 	c.useTarget()
 	c.shareScope()
-	c.say(term.Green, "workspace "+name)
+	c.say(term.Green, "workspace "+name+" ("+about(c.cfg)+")")
 	c.say(term.Dim, "scope: "+c.cfg.Scope)
 	c.show("")
 	return nil
@@ -175,7 +219,8 @@ func (c *chat) deleteWorkspace(name string) {
 func (c *chat) useTarget() {
 	e, t := c.extra, c.cfg.Target
 	e.Accounts, e.Headers, e.Rate, e.Callback, e.OneBug, e.Guess, e.Done = t.Accounts, t.Headers, t.Rate, t.Callback, t.OneBug, t.Guess, maps.Clone(t.Done)
-	e.Memory = c.cfg.NotesFile(c.o.CfgPath)
+	e.Memory, e.Focus = c.cfg.NotesFile(c.o.CfgPath), c.cfg.Focus()
+	c.cmds.Items = commandsFor(e.Focus)
 }
 
 // markRun and runWorkspace: which workspace a run belongs to, "" = none.
