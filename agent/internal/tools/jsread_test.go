@@ -204,3 +204,22 @@ func TestAStuckScriptIsAskedForAgain(t *testing.T) {
 		t.Errorf("kept %d, lost %d", len(c.b), c.lost)
 	}
 }
+
+func TestSinkURLs(t *testing.T) {
+	page, _ := url.Parse("https://app.acme.test/search?ref=1&msg=old#top")
+	sinks := []js.Find{
+		{Kind: "sink", Param: "msg", Try: "<img src=x onerror={{osm}}>"},
+		{Kind: "sink", Param: "msg", Try: "<img src=x onerror={{osm}}>"}, // the same lead twice
+		{Kind: "sink", Hash: true, Try: "<svg onload={{osm}}>"},
+		{Kind: "sink", Param: "next", Try: "javascript:{{osm}}"},
+		{Kind: "sink", Text: "document.referrer is put into the page as HTML"},
+	}
+	want := []string{
+		"https://app.acme.test/search?msg=%3Cimg+src%3Dx+onerror%3D{{osm}}%3E&ref=1",
+		"https://app.acme.test/search?ref=1&msg=old#%3Csvg%20onload=%7B%7Bosm%7D%7D%3E",
+		"https://app.acme.test/search?msg=old&next=javascript%3A{{osm}}&ref=1",
+	}
+	if got := sinkURLs(page, sinks); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("%q, want %q", got, want)
+	}
+}

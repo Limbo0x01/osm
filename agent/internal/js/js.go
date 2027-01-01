@@ -21,7 +21,11 @@ type Find struct {
 	At   string // file:line, of the code as Lines gives it
 	Code string // the code around it
 	For  string // call: the role that the code around it checks, as in isAdmin && <Refunds/>
-	pos  int
+	// sink: where a ready prove_xss value goes, and the shape that fits the sink; "" = no ready address
+	Param string // the address parameter it reads
+	Hash  bool   // it reads the part after # instead
+	Try   string // a payload shape holding {{osm}}
+	pos   int
 }
 
 type def struct {
@@ -57,9 +61,9 @@ func Read(file, code string) []Find {
 	return r.finds
 }
 
-func (r *reader) add(kind string, pos int, text string) {
+func (r *reader) add(kind string, pos int, text string) int {
 	if text == "" || r.seen[kind+text] {
-		return
+		return -1
 	}
 	r.seen[kind+text] = true
 	n := sort.SearchInts(r.lines, pos+1) // the line's number, from 1
@@ -72,6 +76,22 @@ func (r *reader) add(kind string, pos int, text string) {
 		from, to = max(from, pos-100), min(to, pos+200)
 	}
 	r.finds = append(r.finds, Find{Kind: kind, Text: text, At: at, Code: strings.TrimSpace(strings.ToValidUTF8(r.code[from:to], "")), pos: pos})
+	return len(r.finds) - 1
+}
+
+var paramNameRE = regexp.MustCompile(`the address parameter "([^"]+)"`)
+
+// sink names a lead, and where the value comes from the address, what to try there with prove_xss.
+func (r *reader) sink(pos int, from, what, shape string) {
+	i := r.add("sink", pos, from+" "+what)
+	if i < 0 || shape == "" {
+		return
+	}
+	if m := paramNameRE.FindStringSubmatch(from); m != nil {
+		r.finds[i].Param, r.finds[i].Try = m[1], shape
+	} else if strings.Contains(from, "after #") {
+		r.finds[i].Hash, r.finds[i].Try = true, shape
+	}
 }
 
 // ---- brackets and strings
@@ -729,20 +749,24 @@ var (
 )
 
 func (r *reader) sinks() {
-	put := func(pos, at int, x, what string) {
+	put := func(pos, at int, x, what, shape string) {
 		if from := r.chosen(x, at); from != "" {
-			r.add("sink", pos, from+" "+what)
+			r.sink(pos, from, what, shape)
 		}
 	}
 	for _, m := range htmlSet.FindAllStringIndex(r.code, -1) {
-		put(m[0]+strings.IndexAny(r.code[m[0]:m[1]], "_ios"), m[1]-1, r.code[m[1]-1:end(r.code, m[1]-1, true)], "is put into the page as HTML")
+		put(m[0]+strings.IndexAny(r.code[m[0]:m[1]], "_ios"), m[1]-1, r.code[m[1]-1:end(r.code, m[1]-1, true)], "is put into the page as HTML", "<img src=x onerror={{osm}}>")
 	}
 	for _, m := range htmlCall.FindAllStringIndex(r.code, -1) {
-		put(m[0], m[1], strings.Join(args(r.code, m[1]-1), "+"), "is put into the page as HTML")
+		shape := "<img src=x onerror={{osm}}>"
+		if strings.Contains(r.code[m[0]:m[1]], "document.write") {
+			shape = "</script><svg onload={{osm}}>"
+		}
+		put(m[0], m[1], strings.Join(args(r.code, m[1]-1), "+"), "is put into the page as HTML", shape)
 	}
 	for _, m := range codeCall.FindAllStringSubmatchIndex(r.code, -1) {
 		if a := args(r.code, m[1]-1); len(a) > 0 {
-			put(m[2], m[1], a[0], "runs as code")
+			put(m[2], m[1], a[0], "runs as code", "{{osm}}")
 		}
 	}
 	for _, m := range goSet.FindAllStringIndex(r.code, -1) {
@@ -781,5 +805,11 @@ func (r *reader) goes(pos, at int, x string) {
 			text += ": //another.site passes"
 		}
 	}
-	r.add("sink", pos, text)
+	if i := r.add("sink", pos, text); i >= 0 {
+		if m := paramNameRE.FindStringSubmatch(from); m != nil {
+			r.finds[i].Param, r.finds[i].Try = m[1], "javascript:{{osm}}"
+		} else if strings.Contains(from, "after #") {
+			r.finds[i].Hash, r.finds[i].Try = true, "javascript:{{osm}}"
+		}
+	}
 }
