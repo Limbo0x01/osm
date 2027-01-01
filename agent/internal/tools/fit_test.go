@@ -26,6 +26,13 @@ func TestTaskFindsItsPlaybook(t *testing.T) {
 		"look for race conditions in the checkout":                               "race-condition",
 		"test the password reset flow":                                           "account-takeover",
 		"find subdomains of example.com":                                         "recon-names",
+		"test the 2FA on the login":                                              "mfa-bypass",
+		"does logout end the session":                                            "session-management",
+		"check for subdomain takeover":                                           "subdomain-takeover",
+		"try host header injection":                                              "host-header",
+		"test this Next.js app":                                                  "nextjs",
+		"pentest the Spring Boot api":                                            "spring-boot",
+		"look at their CI/CD":                                                    "ci-cd",
 		"hi":                                                                     "", "write simple python code": "", "test ssrf.example.com": "", "push the new update to github": "",
 		"make a todo app in go": "", "review this code for bugs": "", "write a bug report": "", "can I see a php file": "",
 	} {
@@ -65,6 +72,8 @@ func TestSignNamesThePlaybook(t *testing.T) {
 		`{"error":"SQLITE_ERROR: near \"x\": syntax error"}`: `"sql-injection"`,
 		`<a href="/view?file=a.pdf">`:                        `"directory-traversal"`,
 		`{"data":{"__typename":"Query"}}`:                    `"graphql"`,
+		`<h1>Whitelabel Error Page</h1>`:                     `"spring-boot"`,
+		"HTTP/1.1 403\nX-Jenkins: 2.440":                     `"ci-cd"`,
 		`<h1>Welcome</h1>`:                                   "",
 	} {
 		got := tl.Sign(Result{Out: out, Ran: true})

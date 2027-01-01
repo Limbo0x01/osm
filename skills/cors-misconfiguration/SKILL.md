@@ -17,6 +17,7 @@ curl -s -I https://target/api/me -H "Origin: https://evil.com" | grep -i access-
 - `ACAO: https://evil.com` + `ACAC: true` -> reflected origin, exploitable.
 - `ACAO: null` + `ACAC: true` -> exploit from a sandboxed iframe.
 - False positives: `ACAO: *` is NOT sent with credentials by the browser (no cookie theft) — only matters for unauth-but-internal data. A reflected origin without `ACAC: true` leaks only public, non-credentialed responses.
+- Does the cookie travel? A session cookie with `SameSite=Lax` (the default in Chrome) or `Strict` isn't sent by a `fetch` from another site: then only a same-site origin (a subdomain with XSS or a takeover) works. It needs `SameSite=None; Secure`. A token in an `Authorization` header is never sent by itself.
 
 ## Payloads
 Reflected-origin exfil (host on evil.com):

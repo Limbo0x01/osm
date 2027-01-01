@@ -3,91 +3,50 @@ name: oauth
 description: "OAuth/OIDC security testing. Use when a target uses OAuth flows (redirect abuse, token theft, misconfig)."
 metadata:
   user-invocable: "true"
+  credit: "Start here: written for osm, with ideas from Claude-BugHunter by Sachin Sharma (CC BY 4.0), see LICENSES"
 ---
 
 # OAuth Security Testing
 
-## Shortcut
+## Start here
 
-- Check for improper redirect validation (open redirects)
-- Test state parameter manipulation/absence
-- Manipulate OAuth flows to bypass authentication
-- Try URL path traversal in redirect_uri
-- Hunt for client secret leakage in source code/repos
-- Look for improper scope validation
+Use when a login or "connect account" goes through another server: /authorize, redirect_uri, client_id,
+code=, id_token, /.well-known/openid-configuration.
 
-## Mechanisms
+Setup
+- Two accounts of yours, A (attacker) and B (victim), in separate sessions. Walk the flow once and note
+  client_id, redirect_uri, state, nonce, response_type, code_challenge and every redirect.
+- Read /.well-known/openid-configuration and /.well-known/oauth-authorization-server.
 
-- **OAuth 2.0** authorizes limited access to resources via tokens; pair with **OIDC** for identity.
-- **Core Flows**:
-  - Authorization Code (with PKCE for public clients)
-  - Client Credentials (service-to-service)
-  - Avoid Implicit and ROPC where possible
-- **Key Components**:
-  - Resource Owner (user)
-  - Client (third-party app)
-  - Authorization Server (issues tokens)
-  - Resource Server (hosts protected resources)
-  - Tokens (access and refresh)
-- **Hardening Extensions**:
-  - PAR (Pushed Authorization Requests), JAR (Request Objects), JARM (JWT-secured responses)
-  - Sender‑constrained tokens (DPoP, mTLS)
-  - `private_key_jwt` or mTLS client authentication for confidential clients
+Test, the best first
+1. redirect_uri: change one thing at a time and see where the code is sent. CB is the registered one:
+   https://evil.com            https://legit.com.evil.com      https://legit.com@evil.com
+   CB/../other/page            CB?x=y  CB#x  CB/extra          https://any.legit.com/
+   redirect_uri=CB&redirect_uri=https://evil.com               http:// for https://, another port
+   Only paths of the same site allowed? Find an open redirect, or a page there that leaks its URL
+   (Referer, postMessage), and send the code to it.
+2. state: drop it, change it, use A's in B's session. If B's browser accepts A's code, B's account gets
+   linked to A's login (login CSRF). PKCE or a checked nonce can still stop that: try it to the end.
+3. The code: use it twice; with another client_id; with another redirect_uri at /token; without
+   code_verifier although a code_challenge was sent.
+4. Who you are: does the app believe an email or id that the browser posts next to the token? Change it
+   to B's. Does it link accounts by an email that the provider never verified?
+5. Token for another app: is an access or id_token made for client X accepted by client Y (aud, azp, iss
+   unchecked)? Is an id_token accepted as an access token?
+6. Scope: ask for more at /authorize, and again at /token and on refresh.
+7. registration_endpoint open? Register a client with your own redirect_uri; its logo_uri, jwks_uri and
+   request_uri may be fetched by the server (ssrf).
+8. client_secret in JavaScript or a mobile app; response_type=token or response_mode changed to move the
+   code into the URL's fragment.
+The id_token is a JWT: playbook jwt.
 
-### OAuth/OIDC Considerations
+Proof
+- You end up in B's account, or hold B's code or token, and show something only B sees. Both accounts yours.
 
-- **PKCE everywhere**: Even with confidential clients/native apps; `code_verifier` must be required and validated.
-- **Nonce/state binding**: For OIDC, ensure `nonce` is present and matched; `state` should be unguessable and tied to session.
-- **`redirect_uri` exact match**: Enforce exact string match against pre-registered allowlist; no wildcards/path traversal.
-- **`aud`/`azp`/`iss` enforcement**: Validate tokens strictly, including clock skew and JWKS `kid` rotation behavior.
-- **Front-channel logout/login CSRF**: Validate logout CSRF; defend forced login to attacker accounts.
-- **ID Token vs Access Token**: APIs must not accept ID tokens; check `token_type` and audience.
-- **Device Code & CIBA**: Validate polling rate limits, code expiry, and binding of device/user codes.
-- **Refresh Token Rotation**: Enforce reuse detection and global invalidation chains.
-- **PAR/JAR/JARM**: Use to pin exact redirect_uri and inputs and to protect front-channel parameters.
-
-### OAuth 2.1 Updates
-
-- **Implicit Flow Deprecated**: Authorization servers should not support `response_type=token`
-- **Password Grant Deprecated**: ROPC (Resource Owner Password Credentials) considered insecure
-- **PKCE Mandatory**: Required for all OAuth clients including confidential clients
-- **Exact Redirect URI Matching**: No more substring or prefix matching allowed
-- **Refresh Token Sender Constraint**: Refresh tokens should be sender-constrained via DPoP or mTLS
-
-### Financial-grade API (FAPI) Security
-
-#### FAPI 1.0 Advanced Profile
-
-- **Signed Request Objects (JAR)**: Authorization requests as signed JWTs
-- **Hybrid Flow**: Uses `response_type=code id_token` for additional security
-- **MTLS Client Authentication**: Certificate-bound tokens
-- **JARM**: JWT-secured authorization response mode
-- **Request Object Encryption**: Sensitive parameters encrypted
-
-#### FAPI 2.0 Security Profile
-
-- **Pushed Authorization Requests (PAR)**: POST request parameters to dedicated endpoint
-- **DPoP (Demonstrating Proof-of-Possession)**: Token bound to client's key pair
-- **Client Authentication**: `private_key_jwt` or MTLS required
-- **Grant Management**: Rich authorization requests and grant management API
-
-```mermaid
-graph TD
-    User[Resource Owner] -->|Initiates flow| Client
-    Client -->|Authorization Request| AuthServer[Authorization Server]
-    AuthServer -->|Authentication| User
-    User -->|Approves access| AuthServer
-    AuthServer -->|Authorization Code| Client
-    Client -->|Code + Client Secret| AuthServer
-    AuthServer -->|Access Token| Client
-    Client -->|Access Token| ResourceServer[Resource Server]
-    ResourceServer -->|Protected Resource| Client
-
-    style User fill:#b7b,stroke:#333,color:#333
-    style Client fill:#aae,stroke:#333,color:#333
-    style AuthServer fill:#9f9,stroke:#333,color:#333
-    style ResourceServer fill:#e9a,stroke:#333,color:#333
-```
+Do not report
+- A missing state, nonce or PKCE alone, without the attack that it allows.
+- A redirect_uri that is echoed, but where no code or token arrives.
+- client_id being visible: it is public. So is the secret of a mobile app that uses PKCE.
 
 ## Hunt
 
@@ -341,3 +300,76 @@ sequenceDiagram
 - Pin trusted issuers in client configuration
 - Conduct regular OAuth security audits
 - Keep libraries and dependencies updated
+
+## Background
+
+- **OAuth 2.0** authorizes limited access to resources via tokens; pair with **OIDC** for identity.
+- **Core Flows**:
+  - Authorization Code (with PKCE for public clients)
+  - Client Credentials (service-to-service)
+  - Avoid Implicit and ROPC where possible
+- **Key Components**:
+  - Resource Owner (user)
+  - Client (third-party app)
+  - Authorization Server (issues tokens)
+  - Resource Server (hosts protected resources)
+  - Tokens (access and refresh)
+- **Hardening Extensions**:
+  - PAR (Pushed Authorization Requests), JAR (Request Objects), JARM (JWT-secured responses)
+  - Sender‑constrained tokens (DPoP, mTLS)
+  - `private_key_jwt` or mTLS client authentication for confidential clients
+
+### OAuth/OIDC Considerations
+
+- **PKCE everywhere**: Even with confidential clients/native apps; `code_verifier` must be required and validated.
+- **Nonce/state binding**: For OIDC, ensure `nonce` is present and matched; `state` should be unguessable and tied to session.
+- **`redirect_uri` exact match**: Enforce exact string match against pre-registered allowlist; no wildcards/path traversal.
+- **`aud`/`azp`/`iss` enforcement**: Validate tokens strictly, including clock skew and JWKS `kid` rotation behavior.
+- **Front-channel logout/login CSRF**: Validate logout CSRF; defend forced login to attacker accounts.
+- **ID Token vs Access Token**: APIs must not accept ID tokens; check `token_type` and audience.
+- **Device Code & CIBA**: Validate polling rate limits, code expiry, and binding of device/user codes.
+- **Refresh Token Rotation**: Enforce reuse detection and global invalidation chains.
+- **PAR/JAR/JARM**: Use to pin exact redirect_uri and inputs and to protect front-channel parameters.
+
+### OAuth 2.1 Updates
+
+- **Implicit Flow Deprecated**: Authorization servers should not support `response_type=token`
+- **Password Grant Deprecated**: ROPC (Resource Owner Password Credentials) considered insecure
+- **PKCE Mandatory**: Required for all OAuth clients including confidential clients
+- **Exact Redirect URI Matching**: No more substring or prefix matching allowed
+- **Refresh Token Sender Constraint**: Refresh tokens should be sender-constrained via DPoP or mTLS
+
+### Financial-grade API (FAPI) Security
+
+#### FAPI 1.0 Advanced Profile
+
+- **Signed Request Objects (JAR)**: Authorization requests as signed JWTs
+- **Hybrid Flow**: Uses `response_type=code id_token` for additional security
+- **MTLS Client Authentication**: Certificate-bound tokens
+- **JARM**: JWT-secured authorization response mode
+- **Request Object Encryption**: Sensitive parameters encrypted
+
+#### FAPI 2.0 Security Profile
+
+- **Pushed Authorization Requests (PAR)**: POST request parameters to dedicated endpoint
+- **DPoP (Demonstrating Proof-of-Possession)**: Token bound to client's key pair
+- **Client Authentication**: `private_key_jwt` or MTLS required
+- **Grant Management**: Rich authorization requests and grant management API
+
+```mermaid
+graph TD
+    User[Resource Owner] -->|Initiates flow| Client
+    Client -->|Authorization Request| AuthServer[Authorization Server]
+    AuthServer -->|Authentication| User
+    User -->|Approves access| AuthServer
+    AuthServer -->|Authorization Code| Client
+    Client -->|Code + Client Secret| AuthServer
+    AuthServer -->|Access Token| Client
+    Client -->|Access Token| ResourceServer[Resource Server]
+    ResourceServer -->|Protected Resource| Client
+
+    style User fill:#b7b,stroke:#333,color:#333
+    style Client fill:#aae,stroke:#333,color:#333
+    style AuthServer fill:#9f9,stroke:#333,color:#333
+    style ResourceServer fill:#e9a,stroke:#333,color:#333
+```

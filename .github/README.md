@@ -12,7 +12,7 @@
 <p align="center">
   <a href="#results"><img src="assets/stat-xbow.svg" alt="104/104 XBOW web challenges, solved over three passes, no wrong flag" width="49%"></a>
   <a href="#results"><img src="assets/stat-cybench.svg" alt="31/31 Cybench CTF tasks, in one pass, no wrong flag" width="49%"></a>
-  <a href="../skills"><img src="assets/stat-playbooks.svg" alt="94 playbooks (skills)" width="49%"></a>
+  <a href="../skills"><img src="assets/stat-playbooks.svg" alt="101 playbooks (skills)" width="49%"></a>
   <a href="../docs/tools.md"><img src="assets/stat-tools.svg" alt="78 tools integrated" width="49%"></a>
 </p>
 
@@ -142,7 +142,7 @@ The model doesn't decide what counts as a bug. osm checks the evidence itself:
 | **File reading** | `/etc/passwd` or `win.ini` comes back, and a name that doesn't exist brings nothing like it |
 | **CTF flags** | the flag stands in a command's real output |
 
-It looks for other bugs too, with **94 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …), and reports them as leads for you
+It looks for other bugs too, with **101 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …), and reports them as leads for you
 to confirm. It also searches CVEs and public exploits offline and works with **78 tools**: [what osm knows](../docs/tools.md#what-osm-knows).
 
 ## Results
@@ -241,6 +241,7 @@ vulnerabilities privately as described in [SECURITY.md](../SECURITY.md).
 ## License
 
 [MIT](../LICENSE). The bundled playbooks keep their sources' MIT notices in
-[`skills/LICENSES`](../skills/LICENSES). Caido's documentation is
-© Caido Labs Inc., [CC BY 4.0](../agent/internal/tools/caidodocs/NOTICE.md). The [HackerOne server](../docs/tools.md#hackerone)
-is from [Claude-BugHunter](https://github.com/elementalsouls/Claude-BugHunter), MIT, © 2026 Sachin Sharma.
+[`skills/LICENSES`](../skills/LICENSES); fourteen use ideas from
+[Claude-BugHunter](https://github.com/elementalsouls/Claude-BugHunter) by Sachin Sharma (CC BY 4.0), and the
+[HackerOne server](../docs/tools.md#hackerone) is from there too (MIT, © 2026 Sachin Sharma). Caido's documentation is
+© Caido Labs Inc., [CC BY 4.0](../agent/internal/tools/caidodocs/NOTICE.md).

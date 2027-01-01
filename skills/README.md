@@ -1,12 +1,12 @@
 # Playbooks
 
-The playbooks osm ships with. `setup.sh` copies each folder to `~/.osm/skills/` and never overwrites one you
-already have, so your edits survive updates. The agent sees their names. When a bug or challenge fits one, it
+The playbooks osm ships with. `setup.sh` copies each folder to `~/.osm/skills/` and updates the files that
+nobody edited since; yours and the ones you changed stay as they are. The agent sees their names. When a bug or challenge fits one, it
 loads that playbook: the first 4000 characters, plus where to read the rest and any extra files in its folder.
 
 | Kind | Playbooks |
 |---|---|
-| Web and API bugs | account-takeover, api-key-leaks, brute-force-rate-limit, business-logic-errors, clickjacking, client-side-path-traversal, command-injection, cors-misconfiguration, crlf-injection, cross-site-request-forgery, css-injection, csv-injection, directory-traversal, dns-rebinding, dom-clobbering, external-variable-modification, file-inclusion, file-upload, google-web-toolkit, graphql, headless-browser, hidden-parameters, idor, insecure-deserialization, insecure-management-interface, insecure-randomness, insecure-source-code-management, java-rmi, jwt, latex-injection, ldap-injection, mass-assignment, nosql-injection, oauth, open-redirect, orm-leak, parameter-pollution, prototype-pollution, race-condition, rce, regular-expression, request-smuggling, reverse-proxy-misconfigurations, saml-injection, server-side-include-injection, sql-injection, ssrf, ssti, tabnabbing, type-juggling, virtual-hosts, web-cache-deception, web-sockets, xpath-injection, xs-leak, xslt-injection, xss, xxe, zip-slip |
+| Web and API bugs | account-takeover, api-key-leaks, brute-force-rate-limit, business-logic-errors, clickjacking, ci-cd, client-side-path-traversal, command-injection, cors-misconfiguration, crlf-injection, cross-site-request-forgery, css-injection, csv-injection, directory-traversal, dns-rebinding, dom-clobbering, external-variable-modification, file-inclusion, file-upload, google-web-toolkit, graphql, headless-browser, hidden-parameters, host-header, idor, insecure-deserialization, insecure-management-interface, insecure-randomness, insecure-source-code-management, java-rmi, jwt, latex-injection, ldap-injection, mass-assignment, mfa-bypass, nextjs, nosql-injection, oauth, open-redirect, orm-leak, parameter-pollution, prototype-pollution, race-condition, rce, regular-expression, request-smuggling, reverse-proxy-misconfigurations, saml-injection, server-side-include-injection, session-management, spring-boot, sql-injection, ssrf, ssti, subdomain-takeover, tabnabbing, type-juggling, virtual-hosts, web-cache-deception, web-sockets, xpath-injection, xs-leak, xslt-injection, xss, xxe, zip-slip |
 | Method | bug-identification, fast-checking, encoding-transformations, waf-bypass, fuzzing, cve-exploits, dependency-confusion, denial-of-service |
 | AI targets | ai-pentest, prompt-injection |
 | Reverse engineering | rea (needs the REA MCP server: `/mcp add rea`) |
