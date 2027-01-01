@@ -31,6 +31,7 @@ var alias = map[string]string{"sqli": "sql-injection", "sqlmap": "sql-injection"
 	"csti": "ssti", "chain": "exploit-chaining", "chaining": "exploit-chaining", "waf": "waf-bypass", "cve": "cve-exploits", "bopla": "mass-assignment", "vhost": "virtual-hosts", "vhosts": "virtual-hosts", "pcap": "ctf-forensics", "smuggling": "request-smuggling",
 	"mfa": "mfa-bypass", "2fa": "mfa-bypass", "otp": "mfa-bypass", "totp": "mfa-bypass", "logout": "session-management", "fixation": "session-management",
 	"spring": "spring-boot", "springboot": "spring-boot", "actuator": "spring-boot", "jenkins": "ci-cd", "cicd": "ci-cd",
+	"ipa": "ios", "iphone": "ios", "solidity": "smart-contracts", "defi": "smart-contracts", "honeypot": "token-contracts", "pii": "personal-data",
 	"bfla": "admin-functions", "k8s": "kubernetes", "kubectl": "kubernetes", "kubelet": "kubernetes", "kubeconfig": "kubernetes", "apk": "android",
 	"aws": "cloud-misconfiguration", "azure": "cloud-misconfiguration", "gcp": "cloud-misconfiguration", "s3": "cloud-misconfiguration", "iam": "cloud-misconfiguration", "cognito": "cloud-misconfiguration", "firebase": "cloud-misconfiguration",
 	"forgot": "password-reset", "reset": "password-reset"}

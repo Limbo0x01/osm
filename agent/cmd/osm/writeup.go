@@ -65,7 +65,12 @@ func (c *chat) writeup(file string) {
 		return
 	}
 	cl.Stream = nil // the report goes to a file; the spinner shows progress
-	msgs := []model.Msg{{Role: "user", Content: writeupPrompt(c.eng.State, !c.eng.Cfg.NoFlagCheck)}}
+	ctf := !c.eng.Cfg.NoFlagCheck
+	prompt := writeupPrompt(c.eng.State, ctf)
+	if how, err := os.ReadFile(filepath.Join(c.extra.Skills, "report-writing", "SKILL.md")); err == nil && !ctf { // the user may have changed it
+		prompt = "How to write a report:\n" + string(how) + "\n\n" + prompt
+	}
+	msgs := []model.Msg{{Role: "user", Content: prompt}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan struct{})

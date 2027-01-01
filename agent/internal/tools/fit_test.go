@@ -35,6 +35,16 @@ func TestTaskFindsItsPlaybook(t *testing.T) {
 		"test this Next.js app":                                                  "nextjs",
 		"pentest the Spring Boot api":                                            "spring-boot",
 		"test the MCP server at https://x.test/mcp":                              "mcp-servers",
+		"write the report for HackerOne":                                         "report-writing",
+		"is this finding worth reporting or a false positive":                    "finding-check",
+		"plan the hunt on a new target":                                          "hunt-plan",
+		"the api wants a signed request with an hmac":                            "signed-requests",
+		"read the javascript files for endpoints":                                "javascript-files",
+		"does the api leak personal data":                                        "personal-data",
+		"test the AI agent in their app":                                         "ai-agents",
+		"test their iOS app":                                                     "ios",
+		"audit this smart contract":                                              "smart-contracts",
+		"is this token a honeypot":                                               "token-contracts",
 		"check for BFLA in the api":                                              "admin-functions",
 		"can an ordinary user reach admin functions":                             "admin-functions",
 		"what can this k8s token do":                                             "kubernetes",
@@ -44,7 +54,7 @@ func TestTaskFindsItsPlaybook(t *testing.T) {
 		"test their android app":                                                 "android",
 		"look at their CI/CD":                                                    "ci-cd",
 		"hi":                                                                     "", "write simple python code": "", "test ssrf.example.com": "", "push the new update to github": "",
-		"make a todo app in go": "", "review this code for bugs": "", "write a bug report": "", "can I see a php file": "",
+		"make a todo app in go": "", "review this code for bugs": "", "write a bug report": "report-writing", "can I see a php file": "",
 	} {
 		got := ""
 		if fit, _ := x.fitting(q); len(fit) > 0 {
