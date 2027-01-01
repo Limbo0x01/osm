@@ -82,7 +82,7 @@ func TestTaskFindsItsPlaybook(t *testing.T) {
 		"test this SharePoint server":                                            "dotnet-web",
 		"test this Laravel site":                                                 "php-frameworks",
 		"check this FastAPI app":                                                 "python-web",
-		"there is a citrix gateway in scope, is it vulnerable":                   "vpn-appliances", "test our vCenter": "vmware", "pentest the SAP system": "sap", "check the asterisk phone system": "voip",
+		"there is a citrix gateway in scope, is it vulnerable":                   "vpn-appliances", "test our vCenter": "vmware", "check our okta tenant": "okta", "I have a login for the mssql server in scope, test what it can do": "sql-server", "pentest the SAP system": "sap", "check the asterisk phone system": "voip",
 		"test this BLE door lock": "bluetooth", "pull the iocs out of this report": "threat-intel", "which PCI requirement does this finding break": "compliance-mapping", "write a BLE client in python": "",
 		"test this Rails app": "rails-web", "add a page to my rails app": "", "test a NestJS API": "node-web",
 		"there is an old Confluence in scope":                                                         "enterprise-apps",

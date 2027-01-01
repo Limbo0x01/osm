@@ -19,7 +19,7 @@ loads that playbook: the first 4000 characters, plus where to read the rest and 
   <a href="#ai-apps"><img src="https://img.shields.io/badge/AI%20apps-5-db61a2?style=for-the-badge" alt="AI apps (5)"></a>
   <a href="#recon"><img src="https://img.shields.io/badge/Recon-9-2da44e?style=for-the-badge" alt="Recon (9)"></a>
   <a href="#exploits-and-red-team"><img src="https://img.shields.io/badge/Exploits%20and%20red%20team-8-cf222e?style=for-the-badge" alt="Exploits and red team (8)"></a>
-  <a href="#internal-network"><img src="https://img.shields.io/badge/Internal%20network-14-8b4513?style=for-the-badge" alt="Internal network (14)"></a>
+  <a href="#internal-network"><img src="https://img.shields.io/badge/Internal%20network-16-8b4513?style=for-the-badge" alt="Internal network (16)"></a>
   <a href="#blue-team"><img src="https://img.shields.io/badge/Blue%20team-17-0969da?style=for-the-badge" alt="Blue team (17)"></a>
   <a href="#method"><img src="https://img.shields.io/badge/Method-8-6e7781?style=for-the-badge" alt="Method (8)"></a>
   <a href="#web3"><img src="https://img.shields.io/badge/Web3-2-0e8a7d?style=for-the-badge" alt="Web3 (2)"></a>
@@ -40,7 +40,7 @@ loads that playbook: the first 4000 characters, plus where to read the rest and 
 | [**AI apps**](#ai-apps) | 5 | Prompt injection, document bots, MCP servers, agents that act, and models as targets |
 | [**Recon**](#recon) | 9 | Domains, hosts, owners, code, scripts and public sources |
 | [**Exploits and red team**](#exploits-and-red-team) | 8 | Exploit development, known CVEs, fuzzing, binaries, first access |
-| [**Internal network**](#internal-network) | 14 | Active Directory, Entra ID, open services, hashes, Wi-Fi, from a shell to root |
+| [**Internal network**](#internal-network) | 16 | Active Directory, Entra ID, open services, hashes, Wi-Fi, from a shell to root |
 | [**Blue team**](#blue-team) | 17 | Logs, incidents, captures, malware and mails; detection rules, hardening, what to fix first |
 | [**Method**](#method) | 8 | How to plan a hunt, read source code and patches, chain small bugs, check and report them |
 | [**Web3**](#web3) | 2 | Smart contracts, and what a token's owner can do |
@@ -98,7 +98,7 @@ loads that playbook: the first 4000 characters, plus where to read the rest and 
 
 ### Internal network
 
-[`active-directory`](active-directory/SKILL.md) · [`ad-certificates`](ad-certificates/SKILL.md) · [`entra-id`](entra-id/SKILL.md) · [`lateral-movement`](lateral-movement/SKILL.md) · [`linux-privesc`](linux-privesc/SKILL.md) · [`network-services`](network-services/SKILL.md) · [`open-databases`](open-databases/SKILL.md) · [`password-cracking`](password-cracking/SKILL.md) · [`tls`](tls/SKILL.md) · [`wifi`](wifi/SKILL.md) · [`windows-privesc`](windows-privesc/SKILL.md) · [`sap`](sap/SKILL.md) · [`vmware`](vmware/SKILL.md) · [`vpn-appliances`](vpn-appliances/SKILL.md)
+[`active-directory`](active-directory/SKILL.md) · [`ad-certificates`](ad-certificates/SKILL.md) · [`entra-id`](entra-id/SKILL.md) · [`lateral-movement`](lateral-movement/SKILL.md) · [`linux-privesc`](linux-privesc/SKILL.md) · [`network-services`](network-services/SKILL.md) · [`open-databases`](open-databases/SKILL.md) · [`password-cracking`](password-cracking/SKILL.md) · [`tls`](tls/SKILL.md) · [`wifi`](wifi/SKILL.md) · [`windows-privesc`](windows-privesc/SKILL.md) · [`sap`](sap/SKILL.md) · [`vmware`](vmware/SKILL.md) · [`vpn-appliances`](vpn-appliances/SKILL.md) · [`okta`](okta/SKILL.md) · [`sql-server`](sql-server/SKILL.md)
 
 ### Blue team
 
@@ -147,7 +147,7 @@ Lessons are different: osm writes them itself after a proven win (see `../lesson
 - `log-hunting`, `windows-logs`, `cloud-logs`: the same with secskills, MIT, see `LICENSES/secskills.txt`.
 - `malware-triage`: the same with malware-analysis-claude-skills, MIT, see `LICENSES/malware-analysis-claude-skills.txt`.
 - `fix-check`: the same with pentest-ai-agents, MIT, see `LICENSES/pentest-ai-agents.txt`.
-- `rag`, `dotnet-web`: the same with [Claude-BugHunter](https://github.com/elementalsouls/Claude-BugHunter), CC BY 4.0, see
+- `rag`, `dotnet-web`, `okta`: the same with [Claude-BugHunter](https://github.com/elementalsouls/Claude-BugHunter), CC BY 4.0, see
   `LICENSES/Claude-BugHunter.txt`.
 - All others in Internal network, Blue team, Apps and devices, and the newer ones elsewhere: written for osm. Each file's `credit` line says so.
 - `ai-agents`, `finding-check`, `hunt-plan`, `ios`, `javascript-files`, `personal-data`, `report-writing`, `signed-requests`,
