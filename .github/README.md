@@ -135,6 +135,7 @@ database follows them counts.
   <a href="../docs/hunting.md#from-a-bug-bounty-program"><img src="assets/platform-openbugbounty.svg" alt="Open Bug Bounty" height="36"></a>
   <a href="../docs/hunting.md#from-a-bug-bounty-program"><img src="assets/platform-google.svg" alt="Google" height="36"></a>
   <a href="../docs/hunting.md#from-a-bug-bounty-program"><img src="assets/platform-microsoft.svg" alt="Microsoft" height="36"></a>
+  <a href="../docs/hunting.md#from-a-bug-bounty-program"><img src="assets/platform-meta.svg" alt="Meta" height="36"></a>
 </p>
 
 osm sends the header a program asks for, keeps to its rate limit, can stop at the first proven bug, and writes the report for you to check and send. On
