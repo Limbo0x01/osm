@@ -165,6 +165,9 @@ func TestCTFToolsCoverCTFSkills(t *testing.T) {
 		}
 	}
 	for _, k := range kits {
+		if !slices.ContainsFunc(append(slices.Clone(ctfKinds), sortedKeys(workKinds)...), func(kind string) bool { return inKind(k.books, kind) }) {
+			t.Errorf("%s: no category offers it", k.name)
+		}
 		how, what, _ := strings.Cut(k.from, " ")
 		if known := slices.Contains([]string{"system", "python", "pip", "go"}, how) && what != ""; !known && (how != "home" || homeTools[k.name].make == nil) {
 			t.Errorf("%s: no way to install it: %q", k.name, k.from)

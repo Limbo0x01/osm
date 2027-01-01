@@ -37,7 +37,7 @@ level: high
   correlation: {type: value_count, rules: [failed_logon], group-by: [IpAddress], timespan: 10m, condition: {field: TargetUserName, gte: 10}}
 - Test: sigma check rule.yml, then sigma match -e bad.jsonl --product windows --category process_creation rule.yml, then good.jsonl.
   On evtx: hayabusa dfir-timeline -d LOGS -r rule.yml -w -A -o ../x.csv      (without -A it may skip the rule silently)
-- Convert: sigma convert -t splunk -p splunk_windows rule.yml      then check that the fields exist in the user's data.
+- Convert (the user first runs: sigma plugin install splunk): sigma convert -t splunk -p splunk_windows rule.yml      then check that the fields exist in the user's data.
 
 YARA (files)
 rule Family_Loader

@@ -27,6 +27,19 @@ import (
 
 var ctfKinds = []string{"pwn", "reverse", "crypto", "web", "forensics", "misc", "malware", "osint", "ai-ml"}
 
+// workKinds: categories that aren't for CTFs, with their playbooks. Only by name: /ctf-tools alone doesn't install them.
+var workKinds = map[string]string{"network": "active-directory lateral-movement ad-certificates network-services voip",
+	"blue": "detection-rules log-hunting malware-triage packet-capture", "code": "source-review"}
+
+func inKind(books, kind string) bool {
+	for _, b := range strings.Fields(books) {
+		if b == "ctf-"+kind || slices.Contains(strings.Fields(workKinds[kind]), b) {
+			return true
+		}
+	}
+	return false
+}
+
 // ctfAlso: programs of osm's other list that a category needs too.
 var ctfAlso = map[string]string{"web": "ffuf sqlmap curl jq", "forensics": "nmap curl jq", "osint": "nmap curl"}
 
@@ -345,8 +358,8 @@ func needs(names []string) (out []string) {
 func ctfPlan(home, arg string) (lines []string, small, big []string, err error) {
 	kinds := strings.Fields(strings.ReplaceAll(strings.ToLower(arg), ",", " "))
 	for i, k := range kinds {
-		if kinds[i] = strings.TrimPrefix(k, "ctf-"); !slices.Contains(ctfKinds, kinds[i]) {
-			return nil, nil, nil, fmt.Errorf("no category %q: %s", k, strings.Join(ctfKinds, ", "))
+		if kinds[i] = strings.TrimPrefix(k, "ctf-"); !slices.Contains(ctfKinds, kinds[i]) && workKinds[kinds[i]] == "" {
+			return nil, nil, nil, fmt.Errorf("no category %q: %s", k, strings.Join(append(slices.Clone(ctfKinds), sortedKeys(workKinds)...), ", "))
 		}
 	}
 	if len(kinds) == 0 {
@@ -356,7 +369,7 @@ func ctfPlan(home, arg string) (lines []string, small, big []string, err error) 
 	for _, kind := range kinds {
 		names := strings.Fields(ctfAlso[kind])
 		for _, k := range kits {
-			if slices.Contains(strings.Fields(k.books), "ctf-"+kind) {
+			if inKind(k.books, kind) {
 				names = append(names, k.name)
 			}
 		}
