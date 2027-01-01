@@ -136,7 +136,7 @@ func TestConvertFails(t *testing.T) {
 	}
 	// not open to reports, though it stands in the list of what is in scope
 	s, err := convert("hackerone", []byte(strings.Replace(h1([]string{"b.example.com", "*.example.com"}, nil), `submission":true`, `submission":false`, 1)))
-	if err != nil || s.List != "*.example.com,!*.b.example.com,!b.example.com" {
+	if err != nil || s.List != "*.example.com,!*.b.example.com,!b.example.com"+own {
 		t.Error(s.List, err)
 	}
 }
@@ -162,6 +162,9 @@ func serve(t *testing.T, h http.HandlerFunc) {
 	t.Cleanup(func() { srv.Close(); DataURL, ChangedURL, maxData = d, c, m })
 }
 
+// every import ends with the user's own side, excluded
+var own = "," + strings.Join(ownSide, ",")
+
 func TestFetch(t *testing.T) {
 	hackerone := `[{"handle":"acme","id":7,"name":"Acme","submission_state":"open","url":"https://hackerone.com/acme","website":"","targets":` + h1([]string{"*.example.com"}, []string{"b.example.com"}) + `}]`
 	serve(t, func(w http.ResponseWriter, r *http.Request) {
@@ -186,7 +189,7 @@ func TestFetch(t *testing.T) {
 		"https://yeswehack.com/programs/acme-bb": "app.example.com",
 	} {
 		p, err := Fetch(t.Context(), ref)
-		if err != nil || p.List != want {
+		if err != nil || p.List != want+own {
 			t.Errorf("%s: %+v %v", ref, p, err)
 		} else if p.Changed.IsZero() == (p.Platform == "hackerone") {
 			t.Error(ref, "changed", p.Changed)

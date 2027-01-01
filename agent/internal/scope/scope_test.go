@@ -204,6 +204,19 @@ func TestWildcardNamesOpenNoInsideAddress(t *testing.T) {
 	}
 }
 
+// A name may resolve to an address that is excluded: an imported program's, into the user's own network.
+func TestAnExcludedAddressIsNotReachedByName(t *testing.T) {
+	was := resolve
+	defer func() { resolve = was }()
+	resolve = func(_ context.Context, _, name string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("192.168.1.9"), netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("93.184.216.34")}, nil
+	}
+	s, _ := Parse("own.import.test,!192.168.0.0/16,!127.0.0.0/8")
+	if nets, hosts := s.Resolve(context.Background()); len(nets) != 1 || hosts != "93.184.216.34 own.import.test\n" {
+		t.Errorf("%v %q", nets, hosts)
+	}
+}
+
 // Programs list hosts that are long gone. One of them must neither hide the live ones nor hold up every command.
 func TestADeadNameHoldsNothingUp(t *testing.T) {
 	was, asked := resolve, atomic.Int32{}

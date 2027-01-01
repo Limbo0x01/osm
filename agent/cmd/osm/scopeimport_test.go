@@ -53,7 +53,7 @@ func TestScopeImport(t *testing.T) {
 	r.typeKeys("yes\r")
 	r.waitFor(t, "scope: *.example.com,!pay.example.com")
 	r.exit(t)
-	if now() != "*.example.com,!pay.example.com" {
+	if !strings.HasPrefix(now(), "*.example.com,!pay.example.com,!10.0.0.0/8,") {
 		t.Error(now())
 	}
 	out := r.out.String()

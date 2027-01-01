@@ -90,6 +90,7 @@ func (c *chat) showProgram(p *bounty.Program) {
 	}
 	c.say(term.Green, fmt.Sprintf("Allowed (%d): ", len(p.Allow))+strings.Join(p.Allow, " "))
 	c.say(term.Plain, fmt.Sprintf("Excluded (%d): ", len(p.Deny))+strings.Join(p.Deny, " "))
+	c.say(term.Dim, "Also excluded: private addresses, so that none of these hosts can lead into your own network")
 	if len(p.Inexact) > 0 {
 		c.say(term.Yellow, fmt.Sprintf("Exclusions osm can't keep exactly as written (%d):", len(p.Inexact)))
 	}

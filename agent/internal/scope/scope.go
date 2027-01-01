@@ -190,7 +190,7 @@ func (s Scope) lookUp(ctx context.Context, names []string) (nets []netip.Prefix,
 	wg.Wait()
 	for i, n := range names {
 		for _, a := range got[i] {
-			if inside(a) && !s.names[n] && !s.hasAddr(a) {
+			if inside(a) && !s.names[n] && !s.hasAddr(a) || slices.ContainsFunc(s.Excluded(), func(p netip.Prefix) bool { return p.Contains(a) }) {
 				continue
 			}
 			nets, hosts = append(nets, netip.PrefixFrom(a, a.BitLen())), hosts+a.String()+" "+n+"\n"

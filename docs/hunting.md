@@ -75,6 +75,7 @@ osm shows what it would allow, exclude and leave out, and why. Only when you typ
   program's page. Private programs aren't in it: set their scope by hand.
 - **Left out:** whatever isn't clearly a host or a network, and whatever osm could only take wider than it is written: a path, a port other than
   80 and 443, `dev-*.acme.test`, apps and code, shared endings such as `*.co.uk`, private addresses, and entries whose note names exceptions.
+- **Your own network stays out:** private addresses are excluded, also when a host of the program resolves to one.
 - **Exclusions win.** An excluded host takes the names under it along, unless the program lists one of those. Is only a path or a port excluded,
   the whole host is. For a pattern such as `dev-*.acme.test`, or an entry blacked out in the data, every wildcard that could hold such a host is left out.
 - **Exclusions in words** ("our partners' shops") are shown in yellow: osm can't enforce them, so keep to them yourself, or tell the agent with `/rules note`.

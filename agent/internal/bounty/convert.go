@@ -53,6 +53,9 @@ var insideNets = []netip.Prefix{
 	netip.MustParsePrefix("169.254.0.0/16"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16"), netip.MustParsePrefix("224.0.0.0/3"),
 }
 
+// ownSide: never reached, whatever a host of the program resolves to. Its DNS is a stranger's.
+var ownSide = []string{"!10.0.0.0/8", "!100.64.0.0/10", "!127.0.0.0/8", "!169.254.0.0/16", "!172.16.0.0/12", "!192.168.0.0/16", "!::1", "!fc00::/7", "!fe80::/10"}
+
 // network gives an allowed network as a rule. One of the user's own side is never taken from a stranger's list.
 func network(p netip.Prefix) (rule, why string) {
 	if p != p.Masked() {
@@ -351,7 +354,7 @@ func convert(platform string, raw []byte) (s Scope, err error) {
 			return slices.ContainsFunc(all, func(w string) bool { return w[0] == '*' && len(a) > len(w)-1 && a != w && strings.HasSuffix(a, w[1:]) })
 		})
 	}
-	s.List = strings.Join(append(slices.Clone(s.Allow), s.Deny...), ",")
+	s.List = strings.Join(slices.Concat(s.Allow, s.Deny, ownSide), ",")
 	if n := len(s.Allow) + len(s.Deny); n > maxRules {
 		return s, fmt.Errorf("the program's scope makes %d entries, more than the %d osm can work with: pick the part you want to test and set it with /scope", n, maxRules)
 	}
