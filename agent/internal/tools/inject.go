@@ -279,7 +279,7 @@ func (t *Tools) proveInjection(ctx context.Context, kind, name, method, rawURL, 
 	v := evidence.Verdict{Claim: fmt.Sprintf(claim, name, method, rawURL), OK: proof != "", Reason: why}
 	head := fmt.Sprintf("NOT PROVEN: %s (%d requests). It may still be there behind a filter: knowledge has bypasses; what you find that way is a lead", why, i.sent)
 	if v.OK {
-		head = "PROVEN: " + v.Claim + "\n" + proof + "\nThat is enough to report it: read no data and run nothing more there."
+		head = "PROVEN: " + v.Claim + chainNote(v.Claim) + "\n" + proof + "\nThat is enough to report it: read no data and run nothing more there."
 	}
 	text := head + "\n\n--- the last request: " + method + " " + i.lastU + "\n" + i.lastB + "\n--- got\n" + t.Box.Limit(brief(i.last), 0)
 	if v.OK {

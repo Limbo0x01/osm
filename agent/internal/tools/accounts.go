@@ -501,7 +501,7 @@ func (t *Tools) proveAccess(ctx context.Context, ownerName, attackerName, rawURL
 		}
 		t.shared().proved[ownerName+" "+rawURL] = true
 		t.shared().sentMu.Unlock()
-		head = "PROVEN: " + v.Claim
+		head = "PROVEN: " + v.Claim + chainNote(v.Claim)
 		who := attacker
 		if seen[2] != "" {
 			who = Account{}
