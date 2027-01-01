@@ -22,11 +22,13 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -104,6 +106,28 @@ func backTask(sc scope.Scope) string {
 	return how + " If the app should call you: a server that your command starts on 0.0.0.0, on any port, is open to it at " + strings.Join(at, " or ") + "."
 }
 
+// gate is the terminal's output, shut while the user's editor has the terminal: what osm draws meanwhile is dropped,
+// and the chat draws the whole screen again afterwards.
+type gate struct {
+	mu   sync.Mutex
+	shut bool
+}
+
+func (g *gate) Write(p []byte) (int, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.shut {
+		return len(p), nil
+	}
+	return os.Stdout.Write(p)
+}
+
+func (g *gate) set(shut bool) {
+	g.mu.Lock()
+	g.shut = shut
+	g.mu.Unlock()
+}
+
 // chatMain opens the chat on the terminal: raw keys, bracketed paste, and the terminal mode restored on every way
 // out (return, panic, SIGTERM/SIGHUP/SIGINT).
 func chatMain(home, kill, jailHome string, timeout time.Duration) int {
@@ -130,10 +154,43 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 			panic(r)
 		}
 	}()
+	keys, err := term.NewKeyboard(0)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "osm: %v\n", err)
+		return 2
+	}
+	out, lent := &gate{}, atomic.Bool{}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	// a signal skips the chat's own exit, which leaves the full screen and prints the conversation: leave it here
-	go func() { <-sig; os.Stdout.WriteString("\x1b[?1049l"); cleanup(); os.Exit(2) }()
+	go func() {
+		for s := range sig {
+			if s != syscall.SIGINT || !lent.Load() { // Ctrl+C in the editor is the editor's
+				os.Stdout.WriteString("\x1b[?1049l")
+				cleanup()
+				os.Exit(2)
+			}
+		}
+	}()
+	// edit hands the terminal to the user's editor on one file: the normal screen, the usual input mode, and osm
+	// neither reads a key nor draws until the editor ends.
+	edit := func(path string) error {
+		args := strings.Fields(cmp.Or(os.Getenv("VISUAL"), os.Getenv("EDITOR"), "vi"))
+		back := keys.Lend()
+		out.set(true)
+		lent.Store(true)
+		os.Stdout.WriteString("\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[?1004l\x1b[?25h\x1b[?1049l")
+		restore()
+		ed := exec.Command(args[0], append(args[1:], path)...)
+		ed.Stdin, ed.Stdout, ed.Stderr = os.Stdin, os.Stdout, os.Stderr
+		err := ed.Run()
+		term.MakeRaw(0) // restore still brings back the mode osm started in
+		os.Stdout.WriteString("\x1b[?1049h\x1b[H\x1b[2J\x1b[?2004h\x1b[?1004h")
+		lent.Store(false)
+		out.set(false)
+		back()
+		return err
+	}
 	os.Stdout.WriteString("\x1b[?2004h")                       // bracketed paste: a pasted multi-line text arrives as one input
 	os.Stdout.WriteString("\x1b[22;0t\x1b[?1004h")             // keep the tab's title for the end; report when the user leaves the window
 	os.Stdout.WriteString("\x1b[?1000h\x1b[?1002h\x1b[?1006h") // mouse reporting (SGR + motion): clicks expand, drags select
@@ -148,9 +205,9 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 			}
 		}
 	}()
-	return runChat(os.Stdin, os.Stdout, chatOpts{Home: home, Cwd: cwd, Clone: cloneDir(), CfgPath: filepath.Join(home, ".osm", "config.json"), Choose: os.Getenv(config.WorkspaceEnv) == "",
+	return runChat(keys, out, chatOpts{Home: home, Cwd: cwd, Clone: cloneDir(), CfgPath: filepath.Join(home, ".osm", "config.json"), Choose: os.Getenv(config.WorkspaceEnv) == "",
 		Kill: kill, JailHome: jailHome, Timeout: timeout, Quiet: 700 * time.Millisecond, Width: func() int { return term.Width(1) },
-		Color: os.Getenv("NO_COLOR") == "", Resize: resize})
+		Color: os.Getenv("NO_COLOR") == "", Resize: resize, Edit: edit})
 }
 
 // hidden: what the jail must not see. Your home: keys (~/.ssh, ~/.aws, ~/.gnupg), app configs, browser profiles,

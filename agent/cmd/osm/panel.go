@@ -249,7 +249,7 @@ func (p *panel) do(w http.ResponseWriter, r *http.Request) {
 	case a.Keys != "":
 		var d term.Decoder
 		ks = slices.DeleteFunc(d.Feed([]byte(a.Keys)), func(k term.Key) bool {
-			return k.Code == term.LightBg || k.Code == term.FocusIn || k.Code == term.FocusOut
+			return k.Code == term.LightBg || k.Code == term.FocusIn || k.Code == term.FocusOut || k.Code == term.CtrlG // the editor opens in the terminal
 		})
 	case strings.HasPrefix(a.Run, "/") && !strings.ContainsFunc(a.Run, unicode.IsControl):
 		ks = []term.Key{{Code: term.Run, Text: a.Run}}

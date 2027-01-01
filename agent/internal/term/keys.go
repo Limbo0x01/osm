@@ -37,6 +37,7 @@ const (
 	CtrlY     // put back what was cut last
 	CtrlR     // search the earlier inputs
 	Undo      // Ctrl+_: take back the last change of the input
+	CtrlG     // the input in the user's editor
 	WordLeft  // Ctrl+Left, Alt+Left or Alt+B
 	WordRight // Ctrl+Right, Alt+Right or Alt+F
 	CtrlF     // search the conversation
@@ -80,7 +81,7 @@ var ss3 = map[byte]Code{'A': Up, 'B': Down, 'C': Right, 'D': Left, 'H': Home, 'F
 
 var ctrl = map[byte]Code{'\r': Enter, '\n': Enter, 0x7f: Backspace, 0x08: Backspace, '\t': Tab,
 	0x01: CtrlA, 0x02: CtrlB, 0x03: CtrlC, 0x04: CtrlD, 0x05: CtrlE, 0x0e: CtrlN, 0x0f: CtrlO,
-	0x15: CtrlU, 0x17: CtrlW, 0x06: CtrlF, 0x14: CtrlT, 0x16: CtrlV, 0x0b: CtrlK, 0x19: CtrlY, 0x12: CtrlR, 0x1f: Undo}
+	0x15: CtrlU, 0x17: CtrlW, 0x06: CtrlF, 0x14: CtrlT, 0x16: CtrlV, 0x0b: CtrlK, 0x19: CtrlY, 0x12: CtrlR, 0x1f: Undo, 0x07: CtrlG}
 
 // Decoder turns terminal input into keys. Escape sequences, UTF-8 runes and pastes may arrive split over several
 // reads, so it carries the unfinished part over to the next Feed.

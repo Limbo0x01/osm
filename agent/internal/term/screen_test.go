@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unicode/utf8"
 	"unsafe"
 )
@@ -519,6 +520,54 @@ func TestAttentionCallsOnlyAUserWhoLeft(t *testing.T) {
 	var d Decoder
 	if ks := d.Feed([]byte("a\x1b[O\x1b[Ib")); len(ks) != 4 || ks[1].Code != FocusOut || ks[2].Code != FocusIn {
 		t.Errorf("keys: %+v", ks)
+	}
+}
+
+// A lent keyboard leaves what is typed to the other program, and reads again once it is back.
+func TestALentKeyboardTakesNoInput(t *testing.T) {
+	var p [2]int
+	if err := syscall.Pipe(p[:]); err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(p[0])
+	k, err := NewKeyboard(p[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan string)
+	go func() {
+		defer close(got)
+		for buf := make([]byte, 16); ; {
+			n, err := k.Read(buf)
+			if err != nil {
+				return
+			}
+			got <- string(buf[:n])
+		}
+	}()
+	syscall.Write(p[1], []byte("a"))
+	if s := <-got; s != "a" {
+		t.Fatalf("read %q", s)
+	}
+	back := k.Lend()
+	syscall.Write(p[1], []byte("b"))
+	select {
+	case s := <-got:
+		t.Fatalf("read %q while lent", s)
+	case <-time.After(100 * time.Millisecond):
+	}
+	other := make([]byte, 4)
+	if n, _ := syscall.Read(p[0], other); string(other[:n]) != "b" {
+		t.Fatalf("the other program got %q", other[:n])
+	}
+	back()
+	syscall.Write(p[1], []byte("c"))
+	if s := <-got; s != "c" {
+		t.Fatalf("read %q after it came back", s)
+	}
+	syscall.Close(p[1])
+	if s, open := <-got; open {
+		t.Fatalf("read %q at the end of input", s)
 	}
 }
 

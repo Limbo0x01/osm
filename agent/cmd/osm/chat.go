@@ -46,8 +46,9 @@ type chatOpts struct {
 	Quiet                              time.Duration // a key this soon after a question doesn't answer it (early)
 	Width                              func() int
 	Color                              bool
-	Resize                             <-chan struct{} // the window changed size (SIGWINCH)
-	Choose                             bool            // ask first which workspace to work in
+	Resize                             <-chan struct{}         // the window changed size (SIGWINCH)
+	Choose                             bool                    // ask first which workspace to work in
+	Edit                               func(path string) error // hands the terminal to the user's editor on a file; nil = none
 }
 
 var commands = []term.Item{
@@ -475,6 +476,10 @@ func (c *chat) prompt() (text string, ok bool) {
 			continue
 		case term.CtrlF:
 			c.find()
+			c.drawPrompt()
+			continue
+		case term.CtrlG:
+			c.editLine()
 			c.drawPrompt()
 			continue
 		case term.CtrlR: // an earlier input back on the line, to change or send again
@@ -1289,6 +1294,7 @@ func (c *chat) help(name string) {
 			"  Alt+Enter or \\ then Enter: new line · Esc or Ctrl-C stops a job · Up/Down: history\n"+
 			"  Ctrl+F: search the conversation · Alt+Up/Down: your previous/next message\n"+
 			"  Ctrl+R: your earlier inputs · Ctrl+Left/Right: by word · Ctrl+K/U/W cut, Ctrl+Y puts back · Ctrl+_: undo\n"+
+			"  Ctrl+G: write the input in your editor ($VISUAL, $EDITOR, else vi)\n"+
 			"  click a link to open it in your browser · click ● to open a tool's output, right click ● copies all of it\n"+
 			"  drag to select: letting go copies · Ctrl+V or right click pastes · Ctrl+T: terminal selection")
 	}
@@ -1308,6 +1314,31 @@ func (c *chat) tell(what string) {
 	if !strings.Contains(c.news, what) {
 		c.news = strings.TrimSpace(c.news + "\n[osm] " + what)
 	}
+}
+
+// editLine opens the input in the user's editor and takes back what they saved there. Ctrl+_ undoes it.
+func (c *chat) editLine() {
+	if c.o.Edit == nil {
+		return
+	}
+	f, err := os.CreateTemp("", "osm-input-*.md") // 0600: the input can hold a key
+	if err != nil {
+		c.say(term.Red, "the editor: "+err.Error())
+		return
+	}
+	defer os.Remove(f.Name())
+	f.WriteString(c.line.Text())
+	f.Close()
+	err = c.o.Edit(f.Name())
+	c.scr.Title("") // the editor may have named the tab: the next draw names it again
+	c.scr.Mouse(!c.mouseOff)
+	b, rerr := os.ReadFile(f.Name())
+	if err = cmp.Or(err, rerr); err != nil {
+		c.say(term.Red, "the editor: "+err.Error()+"; your input is as it was")
+		return
+	}
+	c.line.Handle(term.Key{Code: term.CtrlU})
+	c.line.Handle(term.Key{Code: term.Paste, Text: strings.TrimRight(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")})
 }
 
 // answering: the model that replies right now: a fallback while the picked one is passed over after it failed.
