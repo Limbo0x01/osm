@@ -47,7 +47,7 @@ func (c *chat) recon(arg string) {
 			return
 		}
 		c.say(term.Plain, term.Clean(c.extra.Recon.View(6000)))
-		c.say(term.Dim, "all of it: "+strings.TrimSuffix(c.extra.Recon.File(), ".json")+".md")
+		c.say(term.Dim, "all of it: "+strings.TrimSuffix(c.extra.Recon.File(), ".json")+".md\n/recon "+term.Clean(c.extra.Recon.Target)+" goes on with it")
 		return
 	}
 	target, desc := arg, ""
@@ -65,6 +65,23 @@ func (c *chat) recon(arg string) {
 		c.say(term.Yellow, "recon finds less without "+strings.Join(ms, ", ")+": /install-tools installs them")
 	}
 	c.job(reconTask(target, desc))
+}
+
+var bareRun = regexp.MustCompile(`(?i)^\s*(run|start|go|begin|hunt|scan)( it)?\s*[.!]*\s*$`)
+
+// runWhat: a conversation that opens with just "run" names no target, so the job would have no network and the model would
+// take the folder for it. With a target in the scope, recon on it goes on the input line instead: Enter starts it.
+func (c *chat) runWhat(text string) bool {
+	if c.msgs != nil || c.line.Text() != "" || !bareRun.MatchString(text) {
+		return false
+	}
+	target := c.scopeTarget()
+	if target == "" {
+		return false
+	}
+	c.say(term.Yellow, "run what? Enter starts recon on "+term.Clean(target)+". Or /fast-hunt DOMAIN for a quick hunt, or say what to do")
+	c.line.Set("/recon " + target)
+	return true
 }
 
 const openNow = ", open now: Enter closes it"
