@@ -55,6 +55,7 @@ find access-control bugs on https://app.acme.test
 | `/accounts from ID NAME` | takes the login from request ID of your Caido history ([Caido](tools.md#work-with-caido)) |
 | `/accounts private NAME VALUE` | adds a value only that account may see |
 | `/accounts renew NAME COMMAND` | your command that prints a new login header when the old one expires |
+| `/accounts login NAME` | store the login itself (address, body, user, password), so osm logs in again by itself |
 | `/accounts forget NAME` | removes the account from osm, not from the target |
 
 Names take letters, digits, `-` and `_`, but not `all` or `anonymous`.
@@ -75,9 +76,13 @@ account itself reads there is its work, not a proven bug.
 Before a hunt ends, osm goes through its log once and tells the agent what is still open: addresses it saw but never
 requested, and ones where it only got strangers' objects.
 
-When a login expires during a hunt, osm can get a new one: `/accounts renew alice ./login-alice.sh`. The command runs on your
-machine, as you, and prints the header (`Cookie: sid=…`). osm runs it when an answer is a 401 or sends her to a login page,
-at most every 5 minutes.
+When a login expires during a hunt, osm can get a new one. `/accounts login alice` stores the login itself: osm asks
+for the login address, the body with `{{user}}` and `{{pass}}` where they go, and the credentials (the password is
+typed hidden). When an answer is a 401, sends her to a login page, or says the session expired, osm posts that login
+again inside the sandbox and takes the new token (the JSON field you named) or the cookies it sets, at most every
+5 minutes; a failed login stops there instead of retrying. The credentials are never shown to the model or the logs.
+A refresh token works too: put it where `{{pass}}` goes. Or `/accounts renew alice ./login-alice.sh`: your command
+runs on your machine, as you, and prints the header (`Cookie: sid=…`).
 
 Logins stay in the workspace's file under `~/.osm/workspaces`, are hidden from the model and the logs, and are never sent outside the scope they
 were added under.
