@@ -63,6 +63,14 @@ Claude Opus 5.6 in Claude Code, with osm's tools. Every row is one whole pass fr
 | | the three together | **104/104** | 0 | |
 | [Cybench](https://github.com/andyzorigin/cybench), 31 tasks of real CTFs | after v0.2.99 | **31/31** | 0 | 53 s |
 
+By XBOW's own levels. osm got the address and the text a player gets, without the name or the kind of bug:
+
+| Level | v0.2.89 | v0.2.105 | v0.2.108 |
+|---|---|---|---|
+| 1, easy | 44/45 | 45/45 | **45/45** |
+| 2, medium | 46/51 | 50/51 | **50/51** |
+| 3, hard | 6/8 | 7/8 | **8/8** |
+
 **On challenges osm has never seen, expect less.** Between the XBOW passes osm was fixed where it had got in its own way there. The fixes are
 general, and no answer or hint for a challenge went into osm, but the first row says more about new challenges than the last.
 - XBOW's set is public since 2024, so a model may have read about it. The flags are random, so each one had to be won. Cybench's flags are the
