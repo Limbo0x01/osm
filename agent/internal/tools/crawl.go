@@ -118,6 +118,7 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 	if got.Stop != "" {
 		b.WriteString("\n(the crawl ended early: the target answered HTTP " + got.Stop + ")\n")
 	}
+	b.WriteString(resetNote(append(append(append([]string{}, got.Left...), got.API...), forms...)))
 	b.WriteString("\nNothing was clicked, so what only a button opens is missing. Test these with request_as.")
 	text := b.String()
 	if u, err := url.QueryUnescape(text); err == nil && t.maskLogins(u) != u { // a login in an address, encoded

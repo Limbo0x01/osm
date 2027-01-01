@@ -24,7 +24,7 @@ func TestTaskFindsItsPlaybook(t *testing.T) {
 		"solve this ctf http://127.0.0.1:8101":                                   "solve-challenge",
 		"What input makes ./crackme print access granted?":                       "ctf-reverse",
 		"look for race conditions in the checkout":                               "race-condition",
-		"test the password reset flow":                                           "account-takeover",
+		"test the password reset flow":                                           "password-reset",
 		"find subdomains of example.com":                                         "recon-names",
 		"hi":                                                                     "", "write simple python code": "", "test ssrf.example.com": "", "push the new update to github": "",
 		"make a todo app in go": "", "review this code for bugs": "", "write a bug report": "", "can I see a php file": "",

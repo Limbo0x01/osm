@@ -27,7 +27,7 @@ var alias = map[string]string{"sqli": "sql-injection", "sqlmap": "sql-injection"
 	"subdomain": "recon-names", "subdomains": "recon-names", "crackme": "ctf-reverse", "decompile": "ctf-reverse", "disassemble": "ctf-reverse", "reverse": "ctf-reverse", "ctf": "solve-challenge",
 	"csrf": "cross-site-request-forgery", "cspt": "client-side-path-traversal", "lfi": "file-inclusion", "rfi": "file-inclusion", "hpp": "parameter-pollution",
 	"redos": "regular-expression", "cswsh": "web-sockets", "cors": "cors-misconfiguration", "crlf": "crlf-injection", "saml": "saml-injection", "ldap": "ldap-injection",
-	"csti": "ssti", "waf": "waf-bypass", "cve": "cve-exploits", "bopla": "mass-assignment", "vhost": "virtual-hosts", "vhosts": "virtual-hosts", "pcap": "ctf-forensics", "smuggling": "request-smuggling"}
+	"csti": "ssti", "waf": "waf-bypass", "cve": "cve-exploits", "bopla": "mass-assignment", "vhost": "virtual-hosts", "vhosts": "virtual-hosts", "pcap": "ctf-forensics", "smuggling": "request-smuggling", "forgot": "password-reset", "reset": "password-reset"}
 
 // fitting: up to 3 playbooks for a text, best first. sure: the text names the bug (or the server) itself.
 func (x *Extra) fitting(text string) (out []Skill, sure bool) {
@@ -163,6 +163,7 @@ var signs = []sign{
 	{regexp.MustCompile(`(?i)[?&](file|filename|path|template|document|download)=[\w%./-]`), "directory-traversal", "a parameter that names a file", true},
 	{regexp.MustCompile(`(?i)[?&](url|uri|webhook|feed|proxy|imageurl|callback_url)=[\w%:/]`), "ssrf", "a parameter that takes an address", false},
 	{regexp.MustCompile(`(?i)access-control-allow-credentials: *true`), "cors-misconfiguration", "CORS with credentials", false},
+	{regexp.MustCompile(`(?i)forgot[-_/ ]?password|reset[-_/ ]?(your )?password|password[-_/ ]?reset`), "password-reset", "a password reset flow", false},
 	{regexp.MustCompile(`\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.`), "jwt", "a JWT", false},
 }
 
