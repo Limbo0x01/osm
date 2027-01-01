@@ -12,6 +12,7 @@ import (
 
 	"osm/internal/model"
 	"osm/internal/supervisor"
+	"osm/internal/term"
 	"osm/internal/tools"
 )
 
@@ -151,6 +152,8 @@ func (e *Engine) startHelper(ctx context.Context, msgs []model.Msg, c tools.Call
 		Helper: Helper{ID: len(e.crew) + 1, Title: string(title[:min(len(title), 60)]), Kind: a.Agent, Task: a.Task, Model: kind.Model, Status: "waiting"}}
 	m.Busy = nil                     // the status line is the main agent's
 	m.Stream = func(bool, string) {} // still streamed (a long reply must not time out), just not shown
+	// the main agent's notice touches the reply it shows: a helper tells through the engine
+	m.Fell = func(why string) { e.note("[agent] agent %d: %s", h.ID, term.Cut(term.Clean(why), 300)) }
 	child := &Engine{Model: &m, Tools: e.Tools.Helper(), State: e.State.Helper(a.Task), Audit: e.Audit, Hooks: e.Hooks, Cfg: e.Cfg,
 		Sup: &supervisor.Supervisor{Dir: e.Sup.Dir, BlockRepeats: e.Sup.BlockRepeats, Lessons: e.Sup.Lessons, Lists: e.Sup.Lists, MaxCalls: helperCalls, MaxTokens: helperTokens}}
 	child.Sup.NewJob()

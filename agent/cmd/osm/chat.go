@@ -240,6 +240,7 @@ type chat struct {
 	verdicts map[string]bool // flag -> verdict shown this conversation (a flag repeated later isn't re-announced)
 	asked    map[string]bool // finding -> lesson offer already made (one prompt per find)
 	queued   bool            // Enter was pressed during a job: the input line is sent when the job ends
+	cl       *model.Client   // the last job's model with its fallbacks behind it: the status line names the one that answers
 
 	life       context.Context              // ends with the session
 	steer      bool                         // a job runs that takes what the user adds meanwhile
@@ -728,7 +729,7 @@ func (c *chat) drawPrompt() {
 	c.mu.Lock()
 	used, win, tps := c.used, c.win, c.tps
 	c.mu.Unlock()
-	ps := []piece{c.modeBadge(), {term.Dim, c.modelName()}}
+	ps := []piece{c.modeBadge(), {term.Dim, c.answering()}}
 	if win > 0 { // ctx ▰▰▰▱▱▱▱▱ 38% 12.3k/32k: green, yellow from 60%, red from 85%
 		pct := min(100, used*100/win)
 		bar := strings.Repeat("▰", (pct+6)/13) + strings.Repeat("▱", 8-(pct+6)/13)
@@ -1309,6 +1310,15 @@ func (c *chat) tell(what string) {
 	}
 }
 
+// answering: the model that replies right now: a fallback while the picked one is passed over after it failed.
+func (c *chat) answering() string {
+	name := c.modelName()
+	if c.cl != nil && c.cl.Name == name && c.cl.Now() != name {
+		return c.cl.Now() + " (fallback)"
+	}
+	return name
+}
+
 func (c *chat) modelName() string {
 	prov, id, _, _, err := c.cfg.Current()
 	switch {
@@ -1675,7 +1685,7 @@ func (c *chat) wait(cancel func(), done <-chan struct{}) {
 		if c.queued {
 			lines = append(lines, c.scr.Style(term.Dim, term.Cut("  waits until this is done · Backspace takes it back", w)))
 		}
-		lines = append(lines, c.pieces(w, append([]piece{c.modeBadge(), {term.Dim, c.modelName()}}, c.workspacePiece()...)...))
+		lines = append(lines, c.pieces(w, append([]piece{c.modeBadge(), {term.Dim, c.answering()}}, c.workspacePiece()...)...))
 		c.scr.Bottom(lines, 0)
 	}
 	draw()
@@ -2138,7 +2148,7 @@ func (c *chat) client() (cl *model.Client, p config.Provider, ctx, win int, err 
 	if win = c.windowOf(prov, id, p); win > 0 {
 		ctx = win
 	}
-	return &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: httpWait, Stream: c.stream, Busy: c.busy, Mask: c.apiKeys()}, p, ctx, win, nil
+	return &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, Name: c.modelName(), HTTP: httpWait, Stream: c.stream, Busy: c.busy, Mask: c.apiKeys()}, p, ctx, win, nil
 }
 
 // fallback is /fallback: the models that take over when the picked one fails.
@@ -2228,14 +2238,15 @@ func (c *chat) job(msg string) {
 	}
 	e := c.eng
 	e.Model = cl
-	ctxSize = backups(c.cfg, cl, ctxSize, net, c.windowOf, func(note string) { c.say(term.Dim, note) }, func(why string) {
+	ctxSize, least := backups(c.cfg, cl, ctxSize, net, c.windowOf, func(note string) { c.say(term.Dim, note) }, func(why string) {
 		c.endReply()
 		c.say(term.Yellow, term.Cut(term.Clean(why), 300))
 	})
+	c.cl = cl
 	e.Cfg.Ctx, e.Cfg.MaxSteps, e.Cfg.Effort = ctxSize, c.steps, c.effort
 	e.Cfg.Reply = min(8192, ctxSize/4) // answers and written scripts run longer than a CTF step; every common API accepts 8192
 	e.Cfg.AtOnce = c.cfg.AtOnce
-	e.Cfg.Models = agentModels(c.cfg, e.Cfg.Agents, net, c.windowOf, c.apiKeys())
+	e.Cfg.Models = agentModels(c.cfg, e.Cfg.Agents, net, c.windowOf, c.apiKeys(), cl.Next, least)
 	c.net = net
 	e.Tools.Box.Net, e.Tools.Plan = c.net, c.mode == "plan"
 	sent := msg

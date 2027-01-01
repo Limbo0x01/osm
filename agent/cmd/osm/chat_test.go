@@ -881,7 +881,7 @@ func TestAgentModels(t *testing.T) {
 		"open": {Options: config.Options{BaseURL: host.URL + "/v1"}}}}
 	kinds := []tools.Agent{{Name: "a"}, {Name: "b", Model: "big/m/1"}, {Name: "c", Model: "nope/x"}, {Name: "d", Model: "open/z"}}
 	win := func(prov, _ string, _ config.Provider) int { return map[string]int{"big": 200000}[prov] }
-	got := agentModels(cfg, kinds, true, win, []string{"k"})
+	got := agentModels(cfg, kinds, true, win, []string{"k"}, nil, 0)
 	if m := got["big/m/1"]; len(got) != 3 || m.Client == nil || m.Client.Key != "k" || m.Client.Model != "m/1" || m.Ctx != 200000 || len(m.Client.Mask) != 1 {
 		t.Fatalf("%+v", got)
 	}
@@ -892,15 +892,21 @@ func TestAgentModels(t *testing.T) {
 	cfg.Fallback = []string{"open/z", "nope/x", "big/m/1"}
 	var notes []string
 	first := &model.Client{URL: "http://127.0.0.1:2/v1", Model: "a", Mask: []string{"k"}}
-	if ctx := backups(cfg, first, 300000, true, win, func(s string) { notes = append(notes, s) }, nil); ctx != 200000 || first.Next == nil ||
-		first.Next.Model != "m/1" || first.Next.Key != "k" || first.Next.Next != nil || len(notes) != 2 || !strings.Contains(notes[0], "--tools") {
-		t.Fatalf("window %d, next %+v, notes %q", ctx, first.Next, notes)
+	ctx, least := backups(cfg, first, 100000, true, win, func(s string) { notes = append(notes, s) }, nil)
+	if ctx != 100000 || least != 200000 || first.Next == nil || first.Next.Model != "m/1" || first.Next.Name != "big/m/1" || first.Next.Key != "k" ||
+		first.Next.Next != nil || len(notes) != 2 || !strings.Contains(notes[0], "--tools") {
+		t.Fatalf("window %d, the fallbacks' %d, next %+v, notes %q", ctx, least, first.Next, notes)
+	}
+	// they back a helper's own model too, which then keeps within their window
+	cfg.Provider["wide"] = config.Provider{Options: config.Options{BaseURL: "http://127.0.0.1:3/v1"}, Models: map[string]config.Model{"w": {Limit: config.Limit{Context: 900000}}}}
+	if m := agentModels(cfg, []tools.Agent{{Name: "e", Model: "wide/w"}}, true, win, nil, first.Next, least)["wide/w"]; m.Client == nil || m.Client.Next != first.Next || m.Ctx != 200000 {
+		t.Fatalf("%+v", m)
 	}
 	first.Next = nil
 	if backups(cfg, first, 300000, false, win, func(string) {}, nil); first.Next == nil || first.Next.Model != "z" || first.Next.Next == nil {
 		t.Fatalf("without a target both can take over: %+v", first.Next)
 	}
-	if got := agentModels(cfg, kinds, false, win, nil); got["open/z"].Client == nil || cfg.Model != "local/a" {
+	if got := agentModels(cfg, kinds, false, win, nil, nil, 0); got["open/z"].Client == nil || got["open/z"].Client.Next != nil || cfg.Model != "local/a" {
 		t.Fatalf("without a target it is fine: %+v", got)
 	}
 }
@@ -2460,6 +2466,7 @@ func TestAnotherModelTakesOverWhenTheServerIsGone(t *testing.T) {
 	r.waitFor(t, "big failed")
 	r.waitFor(t, "going on with")
 	r.waitFor(t, "from-the-backup")
+	r.waitFor(t, "local (fallback)") // the status line names the model that answers
 	r.typeKeys("/fallback off\r")
 	r.waitFor(t, "the job stops")
 	r.exit(t)

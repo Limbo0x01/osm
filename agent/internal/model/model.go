@@ -99,6 +99,23 @@ type Client struct {
 	Mask   []string         // secrets (the configured API keys) masked out of what a hosted API is sent
 	Next   *Client          // the model that takes over when this one fails for good; nil = none
 	Fell   func(why string) // told when Next takes over
+	Name   string           // what the user calls it ("provider/model"); "" = Model, else URL
+}
+
+func (c *Client) name() string { return cmp.Or(c.Name, c.Model, c.URL) }
+
+// skipped: it failed for good a short while ago, so Next is asked instead.
+func (c *Client) skipped() bool {
+	until, ok := down.Load(c.URL + " " + c.Model)
+	return c.Next != nil && ok && time.Now().Before(until.(time.Time))
+}
+
+// Now names the model that is asked right now: this one, or the first after it that didn't just fail.
+func (c *Client) Now() string {
+	for c.skipped() {
+		c = c.Next
+	}
+	return c.name()
 }
 
 type usage struct {
@@ -193,8 +210,7 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 	if c.Next == nil {
 		return c.chat(ctx, msgs, tools, p)
 	}
-	key := c.URL + " " + c.Model
-	if until, ok := down.Load(key); ok && time.Now().Before(until.(time.Time)) {
+	if c.skipped() {
 		return c.Next.Chat(ctx, msgs, tools, p)
 	}
 	rep, err := c.chat(ctx, msgs, tools, p)
@@ -202,15 +218,15 @@ func (c *Client) Chat(ctx context.Context, msgs []Msg, tools json.RawMessage, p 
 	if err == nil || ctx.Err() != nil || errors.As(err, &o) || errors.Is(err, errGarbled) { // or stopped by the user
 		return rep, err
 	}
-	down.Store(key, time.Now().Add(downFor))
+	down.Store(c.URL+" "+c.Model, time.Now().Add(downFor))
 	if c.Fell != nil {
-		c.Fell(fmt.Sprintf("%s failed (%s): going on with %s, and asking it again in %s", cmp.Or(c.Model, c.URL),
-			strings.Join(strings.Fields(c.mask(err.Error())), " "), cmp.Or(c.Next.Model, c.Next.URL), downFor))
+		c.Fell(fmt.Sprintf("%s failed (%s): going on with %s, and asking it again in %s", c.name(),
+			strings.Join(strings.Fields(c.mask(err.Error())), " "), c.Next.Now(), downFor))
 	}
 	if rep, err2 := c.Next.Chat(ctx, msgs, tools, p); err2 == nil {
 		return rep, nil
 	} else {
-		return rep, fmt.Errorf("%w; before it %s: %v", err2, cmp.Or(c.Model, c.URL), err)
+		return rep, fmt.Errorf("%w; before it %s: %v", err2, c.name(), err)
 	}
 }
 
