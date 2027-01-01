@@ -9,14 +9,14 @@ loads that playbook: the first 4000 characters, plus where to read the rest and 
 <p>
   <a href="#injection"><img src="https://img.shields.io/badge/Injection-14-f85149?style=for-the-badge" alt="Injection (14)"></a>
   <a href="#browser"><img src="https://img.shields.io/badge/Browser-12-db6d28?style=for-the-badge" alt="Browser (12)"></a>
-  <a href="#login-and-access"><img src="https://img.shields.io/badge/Login%20and%20access-11-d29922?style=for-the-badge" alt="Login and access (11)"></a>
+  <a href="#login-and-access"><img src="https://img.shields.io/badge/Login%20and%20access-12-d29922?style=for-the-badge" alt="Login and access (12)"></a>
   <a href="#server-side"><img src="https://img.shields.io/badge/Server%20side-16-a371f7?style=for-the-badge" alt="Server side (16)"></a>
   <a href="#http-and-proxies"><img src="https://img.shields.io/badge/HTTP%20and%20proxies-9-1f6feb?style=for-the-badge" alt="HTTP and proxies (9)"></a>
   <a href="#apis-and-frameworks"><img src="https://img.shields.io/badge/APIs%20and%20frameworks-4-388bfd?style=for-the-badge" alt="APIs and frameworks (4)"></a>
   <a href="#cloud-and-containers"><img src="https://img.shields.io/badge/Cloud%20and%20containers-3-39c5cf?style=for-the-badge" alt="Cloud and containers (3)"></a>
   <a href="#mobile"><img src="https://img.shields.io/badge/Mobile-1-3ddc84?style=for-the-badge" alt="Mobile (1)"></a>
   <a href="#secrets-and-supply-chain"><img src="https://img.shields.io/badge/Secrets%20and%20supply%20chain-4-bf8700?style=for-the-badge" alt="Secrets and supply chain (4)"></a>
-  <a href="#ai-apps"><img src="https://img.shields.io/badge/AI%20apps-2-db61a2?style=for-the-badge" alt="AI apps (2)"></a>
+  <a href="#ai-apps"><img src="https://img.shields.io/badge/AI%20apps-3-db61a2?style=for-the-badge" alt="AI apps (3)"></a>
   <a href="#recon"><img src="https://img.shields.io/badge/Recon-8-2da44e?style=for-the-badge" alt="Recon (8)"></a>
   <a href="#exploits-and-red-team"><img src="https://img.shields.io/badge/Exploits%20and%20red%20team-8-cf222e?style=for-the-badge" alt="Exploits and red team (8)"></a>
   <a href="#method"><img src="https://img.shields.io/badge/Method-3-6e7781?style=for-the-badge" alt="Method (3)"></a>
@@ -27,14 +27,14 @@ loads that playbook: the first 4000 characters, plus where to read the rest and 
 |---|---:|---|
 | [**Injection**](#injection) | 14 | SQL, NoSQL, commands, templates, XML and other text that becomes code |
 | [**Browser**](#browser) | 12 | XSS, CSRF, CORS and what else happens in a victim's browser |
-| [**Login and access**](#login-and-access) | 11 | Accounts, sessions, tokens, and data of other users |
+| [**Login and access**](#login-and-access) | 12 | Accounts, sessions, tokens, and data of other users |
 | [**Server side**](#server-side) | 16 | SSRF, files, code execution, race conditions, business logic |
 | [**HTTP and proxies**](#http-and-proxies) | 9 | Smuggling, caches, hosts, firewalls and hidden parameters |
 | [**APIs and frameworks**](#apis-and-frameworks) | 4 | GraphQL, Next.js, Spring Boot, GWT |
 | [**Cloud and containers**](#cloud-and-containers) | 3 | AWS, Azure, Google Cloud, Kubernetes, names that point nowhere |
 | [**Mobile**](#mobile) | 1 | Android apps and the API behind them |
 | [**Secrets and supply chain**](#secrets-and-supply-chain) | 4 | Leaked keys, pipelines, packages, open .git folders |
-| [**AI apps**](#ai-apps) | 2 | Prompt injection, and agents and models as targets |
+| [**AI apps**](#ai-apps) | 3 | Prompt injection, MCP servers, and agents and models as targets |
 | [**Recon**](#recon) | 8 | Domains, hosts, owners, code and public sources |
 | [**Exploits and red team**](#exploits-and-red-team) | 8 | Exploit development, known CVEs, fuzzing, binaries, first access |
 | [**Method**](#method) | 3 | How to look for bugs, quick checks, chaining small ones |
@@ -50,7 +50,7 @@ loads that playbook: the first 4000 characters, plus where to read the rest and 
 
 ### Login and access
 
-[`account-takeover`](account-takeover/SKILL.md) · [`brute-force-rate-limit`](brute-force-rate-limit/SKILL.md) · [`idor`](idor/SKILL.md) · [`insecure-randomness`](insecure-randomness/SKILL.md) · [`jwt`](jwt/SKILL.md) · [`mass-assignment`](mass-assignment/SKILL.md) · [`mfa-bypass`](mfa-bypass/SKILL.md) · [`oauth`](oauth/SKILL.md) · [`password-reset`](password-reset/SKILL.md) · [`saml-injection`](saml-injection/SKILL.md) · [`session-management`](session-management/SKILL.md)
+[`account-takeover`](account-takeover/SKILL.md) · [`admin-functions`](admin-functions/SKILL.md) · [`brute-force-rate-limit`](brute-force-rate-limit/SKILL.md) · [`idor`](idor/SKILL.md) · [`insecure-randomness`](insecure-randomness/SKILL.md) · [`jwt`](jwt/SKILL.md) · [`mass-assignment`](mass-assignment/SKILL.md) · [`mfa-bypass`](mfa-bypass/SKILL.md) · [`oauth`](oauth/SKILL.md) · [`password-reset`](password-reset/SKILL.md) · [`saml-injection`](saml-injection/SKILL.md) · [`session-management`](session-management/SKILL.md)
 
 ### Server side
 
@@ -78,7 +78,7 @@ loads that playbook: the first 4000 characters, plus where to read the rest and 
 
 ### AI apps
 
-[`ai-pentest`](ai-pentest/SKILL.md) · [`prompt-injection`](prompt-injection/SKILL.md)
+[`ai-pentest`](ai-pentest/SKILL.md) · [`mcp-servers`](mcp-servers/SKILL.md) · [`prompt-injection`](prompt-injection/SKILL.md)
 
 ### Recon
 
@@ -119,6 +119,9 @@ Lessons are different: osm writes them itself after a proven win (see `../lesson
   [PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings) (MIT, © 2019, see
   `LICENSES/PayloadsAllTheThings.txt`) and the public references each one links. A few payloads in `ssti` credit
   HackTricks.
+- `mcp-servers`, `admin-functions`: written for osm with ideas from
+  [Anthropic-Cybersecurity-Skills](https://github.com/mukul975/Anthropic-Cybersecurity-Skills), Apache-2.0, see
+  `LICENSES/Anthropic-Cybersecurity-Skills.txt`.
 - `recon-*`: written for osm after Jason Haddix's talk [Recon like an adversary](https://www.youtube.com/watch?v=SVfFpVig-nw).
   Each says which part is his and which is ours.
 - `idor`, `exploit-chaining`: written for osm.

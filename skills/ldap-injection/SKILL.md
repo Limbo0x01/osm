@@ -1,6 +1,6 @@
 ---
 name: ldap-injection
-description: "LDAP injection testing. Use when input builds an LDAP filter (login against AD/OpenLDAP, user/group search) — aim for auth bypass and blind attribute extraction."
+description: "LDAP injection testing. Use when a login or a search asks a directory (Active Directory, OpenLDAP): staff lookup, single sign-on, filters like (uid=*)."
 metadata:
   user-invocable: "true"
 ---

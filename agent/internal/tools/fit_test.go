@@ -34,6 +34,9 @@ func TestTaskFindsItsPlaybook(t *testing.T) {
 		"try host header injection":                                              "host-header",
 		"test this Next.js app":                                                  "nextjs",
 		"pentest the Spring Boot api":                                            "spring-boot",
+		"test the MCP server at https://x.test/mcp":                              "mcp-servers",
+		"check for BFLA in the api":                                              "admin-functions",
+		"can an ordinary user reach admin functions":                             "admin-functions",
 		"what can this k8s token do":                                             "kubernetes",
 		"test the kubelet on port 10250":                                         "kubernetes",
 		"is their S3 bucket open":                                                "cloud-misconfiguration",
@@ -83,6 +86,7 @@ func TestSignNamesThePlaybook(t *testing.T) {
 		"HTTP/1.1 403\nX-Jenkins: 2.440":                     `"ci-cd"`,
 		`{"kind":"Status","message":"namespaces is forbidden: User \"system:anonymous\" cannot list"}`: `"kubernetes"`,
 		`{IdentityPoolId:"us-east-1:0a1b2c3d-1111-2222-3333-444455556666"}`:                            `"cloud-misconfiguration"`,
+		"HTTP/1.1 200 OK\nmcp-session-id: 1f\n\n{}":                                                    `"mcp-servers"`,
 		`<h1>Welcome</h1>`: "",
 	} {
 		tl.hints = 0 // maxHints is for one conversation

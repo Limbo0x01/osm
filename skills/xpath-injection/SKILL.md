@@ -1,6 +1,6 @@
 ---
 name: xpath-injection
-description: "XPath injection testing. Use when input builds an XPath query over XML (login against an XML user store, XML search) — aim for auth bypass and blind node extraction."
+description: "XPath injection testing. Use when user input selects nodes in an XML document or XML database, often a login or search kept in an .xml file."
 metadata:
   user-invocable: "true"
 ---
