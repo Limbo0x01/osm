@@ -284,6 +284,14 @@ Bug reports, playbooks, research and code are welcome: start with [CONTRIBUTING.
 rules, PR workflow, areas, roles). Please follow the [code of conduct](../CODE_OF_CONDUCT.md), and report
 vulnerabilities privately as described in [SECURITY.md](../SECURITY.md).
 
+## Star history
+
+<p align="center">
+  <a href="https://www.star-history.com/?repos=Limbo0x01%2Fosm&type=date&legend=top-left">
+    <picture><source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Limbo0x01%2Fosm&type=date&legend=top-left&theme=dark"><img src="https://api.star-history.com/chart?repos=Limbo0x01%2Fosm&type=date&legend=top-left" alt="Chart of osm's GitHub stars over time" width="720"></picture>
+  </a>
+</p>
+
 ## License
 
 [MIT](../LICENSE). The bundled playbooks keep their sources' MIT notices in
