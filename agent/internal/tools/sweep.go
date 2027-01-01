@@ -599,6 +599,7 @@ func (t *Tools) readScripts(ctx context.Context, page *url.URL, srcs []string, o
 			places = "\n\n[osm] Try these with the proofs:" + places
 		}
 	}
+	places += websocketNote(code.String())
 	if places += t.readJS(ctx, page, files, found, bad); b.Len() == 0 {
 		return places
 	}

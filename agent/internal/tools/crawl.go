@@ -172,6 +172,14 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 		b.WriteString(accessLeadsExtra(seen, extra))
 	}
 	b.WriteString("\nNothing was clicked, so what only a button opens is missing. Test these with request_as.")
+	var addrs []string
+	addrs = append(addrs, got.Pages...)
+	addrs = append(addrs, got.Left...)
+	addrs = append(addrs, got.API...)
+	for _, c := range got.Calls {
+		addrs = append(addrs, fmt.Sprint(c[0]))
+	}
+	b.WriteString(websocketNote(addrs...))
 	text := b.String()
 	if u, err := url.QueryUnescape(text); err == nil && t.maskLogins(u) != u { // a login in an address, encoded
 		text = u
