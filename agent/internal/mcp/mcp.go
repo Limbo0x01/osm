@@ -34,6 +34,7 @@ type Server struct {
 	Hide []string `json:"hide,omitempty"`
 	// About says in a line what the server is for; osm keeps what the server says of itself when it is empty
 	About string `json:"about,omitempty"`
+	Off   bool   `json:"off,omitempty"` // kept in config.json, but not used
 }
 
 // UnmarshalJSON also takes an entry as other agents write it: Claude Code's command string with args, OpenCode's
@@ -44,12 +45,13 @@ func (s *Server) UnmarshalJSON(b []byte) error {
 		Command          json.RawMessage
 		Args, Hide       []string
 		About            string
+		Off              bool
 		Env, Environment map[string]string
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
 		return err
 	}
-	*s = Server{URL: r.URL, Env: r.Env, Hide: r.Hide, About: r.About}
+	*s = Server{URL: r.URL, Env: r.Env, Hide: r.Hide, About: r.About, Off: r.Off}
 	if s.Env == nil {
 		s.Env = r.Environment
 	}

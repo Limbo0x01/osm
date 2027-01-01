@@ -47,6 +47,8 @@ type Extra struct {
 	OnAbout   func(server, about string) // saves what a server says of itself
 	MCP       map[string]mcp.Server      // config.json's servers; none starts before a load asks for its tools
 
+	HackerOne *mcp.Server // osm's own server (hackerone.go); nil = off, or the user has one of that name
+
 	// OnCall hears of each call before it runs; what it returns hears the result. nil = nobody listens.
 	OnCall func(name, args string) func(Result)
 
@@ -134,6 +136,9 @@ func (t *Tools) loadable() string {
 	for _, g := range groups {
 		names = append(names, g.name)
 	}
+	if t.Extra.HackerOne != nil {
+		names = append(names, h1)
+	}
 	return strings.Join(names, ", ")
 }
 
@@ -141,6 +146,9 @@ func (t *Tools) loadSchema() string {
 	var parts []string
 	for _, g := range groups {
 		parts = append(parts, g.name+" ("+g.blurb+")")
+	}
+	if t.Extra.HackerOne != nil {
+		parts = append(parts, h1+" ("+h1Blurb+")")
 	}
 	sk, ls := Skills(t.Extra.Skills), Skills(t.Extra.Lessons)
 	lead := "Load more tools into this conversation."
@@ -181,6 +189,9 @@ func (t *Tools) extraSchemas() []string {
 
 func (t *Tools) load(ctx context.Context, name string) Result {
 	name = strings.TrimSpace(name)
+	if t.Extra.HackerOne != nil && (name == h1 || name == "mcp "+h1) {
+		return t.loadHackerOne(ctx, name)
+	}
 	if w := strings.Fields(name); len(w) > 0 && w[0] == "mcp" && len(t.Extra.MCP) > 0 {
 		return t.loadMCP(ctx, name, w[1:])
 	}

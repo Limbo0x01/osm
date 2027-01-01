@@ -50,6 +50,13 @@ func (x *Extra) Servers() []ServerInfo {
 		}
 		out = append(out, s)
 	}
+	if x.HackerOne != nil {
+		s := ServerInfo{Name: h1, Where: "comes with osm"}
+		if c := conns[h1]; c != nil {
+			s.Connected, s.Tools = true, len(c.Tools)
+		}
+		out = append(out, s)
+	}
 	return out
 }
 
@@ -59,6 +66,9 @@ func (x *Extra) AddServer(name string, s mcp.Server) {
 		x.MCP = map[string]mcp.Server{}
 	}
 	x.MCP[name] = s
+	if name == h1 {
+		x.HackerOne = nil
+	}
 	x.disconnect(name)
 }
 
@@ -97,28 +107,37 @@ func (x *Extra) connectAll(ctx context.Context) []string {
 		if x.conns[n] != nil {
 			continue
 		}
-		cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		c, err := mcp.Connect(cctx, x.MCP[n])
-		cancel()
+		c, err := x.connect(ctx, n, x.MCP[n])
 		if err != nil {
 			says = append(says, n+": "+err.Error())
 			continue
 		}
-		if x.conns == nil {
-			x.conns, x.mcpTools = map[string]*mcp.Conn{}, map[string]mcpTool{}
-		}
-		x.conns[n] = c
 		if c.About != "" {
 			says = append(says, n+" says how to use it: "+cut(c.About, 1200))
 			if x.OnAbout != nil && x.about(n) == "" { // for the next session: this one just read it
 				x.OnAbout(n, cut(strings.Join(strings.Fields(c.About), " "), 160))
 			}
 		}
-		for _, tl := range c.Tools {
-			x.mcpTools["mcp__"+n+"__"+tl.Name] = mcpTool{n, tl}
-		}
 	}
 	return says
+}
+
+// connect starts or reaches one server and notes its tools. Caller holds x.mu.
+func (x *Extra) connect(ctx context.Context, n string, s mcp.Server) (*mcp.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	c, err := mcp.Connect(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	if x.conns == nil {
+		x.conns, x.mcpTools = map[string]*mcp.Conn{}, map[string]mcpTool{}
+	}
+	x.conns[n] = c
+	for _, tl := range c.Tools {
+		x.mcpTools["mcp__"+n+"__"+tl.Name] = mcpTool{n, tl}
+	}
+	return c, nil
 }
 
 func cut(s string, n int) string {
@@ -146,7 +165,7 @@ func (t *Tools) loadMCP(ctx context.Context, in string, words []string) Result {
 	x := t.Extra
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	first := len(x.conns) == 0
+	first := !slices.ContainsFunc(sortedNames(x.MCP), func(n string) bool { return x.conns[n] != nil })
 	lines := x.connectAll(ctx)
 	for _, s := range Skills(x.Skills) {
 		if x.conns[s.Name] != nil && first {
@@ -289,6 +308,10 @@ func (t *Tools) callMCP(ctx context.Context, name string, args map[string]any, r
 	m, ok := t.Extra.mcpTools[name]
 	conn := t.Extra.conns[m.server]
 	t.Extra.mu.Unlock()
+	own := t.Extra.ownH1(name)
+	if own && !t.Loaded(name) {
+		return Result{Out: `(not loaded: load "hackerone" first)`, Input: raw}
+	}
 	if !ok || !t.Loaded(name) {
 		return Result{Out: `(not loaded: load "mcp <words>" first)`, Input: raw}
 	}
@@ -322,6 +345,14 @@ func (t *Tools) callMCP(ctx context.Context, name string, args map[string]any, r
 		}
 	}
 	out, err := conn.Call(ctx, m.tool.Name, json.RawMessage(raw))
+	if own { // not Ran: what others reported is no evidence about the target
+		if err != nil {
+			out = "(HackerOne: " + err.Error() + ")"
+		}
+		b := t.Box
+		b.Max = max(b.max(), h1Out)
+		return Result{Out: b.Limit(t.Extra.maskH1(out), 0), Input: in}
+	}
 	if err != nil {
 		return Result{Out: "(mcp error: " + err.Error() + ")", Input: in}
 	}

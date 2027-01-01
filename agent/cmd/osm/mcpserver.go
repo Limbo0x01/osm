@@ -24,6 +24,7 @@ import (
 	"osm/internal/model"
 	"osm/internal/scope"
 	"osm/internal/term"
+	"osm/internal/tools"
 )
 
 // osm as an MCP server (osm -mcp): a stronger agent gives a goal, reads short summaries and guides, while the user's
@@ -219,6 +220,7 @@ func serveMCP(ctx context.Context, in io.Reader, out io.Writer, how string, list
 func forAgent(home, text string) string {
 	var ks []string
 	if cfg, err := config.Load(filepath.Join(home, ".osm", "config.json")); err == nil {
+		ks = append(ks, tools.HackerOneToken(cfg.MCP["hackerone"]))
 		for _, p := range cfg.Provider {
 			if k, err := p.Key(); err == nil && k != "" {
 				ks = append(ks, k)

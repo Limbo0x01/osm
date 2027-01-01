@@ -569,8 +569,12 @@ func (c *chat) showTools() {
 		c.say(term.Plain, fmt.Sprintf("  %-10s %s", g[0], g[1]))
 	}
 	c.say(term.Dim, "The model loads a group when it needs one. Its commands run in the sandbox and reach only the scope, so subfinder, bbot and amass work through /recon alone.")
-	if len(c.extra.MCP) > 0 {
-		c.say(term.Plain, "  mcp        "+strings.Join(sortedKeys(c.extra.MCP), ", ")+" (/mcp)")
+	var servers []string
+	for _, s := range c.extra.Servers() {
+		servers = append(servers, s.Name)
+	}
+	if len(servers) > 0 {
+		c.say(term.Plain, "  mcp        "+strings.Join(servers, ", ")+" (/mcp)")
 	}
 	c.say(term.Cyan, "A library of known bugs, offline: the model's knowledge tool looks in it")
 	for _, l := range [][3]string{{"CVEDeck", c.extra.CVEDeck, "which CVEs fit a version. Get it: https://github.com/HACKER2025998/cvedeck"}, {"exploitdb", c.extra.ExploitDB, "the code of 47,000 exploits. Get it: /install-tools exploitdb [FOLDER]"}} {
