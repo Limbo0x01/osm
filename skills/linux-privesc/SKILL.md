@@ -29,6 +29,9 @@ Order: sudo, SUID and capabilities, what root runs by itself, secrets, then vers
    - CVE-2025-32462 (sudo --host): 1.8.8 to 1.9.17, only if a rule names another host.
    - CVE-2021-3156: 1.8.2 to 1.8.31p2, 1.9.0 to 1.9.5p1. Harmless test as a normal user: sudoedit -s /
      an answer that begins "sudoedit:" = open, "usage:" = fixed.
+   - CVE-2021-4034 (PwnKit): pkexec with SUID, every version before the patches of January 2022. Ask the package.
+   - CVE-2023-4911 (Looney Tunables): glibc 2.34 to 2.38. Ubuntu kernels, CVE-2023-2640: before 6.2.0-26, 5.4.0-155.
+   - Kernel CVE-2024-1086 (nf_tables): 3.15 to 6.7, needs user namespaces for everybody.
    - Kernel CVE-2026-31431 (Copy Fail, algif_aead), since 4.14: fixed in 5.10.254, 5.15.204, 6.1.170, 6.6.137 and newer series.
    - Kernel CVE-2022-0847 (Dirty Pipe), since 5.8: fixed in 5.10.102, 5.15.25, 5.16.11.
    Distributions fix without a new number, so ask the package:

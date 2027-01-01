@@ -77,7 +77,7 @@ tried them with a real key. In `~/.osm/config.json`, under `"mcp"`, each server 
 
 ## What osm knows
 
-Besides the bugs [it can prove](../.github/README.md#what-it-can-prove), osm looks for others, with **172 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
+Besides the bugs [it can prove](../.github/README.md#what-it-can-prove), osm looks for others, with **179 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
 see [`skills`](../skills)). Those it reports as leads for you to confirm.
 
 **It picks the playbook itself.** Ask for "sqli in the search" and the steps come with your question. When an answer shows something
