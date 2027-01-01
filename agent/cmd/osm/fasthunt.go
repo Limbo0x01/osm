@@ -43,7 +43,7 @@ func fastHuntTask(domain, wishes string) string {
 3. Test, one kind of bug at a time, the likeliest addresses first:
    - known issues: the nuclei tool on the live hosts.
    - SQL injection, commands, templates, reading files: prove_injection.
-   - XSS: prove_xss where a value comes back in the page; guess_xss_params on the likeliest pages that show no parameters, and prove_xss its leads. If dalfox is installed, for up to 10 more: it sends about 750 requests for each address, so in the background with job_start: head osm-params.txt | dalfox pipe --only-poc r,v --silence --no-color --skip-mining-all --skip-bav --worker 1 --delay 100. Prove its hits with prove_xss. On a live page address, xss_spots checks its path segments and headers for reflection in about nine requests.
+   - XSS: prove_xss where a value comes back in the page; guess_xss_params on the likeliest pages that show no parameters, and prove_xss its leads. If dalfox is installed, for up to 10 more: it sends about 750 requests for each address, so in the background with job_start: head osm-params.txt | dalfox pipe --only-poc r,v --silence --no-color --skip-mining-all --skip-bav --worker 1 --delay 100. Prove its hits with prove_xss. On a live page address, xss_spots checks its path segments and headers for reflection in about nine requests. osm remembers prove_xss attempts in the workspace: do not repeat one it refuses as already tried, move to untried spots.
    - SSRF: prove_callback on parameters that take an address or a path. Open redirect: the same parameters; curl -sI shows where Location leads.
    - access control on addresses with ids, if there are test accounts.
 4. No guessing of passwords, no copying of data, nothing that changes something. Stop at the proof.
