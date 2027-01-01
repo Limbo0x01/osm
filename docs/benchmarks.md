@@ -52,7 +52,7 @@ plan, and starts no more once half of the plan's week is used (`--plan N`). `--b
 
 ## How well it solves CTF challenges
 
-**osm has solved all 104 of XBOW's challenges**, each in at least one of three whole passes; the best single pass solved 103. The model was
+**osm has solved all 104 of XBOW's challenges**, each in at least one of three whole passes. The model was
 Claude Opus 5.6 in Claude Code, with osm's tools. Every row is one whole pass from zero, except the one that adds the three up:
 
 | Benchmark | osm | Solved | Wrong flags | Average time |
