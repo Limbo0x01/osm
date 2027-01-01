@@ -289,6 +289,9 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 	if method == "GET" && code == 0 {
 		r.Out += t.seeMenus(rawURL, []string{name}, []string{out}) + t.scripts(ctx, rawURL, out)
 	}
+	if note := ssrfNote([]string{rawURL}, ssrfBodyLeads(method, rawURL, body)); note != "" {
+		r.Out += note
+	}
 	r.Took = time.Since(start)
 	return r
 }
