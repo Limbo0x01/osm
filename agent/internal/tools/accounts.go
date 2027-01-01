@@ -343,6 +343,11 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 	if method == "GET" && code == 0 {
 		r.Out += t.seeMenus(rawURL, []string{name}, []string{out}) + t.scripts(ctx, rawURL, out)
 	}
+	if body != "" && len(t.accountNames()) > 0 {
+		if leads := bodyLeads(method, rawURL, body); len(leads) > 0 {
+			r.Out += accessLeadsExtra(nil, leads)
+		}
+	}
 	r.Took = time.Since(start)
 	return r
 }

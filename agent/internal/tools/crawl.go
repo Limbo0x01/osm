@@ -134,6 +134,26 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 	if got.Stop != "" {
 		b.WriteString("\n(the crawl ended early: the target answered HTTP " + got.Stop + ")\n")
 	}
+	if len(t.accountNames()) > 0 {
+		var seen []string
+		seen = append(seen, got.Pages...)
+		seen = append(seen, got.Left...)
+		seen = append(seen, got.API...)
+		for _, c := range got.Calls {
+			seen = append(seen, fmt.Sprint(c[0]))
+		}
+		var extra []string
+		for _, f := range got.Forms {
+			var fields []string
+			if list, ok := f[2].([]any); ok {
+				for _, e := range list {
+					fields = append(fields, fmt.Sprint(e))
+				}
+			}
+			extra = append(extra, formLeads(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields)...)
+		}
+		b.WriteString(accessLeadsExtra(seen, extra))
+	}
 	b.WriteString("\nNothing was clicked, so what only a button opens is missing. Test these with request_as.")
 	text := b.String()
 	if u, err := url.QueryUnescape(text); err == nil && t.maskLogins(u) != u { // a login in an address, encoded
