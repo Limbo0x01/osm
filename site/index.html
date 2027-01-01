@@ -82,7 +82,7 @@ footer{font-size:15px;color:var(--dim);padding-block:36px}footer a{color:var(--i
 cd osm/agent &amp;&amp; ./setup.sh</code></pre><button id="copy" type="button" aria-live="polite" hidden>Copy</button></div>
       <p class="small">Linux, or <a href="https://github.com/Limbo0x01/osm/blob/main/docs/getting-started.md#on-macos">a Mac with a small Linux VM</a>. Free and open source, MIT.</p>
     </div>
-    <img src="logo-3d.webp" alt="" width="800" height="673" fetchpriority="high">
+    <img id="logo" src="logo-3d.webp" alt="" width="680" height="536" fetchpriority="high">
   </div>
 </header>
 <main>
@@ -175,6 +175,12 @@ cd osm/agent &amp;&amp; ./setup.sh</code></pre><button id="copy" type="button" a
   <a href="https://github.com/Limbo0x01/osm">GitHub</a><a href="https://github.com/Limbo0x01/osm/blob/main/docs/README.md">Manual</a><a href="https://github.com/Limbo0x01/osm/blob/main/CONTRIBUTING.md">Contribute</a><a href="https://github.com/Limbo0x01/osm/blob/main/SECURITY.md">Report a vulnerability</a><a href="https://discord.gg/rFfeKeVQJa">Discord</a><a href="https://x.com/limbo0x01">X</a><a href="https://github.com/Limbo0x01/osm/blob/main/LICENSE">MIT license</a>
 </footer>
 <script>
+// The still picture shows at once. The moving one starts on the same frame and takes over when it has loaded.
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !navigator.connection?.saveData) {
+  const moving = new Image();
+  moving.onload = () => document.getElementById('logo').src = moving.src;
+  moving.src = 'logo-3d-moving.webp';
+}
 const b = document.getElementById('copy');
 if (navigator.clipboard) {
   b.hidden = false;
