@@ -341,6 +341,7 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 		r.Out += "\n\n[osm] " + s
 	}
 	r.Out += corsNote([]corsSeen{{rawURL, out}})
+	r.Out += graphqlFromRequest(method, rawURL, body, out)
 	if method == "GET" && code == 0 {
 		r.Out += t.seeMenus(rawURL, []string{name}, []string{out}) + t.scripts(ctx, rawURL, out)
 	}

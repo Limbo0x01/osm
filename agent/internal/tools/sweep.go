@@ -414,7 +414,14 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 			corsLeadsSeen = append(corsLeadsSeen, corsSeen{u, o})
 		}
 	}
-	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String() + menus + corsNote(corsLeadsSeen)
+	var gql []string
+	for i, u := range urls {
+		gql = append(gql, graphqlLeads([]string{u})...)
+		for _, o := range outs[i] {
+			gql = append(gql, gqlAnswerLeads(u, o)...)
+		}
+	}
+	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String() + menus + corsNote(corsLeadsSeen) + graphqlNote(gql)
 	if len(t.accountNames()) > 0 {
 		var bodies []string
 		for _, o := range outs {

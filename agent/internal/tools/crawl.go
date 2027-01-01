@@ -201,6 +201,7 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 	if u, err := url.QueryUnescape(text); err == nil && t.maskLogins(u) != u { // a login in an address, encoded
 		text = u
 	}
+	text += graphqlNote(graphqlLeads(addrs, first))
 	text = t.Box.Limit(t.maskLogins(text), 0) + corsNote([]corsSeen{{rawURL, first}})
 	if u, err := url.Parse(rawURL); err == nil && got.Stop == "" { // also those that no page and no script names
 		text += t.readScripts(ctx, u, got.Scripts, "")
