@@ -24,8 +24,22 @@ type Account struct {
 	Private []string          `json:"private,omitempty"` // values only this account may see
 	Scope   string            `json:"scope,omitempty"`   // the scope it was added under: its login goes nowhere else
 	Renew   string            `json:"renew,omitempty"`   // the user's command that prints a new login header, for when this one expires
+	Login   *Login            `json:"login,omitempty"`   // a stored login osm replays itself when this one expires
 
 	name string // set by login
+}
+
+// Login is how osm logs an account in again by itself: one POST the user described once, with the credentials only
+// the engine knows. Body holds {{user}} and {{pass}} where they go (a refresh token can stand in for pass). Token
+// names the JSON field that holds the new token ("data.access_token"); empty takes the answer's cookies instead.
+type Login struct {
+	URL    string `json:"url"`
+	Body   string `json:"body"`
+	User   string `json:"user,omitempty"`
+	Pass   string `json:"pass,omitempty"`
+	Token  string `json:"token,omitempty"`
+	Header string `json:"header,omitempty"` // header the token goes in; default Authorization
+	Value  string `json:"value,omitempty"`  // its value with {{token}} in it; default "Bearer {{token}}"
 }
 
 const (
@@ -55,6 +69,46 @@ func CheckAccount(name string, a Account) error {
 		if len(p) < minPrivate {
 			return fmt.Errorf("account %s: private value %q is too short (%d characters or more)", name, p, minPrivate)
 		}
+	}
+	if a.Login != nil {
+		if err := checkLogin(a); err != nil {
+			return fmt.Errorf("account %s: %v", name, err)
+		}
+	}
+	return nil
+}
+
+var tokenPath = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$`)
+
+// checkLogin: a stored login osm may replay. Its address stays inside the account's scope, like its headers.
+func checkLogin(a Account) error {
+	l := a.Login
+	u, err := url.Parse(l.URL)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || u.User != nil || strings.ContainsAny(l.URL, " \\\r\n\t") {
+		return errors.New("login url is not a plain http(s) URL")
+	}
+	if a.Scope != "" {
+		sc, err := scope.Parse(a.Scope)
+		if err == nil {
+			err = sc.CheckURL(l.URL)
+		}
+		if err != nil {
+			return errors.New("login url is outside the account's scope (" + a.Scope + ")")
+		}
+	}
+	switch {
+	case !strings.Contains(l.Body, "{{user}}") && !strings.Contains(l.Body, "{{pass}}"):
+		return errors.New("login body holds neither {{user}} nor {{pass}}")
+	case strings.Contains(l.Body, "{{user}}") && l.User == "":
+		return errors.New("login body asks for {{user}} but no user is stored")
+	case strings.Contains(l.Body, "{{pass}}") && l.Pass == "":
+		return errors.New("login body asks for {{pass}} but no password is stored")
+	case l.Token != "" && !tokenPath.MatchString(l.Token):
+		return fmt.Errorf("login token field %q: use a field name, dots for nesting", l.Token)
+	case l.Header != "" && !headerName.MatchString(l.Header):
+		return fmt.Errorf("bad login header %q", l.Header)
+	case l.Value != "" && !strings.Contains(l.Value, "{{token}}"):
+		return errors.New("login value holds no {{token}}")
 	}
 	return nil
 }
@@ -134,7 +188,7 @@ func (t *Tools) fetch(ctx context.Context, a Account, method, rawURL, body strin
 func (t *Tools) fetchRaw(ctx context.Context, a Account, method, rawURL, body string) (string, int) {
 	first, n := t.current(a)
 	out, code := t.send(ctx, first, method, rawURL, body)
-	if a.Renew == "" || !loggedOut(out) || !t.renew(ctx, a, n) {
+	if a.Renew == "" && a.Login == nil || !loggedOut(out) || !t.renew(ctx, a, n) {
 		return out, code
 	}
 	again, _ := t.current(a)

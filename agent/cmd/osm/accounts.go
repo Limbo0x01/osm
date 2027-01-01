@@ -22,7 +22,7 @@ import (
 // accounts lists and edits the user's test accounts. Logins are typed hidden and never shown again.
 func (c *chat) accounts(arg string) {
 	f := strings.Fields(arg)
-	usage := "usage: /accounts · /accounts add NAME · /accounts from ID NAME · /accounts private NAME VALUE · /accounts renew NAME COMMAND · /accounts forget NAME"
+	usage := "usage: /accounts · /accounts add NAME · /accounts from ID NAME · /accounts private NAME VALUE · /accounts renew NAME COMMAND · /accounts login NAME · /accounts forget NAME"
 	switch {
 	case len(f) == 0:
 		if len(c.cfg.Accounts) == 0 {
@@ -40,7 +40,7 @@ func (c *chat) accounts(arg string) {
 				hs = append(hs, h)
 			}
 			slices.Sort(hs)
-			c.say(term.Plain, fmt.Sprintf("  %-12s %s · %d private values · scope %s", n, strings.Join(hs, ", "), len(a.Private), a.Scope)+map[bool]string{true: " · renews itself"}[a.Renew != ""])
+			c.say(term.Plain, fmt.Sprintf("  %-12s %s · %d private values · scope %s", n, strings.Join(hs, ", "), len(a.Private), a.Scope)+map[bool]string{true: " · renews itself"}[a.Renew != "" || a.Login != nil])
 		}
 	case f[0] == "add" && len(f) == 2:
 		line, ok := c.ask("login header of "+f[1]+", e.g. Cookie: sid=... or Authorization: Bearer ...: ", true)
@@ -52,7 +52,7 @@ func (c *chat) accounts(arg string) {
 		if !ok {
 			return
 		}
-		a := tools.Account{Headers: maps.Clone(c.cfg.Accounts[f[1]].Headers), Private: c.cfg.Accounts[f[1]].Private, Renew: c.cfg.Accounts[f[1]].Renew, Scope: c.cfg.Scope}
+		a := tools.Account{Headers: maps.Clone(c.cfg.Accounts[f[1]].Headers), Private: c.cfg.Accounts[f[1]].Private, Renew: c.cfg.Accounts[f[1]].Renew, Login: c.cfg.Accounts[f[1]].Login, Scope: c.cfg.Scope}
 		if a.Headers == nil {
 			a.Headers = map[string]string{}
 		}
@@ -77,6 +77,28 @@ func (c *chat) accounts(arg string) {
 		a.Renew = strings.TrimSpace(a.Renew)
 		c.setAccount(f[1], a)
 		c.say(term.Dim, "When the target asks for a login, osm runs that outside the sandbox, as you. It must print the header, such as Cookie: sid=...")
+	case f[0] == "login" && len(f) == 2:
+		a, ok := c.cfg.Accounts[f[1]]
+		if !ok {
+			c.say(term.Red, "no account "+f[1]+": /accounts add "+f[1]+" first")
+			return
+		}
+		l := &tools.Login{}
+		ask := func(q string, mask bool, dst *string) bool {
+			v, ok := c.ask(q, mask)
+			*dst = strings.TrimSpace(v)
+			return ok
+		}
+		if !ask("login address of "+f[1]+", e.g. https://app.acme.test/api/login: ", false, &l.URL) ||
+			!ask(`login body with {{user}} and {{pass}} where they go, e.g. {"email":"{{user}}","password":"{{pass}}"}: `, false, &l.Body) ||
+			!ask("user name of "+f[1]+": ", false, &l.User) ||
+			!ask("password of "+f[1]+" (typed hidden, never shown again): ", true, &l.Pass) ||
+			!ask("JSON field holding the new token, e.g. token or data.access_token (Enter if login sets cookies): ", false, &l.Token) {
+			return
+		}
+		a.Login = l
+		c.setAccount(f[1], a)
+		c.say(term.Dim, "When the target asks for a login, osm logs "+f[1]+" in again by itself, at most every 5 minutes. The password stays in the workspace file and is never shown to the model.")
 	case f[0] == "forget" && len(f) == 2:
 		if _, ok := c.cfg.Accounts[f[1]]; !ok {
 			c.say(term.Red, "no account "+f[1])
