@@ -619,7 +619,7 @@ func run() int {
 	}
 	tl.Extra.OnDone, tl.Extra.OnAbout = saveDone(filepath.Join(home, ".osm", "config.json")), saveAbout(filepath.Join(home, ".osm", "config.json"))
 	if *goal != "" { // a goal works with what the chat would: the user's servers too
-		tl.Extra.MCP = cfg.MCP
+		tl.Extra.MCP, tl.Extra.HackerOne = tools.Servers(cfg.MCP)
 		defer tl.Extra.Close()
 	}
 	if *useCaido {

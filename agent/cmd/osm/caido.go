@@ -182,11 +182,17 @@ to change it, name everything that is in scope, with spaces or commas between; i
       acme.com       only that host
       10.10.11.0/24  a network, or one address
       !blog.acme.com never this one
-  /scope file ~/acme/scope.txt     the same from a file: one or more on a line, # starts a comment`
+  /scope file ~/acme/scope.txt     the same from a file: one or more on a line, # starts a comment
+  /scope import h1:acme            what a public program publishes (also bugcrowd:, intigriti:, yeswehack: or its address)`
 
-// scopeFrom sets the scope from what was typed, or from a file: "file PATH", or a path, which no target looks like.
+// scopeFrom sets the scope from what was typed, from a program ("import REF"), or from a file: "file PATH", or a path,
+// which no target looks like.
 func (c *chat) scopeFrom(arg string) {
 	word, path, _ := strings.Cut(arg, " ")
+	if word == "import" {
+		c.scopeImport(strings.TrimSpace(path))
+		return
+	}
 	if path = strings.TrimSpace(path); word != "file" {
 		if path = arg; !strings.HasPrefix(arg, "/") && !strings.HasPrefix(arg, "~/") && !strings.HasPrefix(arg, "./") && !strings.HasPrefix(arg, "../") {
 			c.setScope(arg)
