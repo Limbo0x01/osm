@@ -188,6 +188,7 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 		}
 		b.WriteString(jwtNote(append(src, jwtHeaders(a.Headers)...)...))
 	}
+	b.WriteString(resetNote(append(append(append([]string{}, got.Left...), got.API...), forms...)))
 	b.WriteString("\nNothing was clicked, so what only a button opens is missing. Test these with request_as.")
 	var addrs []string
 	addrs = append(addrs, got.Pages...)

@@ -30,7 +30,8 @@ var alias = map[string]string{"sqli": "sql-injection", "sqlmap": "sql-injection"
 	"redos": "regular-expression", "cswsh": "web-sockets", "cors": "cors-misconfiguration", "crlf": "crlf-injection", "saml": "saml-injection", "ldap": "ldap-injection",
 	"csti": "ssti", "waf": "waf-bypass", "cve": "cve-exploits", "bopla": "mass-assignment", "vhost": "virtual-hosts", "vhosts": "virtual-hosts", "pcap": "ctf-forensics", "smuggling": "request-smuggling",
 	"mfa": "mfa-bypass", "2fa": "mfa-bypass", "otp": "mfa-bypass", "totp": "mfa-bypass", "logout": "session-management", "fixation": "session-management",
-	"spring": "spring-boot", "springboot": "spring-boot", "actuator": "spring-boot", "jenkins": "ci-cd", "cicd": "ci-cd"}
+	"spring": "spring-boot", "springboot": "spring-boot", "actuator": "spring-boot", "jenkins": "ci-cd", "cicd": "ci-cd",
+	"forgot": "password-reset", "reset": "password-reset"}
 
 // fitting: up to 3 playbooks for a text, best first. sure: the text names the bug (or the server) itself.
 func (x *Extra) fitting(text string) (out []Skill, sure bool) {
@@ -170,6 +171,7 @@ var signs = []sign{
 	{regexp.MustCompile(`(?i)[?&](file|filename|path|template|document|download)=[\w%./-]`), "directory-traversal", "a parameter that names a file", true},
 	{regexp.MustCompile(`(?i)[?&](url|uri|webhook|feed|proxy|imageurl|callback_url)=[\w%:/]`), "ssrf", "a parameter that takes an address", false},
 	{regexp.MustCompile(`(?i)access-control-allow-credentials: *true`), "cors-misconfiguration", "CORS with credentials", false},
+	{regexp.MustCompile(`(?i)forgot[-_/ ]?password|reset[-_/ ]?(your )?password|password[-_/ ]?reset`), "password-reset", "a password reset flow", false},
 	{regexp.MustCompile(`\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.`), "jwt", "a JWT", false},
 	{regexp.MustCompile(`/_next/static/|id="__NEXT_DATA__"|self\.__next_f`), "nextjs", "a Next.js app", false},
 }
