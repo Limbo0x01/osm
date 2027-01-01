@@ -102,7 +102,7 @@ func TestProveXSS(t *testing.T) {
 			defer wg.Done()
 			few <- true
 			defer func() { <-few }()
-			r := tl.proveXSS(context.Background(), anonymous, srv.URL+path+"?q="+img, "", "", "", "")
+			r := tl.proveXSS(context.Background(), anonymous, srv.URL+path+"?q="+img, "", "", "", "", false)
 			if r.Verdict == nil || r.Verdict.OK != want || r.Verdict.Reason == "" != want || strings.Contains(r.Verdict.Reason, "browser failed") {
 				t.Errorf("%s: %+v\n%s", path, r.Verdict, r.Out)
 			}

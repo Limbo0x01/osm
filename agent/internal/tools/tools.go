@@ -462,7 +462,7 @@ func (t *Tools) call(ctx context.Context, name, args string) Result {
 		case "glob":
 			return t.globFiles(str("pattern"))
 		case "prove_xss":
-			return t.proveXSS(ctx, str("victim"), str("url"), str("attacker"), str("method"), str("inject_url"), str("body"))
+			return t.proveXSS(ctx, str("victim"), str("url"), str("attacker"), str("method"), str("inject_url"), str("body"), str("again") == "true")
 		case "prove_callback":
 			return t.proveCallback(ctx, str("account"), str("method"), str("url"), str("body"))
 		case "prove_injection":

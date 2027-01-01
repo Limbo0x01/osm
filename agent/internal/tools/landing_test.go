@@ -120,7 +120,7 @@ func TestProveXSSFitsThePlace(t *testing.T) {
 			if path == "/hash" {
 				at = srv.URL + path + "#" + script
 			}
-			r := tl.proveXSS(context.Background(), anonymous, at, "", "", "", "")
+			r := tl.proveXSS(context.Background(), anonymous, at, "", "", "", "", false)
 			if r.Verdict == nil || r.Verdict.OK != (ran != "") {
 				t.Errorf("%s: %s", path, r.Out)
 			} else if ran != "" && !strings.HasSuffix(r.Verdict.Claim, instead(at, ran)) {
