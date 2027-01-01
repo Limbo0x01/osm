@@ -25,7 +25,7 @@ func TestWorkspaces(t *testing.T) {
 	must(tools.Remember(load().NotesFile(path), "staging needs a header"))
 
 	// the first one takes over what was set
-	must(Create(path, "acme"))
+	must(Create(path, "acme", "", ""))
 	must(Use(path, "acme"))
 	c := load()
 	if c.Open() != "acme" || c.Scope != "*.acme.test" || c.Headers["X-Bug-Bounty"] != "me" || len(c.Accounts) != 1 || len(tools.Notes(c.NotesFile(path))) != 1 {
@@ -36,11 +36,14 @@ func TestWorkspaces(t *testing.T) {
 	}
 
 	// the next one starts with nothing of it, and changes don't reach the first
-	must(Create(path, "shop"))
+	must(Create(path, "shop", tools.CTF, ""))
 	must(Use(path, "shop"))
 	c = load()
 	if c.Scope != defaultScope || len(c.Headers)+len(c.Accounts)+len(tools.Notes(c.NotesFile(path))) != 0 || c.Model != "p/m" {
 		t.Fatalf("a new workspace isn't empty, or lost the model: %+v", c)
+	}
+	if a, err := LoadIn(path, "acme"); err != nil || a.Focus() != tools.Bounty || c.Focus() != tools.CTF {
+		t.Errorf("one without a kind is for bug bounty: %v, and shop for CTFs: %s", err, c.Focus())
 	}
 	must(Update(path, func(c *Config) { c.Scope, c.Rate = "shop.test", 3 }))
 	if a, err := LoadIn(path, "acme"); err != nil || a.Scope != "*.acme.test" || a.Rate != 0 {
@@ -58,7 +61,7 @@ func TestWorkspaces(t *testing.T) {
 	}
 
 	for _, bad := range []string{"", "..", "../x", "a/b", ".hidden", "shop"} {
-		if Create(path, bad) == nil {
+		if Create(path, bad, "", "") == nil {
 			t.Errorf("made a workspace %q", bad)
 		}
 	}

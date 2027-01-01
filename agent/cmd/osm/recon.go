@@ -75,6 +75,11 @@ func (c *chat) runWhat(text string) bool {
 	if c.msgs != nil || c.line.Text() != "" || !bareRun.MatchString(text) {
 		return false
 	}
+	if c.cfg.Focus() == tools.CTF {
+		c.say(term.Yellow, "run what? Enter starts on the challenge in this folder. Or /ctf URL, or say what to do")
+		c.line.Set("/ctf")
+		return true
+	}
 	target := c.scopeTarget()
 	if target == "" {
 		return false

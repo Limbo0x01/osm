@@ -58,9 +58,9 @@ func describe(f *os.File) string {
 }
 
 // playbookList: the playbooks for load's description: their names, or past 30 only how many.
-func playbookList(sk []Skill) string {
+func playbookList(sk []Skill, starters string) string {
 	if len(sk) > 30 {
-		return fmt.Sprintf(" Playbooks: %d, one for nearly every kind of bug and CTF category (load \"playbooks\" lists them). Before you test for a kind of bug, load its playbook by name: idor, sql-injection, xss, ssrf, jwt, ctf-web...", len(sk))
+		return fmt.Sprintf(" Playbooks: %d, one for nearly every kind of bug and CTF category (load \"playbooks\" lists them). Before you test for a kind of bug, load its playbook by name: %s...", len(sk), starters)
 	}
 	var n []string
 	for _, s := range sk {
@@ -79,7 +79,7 @@ func (t *Tools) playbook(name string) (string, bool) {
 	sk, ls := Skills(t.Extra.Skills), Skills(t.Extra.Lessons)
 	if name == "playbooks" {
 		var l []string
-		for _, s := range sk {
+		for _, s := range t.Extra.Offered() {
 			l = append(l, s.Name+": "+short(s.Desc))
 		}
 		if len(ls) > 0 {

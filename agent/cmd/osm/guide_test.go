@@ -11,7 +11,7 @@ import (
 )
 
 func TestGuideKnowsEveryCommand(t *testing.T) {
-	g := guide("/home/x", "10.0.0.0/8", "local/m1")
+	g := guide("/home/x", "10.0.0.0/8", "local/m1", "")
 	for _, c := range commands {
 		if !strings.Contains(g, c.Label+" ") {
 			t.Error("missing", c.Label)

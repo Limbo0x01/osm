@@ -194,7 +194,7 @@ func TestMCPServerRunsAndGuidesAGoal(t *testing.T) {
 		t.Fatal(x)
 	}
 	t.Setenv(config.WorkspaceEnv, "")
-	if err := config.Create(filepath.Join(home, ".osm", "config.json"), "lab"); err != nil {
+	if err := config.Create(filepath.Join(home, ".osm", "config.json"), "lab", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if x, bad := r.tool("start_goal", `{"goal":"write a.txt","workspace":"lab"}`); bad || !strings.Contains(x, "started") || !strings.Contains(x, "workspace: lab") {

@@ -676,7 +676,9 @@ func run() int {
 	}
 	tl.Extra.OnDone, tl.Extra.OnAbout = saveDone(filepath.Join(home, ".osm", "config.json")), saveAbout(filepath.Join(home, ".osm", "config.json"))
 	if *goal != "" { // a goal works with what the chat would: the user's servers too
-		tl.Extra.MCP, tl.Extra.HackerOne = tools.Servers(cfg.MCP)
+		tl.Extra.MCP, tl.Extra.HackerOne = servers(cfg)
+		tl.Extra.Focus = cfg.Focus()
+		tl.PreloadFocus()
 		defer tl.Extra.Close()
 	}
 	if *useCaido {
@@ -691,6 +693,9 @@ func run() int {
 	var hows []string
 	if *review == "" || *url == "" {
 		hows = append(hows, tl.Offer(context.Background(), st.Task))
+	}
+	if *goal != "" {
+		hows = append(hows, strings.TrimSpace(focusNote(cfg)))
 	}
 	if net && *review == "" {
 		hows = append(hows, strings.TrimSpace(rulesNote(cfg.Target)))

@@ -9,7 +9,7 @@ typo.
 |---|---|
 | `/models`, `/connect [provider]` | pick the model, add a provider |
 | `/fallback [provider/model ...]`, `/fallback off` | models that take over, in this order, when yours fails for good or its quota is used up: a long job goes on instead of stopping. The one that failed is asked again after 5 minutes; meanwhile the status line names the model that answers, marked `(fallback)`. Helpers get the same backups, also those with a model of their own. Pick ones with a context window as large as your model's: osm keeps the conversation within the smallest |
-| `/workspace`, `/ws` | [one for each target](hunting.md#workspaces): pick, `new NAME`, `show`, `delete NAME` |
+| `/workspace`, `/ws` | [one for each target](hunting.md#workspaces): pick, `new NAME`, `setup`, `show`, `delete NAME` |
 | `/new`, `/clear` | fresh conversation (`/clear` also empties the screen); `/resume` brings old ones back |
 | `/resume`, `/retry` | continue an earlier conversation; send your last message again |
 | `/scope [targets]`, `/scope file PATH`, [`/scope import PROGRAM`](hunting.md#from-a-bug-bounty-program), `/mode [mode]`, `/plan <task>` | what it may touch, what runs without asking, plan first |

@@ -9,18 +9,35 @@ import (
 	"testing"
 )
 
+// fakeNpx: the MCP servers that go with a workspace can be offered on any machine.
+func fakeNpx(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "npx"), []byte("#!/bin/sh\n"), 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("SHODAN_API_KEY", "")
+	t.Setenv("VIRUSTOTAL_API_KEY", "")
+}
+
 func TestWorkspacesInTheChat(t *testing.T) {
 	t.Setenv(config.WorkspaceEnv, "")
+	fakeNpx(t)
 	r := newChat(t, "", reply("hello from acme", ""), reply("hello from shop", ""))
 	r.opts.Choose = true
 	old := filepath.Join(r.opts.Home, ".osm", "runs", "20260101-000000")
 	os.MkdirAll(old, 0o700)
 	r.start()
+	r.waitFor(t, "What are you working on?")
+	r.typeKeys("\r")
 	r.waitFor(t, "name your first workspace")
 	r.typeKeys("../x\r")
 	r.waitFor(t, "can't be a workspace's name")
 	r.typeKeys("Acme Corp\r")
-	r.waitFor(t, "workspace Acme-Corp")
+	r.waitFor(t, "Self-managed")
+	r.typeKeys("\r")
+	r.waitFor(t, "workspace Acme-Corp (bug bounty, Self-managed)")
+	r.waitFor(t, "type yes: ")
+	r.typeKeys("\r")
+	r.waitFor(t, "not added")
 	if runWorkspace(old) != "Acme-Corp" {
 		t.Error("the chats so far aren't in the first workspace")
 	}
@@ -44,8 +61,12 @@ func TestWorkspacesInTheChat(t *testing.T) {
 	}
 
 	// another target: none of the first comes along
-	r.typeKeys("/ws new shop\r")
+	r.then(t, "What are you working on?", "/ws new shop\r")
+	r.then(t, "Who manages the program?", "\r")
+	r.then(t, "workspace shop (bug bounty, Immunefi)", "Immune\r")
 	r.waitFor(t, "It may touch only this machine")
+	r.waitFor(t, "type yes: ")
+	r.then(t, "not added", "\r")
 	r.typeKeys("/rules\r")
 	r.waitFor(t, "no program rules")
 	r.typeKeys("/memory\r")
@@ -69,6 +90,8 @@ func TestWorkspacesInTheChat(t *testing.T) {
 	os.Setenv(config.WorkspaceEnv, "")
 	r = r.again()
 	r.start()
+	r.waitFor(t, "What are you working on?")
+	r.typeKeys("\r")
 	r.waitFor(t, "+ new workspace")
 	r.typeKeys("\r")
 	r.waitFor(t, "workspace shop")
@@ -86,11 +109,13 @@ func TestWorkspacesInTheChat(t *testing.T) {
 		t.Errorf("left: %v", l)
 	}
 
-	// Esc at the list leaves without opening anything
+	// Esc goes back to the first question, and there it leaves
 	os.Setenv(config.WorkspaceEnv, "")
 	r = r.again()
 	r.start()
-	r.waitFor(t, "+ new workspace")
+	r.waitFor(t, "What are you working on?")
+	r.then(t, "+ new workspace", "\r")
+	r.then(t, "What are you working on?", "\x1b")
 	r.typeKeys("\x1b")
 	if c := <-r.code; c != 0 {
 		t.Errorf("exit %d", c)

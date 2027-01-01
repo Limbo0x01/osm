@@ -9,7 +9,8 @@ mkdir -p ~/hunts/acme && cd ~/hunts/acme
 osm
 ```
 
-The first time, osm asks you to name a [workspace](#workspaces). After that it shows your workspaces: pick one, or start a new one.
+osm first asks what you are working on, **bug bounty** or **CTF**, then for a [workspace](#workspaces) of that kind: pick one, or start a new one.
+For a new bug bounty workspace it asks who manages the program. [What each kind has ready](#bug-bounty-or-ctf).
 
 ```
 /scope app.acme.test,api.acme.test      what it may touch (default: this machine only)
@@ -42,6 +43,7 @@ and the chats (`/resume`). Models, keys, playbooks, lessons, MCP servers and Cai
 | | |
 |---|---|
 | `/workspace` or `/ws` | pick another one |
+| `/ws setup` | change what the open one is for, and who manages its program |
 | `/ws new shop` | make one and go there. It may touch only this machine until you set its `/scope` |
 | `/ws show` | everything it holds |
 | `/ws delete shop` | delete its scope, rules, accounts and notes, after asking. Chats and evidence stay in `~/.osm/runs` |
@@ -51,6 +53,25 @@ and the chats (`/resume`). Models, keys, playbooks, lessons, MCP servers and Cai
 - osm enforces the scope, the header and the rate. A rule in words, such as "no testing of the checkout", goes in with
   `/rules note no testing of the checkout`: the agent is told it in every conversation, but nothing blocks it from breaking it.
 - Already used osm before? The first workspace takes over your scope, rules, accounts, notes and chats.
+
+### Bug bounty or CTF
+
+What you pick decides what the agent has ready:
+
+| | Bug bounty | CTF |
+|---|---|---|
+| How it works | plan, one kind of bug at a time, prove, check, report | look at the files or service, find the category, get the flag |
+| Playbooks it is offered | all but the CTF ones | the CTF ones and every kind of bug, but none about programs, reports or defence |
+| Tools from the first message | the proof tools | background jobs, to type into `gdb`, `nc` or a service |
+| Programs | `/install-tools all` | `/ctf-tools`; the commands for the files in the folder come with your first message |
+| MCP servers it offers to add | Burp, `programs`, Shodan | REA, Burp, VirusTotal |
+| Left out | | HackerOne's reports, `programs` |
+
+- **Who manages the program:** self-managed, HackerOne, Bugcrowd, Intigriti, YesWeHack, Synack, Immunefi and 12 more, or any name you type. The agent is told.
+  For HackerOne, Bugcrowd, Intigriti and YesWeHack, osm then offers to read a public program's scope. Elsewhere, set it with `/scope`.
+- Nothing is locked away: a playbook or command of the other kind still works by its name, and `/ctf` in a bug bounty workspace works as in a CTF.
+- MCP servers run outside the sandbox, so osm adds them only after you type yes. Programs are never installed unasked.
+- Workspaces made before osm asked are for bug bounty. `osm -w NAME` asks nothing.
 
 ## Scope and network
 
