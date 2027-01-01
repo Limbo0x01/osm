@@ -1,0 +1,53 @@
+name: Website
+
+# One page, two addresses: limbo0x01.github.io/osm and osm-agent.github.io
+on:
+  push:
+    branches: [main]
+    paths: [site/**, .github/assets/**, agent/dashboard/docs/img/6-panel.png, .github/workflows/pages.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: pages
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Put the page and the README's pictures together
+        run: |
+          mkdir site/assets
+          cp .github/assets/*.svg .github/assets/social-preview.png agent/dashboard/docs/img/6-panel.png site/assets/
+          touch site/.nojekyll
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: pages
+        uses: actions/deploy-pages@v5
+      - name: Copy it to osm-agent.github.io
+        env:
+          KEY: ${{ secrets.OSM_AGENT_DEPLOY_KEY }} # can write to that one repo only
+        run: |
+          [ -n "$KEY" ] || { echo "::notice::OSM_AGENT_DEPLOY_KEY is not set: only limbo0x01.github.io/osm was updated"; exit 0; }
+          umask 077
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/key"
+          curl -fsS https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com \(.)"' > "$RUNNER_TEMP/hosts"
+          cd site
+          git init -q -b main
+          git add -A
+          git -c user.name=Limbo0x01 -c user.email=41475273+Limbo0x01@users.noreply.github.com commit -qm "Website from Limbo0x01/osm@${GITHUB_SHA::7}"
+          GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/hosts" \
+            git push -qf git@github.com:osm-agent/osm-agent.github.io.git main
