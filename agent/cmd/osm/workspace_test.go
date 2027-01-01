@@ -18,6 +18,15 @@ func fakeNpx(t *testing.T) {
 	t.Setenv("VIRUSTOTAL_API_KEY", "")
 }
 
+// makeWorkspace answers /workspace new: bug bounty, self-managed, no MCP servers.
+func (r *chatRig) makeWorkspace(t *testing.T, name string) {
+	t.Helper()
+	r.then(t, "What are you working on?", "/workspace new "+name+"\r")
+	r.then(t, "Who manages the program?", "\r")
+	r.then(t, "type yes: ", "\r")
+	r.then(t, "not added", "\r")
+}
+
 func TestWorkspacesInTheChat(t *testing.T) {
 	t.Setenv(config.WorkspaceEnv, "")
 	fakeNpx(t)
