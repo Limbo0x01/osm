@@ -58,3 +58,7 @@ Result
 - A table: what, where seen (command and line), why it matters here, the setting, how to test it, what may break.
   Groups: this week, this month, good to have. Then "not checked".
 - A missing setting is advice, not a break-in. Signs of a real one (an unknown SUID file, key or user): stop, playbook incident-response.
+
+## Also: backups against ransomware
+- One copy nobody can change (S3 Object Lock in compliance mode, a locked Azure policy, a hardened repository) or offline; backup admins outside of the domain, with a second factor;
+  kept longer than an intruder stays unseen; a restore really tried, domain controllers and DNS first. Backup programs: backup-servers.

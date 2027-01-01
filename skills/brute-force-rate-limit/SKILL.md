@@ -43,3 +43,9 @@ Do not report
 
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Brute%20Force%20Rate%20Limit
+
+## Also: a captcha that isn't checked
+- Leave the field out, send it empty, as captcha[]=, a used one twice, one of another session, the vendor's test token (hCaptcha 10000000-aaaa-bbbb-cccc-000000000001), or the same call on
+  the API. Proof: the action was done. Control: a broken token must fail.
+- A counter that a good login resets: one login of your own between every few guesses.
+- A new CSRF token for each try: ffuf -preflight login.req -preflight-var 'TOKEN:csrf=([[:alnum:]]+)'

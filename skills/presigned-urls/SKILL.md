@@ -47,3 +47,6 @@ Do not report
 Fix
 - The server builds the key from the logged-in user and checks the owner before it signs. One method, minutes instead of days, fixed type and
   size, a separate host for downloads.
+
+## Also: type of the answer
+- ?response-content-type=text/html on a file under the site's own domain: an "image" becomes xss. AWS refuses it to guests but takes it in a link signed by any account that may read; MinIO may take it from guests.

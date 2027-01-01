@@ -37,3 +37,6 @@ Do not report
 - The header repeated in an answer that only you get, uncached: you can't make a victim's browser send it.
 - A mail whose text shows your host but whose link doesn't.
 - A redirect to your host for your own request alone.
+
+## Also: the second request
+- On one connection: first a request with the right Host, then one with an internal Host. Some proxies check only the first. Compare with the same request on a fresh connection.

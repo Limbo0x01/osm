@@ -141,13 +141,12 @@ watch -n 60 'ls -lh sync_dir/*/queue | wc -l'
 - Responsible for making small changes to the fuzzing seed, with the goal of exercising new program behavior
 - Examples: bit-flips, addition/subtraction, deletion, etc
 - Typically operate by making small, incremental changes
-- LLM‑assisted mutations & harness scaffolding: Large‑language models can infer grammars/dictionaries (`--dict2`) and draft starter harness code (e.g., LibAFL's `llm_mutator`).
-- Overflow‑aware arithmetic heuristics: Enable `--arith8/16/32-smart` in AFL++ (or equivalents) to target boundary‑condition overflows.
+- LLM‑assisted mutations & harness scaffolding: Large‑language models can infer grammars/dictionaries (`-x FILE` in AFL++, `-dict=FILE` in libFuzzer) and draft starter harness code (e.g., LibAFL's `llm_mutator`).
 - AFLPlusPlus
   - Deterministic: includes single deterministic mutations on the content of the test cases
   - Havoc: mutations are randomly stacked and also includes changes to the size of the test case
   - Note: honggfuzz and libFuzzer implement weighted random mutation stacks instead of the deterministic/havoc split
-- cmp_log guided mutations: Enable `-cmp_log` (AFL++) or `AFL_LLVM_CMPLOG=1` to perform Redqueen‑style input‑to‑state transforms.
+- cmp_log guided mutations: build a second binary with `AFL_LLVM_CMPLOG=1` and pass it as `afl-fuzz -c ./target.cmplog` (`-c 0` if the target itself is that build) for Redqueen‑style input‑to‑state transforms.
 - Snapshot‑aware mutations: With Nyx mode (`NYX_MODE=1`) AFL++ randomises in‑memory state as well as file input for deep state machines.
 - LLM‑guided edits: _HyLLfuzz_ uses GPT/Llama‑3 to generate branch‑targeted mutations, achieving ≈ 1.3× edge coverage.
 
@@ -624,7 +623,7 @@ flowchart TD
 
 #### Structure‑aware fuzzing
 
-- Extract tokens/keywords to a dictionary (AFL++ `--dict2` or `AFL_TOKEN_FILE`).
+- Extract tokens/keywords to a dictionary (AFL++ `-x FILE`).
 - Use libprotobuf‑mutator for protobuf/gRPC targets; generate corpus from `.proto` examples.
 - For HTTP/REST/GraphQL, record real traffic and convert to templates with placeholders.
 
@@ -1721,3 +1720,8 @@ flowchart LR
     Valgrind --> UAF
     Valgrind --> UIR
 ```
+
+## Also: API from its description, checksums
+- RESTler: compile --api_spec openapi.json, then test, fuzz-lean, fuzz. Only on a test system: it makes and deletes thousands of things. The command for the token must print a line {u'app1': {}} first, then the
+  whole header; else every call is anonymous and nothing is found.
+- Stuck at a checksum, signature or random number: leave it out in the fuzz build only (FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION, cfg!(fuzzing)), then repeat each crash on the real build.

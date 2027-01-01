@@ -51,3 +51,7 @@ Proof
 Do not report
 - A list of scanner hits. Missing tags, logs or own KMS keys to a bounty program. FROM latest alone.
 Fix: secret manager, least rights, own role and encryption for the state, pinned modules, no cloud rights for strangers' plans.
+
+## Also: Ansible
+- group_vars/ and host_vars/ for clear passwords and become_pass; files that begin with $ANSIBLE_VAULT and where their password is (vault_password_file in ansible.cfg, .vault_pass, CI variables).
+- become with a shell or command task that uses a value somebody else sets = root on every host. no_log missing where a secret is used.

@@ -17,7 +17,7 @@ To find a login: active-directory, windows-privesc, linux-privesc, password-crac
    nxc smb HOST -u U -p P            domain account; -H NTHASH instead of -p for a hash
    nxc smb HOST -u U -H NTHASH --local-auth      local account
    nxc winrm HOST -u U -p P ; nxc rdp HOST -u U -p P ; nxc mssql HOST -u U -p P ; ssh -i KEY U@HOST id
-3. (Pwn3d!) = admin there. Then whoami and hostname, once:
+3. (Pwn3d!) on smb = admin there; on winrm or ssh it only says the login gives a shell. Then whoami and hostname, once:
    nxc smb HOST -u U -p P -x "whoami & hostname"
    nxc winrm HOST -u U -p P -x whoami
    nxc mssql HOST -u U -p P -q "SELECT SYSTEM_USER, IS_SRVROLEMEMBER('sysadmin')"
@@ -55,3 +55,6 @@ Seen by defenders / fix
 - 4624 type 3 (type 10 for RDP), 4648, one source to many hosts; new service 7045 (System) and 4697 (Security); task 4698;
   children of WmiPrvSE.exe or wsmprovhost.exe.
 - LAPS, no network login for local accounts, admin tiers, Protected Users, a firewall between workstations, AllowTcpForwarding no.
+
+## Also: reading the answer
+- nxc winrm with (Pwn3d!) only says that commands run; members of Remote Management Users get that too. whoami /groups settles it.

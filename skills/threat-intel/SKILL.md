@@ -41,3 +41,7 @@ Sharing: keep the report's TLP. RED: only the people there; AMBER: own company a
 GREEN: the community, not public; CLEAR: everybody.
 
 Result: three sentences on what matters to this user, the table, hits in their data, what to block, what to search, rules to write, what stayed open.
+
+## Also: default traces
+- Cobalt Strike: certificate serial 146473198, pipes \\.\pipe\msagent_*, team server 50050, first request whose letters add up to 92 or 93 modulo 256. Havoc 40056, Sliver 31337,
+  Mythic 7443. Found = strong lead; not found says nothing.

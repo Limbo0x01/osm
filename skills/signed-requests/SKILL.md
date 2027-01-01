@@ -31,3 +31,6 @@ Bugs in the signing itself
 Keep to the program's rules on automation: signing is for testing, not for getting around a bot protection to send more.
 
 Do not report: a key in the app, or that you could rebuild the signature, without a bug behind it.
+
+## Also: hash without HMAC
+- MD5, SHA-1 or SHA-256 of secret+message can be made longer without the secret: hash_extender -d DATA -s SIG -a '&admin=true' -f sha256 --secret-min 8 --secret-max 32

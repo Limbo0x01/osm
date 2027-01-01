@@ -46,3 +46,8 @@ Proof
 
 Do not report
 - The public key, a project id, a Firebase apiKey, open sign-up alone, a public catalogue.
+
+## Also: functions and live channels
+- Supabase functions: U/functions/v1/NAME (names: functions.invoke('...')). Without a token, with the anon key, as a new user: 404 not there, 401 there. Does it take user_id from the request?
+- Supabase realtime: broadcast and presence channels without rules can be joined by anybody who knows the name (.channel('room:ID')). Listen only, own accounts.
+- Firebase functions: https://REGION-PROJECT.cloudfunctions.net/NAME (names: httpsCallable('...')), POST {"data":{}}. Their code ignores the database rules, so it must check the user itself.

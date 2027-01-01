@@ -48,3 +48,7 @@ Proof
 Do not report
 - __nextjs_original-stack-frame giving 404: it exists only in dev mode. Public NEXT_PUBLIC_ keys. The build id.
 - A version in the range where the guard isn't the middleware: try it.
+
+## Also: undefined as a password, newer advisories
+- Routes guarded by Authorization: Bearer ${process.env.CRON_SECRET}: when it isn't set, "Bearer undefined" opens them. Try once, on a harmless route.
+- By version only: CVE-2026-126187 (React server packages: 19.0.9, 19.1.10, 19.2.9, 19.3.1), CVE-2026-75604 (on Windows: 15.5.24, 16.3.3), CVE-2026-94545 (next/og: 16.3.6).

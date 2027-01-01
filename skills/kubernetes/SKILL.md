@@ -49,3 +49,11 @@ Proof
 Do not report
 - /version, /healthz, /livez or a 403 for system:anonymous. An open port alone.
 - A mounted token that may do nothing but ask for its own rights. Root in a container, without a way out.
+
+## Also: EKS, more rights, policy engines
+- EKS: who may edit the ConfigMap kube-system/aws-auth makes any AWS role admin; newer: aws eks list-access-entries --cluster-name C. Roles for service accounts: the trust
+  needs a condition on ...:sub; without one every pod can take the role.
+- Rights that are ways up: pods/ephemeralcontainers, pods/attach, write on mutatingwebhookconfigurations, certificatesigningrequests/approval.
+- Kyverno or Gatekeeper may answer any pod: a made-up AdmissionReview to kyverno-svc.kyverno.svc/mutate can return values the policy puts in. Complete requests only, an
+  incomplete one can crash it.
+- Argo CD, Flux, Tekton: gitops. OpenShift, Rancher: openshift-rancher. HashiCorp Vault: vault.

@@ -52,3 +52,7 @@ XSLT in `<ds:Transform>` -> file read/SSRF.
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/SAML%20Injection
 - https://epi052.gitlab.io/notes-to-self/blog/2019-03-07-how-to-test-saml-a-methodology/
+
+## Also: an answer nobody asked for
+- Post your own valid answer again, without InResponseTo. Taken is often a feature; the finding is a forced login of another person, a replay, or an account joined by mail from a company that you control. Change only the
+  company's name in the address and keep the assertion.

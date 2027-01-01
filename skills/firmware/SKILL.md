@@ -51,3 +51,7 @@ Do not report
 
 Fix
 - Signed images with a version check in the boot chain, a key and password for each device, console off or with a login, certificates checked.
+
+## Also: the login that looks for a word
+- Small web servers skip the login when the address contains an allowed word (strstr, such as "currentsetting.htm" or ".gif"). Find the list in the program, then add the word as a
+  parameter to a protected page.

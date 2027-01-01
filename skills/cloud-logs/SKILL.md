@@ -60,3 +60,18 @@ No GetObject without data events means unknown, not "nothing read". A new passwo
 For the user to decide: disable keys (don't delete), end sessions, remove app consents and mail rules after exporting them.
 
 Result: the identity, first strange call, addresses, what worked, what was left behind, data reached, and which logs were missing.
+
+## Also: Azure, more ways back, more blinding, ending a stolen session
+- Entra: add .authenticationProtocol (deviceCode), .sessionId and .uniqueTokenIdentifier to the line above. One session from two networks = a stolen cookie or token.
+- Azure itself has another log: az monitor activity-log list --start-time T (90 days). Look for roleAssignments/write, runCommand/action, extensions/write,
+  listKeys, beginGetAccess, diagnosticSettings/delete. Reads of blobs and vaults are not in it: unknown, not "no".
+- AWS ways back: UpdateFunctionCode, UpdateFunctionConfiguration, AddPermission (the names end in a date, so match the beginning), PutRule and PutTargets,
+  CreateAssociation, SendSSHPublicKey, StartSession, CreateSAMLProvider, CreateOpenIDConnectProvider, GetFederationToken.
+- AWS blinding: UpdateTrail, PutBucketLifecycle on the log bucket (deletes without a delete), DeleteDetector, CreateIPSet, CreateFilter, StopConfigurationRecorder,
+  DeleteFlowLogs, LeaveOrganization. Money: InvokeModel, RequestServiceQuotaIncrease, SES and SNS, regions nobody uses.
+- A disabled AWS key does not end sessions made with it (ASIA...). The user adds Deny * with DateLessThan aws:TokenIssueTime = now to the user and each role.
+  Entra: POST /users/ID/revokeSignInSessions.
+- M365: Get-InboxRule -IncludeHidden, Get-TransportRule, Get-MailboxFolderPermission (Default, Anonymous), Set-MailboxAuditBypassAssociation,
+  "Set domain authentication" and "Set federation settings on domain" in the Entra audit log: whoever did that can sign in as anybody.
+- How far back: M365 audit 180 days (1 year with E5), Entra 30 days, Google Admin Activity 400 and Data Access 30 days. gcloud logging read shows one day
+  unless you give --freshness=30d.

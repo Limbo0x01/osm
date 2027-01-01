@@ -374,3 +374,7 @@ graph TD
     style AuthServer fill:#9f9,stroke:#333,color:#333
     style ResourceServer fill:#e9a,stroke:#333,color:#333
 ```
+
+## Also: an unused code, Microsoft logins
+- Break the callback on purpose (another response_type or response_mode, a state the app refuses): the code stays unused in the address of the error page. Which scripts, frames or message listeners there can read it?
+- "Sign in with Microsoft": in a tenant of your own, set your test user's mail to the address of your second account. Lands it in that account, the app trusts mail instead of tid and oid.

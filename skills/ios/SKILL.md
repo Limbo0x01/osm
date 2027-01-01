@@ -34,3 +34,9 @@ Proof: the link and what came of it, or the API's answer. Read but not run is "l
 
 Do not report
 - No pinning or jailbreak check, what needs a jailbroken or unlocked phone, a Firebase key alone (but see AIza in api-key-leaks), plain data in the app's own folder.
+
+## Also: encrypted binary, keychain, entitlements
+- otool -l BIN | grep -A4 ENCRYPTION_INFO: cryptid 1 = still encrypted, strings show nothing. On the user's jailbroken phone: bagbak or frida-ios-dump, extensions in PlugIns/ too.
+- Keychain (objection: ios keychain dump): kSecAttrAccessibleAlways = readable while locked: finding. AfterFirstUnlock is weak for long-lived tokens. Without ThisDeviceOnly it goes
+  into backups. Entries outlive the app.
+- codesign -d --entitlements :- App.app : get-task-allow true in a shop release is a finding.

@@ -127,3 +127,6 @@ Liquid       {{ 7 | times: 7 }}     no code
 - https://portswigger.net/research/server-side-template-injection
 - https://podalirius.net/fr/articles/python-vulnerabilities-code-execution-in-jinja-templates/
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Server%20Side%20Template%20Injection
+
+## Also: Django
+- Django refuses names that begin with _. Leaks: {{ messages.storages.0.signer.key }} holds SECRET_KEY, {{ request.user.password }}, {{ settings.SECRET_KEY }}.

@@ -49,3 +49,7 @@ Do not report
 
 Fix
 - Check the login and the role by the operation that really runs, not by the header. DOCTYPE off. Time stamp and nonce checked and remembered.
+
+## Also: the client side in .NET
+- .NET Framework clients built from a WSDL accept other addresses than http: soap:address location="file:///..." writes the request into a file, \\HOST\share sends the account's NTLM hash. Prove with a call to
+  your own host only. Seen in Barracuda RMM, CVE-2025-34392.

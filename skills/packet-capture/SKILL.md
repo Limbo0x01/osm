@@ -27,7 +27,7 @@ for l in sys.stdin:
 for k,v in d.items():
   g=[b-a for a,b in zip(v,v[1:])]
   if len(g)>9 and s.mean(g)>0: print(*k,'n=%d every %.0fs spread %.2f'%(len(v),s.median(g),s.pstdev(g)/s.mean(g)))"
-   Spread under 0.2 is a lead. One long connection makes no new SYN: look at the packet times in that stream.
+   Spread under 0.2 is a lead, more is no all-clear (jitter). One long connection makes no new SYN: look at the packet times in that stream.
 5. DNS tunnel: -Y 'dns.qry.name.len > 50 && dns.flags.response==0'. Then count different names under one parent domain. Hundreds, for one
    host, and many TXT answers: a lead.
 6. Inside the network
@@ -54,3 +54,7 @@ Write "host A connects to B every 60 s, program unknown", not "C2", until the ho
 address or domain: the user looks it up.
 
 Result: hosts with roles, the strange flows (stream number, UTC time, bytes), files with sha256, what to check on which host, what the capture can't show.
+
+## Also: beacons with jitter
+- Jitter of 50 to 80 % gives a spread of 0.2 to 0.5, and some sleep for hours: never rule out by spread alone. Count connections per address over days and compare sizes.
+- Plant networks (industrial): dnp3.al.func in {2,3,4,5,6,13,14,18} writes and restarts, s7comm.param.func in {0x05,0x1a,0x1d,0x28,0x29}.

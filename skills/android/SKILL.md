@@ -21,7 +21,7 @@ Read
    are the best finds. Requests signed in the app: the key is in there, so sign your own.
    Ask the user for older versions of the app too: keys taken out of a new one often still work.
 2. app/AndroidManifest.xml: what can another app or a web page reach?
-   - exported="true" on an activity, service, receiver or provider, without a permission. An intent-filter also exports it
+   - exported="true" on an activity, service, receiver or provider, without a permission, or with one that is only protectionLevel normal. An intent-filter also exports it
      when targetSdkVersion (app/apktool.yml) is below 31.
    - <data android:scheme=...> with BROWSABLE: a deep link, which any web page can open.
    - debuggable="true".
@@ -50,3 +50,18 @@ Proof
 Do not report
 - No certificate pinning, root detection or obfuscation. What needs root or the unlocked phone.
 - An exported launcher activity, a Firebase or Maps key alone (but see AIza in api-key-leaks), allowBackup, a token in the app's own private folder.
+
+## Also: traffic that doesn't come, Android 14 certificates, .NET apps, PendingIntent, attestation
+- Nothing in the proxy though the app works is not always pinning. unknown_ca: the certificate isn't trusted. Nothing at all: the app ignores the proxy (Flutter, gRPC): send port 443 over
+  with iptables DNAT or a VPN app, proxy in invisible mode. Handshake, then refused: client certificate, look for a .p12 in the app. Flutter has its own TLS: reflutter app.apk, sign
+  it again; Java hooks do nothing. blutter on lib/arm64-v8a gives its names and strings.
+- Android 14 and newer read CAs from /apex/com.android.conscrypt/cacerts; one in /system/etc/security/cacerts is ignored. Mount over it in zygote's name space (Magisk modules do it).
+- Change an app on your own phone: apktool d; add a network_security_config that trusts user certificates; apktool b; zipalign -P 16 -f 4; apksigner sign; uninstall the old one first.
+- .NET (Xamarin, MAUI): the code is in assemblies/*.dll or assemblies.blob (pyxamstore unpack), then ilspycmd.
+- A permission on an exported component protects only if its <permission> has protectionLevel signature. "normal", or none named: every app gets it.
+- Link filters decide only who opens a normal link. Another app can name the activity and send any address: adb shell am start -n PKG/.Activity -d https://YOURS/
+- PendingIntent with FLAG_MUTABLE (or no flag below target 31) around an empty or implicit Intent: the receiver fills it in and acts as the app.
+- A provider that isn't exported but has grantUriPermissions="true" is reached through intent redirection. res/xml: root-path or path="." gives all files.
+- Names from getLastPathSegment() are decoded: ..%2F..%2Fx leaves the folder. addJavascriptInterface is seen by every frame, iframes too.
+- BiometricPrompt without a CryptoObject is only a yes that a hook can say. DexClassLoader from storage others write.
+- Play Integrity and App Attest: test the server. The same token twice, one of another app, another body under it, an old one: all must fail.

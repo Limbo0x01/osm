@@ -53,7 +53,7 @@ rule Family_Loader
         uint16(0) == 0x5A4D and filesize < 5MB and 2 of them
 }
 - uint16(0) == 0x5A4D is a Windows program, uint32(0) == 0x464C457F is ELF. wide finds UTF-16 text.
-- Test: yara -s rule.yar BADFILE and yara -r rule.yar /usr/bin      the second prints nothing. Add good files of the same kind.
+- Test: yara -s rule.yar BADFILE and yara -r rule.yar /usr/bin      the second prints nothing. The good files must be of the rule's kind: for a Windows rule a folder of clean .exe and .dll, as /usr/bin holds only ELF.
 
 Suricata (traffic), one line for each rule
 alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"LOCAL loader check-in"; flow:established,to_server; http.method; content:"POST"; http.uri; content:"/gate/check.php?id="; startswith; classtype:trojan-activity; sid:1000001; rev:1;)
@@ -71,3 +71,7 @@ Too noisy? Run it over 7 to 30 days of normal logs, group the hits, and filter o
 leave out a whole host or user.
 
 Result: the rule, what was tested with the numbers of hits on bad and good, false positives, what it misses. One rule doesn't "cover" a technique.
+
+## Also: testing for evasion
+- Exclude only on what an attacker can't write: parent and full path in a protected folder, signer, account. He can add any text to a command line.
+- Then try your rule against variants: other case, quotes, order of arguments, renamed program, and each excluded field set by hand.

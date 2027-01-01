@@ -42,3 +42,7 @@ Proof
 
 Do not report
 - /actuator/health or /info with nothing private. Masked values alone. An error page, or a version without a try.
+
+## Also: false 400, gateway
+- @Valid runs before @PreAuthorize: a 400 as a low user is no bypass. Send a valid body: 403 or data?
+- Spring Cloud Gateway (WebFlux) with its actuator open: CVE-2025-41243: 4.3.1, 4.2.5, 4.1.11, 3.1.11.

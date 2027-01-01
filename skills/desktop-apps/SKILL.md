@@ -49,3 +49,8 @@ Do not report
 
 Fix
 - Keep the defaults, small named bridge functions, check everything in the main process, only https in openExternal, lock navigation, signed updates.
+
+## Also: writable program folder, shared objects, switches in links
+- Electron: v8_context_snapshot.bin and resources are loaded as code without a signature check. May an ordinary user write them (installs under AppData\Local\Programs)?
+- contextIsolation off is enough, even without nodeIntegration: page script can replace built-ins (Function.prototype.call, Array.prototype.join) that the preload uses.
+- A link of the app's scheme that reaches the command line: does --gpu-launcher=calc or --inspect get in?

@@ -42,3 +42,8 @@ Proof
 Do not report
 - An admin page's empty shell or its scripts, when every request behind it is refused. A button that shows but is refused.
 - Something the roles' documentation allows. A 200 that says "forbidden" in its body.
+
+## Also: other verbs, the second door
+- A rule that lists methods leaves the others open: try HEAD (often runs the GET code), PUT, PATCH and an invented verb. Proof is the effect, not a 200. A GET that changes
+  something does so with HEAD too.
+- Each way to give a right: invite a person, a group, edit an open invite, approve a request, default role, SSO mapping, a token that makes tokens. What one refuses, ask of the others.

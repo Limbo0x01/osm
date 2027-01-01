@@ -62,3 +62,7 @@ Do not report
 - [jwt_tool](https://github.com/ticarpi/jwt_tool): python3 jwt_tool.py TOKEN, then -X a (alg none), -X n (no signature), -X b (empty
   secret), -X p (zero signature, ES256), -X k -pk public.pem (RS256 as HS256), -X i (jwk in the header), -X s -ju URL (jku);
   -C -d words.txt tries secrets.
+
+## Also: AWS load balancer, a known default
+- x-amzn-oidc-data is signed by AWS for every load balancer of the region: the app must check "signer" (its own ARN) in the header, else one of yours signs for anybody. Can the app be reached past the balancer?
+- ASP.NET Boilerplate and Zero templates: NAME_C421AAEE0D114E9C , with the project's name, as HS256 secret.

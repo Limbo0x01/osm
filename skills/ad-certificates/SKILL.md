@@ -55,3 +55,11 @@ Seen by defenders / fix
   fields, Kdcsvc 39 and 41 (weak or wrong mapping).
 - Turn off "Supply in the request" or require approval, narrow the enroll groups, take write rights away, web enrollment off or HTTPS with
   EPA, patch the CA.
+
+## Also: ESC13 to ESC15, NDES
+- ESC13: the template's issuance policy has msDS-OIDToGroupLink to a group: who enrolls acts as a member, without being one.
+- ESC14: you may write altSecurityIdentities of an account, or it holds a weak mapping (issuer only, subject only, mail): your certificate logs in as it.
+- ESC15 (version 1 templates, CVE-2024-49019), test account only: certipy req ... -template NAME -upn TESTUSER@DOMAIN -sid SID
+  -application-policies 'Client Authentication'      then certipy auth -pfx F -ldap-shell
+- NDES: /certsrv/mscep/mscep.dll?operation=GetCACert answers without a login. /CertSrv/mscep_admin/ shows a one-time enrolment password to whoever may
+  open it: try with an ordinary account.

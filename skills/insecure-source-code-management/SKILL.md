@@ -43,3 +43,7 @@ SVN/Hg/Bzr: pull `/.svn/wc.db` (or `entries`), `/.hg/store`, `/.bzr/` and recons
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Insecure%20Source%20Code%20Management
 - https://github.com/bl4de/research/tree/master/hidden_directories_leaks
+
+## Also: own Git servers
+- git. and code. hosts with Gitea or Gogs: /explore/repos without a login, also people's own. Version: /api/v1/version. git log --all --diff-filter=D --name-only shows deleted .env files and dumps; they are still at
+  /OWNER/REPO/raw/commit/SHA/PATH.

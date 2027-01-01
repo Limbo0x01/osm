@@ -29,3 +29,10 @@ Do not report
 - Ids that are public by design (profile pages, product ids).
 - Guessable ids alone, without access to data you shouldn't see.
 - A 403/404 that leaks nothing.
+
+## Also: body against path, company fields, lists, OData
+- PUT with your id in the path and the other's "id" in the JSON body. Which one is changed?
+- X-Org-Id, X-Tenant-ID, tenantId, projectId: put in your second company's value, also where the app sends none.
+- A list bound by a parameter (?userId=): leave it out, empty, *, %. Stop at the first foreign entry.
+- Test each state of a thing: open and accepted invites, active and archived. One of them often has no check.
+- OData ($filter, $orderby, $expand): odata.

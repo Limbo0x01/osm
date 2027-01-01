@@ -36,3 +36,7 @@ Proof: the SIP request and answer. For calls: the log of the one test call and i
 Do not report: an open port 5060, a Server header, numbers that are in the phone book.
 Fix: no calls for guests (Asterisk: no anonymous endpoint, allowguest=no in old chan_sip), the same answer for every number, long random passwords,
 a limit for calls abroad, TLS with SRTP, administration in an own network.
+
+## Also: digest from the phone, audio of others
+- Your own test phone: call it, let it hang up, answer its BYE with 407: some phones then send a hash of their password (sippts leak, hashcat -m 11400).
+- RTP bleed: packets to the server's media ports bring back audio of another call (sippts rtpbleed). Test calls of your own only.

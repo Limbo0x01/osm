@@ -48,3 +48,9 @@ AWS (most are per region: repeat with --region)
 
 Result: a table: what, where, output line, why it matters, setting, what may break; worst first. AccessDenied = "not
 checked", never "fine". A file in a repository is the plan, not what runs.
+
+## Also: Azure and Google
+- az storage account list --query "[].{n:name,public:allowBlobPublicAccess,tls:minimumTlsVersion,net:networkRuleSet.defaultAction,key:allowSharedKeyAccess}" -o table
+- gcloud asset search-all-iam-policies --scope=organizations/ID --query="policy:allUsers OR policy:allAuthenticatedUsers"
+- gcloud compute firewall-rules list: 0.0.0.0/0 to 22 or 3389. VMs that use PROJECT_NUMBER-compute@developer.gserviceaccount.com with wide scopes; keys of service
+  accounts made by people; Cloud SQL with a public address; OS Login off; data access logs off. Rights come down from folder and organisation: look there too.

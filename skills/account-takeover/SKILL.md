@@ -44,3 +44,9 @@ Do not report
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Account%20Takeover
 - [unisub](https://github.com/tomnomnom/hacks/tree/master/unisub), [Unicode pentester cheatsheet](https://gosecure.github.io/unicode-pentester-cheatsheet/)
+
+## Also: mail parsers, public scans, freed names
+- Sign-up limited to one mail domain: encoded words in the address (=?x?q?me=40yours.test=3e=00?=x@allowed.test) may be read one way by the check and another way by the mailer.
+  Use your own box.
+- Mail filters send links to urlscan.io as public scans: search it for the target's domain. Reset links and tokens lie there. Don't open other people's.
+- Delete or rename your account A, take its name, slug or mail with B: does B get A's files, memberships or links?

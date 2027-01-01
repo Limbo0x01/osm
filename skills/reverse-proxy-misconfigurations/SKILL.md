@@ -63,3 +63,10 @@ Use curl `--path-as-is`: it takes `/../` out otherwise.
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Reverse%20Proxy%20Misconfigurations
 - https://blog.detectify.com/industry-insights/common-nginx-misconfigurations-that-leave-your-web-server-ope-to-attack/
+
+## Also: identity headers, hop-by-hop, trimmed bytes, Apache
+- Headers that a login proxy sets and must take away from strangers: X-Remote-User, X-WEBAUTH-USER, X-Forwarded-Email, X-Auth-Request-User, X-Consumer-Username; after client certificates X-SSL-Client-Verify: SUCCESS with
+  X-SSL-Client-S-DN, X-Forwarded-Client-Cert. Your own name first, then your second account. Test each route, and the backend's own port. Proof: data, compared with the same call without the header.
+- Connection: close, X-Forwarded-For (or Cookie, Authorization, a header the proxy adds): a bad proxy then drops it, and the backend takes you for local. Apache up to 2.4.53: CVE-2022-31813.
+- nginx refuses /admin, but the backend cuts off a last byte: curl --path-as-is $'https://H/admin\xA0' (Express; also \x09), \x85 (Flask), ; (Spring), /admin.php/index.php (PHP-FPM).
+- Apache before 2.4.60: %3F in a path that RewriteRule builds cuts it: /admin.php%3Fx.php gets past <Files>; ^/html/(.*)$ /$1 reaches the root of the disk.

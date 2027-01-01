@@ -50,3 +50,10 @@ Proof
 
 Do not report
 - X-AspNet-Version, a readable ViewState, short names alone, ?WSDL alone, a stack trace without secrets.
+
+## Also: ViewState fields, Blazor, Kestrel
+- __VIEWSTATEENCRYPTED in the page = encrypted. Old targets (4.0 and below) take a signed one when that field is left out. 4.5 and newer need both keys, and ysoserial --path and --apppath.
+- Blazor WASM (_framework/blazor.webassembly.js): all program files are public; take them, ilspycmd, look for keys, addresses and checks that only the page does. Blazor Server (/_blazor): rights must be checked
+  in the handlers. CVE-2023-36558: 6.0.25, 7.0.14, 8.0.
+- Kestrel, CVE-2025-55315: a bare \n in a chunk extension is read differently from the proxy: 8.0.21, 9.0.10, 2.3.6. By version.
+- A WSDL you supply to a .NET Framework client: soap has it.

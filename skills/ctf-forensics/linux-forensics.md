@@ -447,7 +447,7 @@ from collections import defaultdict
 
 def trace_ethereum_transactions(address, api_key, depth=3):
     """Trace ETH transactions through tumbler hops"""
-    url = f"https://api.etherscan.io/api?module=account&action=txlist&address={address}&apikey={api_key}"
+    url = f"https://api.etherscan.io/v2/api?chainid=1&module=account&action=txlist&address={address}&apikey={api_key}"
     r = requests.get(url)
     txs = r.json()["result"]
 

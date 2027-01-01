@@ -60,3 +60,7 @@ Trusted subdomain with XSS -> run the CORS exploit from there.
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/CORS%20Misconfiguration
 - https://portswigger.net/web-security/cors
+
+## Also: WordPress, scripts with data
+- WordPress answers every Origin with credentials allowed, by design: without X-WP-Nonce the request counts as a guest. No finding, unless private data is really read in a browser.
+- Data in a .js file or a callback answer leaks without CORS: xssi.

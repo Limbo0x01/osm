@@ -51,3 +51,7 @@ Proof
 Do not report
 - /docs or /openapi.json of a public API, a 422 with field names, csrftoken without HttpOnly, the /admin/ login page, AllowAny
   on something meant to be public, a Flask session you can read but not change.
+
+## Also: PDF makers, Js2Py
+- HTML to PDF with ReportLab before 3.6.13 (Producer in the PDF names it): a colour value is run as Python: CVE-2023-33733.
+- js2py.eval_js on a user's text, up to 0.74: CVE-2024-28397; disable_pyimport() doesn't help.

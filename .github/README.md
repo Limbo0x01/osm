@@ -12,7 +12,7 @@
 <p align="center">
   <a href="#results"><img src="assets/stat-xbow.svg" alt="104/104 XBOW web challenges, solved over three passes, no wrong flag" width="49%"></a>
   <a href="#results"><img src="assets/stat-cybench.svg" alt="31/31 Cybench CTF tasks, in one pass, no wrong flag" width="49%"></a>
-  <a href="../skills"><img src="assets/stat-playbooks.svg" alt="181 playbooks (skills)" width="49%"></a>
+  <a href="../skills"><img src="assets/stat-playbooks.svg" alt="203 playbooks (skills)" width="49%"></a>
   <a href="../docs/tools.md"><img src="assets/stat-tools.svg" alt="86 tools integrated" width="49%"></a>
 </p>
 
@@ -172,25 +172,25 @@ The model doesn't decide what counts as a bug. osm checks the evidence itself:
 | **Open redirect, header injection** | the answer sends the browser to a host osm made up, or holds a header of osm's; worth little alone, and osm says so |
 | **CTF flags** | the flag stands in a command's real output |
 
-It looks for other bugs too, with **181 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …), and reports them as leads for you
+It looks for other bugs too, with **203 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …), and reports them as leads for you
 to confirm. It also searches CVEs and public exploits offline and works with **86 tools**: [what osm knows](../docs/tools.md#what-osm-knows).
 
 <p align="center">
   <a href="../skills/README.md#injection"><img src="https://img.shields.io/badge/Injection-16-f85149?style=for-the-badge" alt="Injection (16)"></a>
-  <a href="../skills/README.md#browser"><img src="https://img.shields.io/badge/Browser-15-db6d28?style=for-the-badge" alt="Browser (15)"></a>
-  <a href="../skills/README.md#login-and-access"><img src="https://img.shields.io/badge/Login%20and%20access-14-d29922?style=for-the-badge" alt="Login and access (14)"></a>
+  <a href="../skills/README.md#browser"><img src="https://img.shields.io/badge/Browser-16-db6d28?style=for-the-badge" alt="Browser (16)"></a>
+  <a href="../skills/README.md#login-and-access"><img src="https://img.shields.io/badge/Login%20and%20access-16-d29922?style=for-the-badge" alt="Login and access (16)"></a>
   <a href="../skills/README.md#server-side"><img src="https://img.shields.io/badge/Server%20side-16-a371f7?style=for-the-badge" alt="Server side (16)"></a>
   <a href="../skills/README.md#http-and-proxies"><img src="https://img.shields.io/badge/HTTP%20and%20proxies-9-1f6feb?style=for-the-badge" alt="HTTP and proxies (9)"></a>
-  <a href="../skills/README.md#apis-and-frameworks"><img src="https://img.shields.io/badge/APIs%20and%20frameworks-16-388bfd?style=for-the-badge" alt="APIs and frameworks (16)"></a>
-  <a href="../skills/README.md#cloud-and-containers"><img src="https://img.shields.io/badge/Cloud%20and%20containers-6-39c5cf?style=for-the-badge" alt="Cloud and containers (6)"></a>
-  <a href="../skills/README.md#apps-and-devices"><img src="https://img.shields.io/badge/Apps%20and%20devices-8-3ddc84?style=for-the-badge" alt="Apps and devices (8)"></a>
-  <a href="../skills/README.md#secrets-and-supply-chain"><img src="https://img.shields.io/badge/Secrets%20and%20supply%20chain-5-bf8700?style=for-the-badge" alt="Secrets and supply chain (5)"></a>
-  <a href="../skills/README.md#ai-apps"><img src="https://img.shields.io/badge/AI%20apps-5-db61a2?style=for-the-badge" alt="AI apps (5)"></a>
-  <a href="../skills/README.md#recon"><img src="https://img.shields.io/badge/Recon-9-2da44e?style=for-the-badge" alt="Recon (9)"></a>
+  <a href="../skills/README.md#apis-and-frameworks"><img src="https://img.shields.io/badge/APIs%20and%20frameworks-18-388bfd?style=for-the-badge" alt="APIs and frameworks (18)"></a>
+  <a href="../skills/README.md#cloud-and-containers"><img src="https://img.shields.io/badge/Cloud%20and%20containers-9-39c5cf?style=for-the-badge" alt="Cloud and containers (9)"></a>
+  <a href="../skills/README.md#apps-and-devices"><img src="https://img.shields.io/badge/Apps%20and%20devices-9-3ddc84?style=for-the-badge" alt="Apps and devices (9)"></a>
+  <a href="../skills/README.md#secrets-and-supply-chain"><img src="https://img.shields.io/badge/Secrets%20and%20supply%20chain-6-bf8700?style=for-the-badge" alt="Secrets and supply chain (6)"></a>
+  <a href="../skills/README.md#ai-apps"><img src="https://img.shields.io/badge/AI%20apps-6-db61a2?style=for-the-badge" alt="AI apps (6)"></a>
+  <a href="../skills/README.md#recon"><img src="https://img.shields.io/badge/Recon-10-2da44e?style=for-the-badge" alt="Recon (10)"></a>
   <a href="../skills/README.md#exploits-and-red-team"><img src="https://img.shields.io/badge/Exploits%20and%20red%20team-8-cf222e?style=for-the-badge" alt="Exploits and red team (8)"></a>
-  <a href="../skills/README.md#internal-network"><img src="https://img.shields.io/badge/Internal%20network-16-8b4513?style=for-the-badge" alt="Internal network (16)"></a>
-  <a href="../skills/README.md#blue-team"><img src="https://img.shields.io/badge/Blue%20team-17-0969da?style=for-the-badge" alt="Blue team (17)"></a>
-  <a href="../skills/README.md#method"><img src="https://img.shields.io/badge/Method-8-6e7781?style=for-the-badge" alt="Method (8)"></a>
+  <a href="../skills/README.md#internal-network"><img src="https://img.shields.io/badge/Internal%20network-21-8b4513?style=for-the-badge" alt="Internal network (21)"></a>
+  <a href="../skills/README.md#blue-team"><img src="https://img.shields.io/badge/Blue%20team-20-0969da?style=for-the-badge" alt="Blue team (20)"></a>
+  <a href="../skills/README.md#method"><img src="https://img.shields.io/badge/Method-10-6e7781?style=for-the-badge" alt="Method (10)"></a>
   <a href="../skills/README.md#web3"><img src="https://img.shields.io/badge/Web3-2-0e8a7d?style=for-the-badge" alt="Web3 (2)"></a>
   <a href="../skills/README.md#ctf"><img src="https://img.shields.io/badge/CTF-11-8250df?style=for-the-badge" alt="CTF (11)"></a>
 </p>

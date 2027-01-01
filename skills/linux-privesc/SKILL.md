@@ -54,3 +54,18 @@ Seen by defenders / fix
   /etc/cron*, sudoers.d and unit files.
 - sudo rules with exact commands, no wildcards or editors; remove SUID and capabilities; scripts and their folders owned by root; nosuid on
   /tmp and /home; patch, and reboot after a kernel patch.
+
+## Also: D-Bus, NFS, Kerberos files, agents, loader paths, newer bugs
+- D-Bus: busctl list, busctl tree SVC, busctl introspect SVC /PATH. A root service whose method takes a string, without a polkit check, and that the
+  policy in /usr/share/dbus-1/system.d or /etc/dbus-1/system.d opens to everybody. Seen in logiops, dde-api-proxy, yggdrasil.
+- /etc/exports with no_root_squash: root on a client is root in the share, so a setuid file put there works on the server. Without it the client's
+  uid is still believed: nfs-ls 'nfs://H/EXPORT/?uid=1001&gid=1001' needs no mount and no root.
+- Kerberos: env KRB5CCNAME, /tmp/krb5cc_*, readable *.keytab (klist -k FILE). Another user's file is the finding.
+- SSH agents: find /run/user /tmp -type s -name 'agent.*' ; SSH_AUTH_SOCK=PATH ssh-add -l      shows keys that can be used while the session lives.
+- Loader: readelf -d BIN | grep -E 'R(UN)?PATH' of programs root runs: a writable or relative folder? Also /etc/ld.so.conf.d, /etc/ld.so.preload,
+  and units that set LD_LIBRARY_PATH.
+- sudoedit rule and sudo 1.8.0 to 1.9.12p1 (CVE-2023-22809): SUDO_EDITOR="cat -- /etc/sudoers" sudoedit /ALLOWED/FILE opens the other file too.
+- VMware guests with service discovery on (CVE-2025-41244): root runs a program with -v because its path looks like a known service, also from /tmp.
+  Check: grep -F '\S' /usr/lib/vmware-tools/services/plugins/serviceDiscovery/get-versions.sh
+- CVE-2026-46333 (kernel, spring 2026): an ending setuid program's open files can be taken. Compare with the distribution's advisory.
+- linpeas.sh sends the host name to its makers' site, and with -a also system and package data. Always add -n.

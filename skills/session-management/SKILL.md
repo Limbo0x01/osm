@@ -36,3 +36,7 @@ Do not report
 - A 200 without the account's data, such as a page's shell or a cached answer.
 - A JWT that lives on for a few minutes after logout: known and accepted by many; low, and say how long.
 - Several sessions at once: that is normal.
+
+## Also: cookies from a neighbour
+- A subdomain sets the same name with Domain=.site and a longer Path: it is sent first. Good for session fixation and CSRF tokens. __Host- stops it, unless the server trims names (U+2000 or U+00A0 in front) or reads $Version=1.
+- Some hundreds of cookies push the oldest out, HttpOnly ones too. Own browser only.

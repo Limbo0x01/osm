@@ -30,7 +30,7 @@ Cause | PCI DSS 4.0.1 | ISO 27001:2022 Annex A | SOC 2 | NIST 800-53 r5
 - Scripts of others on a pay page | 6.4.3, 11.6.1 | 8.28, 5.21 | CC8.1, CC9.2 | SI-7, SR-3
 - Accounts of people who left | 8.2.5 | 5.18, 6.5 | CC6.2, CC6.3 | AC-2, PS-4
 HIPAA, 45 CFR 164.312: (a) access, (b) audit, (c) integrity, (d) who is it, (e) sending. Risk analysis: 164.308(a)(1).
-The numbers are from memory: compare each one you use with the user's own copy of the standard, and say so in the report.
+The PCI DSS 4.0.1, NIST 800-53 r5, HIPAA and ISO 27001:2022 numbers were checked against the published texts, SOC 2 only against summaries. Compare the ones you use with the user's own copy.
 
 Traps
 - PCI DSS: the code on a card's back may not be kept after the payment, not even encrypted (3.3.1). Tests from inside and outside once a year and

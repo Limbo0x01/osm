@@ -64,3 +64,9 @@ Verdict: phishing, fraud, spam, real, or can't say, with the two or three facts 
 "nobody clicked" without proxy logs. The delivering server is often hacked: it names no culprit.
 
 Result: verdict, those facts with their header lines, links and hashes written harmless (hxxp, [.]), who got it, what to do next.
+
+## Also: mails that pass every check
+- "Type this code at microsoft.com/devicelogin", or a real login.microsoftonline.com link with an unknown client_id and scopes like Mail.Read and offline_access: genuine senders and pages,
+  still phishing. Ask who entered the code or agreed, then cloud-logs.
+- Mail "from" a colleague may come straight to TENANT.mail.protection.outlook.com without a login (Direct Send): read Authentication-Results, not From.
+  Fix: Set-OrganizationConfig -RejectDirectSend $true. Can others send in the name of your own domain: mail-spoofing.

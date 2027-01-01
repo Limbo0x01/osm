@@ -53,10 +53,10 @@ frida --version
 
 ```javascript
 // hook.js — intercept a function and log arguments/return value
-Interceptor.attach(Module.findExportByName(null, "strcmp"), {
+Interceptor.attach(Module.findGlobalExportByName("strcmp"), {
     onEnter: function(args) {
-        this.arg0 = Memory.readUtf8String(args[0]);
-        this.arg1 = Memory.readUtf8String(args[1]);
+        this.arg0 = args[0].readUtf8String();
+        this.arg1 = args[1].readUtf8String();
         console.log(`strcmp("${this.arg0}", "${this.arg1}")`);
     },
     onLeave: function(retval) {
@@ -70,13 +70,13 @@ Interceptor.attach(Module.findExportByName(null, "strcmp"), {
 frida -p $(pidof binary) -l hook.js
 
 # Spawn and instrument from start
-frida -f ./binary -l hook.js --no-pause
+frida -f ./binary -l hook.js
 
 # One-liner: hook strcmp and dump comparisons
-frida -f ./binary --no-pause -e '
-Interceptor.attach(Module.findExportByName(null, "strcmp"), {
+frida -f ./binary -e '
+Interceptor.attach(Module.findGlobalExportByName("strcmp"), {
     onEnter(args) {
-        console.log("strcmp:", Memory.readUtf8String(args[0]), Memory.readUtf8String(args[1]));
+        console.log("strcmp:", args[0].readUtf8String(), args[1].readUtf8String());
     }
 });
 '
@@ -86,7 +86,7 @@ Interceptor.attach(Module.findExportByName(null, "strcmp"), {
 
 ```javascript
 // Bypass ptrace(PTRACE_TRACEME) — returns 0 (success) without calling
-Interceptor.attach(Module.findExportByName(null, "ptrace"), {
+Interceptor.attach(Module.findGlobalExportByName("ptrace"), {
     onEnter: function(args) {
         this.request = args[0].toInt32();
     },
@@ -99,7 +99,7 @@ Interceptor.attach(Module.findExportByName(null, "ptrace"), {
 });
 
 // Bypass IsDebuggerPresent (Windows)
-var isDbg = Module.findExportByName("kernel32.dll", "IsDebuggerPresent");
+var isDbg = Process.getModuleByName("kernel32.dll").findExportByName("IsDebuggerPresent");
 Interceptor.attach(isDbg, {
     onLeave: function(retval) {
         retval.replace(ptr(0));
@@ -107,12 +107,12 @@ Interceptor.attach(isDbg, {
 });
 
 // Bypass timing checks — hook clock_gettime to return constant
-Interceptor.attach(Module.findExportByName(null, "clock_gettime"), {
+Interceptor.attach(Module.findGlobalExportByName("clock_gettime"), {
     onLeave: function(retval) {
         // Force constant timestamp to defeat timing checks
         var ts = this.context.rsi || this.context.x1; // x86 or ARM
-        Memory.writeU64(ts, 0);        // tv_sec
-        Memory.writeU64(ts.add(8), 0); // tv_nsec
+        ts.writeU64(0);        // tv_sec
+        ts.add(8).writeU64(0); // tv_nsec
     }
 });
 ```
@@ -124,14 +124,14 @@ Interceptor.attach(Module.findExportByName(null, "clock_gettime"), {
 Process.enumerateRanges('r--').forEach(function(range) {
     Memory.scan(range.base, range.size, "66 6c 61 67 7b", { // "flag{"
         onMatch: function(address, size) {
-            console.log("[FLAG] Found at:", address, Memory.readUtf8String(address, 64));
+            console.log("[FLAG] Found at:", address, address.readUtf8String(64));
         },
         onComplete: function() {}
     });
 });
 
 // Patch instruction (NOP out a check)
-var addr = Module.findBaseAddress("binary").add(0x1234);
+var addr = Process.getModuleByName("binary").base.add(0x1234);
 Memory.patchCode(addr, 2, function(code) {
     var writer = new X86Writer(code, { pc: addr });
     writer.putNop();
@@ -144,9 +144,9 @@ Memory.patchCode(addr, 2, function(code) {
 
 ```javascript
 // Replace a validation function to always return true
-var checkFlag = Module.findExportByName(null, "check_flag");
+var checkFlag = Module.findGlobalExportByName("check_flag");
 Interceptor.replace(checkFlag, new NativeCallback(function(input) {
-    console.log("[*] check_flag called with:", Memory.readUtf8String(input));
+    console.log("[*] check_flag called with:", input.readUtf8String());
     return 1; // always valid
 }, 'int', ['pointer']));
 ```
@@ -155,7 +155,7 @@ Interceptor.replace(checkFlag, new NativeCallback(function(input) {
 
 ```javascript
 // Trace all calls in a function (Stalker — instruction-level tracing)
-var targetAddr = Module.findExportByName(null, "main");
+var targetAddr = Module.findGlobalExportByName("main");
 Stalker.follow(Process.getCurrentThreadId(), {
     transform: function(iterator) {
         var instruction;
@@ -210,7 +210,7 @@ adb push frida-server /data/local/tmp/
 adb shell "chmod 755 /data/local/tmp/frida-server && /data/local/tmp/frida-server &"
 
 # Hook Android Java methods
-frida -U -f com.example.app -l hook_android.js --no-pause
+frida -U -f com.example.app -l hook_android.js
 ```
 
 ```javascript
@@ -258,7 +258,7 @@ Interceptor.attach(funcAddr, {
 
 ```bash
 # Usage
-frida -f ./binary -l memo_hook.js --no-pause
+frida -f ./binary -l memo_hook.js
 ```
 
 For multi-argument functions, build a composite key:

@@ -52,3 +52,8 @@ Workflow abuse:
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Business%20Logic%20Errors
 - https://portswigger.net/web-security/logic-flaws
+
+## Also: payment result from the browser, company sign-up
+- After a payment window the page itself may tell the shop "paid". On your own cheapest unpaid order send a made-up success. Does the shop ask the payment firm?
+- Company accounts, both yours: an address at the other's domain, a subdomain, a +tag: do you join by yourself? An invite taken by another address, twice, after withdrawal? A domain claimed
+  before its owner does: are you admin of those who come later?

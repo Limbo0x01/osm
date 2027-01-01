@@ -46,3 +46,7 @@ Proof
 Do not report
 - X-Runtime, the version alone, the CSRF token in the page, readable session ids in your own cookie, a 500 alone, a signed file link that
   only its owner gets.
+
+## Also: Active Storage, Rack::Static
+- variant(params[...]) with mini_magick: commands, CVE-2025-24293: 7.1.5.2, 7.2.2.2, 8.0.2.1. grep -rnE 'variant\(.*params' app
+- Rack::Static with urls: but no root: of its own gives other files: curl --path-as-is https://H/assets/%2e%2e/config/database.yml, CVE-2025-27610: 2.2.13, 3.0.14, 3.1.12.

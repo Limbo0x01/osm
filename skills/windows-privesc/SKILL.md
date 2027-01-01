@@ -53,3 +53,13 @@ Seen by defenders / fix
   4698 and 4702 for tasks.
 - Right ACLs and quotes, gMSA or virtual accounts with few rights, AlwaysInstallElevated off, LAPS, take passwords out of files AND change
   them, updates.
+
+## Also: group policy passwords, service accounts, DLL search
+- findstr /S /I cpassword \\DOMAIN\sysvol\DOMAIN\Policies\*.xml      every domain user can read it, and the key is public: gpp-decrypt VALUE.
+  Also C:\Windows\Panther and C:\Windows\System32\sysprep for unattend.xml.
+- LOCAL SERVICE or NETWORK SERVICE without SeImpersonate: FullPowers gets the normal rights of that account back, then the SeImpersonate way applies.
+- SeImpersonate, which tool: JuicyPotato ends at Windows 10 1809 and Server 2019; PrintSpoofer needs the spooler; RoguePotato needs port 135 on a
+  machine of yours; GodPotato needs neither. The user brings them.
+- SeManageVolumePrivilege = raw access to the disk, past file rights. Public tools change the rights of all of C: report it, or ask first.
+- DLL by name: a SYSTEM service or task asks for a library that isn't there (Procmon: NAME NOT FOUND) in a folder you can write (icacls). A fixed path in
+  a folder only admins write is no finding.

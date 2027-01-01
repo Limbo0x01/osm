@@ -54,3 +54,14 @@ Seen by defenders / fix
 - Sign-in logs (error code, client app, device code as protocol); audit log: credentials added to an app, consent, role member added.
 - Block device code flow, consent only by admins, no normal users as owners of strong apps, MFA that can't be phished for admins,
   managed identities instead of secrets.
+
+## Also: hybrid accounts, family tokens, dynamic groups, outside apps
+- Hybrid: the sync account (MSOL_..., Sync_...) can usually read every password hash of the domain, and the computer account AZUREADSSOACC$ signs cloud
+  logins and hardly ever gets a new password. The sync server, AD FS and pass-through agents are as precious as a DC. Finding: ordinary admins reach them.
+- A refresh token of one "family" app works for the others, with no new consent: Office d3590ed6-52b3-4102-aeff-aad2292ab01c, Azure CLI
+  04b07795-8ddb-461a-bbee-02f9e1bf7b46, Teams 1fec8e78-bce4-4aaf-ab1b-5451cc387264. So one stolen token reaches mail, files and ARM.
+- Dynamic groups that hold a role or an app: does membershipRule read a field that the user or a guest may write?
+- Federated credentials of apps (az ad app federated-credential list --id ID): a loose subject lets another repository sign in as the app.
+- Service principals are not covered by the rules for users. Domain.ReadWrite.All and Policy.ReadWrite.ConditionalAccess are top rights too.
+- Does a name exist? POST https://login.microsoftonline.com/common/GetCredentialType {"Username":"u@DOMAIN"}: IfExistsResult 0 or 5 or 6 yes, 1 no. One or
+  two names of your own; many calls get false answers.

@@ -44,3 +44,12 @@ Never
 Proof: the build or its date, the fixed version, the advisory, that the part is on. Patched late? Say that sessions and passwords must be
 changed too: a patch doesn't end a stolen session.
 Do not report: a VPN login page, the product's name, a CVE without a build.
+
+## Also: IPsec, FortiWeb, Ivanti EPMM, BeyondTrust, captive portal
+- IPsec, UDP 500 and 4500, the user runs it: ike-scan -M H (ciphers, groups); ike-scan -M -A -n GROUP --pskcrack=hash.txt H. An answer with a hash in
+  aggressive mode is the finding: the shared key can be guessed offline (psk-crack, hashcat 5300 or 5400). Also DES, 3DES, MD5, groups 1, 2, 5.
+- FortiWeb: CVE-2025-64446 admin without a login: 8.0.2, 7.6.5, 7.4.10, 7.2.12, 7.0.12. CVE-2025-25257: 7.6.4, 7.4.8, 7.2.11, 7.0.11.
+- PAN-OS, captive portal (User-ID Authentication Portal) reachable: CVE-2026-0300: 12.1.7, 11.2.12, 11.1.15, 10.2.18-h6, and hotfixes of older lines.
+- Ivanti EPMM (MobileIron): CVE-2026-1281, code without a login. BeyondTrust: CVE-2026-1731, Remote Support up to 25.3.1, Privileged Remote Access up
+  to 24.3.4. WatchGuard IKEv2: CVE-2025-9242: 12.11.4, 2025.1.1.
+- pfSense, and a config file of any of these in your hands: network-devices.

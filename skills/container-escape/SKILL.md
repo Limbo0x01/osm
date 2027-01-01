@@ -55,3 +55,8 @@ Seen by defenders / fix
 - Falco or auditd: mount, setns or a module load from a container, use of docker.sock, a new privileged container (docker events).
 - No --privileged, --cap-drop ALL, no-new-privileges, default seccomp and AppArmor, rootless or userns-remap, no socket mounts, TLS on
   the API, update runtime and kernel.
+
+## Also: an open registry or Docker API, read only
+- /v2/_catalog, then /v2/REPO/tags/list, /v2/REPO/manifests/TAG (Accept: application/vnd.docker.distribution.manifest.v2+json), /v2/REPO/blobs/DIGEST of the config: Env and the
+  build commands. A file deleted in a later layer is still in the earlier one.
+- Docker API: GET /containers/ID/json and /images/ID/history need no new container.

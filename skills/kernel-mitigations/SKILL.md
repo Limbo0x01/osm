@@ -567,7 +567,7 @@ Intel allows software to use upper address bits for metadata, similar to ARM's T
 - Hardware feature providing protections against control-flow hijacking.
 - Includes Shadow Stack and Indirect Branch Tracking.
 - Enabled by default starting with Windows 11 build 26100 (Win11 24H2+). Any stack pivot or `ret` without a valid shadow‑stack token raises `STATUS_STACK_BUFFER_OVERRUN` (0xC0000409).
-- **Detect CET:** Read the `IMAGE_DLLCHARACTERISTICS_GUARD_CF` flag in the PE header or `PEB→LdrDataTableEntry.GuardFlags`.
+- **Detect CET:** `dumpbin /headers app.exe` says "CET compatible" when it was linked with `/CETCOMPAT` (`IMAGE_DLLCHARACTERISTICS_EX_CET_COMPAT`). `GUARD_CF` marks CFG, not CET.
   - Windows: `Get-ProcessMitigation -System` shows `UserShadowStack` and `UserCetEnabled`.
   - Linux: check `cet_ss` in `/proc/cpuinfo` and `prctl(PR_SET_SHADOW_STACK_STATUS, ...)`.
 - **Bypass tips for CET in shellcode:**
@@ -953,7 +953,7 @@ Intel allows software to use upper address bits for metadata, similar to ARM's T
 
 #### Practitioner
 
-- Export/import settings via `Export-ProcessMitigation` / `Set-ProcessMitigation`.
+- Export with `Get-ProcessMitigation -RegistryConfigFilePath settings.xml`, import with `Set-ProcessMitigation -PolicyFilePath settings.xml`.
 - Audit per‑process: `Get-ProcessMitigation` for DEP/ASLR/SEHOP/CFG/XFG.
 
 ### Attack Surface Reduction (ASR) Rules

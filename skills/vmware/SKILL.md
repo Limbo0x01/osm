@@ -40,3 +40,14 @@ Do not report: the version answer alone, a self-signed certificate, a login page
 
 Fix: an own network for administration, patch, a second factor at the SSO, own accounts instead of administrator@vsphere.local, ESXi lockdown
 mode, SLP and SSH off. Logs: /var/log/vmware/sso/ and vCenter events for logins, new roles, exported disks; send them elsewhere.
+
+## Also: Workspace ONE, Aria, hidden machines
+- vCenter CVE-2021-21985 (vSAN plug-in, on by default): 7.0 U2b, 6.7 U3n, 6.5 U3p.
+- Workspace ONE Access / Identity Manager (/SAAS, /catalog-portal): CVE-2022-22954 template injection without a login, CVE-2022-22972 and CVE-2022-31656
+  login bypass (Access up to 21.08.0.1, Identity Manager 3.3.x). Aria Operations for Networks 6.x: CVE-2023-20887, commands without a login. By version.
+- After a break-in on ESXi: compare vim-cmd vmsvc/getallvms with esxcli vm process list: a machine only in the second was started by hand.
+  Look at /etc/rc.local.d/local.sh, esxcli software acceptance get (CommunitySupported is odd), esxcli software vib list.
+
+## Also: Proxmox
+- Proxmox VE 8006: /api2/json/version needs a login. Token header: Authorization: PVEAPIToken=USER@REALM!ID=UUID. Reads: /nodes, /nodes/N/qemu, /storage. With the guest agent a login with VM rights runs commands in the
+  machine. /var/lib/vz/dump holds whole disks.

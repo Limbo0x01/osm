@@ -58,3 +58,10 @@ RFI (needs allow_url_include):
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/File%20Inclusion
 - https://highon.coffee/blog/lfi-cheat-sheet/
+
+## Also: a read that becomes code, without an upload
+- php://filter on any file read, even file_get_contents: CVE-2024-2961 (glibc below 2.40 without the distribution's patch) turns it into code. On a real program report the read and the package version.
+- pearcmd.php (in the official PHP images) with register_argc_argv on: ?page=/usr/local/lib/php/pearcmd.php&+config-create+/<?=48211*7?>+/tmp/q.php , then include /tmp/q.php. It writes a file: ask.
+- PHP_SESSION_UPLOAD_PROGRESS in a multipart form with Cookie PHPSESSID=x makes /tmp/sess_x with your text, for a moment: race.
+- nginx keeps a large, unfinished body open: /proc/WORKER/fd/N.
+- A read with no output: php_filter_chains_oracle_exploit gets it letter by letter; wrapwrap adds text before and after, where JSON or an image is expected.
