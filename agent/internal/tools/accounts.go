@@ -340,9 +340,23 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 	if s := t.forOthers(rawURL, []string{name}); s != "" && strings.HasPrefix(status(out), "2") {
 		r.Out += "\n\n[osm] " + s
 	}
+	r.Out += corsNote([]corsSeen{{rawURL, out}})
+	r.Out += graphqlFromRequest(method, rawURL, body, out)
 	if method == "GET" && code == 0 {
 		r.Out += t.seeMenus(rawURL, []string{name}, []string{out}) + t.scripts(ctx, rawURL, out)
 	}
+	if body != "" && len(t.accountNames()) > 0 {
+		if leads := bodyLeads(method, rawURL, body); len(leads) > 0 {
+			r.Out += accessLeadsExtra(nil, leads)
+		}
+	}
+	if note := ssrfNote([]string{rawURL}, ssrfBodyLeads(method, rawURL, body)); note != "" {
+		r.Out += note
+	}
+	if note := redirectNote([]string{rawURL}, redirectBodyLeads(method, rawURL, body)); note != "" {
+		r.Out += note
+	}
+	r.Out += jwtNote(append([]jwtSource{{"address", rawURL}, {"request body", body}, {"answer", out}}, jwtHeaders(a.Headers)...)...)
 	r.Took = time.Since(start)
 	return r
 }
@@ -487,7 +501,7 @@ func (t *Tools) proveAccess(ctx context.Context, ownerName, attackerName, rawURL
 		}
 		t.shared().proved[ownerName+" "+rawURL] = true
 		t.shared().sentMu.Unlock()
-		head = "PROVEN: " + v.Claim
+		head = "PROVEN: " + v.Claim + chainNote(v.Claim)
 		who := attacker
 		if seen[2] != "" {
 			who = Account{}

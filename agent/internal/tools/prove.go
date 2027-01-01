@@ -88,10 +88,14 @@ func (t *Tools) offerProofs(ctx context.Context, task string) string {
 		return ""
 	}
 	t.load(ctx, "proofs")
-	return "First open every page the app links to, several request_as calls in one reply: osm lists under each what its scripts take " +
-		"from the address or send as one. Try each of those at once with prove_xss or prove_callback, and values that go to a database, a command, a template or a file with prove_injection. Then form fields, stored text, and guess_xss_params on promising pages that show no parameters of their own, " +
+	how := "First open every page the app links to, several request_as calls in one reply: osm lists under each what its scripts take " +
+		"from the address or send as one. Try each of those at once with prove_xss or prove_callback, and values that go to a database, a command, a template or a file with prove_injection. Then form fields, stored text, guess_xss_params on promising pages that show no parameters of their own, and xss_spots on a page address for its path segments and headers, and text " +
 		"that come back in a page, and requests that take an address, a file to import or XML. Trying is quicker than reading source: " +
 		"read it only when a proof fails and you need to know why. Only PROVEN counts."
+	if s := triedSummary(t.triedFile(), 20); s != "" {
+		how += "\n" + s
+	}
+	return how
 }
 
 func number() int64 {
@@ -240,7 +244,7 @@ func (t *Tools) proveCallback(ctx context.Context, name, method, rawURL, body st
 	v.Claim = fmt.Sprintf("Server-side request: %s makes the target's server fetch an address of their choice with %s %s", name, method, claimed)
 	head := "NOT PROVEN: " + v.Reason
 	if v.OK {
-		head = "PROVEN: " + v.Claim + "\nThe call came in: " + seen + "\nHow bad it is depends on what that server can reach: say so in the report, and don't probe its inside network unless the program allows it."
+		head = "PROVEN: " + v.Claim + chainNote(v.Claim) + "\nThe call came in: " + seen + "\nHow bad it is depends on what that server can reach: say so in the report, and don't probe its inside network unless the program allows it."
 	}
 	text := head
 	if len(urls) == 1 || v.OK {
@@ -278,7 +282,7 @@ func Browser() (string, error) {
 // proveXSS opens viewURL in a real browser as victim, with a script in place of the marker: in the address itself
 // (reflected), or in a request the attacker sends first (stored). The script multiplies two numbers; only a page that ran
 // it shows the product.
-func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName, method, rawURL, body string) Result {
+func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName, method, rawURL, body string, again bool) Result {
 	viewURL, rawURL = tidy.Replace(viewURL), tidy.Replace(rawURL)
 	stored := rawURL != ""
 	in := "GET " + viewURL + " as " + victimName + ", in a browser"
@@ -305,6 +309,10 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 		return t.refuse(in, "put "+marker+" where the script goes, e.g. ?q=<script>"+marker+"</script>, url-encoded around it. For a stored one give attacker, method, inject_url and body too")
 	case stored && (inSend == 0 || inView > 0):
 		return t.refuse(in, "for a stored script "+marker+" goes in inject_url or body, not in url")
+	}
+	attempt := attemptOf(viewURL, rawURL, body)
+	if old, ok := t.triedBefore(attempt); ok && !again {
+		return t.refuse(in, fmt.Sprintf("already tried in this workspace: %s%s %s with a %s payload was %s on %s. Try an untried spot or shape, or send again:true if something changed", old.Host, old.Path, old.Spot, old.Shape, old.Verdict, old.When))
 	}
 	victim, err := t.login(victimName, view)
 	if err != nil {
@@ -397,7 +405,7 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 	}
 	head := "NOT PROVEN: " + v.Reason
 	if v.OK {
-		head = fmt.Sprintf("PROVEN: %s\nThe browser ran %s and got %s.", v.Claim, script, got)
+		head = fmt.Sprintf("PROVEN: %s%s\nThe browser ran %s and got %s.", v.Claim, chainNote(v.Claim), script, got)
 		if stored {
 			head += " The script is still stored: tell the user where, so they can remove it."
 			t.report(ctx, attacker, method, send, sent, v.Claim, head+"\n\n"+text)
@@ -405,6 +413,11 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 			t.report(ctx, victim, "GET", view, "", v.Claim, head+"\n\n"+text)
 		}
 	}
+	attempt.Verdict = "NOT PROVEN"
+	if v.OK {
+		attempt.Verdict = "PROVEN"
+	}
+	recordAttempt(t.triedFile(), attempt)
 	return Result{Out: t.maskLogins(head + "\n\n" + strings.TrimSpace(text)), Input: in, Ran: true, Took: time.Since(start), Verdict: &v}
 }
 

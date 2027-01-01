@@ -138,9 +138,23 @@ CRAWL = {"Fetch.requestPaused": paused, "Network.requestWillBeSent": going, "Net
          "Network.loadingFailed": landed, "Page.loadEventFired": loaded_all}
 # the links and forms of a page as it stands after its scripts ran. Nothing is clicked
 LOOK = """(() => { const text = e => (e.innerText || e.title || e.getAttribute('aria-label') || '').trim().slice(0, 60);
+    const field = e => { const n = e.name || (e.id ? '#' + e.id : ''); if (!n) return '';
+        const t = (e.type || e.tagName).toLowerCase();
+        return ['hidden', 'file', 'search', 'password'].includes(t) ? n + '(' + t + ')' : n; };
+    const flags = f => { const out = [], cs = getComputedStyle(f);
+        if (f.hidden || cs.display === 'none' || cs.visibility === 'hidden') out.push('hidden form');
+        if (f.getAttribute('role') === 'search' || [...f.elements].some(e => e.type === 'search')) out.push('search form');
+        if (![...f.elements].some(e => e.type === 'submit' || e.type === 'image')) out.push('no submit button');
+        return out.join(', '); };
+    const roots = [document, ...[...document.querySelectorAll('*')].map(e => e.shadowRoot).filter(Boolean).slice(0, 20)];
+    const forms = roots.flatMap(r => [...r.querySelectorAll('form')]).slice(0, 30).map(f =>
+        [(f.getAttribute('method') || 'GET').toUpperCase(), new URL(f.getAttribute('action') || '', location.href).href,
+            [...f.elements].map(field).filter(Boolean).slice(0, 20), flags(f)]);
+    const orphans = roots.flatMap(r => [...r.querySelectorAll('input,textarea,select')])
+        .filter(e => !e.form && !['submit', 'button', 'reset', 'image'].includes(e.type)).map(field).filter(Boolean).slice(0, 20);
+    if (orphans.length) forms.push(['INPUTS', location.href, orphans, 'fields outside any form']);
     return JSON.stringify({ links: [...document.querySelectorAll('a[href],area[href]')].slice(0, 500).map(a => [a.href, text(a)]),
-        forms: [...document.forms].slice(0, 30).map(f => [(f.getAttribute('method') || 'GET').toUpperCase(), new URL(f.getAttribute('action') || '', location.href).href,
-            [...f.elements].map(e => e.name).filter(Boolean).slice(0, 20)]) }) })()"""
+        forms }) })()"""
 
 
 def upset(i):  # the sandbox's network was still being set up when the browser started

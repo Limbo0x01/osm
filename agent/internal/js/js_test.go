@@ -305,3 +305,55 @@ func TestLinesOfBuiltCode(t *testing.T) {
 	}
 	t.Error("no sink")
 }
+
+func TestPrototypePollution(t *testing.T) {
+	for name, c := range map[string]struct {
+		code string
+		want bool
+	}{
+		"lodash merge of parsed hash": {`const o = JSON.parse(decodeURIComponent(location.hash.slice(1))); _.merge({}, defaults, o);`, true},
+		"deepmerge of a parameter":    {`const p = new URLSearchParams(location.search); deepmerge(cfg, JSON.parse(p.get("cfg")));`, true},
+		"jquery deep extend":          {`$.extend(true, {}, JSON.parse(location.hash.slice(1)));`, true},
+		"jquery shallow extend":       {`$.extend({}, JSON.parse(location.hash.slice(1)));`, false},
+		"bare merge":                  {`merge(cfg, JSON.parse(new URLSearchParams(location.search).get("x")));`, true},
+		"set with a chosen path":      {`const k = new URLSearchParams(location.search).get("k"); _.set(cfg, k, 1);`, true},
+		"setWith a chosen path":       {`setWith(cfg, location.hash.slice(1), 1, Object);`, true},
+		"object assign parsed":        {`Object.assign(cfg, JSON.parse(location.hash.slice(1)));`, true},
+		"object assign fixed":         {`Object.assign(cfg, {theme: "dark"});`, false},
+		"json parse alone":            {`const o = JSON.parse(location.hash.slice(1)); show(o.name);`, false},
+		"merge of constants":          {`_.merge({}, {a: 1}, {b: 2});`, false},
+		"bracket key chosen":          {`const k = new URLSearchParams(location.search).get("k"); cfg[k] = 1;`, true},
+		"bracket key fixed":           {`cfg["theme"] = location.hash;`, false},
+		"guarded merge":               {`const o = JSON.parse(location.hash.slice(1)); if ("__proto__" in o) throw 0; _.merge({}, o);`, false},
+		"message merged":              {`window.addEventListener("message", (ev) => { _.merge(cfg, ev.data); });`, true},
+	} {
+		got := strings.Join(texts("sink", Read("acme.test.js", c.code)), "\n")
+		if has := strings.Contains(got, "prototype pollution"); has != c.want {
+			t.Errorf("%s: pollution lead %v, want %v:\n%s", name, has, c.want, got)
+		}
+	}
+}
+
+func TestSinkTryShapes(t *testing.T) {
+	for name, c := range map[string]struct {
+		code, param, try string
+		hash             bool
+	}{
+		"html":           {`const p=new URLSearchParams(location.search);box.innerHTML=p.get("msg")`, "msg", "<img src=x onerror={{osm}}>", false},
+		"document.write": {`const p=new URLSearchParams(location.search);document.write(p.get("q"))`, "q", "</script><svg onload={{osm}}>", false},
+		"code":           {`const p=new URLSearchParams(location.search);eval(p.get("cb"))`, "cb", "{{osm}}", false},
+		"address":        {`const p=new URLSearchParams(location.search);location.href=p.get("next")`, "next", "javascript:{{osm}}", false},
+		"hash":           {`box.innerHTML=decodeURIComponent(location.hash.slice(1))`, "", "<img src=x onerror={{osm}}>", true},
+		"referrer":       {`box.innerHTML=document.referrer`, "", "", false},
+	} {
+		var got []Find
+		for _, f := range Read("a.js", c.code) {
+			if f.Kind == "sink" {
+				got = append(got, f)
+			}
+		}
+		if len(got) != 1 || got[0].Param != c.param || got[0].Try != c.try || got[0].Hash != c.hash {
+			t.Errorf("%s: %+v, want param %q try %q hash %v", name, got, c.param, c.try, c.hash)
+		}
+	}
+}

@@ -398,7 +398,39 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	if headOnly {
 		cut += "\n(only headers were asked for: a 200 with JSON may be an open list. Report it, and read no more than one record, with limit=1 or the like if the API has that)"
 	}
-	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String() + menus
+	{
+		var src []jwtSource
+		for i, u := range urls {
+			src = append(src, jwtSource{"address", u})
+			for _, o := range outs[i] {
+				src = append(src, jwtSource{"answer", o})
+			}
+		}
+		menus += jwtNote(src...)
+	}
+	var corsLeadsSeen []corsSeen
+	for i, u := range urls {
+		for _, o := range outs[i] {
+			corsLeadsSeen = append(corsLeadsSeen, corsSeen{u, o})
+		}
+	}
+	var gql []string
+	for i, u := range urls {
+		gql = append(gql, graphqlLeads([]string{u})...)
+		for _, o := range outs[i] {
+			gql = append(gql, gqlAnswerLeads(u, o)...)
+		}
+	}
+	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String() + menus + corsNote(corsLeadsSeen) + graphqlNote(gql)
+	if len(t.accountNames()) > 0 {
+		var bodies []string
+		for _, o := range outs {
+			for _, s := range o {
+				bodies = append(bodies, bodyOf(s))
+			}
+		}
+		res.Out += accessLeads(urls, bodies...)
+	}
 	if len(urls) == 1 {
 		for _, out := range outs[0] {
 			res.Out += t.scripts(ctx, rawURL, out)
@@ -590,6 +622,7 @@ func (t *Tools) readScripts(ctx context.Context, page *url.URL, srcs []string, o
 			places = "\n\n[osm] Try these with the proofs:" + places
 		}
 	}
+	places += websocketNote(code.String())
 	if places += t.readJS(ctx, page, files, found, bad); b.Len() == 0 {
 		return places
 	}
