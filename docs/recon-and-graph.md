@@ -51,7 +51,7 @@ One-shot: `osm -recon acme.test`, with `-scope` to allow looking at hosts. The m
 `/graph` prints an address. Open it, and you can do a whole hunt there, from the scope to the report, without going back to the terminal.
 
 <p align="center">
-  <img src="../agent/dashboard/docs/img/6-panel.png" alt="osm in the browser: the graph of a made-up target, osm's own console under it, a question about a request with Allow and Deny, and beside it next steps, findings with their evidence, targets, scope, rules and accounts" width="100%">
+  <img src="../agent/dashboard/docs/img/6-panel.png" alt="osm in the browser: the graph of a made-up target, osm's own console under it, a question about a request with Allow and Deny, and beside it the scope, next steps and findings with their evidence" width="100%">
 </p>
 
 - **The console is osm's own screen.** Every command, menu and question of the terminal is there, and Tab, the arrows and paste work as usual. A click on a

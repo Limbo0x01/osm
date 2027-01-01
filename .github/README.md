@@ -24,6 +24,7 @@
 <p align="center">
   <a href="#setup"><b>Quick start</b></a> ·
   <a href="../docs/getting-started.md#install">Install guide</a> ·
+  <a href="#what-makes-it-different">What's different</a> ·
   <a href="#what-it-looks-like">Screenshots</a> ·
   <a href="#how-a-hunt-goes">How it works</a> ·
   <a href="#what-it-can-prove">What it proves</a> ·
@@ -40,10 +41,10 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo.svg" alt="A real osm session: a local model finds and proves a flag on a practice target" width="100%">
+  <img src="assets/demo.svg" alt="osm in the terminal: it reads a shop as two customers and nobody, proves that each can read the other's orders, and turns down the model's claim about invoices with NOT PROVEN" width="100%">
   <br>
-  <sub>A real session: a local model on a practice target. osm loads two lessons it learned from earlier wins, follows
-  <code>robots.txt</code> to a leaked backup, and proves the flag.</sub>
+  <sub>osm finds two open orders by itself. Then the model takes the invoices for the same bug, and osm says <b>NOT PROVEN</b>.<br>
+  The terminal pictures here are osm v0.2.140 on a small practice shop, with the model's lines scripted. Every request, check and verdict is osm's own.</sub>
 </p>
 
 osm is an open-source bug bounty agent (bugbounty, pentesting and CTF). It runs real commands, reads what comes back and
@@ -84,6 +85,27 @@ don't have. The model gets a tested command for those that run in its sandbox. [
 
 Something wrong? `/doctor` checks the setup, and [Troubleshooting](../docs/troubleshooting.md#troubleshooting) has the fixes. `/update` installs the newest version.
 Have Claude Code? It can [guide osm](../docs/automation.md#let-claude-code-guide-osm) while your own model does the work, or [do the job itself](../docs/automation.md#let-claude-code-do-the-job-itself).
+
+## What makes it different
+
+**The model can't talk osm into a bug.** Here are two pages that look alike, with the same question for both. osm sends its own conditions, and only the page whose
+database follows them counts.
+
+<p align="center">
+  <a href="../docs/proving-bugs.md#prove-injections"><img src="assets/proof.svg" alt="osm tests two pages for SQL injection: /stock is PROVEN, /price is NOT PROVEN" width="100%"></a>
+</p>
+
+**Its commands can't leave your scope, or read your keys.** A host outside the scope is blocked. If a script hides the address, the sandbox's firewall stops it.
+
+<p align="center">
+  <a href="../docs/safety.md#safety-what-the-agent-can-and-cant-touch"><img src="assets/sandbox.svg" alt="In osm's sandbox: example.com is blocked by the scope, a hidden address gets No route to host, the file with the API keys isn't there, and the target in the scope answers" width="100%"></a>
+</p>
+
+**It proves that data can be changed, then puts it back.** It asks you first, in every chat mode, and only touches a harmless field.
+
+<p align="center">
+  <a href="../docs/proving-bugs.md#prove-access-bugs-with-two-test-accounts"><img src="assets/put-back.svg" alt="osm shows the request that changes bob's nickname as alice and asks; after a yes it proves the bug and puts the old nickname back" width="100%"></a>
+</p>
 
 ## How a hunt goes
 
@@ -153,7 +175,7 @@ Type a task in plain words. Esc stops a job, and what you type meanwhile correct
 [How to use it](../docs/recon-and-graph.md#osm-in-the-browser).
 
 <p align="center">
-  <a href="../docs/recon-and-graph.md#osm-in-the-browser"><img src="../agent/dashboard/docs/img/6-panel.png" alt="osm in the browser: the graph of a made-up target, osm's own console under it, a question about a request with Allow and Deny, and beside it next steps, findings with their evidence, targets, scope, rules and accounts" width="100%"></a>
+  <a href="../docs/recon-and-graph.md#osm-in-the-browser"><img src="../agent/dashboard/docs/img/6-panel.png" alt="osm in the browser: the graph of a made-up target, osm's own console under it, a question about a request with Allow and Deny, and beside it the scope, next steps and findings with their evidence" width="100%"></a>
 </p>
 
 **The attack surface** grows as a graph while the agent works. Right-click a node to give the agent its next job, or list a host's endpoints.
