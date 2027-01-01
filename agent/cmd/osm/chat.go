@@ -488,7 +488,7 @@ func (c *chat) prompt() (text string, ok bool) {
 				items = append(items, term.Item{Label: term.Cut(strings.Join(strings.Fields(c.line.History[i]), " "), 90), Value: c.line.History[i]})
 			}
 			if pick := c.pick(&term.List{Title: "Your earlier inputs", Note: "Type to filter.", Items: items}); pick != nil {
-				c.line.Set(pick.Value)
+				c.line.Replace(pick.Value)
 			}
 			c.drawPrompt()
 			continue
@@ -1336,8 +1336,7 @@ func (c *chat) editLine() {
 		c.say(term.Red, "the editor: "+err.Error()+"; your input is as it was")
 		return
 	}
-	c.line.Handle(term.Key{Code: term.CtrlU}) // one step for undo to take back
-	c.line.Set(strings.TrimRight(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n"))
+	c.line.Replace(strings.TrimRight(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n"))
 }
 
 // answering: the model that replies right now: a fallback while the picked one is passed over after it failed.

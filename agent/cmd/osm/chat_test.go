@@ -2567,3 +2567,38 @@ func TestCtrlRBringsAnEarlierInputBack(t *testing.T) {
 		t.Errorf("the picked input ran %d times", n)
 	}
 }
+
+// Recalling history or saving in the editor should be one edit, without cutting the draft.
+func TestReplaceInput(t *testing.T) {
+	const (
+		history = "\x12" // Ctrl+R
+		editor  = "\x07" // Ctrl+G
+		cut     = "\x15" // Ctrl+U
+		yank    = "\x19" // Ctrl+Y
+		undo    = "\x1f" // Ctrl+_
+	)
+	for _, tc := range []struct{ name, keys, want string }{
+		{"history and cursor", "/tasks\rdraft\x1b[D" + history + "\r" + undo + "!", "draf!t"},
+		{"empty draft", "old" + cut + editor + undo, ""},
+		{"last cut", "keep" + cut + "draft" + editor + yank, "editedkeep"},
+		{"unchanged save", "edited" + editor + undo, "edite"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newChat(t, "")
+			var got []byte
+			r.opts.Edit = func(p string) error {
+				var err error
+				if got, err = os.ReadFile(p); err != nil {
+					return err
+				}
+				return os.WriteFile(p, []byte("edited\n"), 0o600)
+			}
+			r.start()
+			r.typeKeys(tc.keys, editor, cut) // reopen the editor to read the resulting draft, then clear
+			r.exit(t)
+			if got == nil || string(got) != tc.want {
+				t.Errorf("input %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
