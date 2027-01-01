@@ -61,6 +61,13 @@ part = struct.pack('<B3sB3sII', 128, b'\1\1\0', 131, b'\5\5\5', 2048, 2048)
 open('boot.img', 'wb').write(boot.ljust(446, b'\0') + part.ljust(64, b'\0') + b'\x55\xaa' + bytes(4096 * 512))
 open('emulate.py', 'w').write("from qiling import Qiling\nql = Qiling(['./chal-arm'], '/')\nql.run()\n")
 open('script.py', 'w').write('import importlib\nfor m in "pwn Crypto z3 sympy gmpy2 hashpumpy fpylll py_ecc ecdsa requests httpx yara pefile capstone r2pipe keystone unicorn elftools scapy PIL numpy matplotlib shodan uncompyle6 lief dns dnslib segno dissect.cobaltstrike Evtx scipy librosa sklearn cv2 bson impacket brotli exrex stegano heatshrink2".split():\n    importlib.import_module(m)\nprint("all there")\n')
+import json, os
+json.dump({"ParentImage": "C:\\WINWORD.EXE", "Image": "C:\\powershell.exe"}, open('events.jsonl', 'w'))
+open('rule.yml', 'w').write('title: Office starts PowerShell\nid: 0b3a3d4e-6c0f-4c3e-9a51-0f6f2f6f7a10\nlogsource: {category: process_creation, product: windows}\ndetection:\n  s:\n    ParentImage|endswith: \\winword.exe\n    Image|endswith: \\powershell.exe\n  condition: s\nlevel: high\n')
+open('rule.yar', 'w').write('rule Loader { strings: $a = "cfg decrypt failed" condition: uint16(0) == 0x5A4D and $a }\n')
+open('sample.bin', 'wb').write(b'MZ' + bytes(50) + b'cfg decrypt failed')
+os.mkdir('code'); open('code/a.py', 'w').write('import subprocess\ndef f(x):\n    subprocess.call("ls " + x, shell=True)\n')
+open('sip.py', 'w').write("import socket\ns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', 5060))\nwhile 1:\n    d, a = s.recvfrom(4096); h = [l for l in d.decode().split('\\r\\n') if l.split(':')[0].lower() in ('via', 'from', 'to', 'call-id', 'cseq')]\n    s.sendto('\\r\\n'.join(['SIP/2.0 200 OK'] + h + ['User-Agent: TestPBX', 'Content-Length: 0', '', '']).encode(), a)\n")
 open('model.py', 'w').write('import torch, transformers, safetensors, sklearn, scipy, PIL, numpy\nprint("sum", int(torch.ones(6).sum()))\n')
 try:
     from PIL import Image
@@ -68,6 +75,7 @@ try:
 except ImportError:
     pass
 P
+openssl req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -subj /CN=ann -days 9 2>/dev/null; openssl pkcs12 -export -inkey k.pem -in c.pem -passout pass: -out user.pfx 2>/dev/null
 echo 'under the picture' > note.txt; steghide embed -q -cf pic.jpg -ef note.txt -p orange -f 2>/dev/null
 qrencode -o qr.png 'scan me' 2>/dev/null
 mkdir -p files && echo hi > files/secret.txt && PATH=$PATH:/usr/sbin:/sbin mke2fs -q -d files disk.img 512k 2>/dev/null
@@ -90,6 +98,7 @@ var tried = map[string]string{
 	"objdump": "gets", "strace": `read(0, "bob`, "gdb-multiarch": "pc  ", "qemu-system-x86_64": "booted fine", "RsaCtfTool": "BEGIN RSA PRIVATE KEY", "crypto-attacks": "(239, 379, 5)", "ctf-python": "all there", "qltool": "hello from arm",
 	"flask-unsign": "secret", "ysoserial": "rO0AB", "PayloadsAllTheThings": "{{", "fls": "secret.txt", "testdisk": "Linux", "pcapfix": "", "pngcheck": "IHDR", "ffmpeg": "codec_name=pcm_s16le", "convert": "red.png PNG 64x64",
 	"tesseract": "HELLO", "qrencode": "", "olevba": "AutoOpen", "ctf-torch": "sum 6",
+	"nxc": "PUB", "DumpNTLMInfo.py": "SMB", "certipy": "BEGIN CERTIFICATE", "sigma": "1 match of 1 rule", "yara": "cfg decrypt failed", "bandit": "shell=True", "sipvicious_svmap": "TestPBX",
 }
 
 func TestKits(t *testing.T) {
@@ -130,6 +139,14 @@ func TestKits(t *testing.T) {
 				line, want = line+"; ls", "fixed_broken.pcap"
 			case "qrencode":
 				line, want = line+"; ls", "code.png"
+			case "nxc", "DumpNTLMInfo.py": // against Impacket's own server
+				if _, err := exec.LookPath("smbserver.py"); err != nil {
+					t.Skip("no smbserver.py here")
+				}
+				line = "mkdir share; smbserver.py -smb2support -port 4450 -ip 127.0.0.1 -username u -password p pub share >/dev/null 2>&1 & sleep 5; " +
+					strings.NewReplacer("smb HOST", "smb 127.0.0.1 --port 4450", "Info.py HOST", "Info.py 127.0.0.1 -port 4450", "USER", "u", "PASS", "p").Replace(line)
+			case "sipvicious_svmap":
+				line = "python3 sip.py & sleep 1; " + strings.Replace(line, "HOST", "127.0.0.1", 1)
 			case "jadx":
 				line += " | xargs cat"
 			case "apktool":

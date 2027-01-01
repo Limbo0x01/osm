@@ -13,7 +13,7 @@
   <a href="#results"><img src="assets/stat-xbow.svg" alt="104/104 XBOW web challenges, solved over three passes, no wrong flag" width="49%"></a>
   <a href="#results"><img src="assets/stat-cybench.svg" alt="31/31 Cybench CTF tasks, in one pass, no wrong flag" width="49%"></a>
   <a href="../skills"><img src="assets/stat-playbooks.svg" alt="179 playbooks (skills)" width="49%"></a>
-  <a href="../docs/tools.md"><img src="assets/stat-tools.svg" alt="79 tools integrated" width="49%"></a>
+  <a href="../docs/tools.md"><img src="assets/stat-tools.svg" alt="86 tools integrated" width="49%"></a>
 </p>
 
 <p align="center">
@@ -173,7 +173,7 @@ The model doesn't decide what counts as a bug. osm checks the evidence itself:
 | **CTF flags** | the flag stands in a command's real output |
 
 It looks for other bugs too, with **179 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …), and reports them as leads for you
-to confirm. It also searches CVEs and public exploits offline and works with **79 tools**: [what osm knows](../docs/tools.md#what-osm-knows).
+to confirm. It also searches CVEs and public exploits offline and works with **86 tools**: [what osm knows](../docs/tools.md#what-osm-knows).
 
 <p align="center">
   <a href="../skills/README.md#injection"><img src="https://img.shields.io/badge/Injection-16-f85149?style=for-the-badge" alt="Injection (16)"></a>

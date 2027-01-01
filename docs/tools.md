@@ -83,7 +83,7 @@ see [`skills`](../skills)). Those it reports as leads for you to confirm.
 **It picks the playbook itself.** Ask for "sqli in the search" and the steps come with your question. When an answer shows something
 (a database error, a GraphQL endpoint, a parameter that names a file), osm tells the model which playbook that is.
 
-**It works with 79 tools:** the 17 that `/tools` lists for recon and hunting, and 62 for CTFs, wordlists and payload collections included.
+**It works with 86 tools:** the 17 that `/tools` lists for recon and hunting, and 69 for CTFs, networks, logs and rules, wordlists and payload collections included.
 
 **It knows your tools for CTFs.** With a CTF playbook, or when the files of a challenge call for it (a program, a capture, a picture, an `.apk`,
 crypto code), the model gets commands for the programs you have, and only for those: gdb with pwndbg, pwntools, checksec, ROPgadget, ropper, one_gadget, patchelf,
@@ -93,7 +93,8 @@ Volatility 3, jwt_tool, dalfox and more. A test runs every one of these commands
 #### Tools for CTFs
 
 `/ctf-tools` (in a terminal: `osm -ctf-tools`) shows the programs by category, with a mark for each you have, and installs the others after a question.
-`/ctf-tools pwn crypto` does only those. The categories: pwn, reverse, crypto, web, forensics, misc, malware, osint, ai-ml. They cover what
+`/ctf-tools pwn crypto` does only those. The categories: pwn, reverse, crypto, web, forensics, misc, malware, osint, ai-ml.
+Three more are installed only by name: `network` (NetExec, Impacket, Certipy, SIPVicious), `blue` (Sigma, YARA) and `code` (gitleaks, Bandit). The CTF ones cover what
 [ctf-skills](https://github.com/ljagiello/ctf-skills) installs, except dnSpy (Windows only; ILSpy reads the same files) and its MCP servers (`/mcp`).
 
 - **Where it goes:** what your package manager has comes from there, and that needs your password, so run it in a terminal. The rest needs no root: a folder

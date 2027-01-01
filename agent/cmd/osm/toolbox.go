@@ -550,7 +550,7 @@ func (c *chat) showTools() {
 			c.say(st, term.Cut(fmt.Sprintf("  %s %-10s %-10s %s", mark, p.name, v, p.use), c.o.Width()))
 		}
 	}
-	c.say(term.Cyan, "Programs for CTFs, each with a tested recipe")
+	c.say(term.Cyan, "Programs for CTFs, networks, logs and code, each with a tested recipe")
 	var have []string
 	absent := kitsMissing(c.o.Home)
 	for _, k := range kits {
@@ -560,7 +560,7 @@ func (c *chat) showTools() {
 	}
 	c.say(term.Green, term.Cut("  ✓ "+cmp.Or(strings.Join(have, " "), "none"), c.o.Width()))
 	if len(absent) > 0 {
-		c.say(term.Yellow, term.Cut("  ✗ "+strings.Join(absent, " ")+": /ctf-tools", c.o.Width()))
+		c.say(term.Yellow, term.Cut("  ✗ "+strings.Join(absent, " ")+": /ctf-tools, or with network, blue or code", c.o.Width()))
 	}
 	c.say(term.Cyan, "osm's own tools, which the model calls")
 	c.say(term.Plain, "  always     run_shell, http_request")
