@@ -3,73 +3,50 @@ name: ssrf
 description: "Server-Side Request Forgery (SSRF) testing. Use when a server fetches an attacker-influenced URL/host (webhook, URL preview, PDF/image import, proxy, file/XML fetch) — to reach internal services or cloud metadata."
 metadata:
   user-invocable: "true"
+  credit: "Start here: written for osm, with ideas from Claude-BugHunter by Sachin Sharma (CC BY 4.0), see LICENSES"
 ---
 
 # Server-Side Request Forgery (SSRF)
 
-## Shortcut
+## Start here
 
-- Spot the features prone to SSRF and take notes for future reference.
-- Set up a callback listener to detect blind SSRF by using an online service, Netcat, or Burp's Collaborator feature.
-- Provide the potentially vulnerable endpoints with common internal addresses or the address of your callback listener.
-- Check if the server responds with information that confirms the SSRF. Or, in the case of a blind SSRF, check your server logs for requests from the target server.
-- In the case of a blind SSRF, check if the server behavior differs when you request different hosts or ports.
-- If SSRF protection is implemented, try to bypass it by using the strategies discussed in this chapter.
-- Pick a tactic to escalate the SSRF.
+Use when the server fetches an address you influence: webhook, link preview, import from URL, PDF or
+screenshot export, image proxy, XML, SVG or HTML that something on the server renders.
 
-```mermaid
-flowchart LR
-    A[Identify SSRF Vectors] --> B[Setup Callback Listener]
-    B --> C[Test Internal Addresses]
-    C --> D{Response Contains\nInternal Data?}
-    D -->|Yes| E[Basic SSRF Confirmed]
-    D -->|No| F[Check Callback\nListener Logs]
-    F --> G{Callbacks\nReceived?}
-    G -->|Yes| H[Blind SSRF Confirmed]
-    G -->|No| I[Try Bypass Techniques]
-    I --> J[Retest with Bypasses]
-    E --> K[Escalate SSRF]
-    H --> K
-    J --> D
-```
+Test
+1. List every field that takes a URL, host or path, also in JSON bodies and headers (Referer,
+   X-Forwarded-Host), and HTML or SVG that gets rendered (<img>, <iframe>, <link>).
+2. First prove that it fetches at all: give each field its own callback address, one request per field.
+   In osm: prove_callback. The field whose address is called is the hole; say which ones were not.
+3. Callback, now: does the answer's body come back to you? Ask for a page with known text. Yes: full read.
+   No: blind, so look for a difference between an open and a closed port (status, length, time).
+4. No way to get a callback (no route out)? Compare http://127.0.0.1:PORT/ of the app itself with a closed
+   port. The app's own page in the answer is proof too.
+5. Then reach inside, in scope only: http://127.0.0.1/ and its usual ports (80, 3000, 5000, 8000, 8080,
+   9000), admin paths, names seen in errors or config (http://backend/, http://redis:6379/).
 
-## Mechanisms
+Cloud metadata
+- AWS: http://169.254.169.254/latest/meta-data/iam/security-credentials/ (a 401 there is IMDSv2: it
+  needs a PUT for a token and a header, so a plain GET hole can't read it).
+- GCP: http://metadata.google.internal/computeMetadata/v1/ with header Metadata-Flavor: Google.
+- Azure: http://169.254.169.254/metadata/instance?api-version=2021-02-01 with header Metadata: true.
+- On a real program stop at the role's name; don't read or use the keys.
 
-Server-Side Request Forgery (SSRF) is a vulnerability that allows attackers to induce a server-side application to make requests to an unintended location. In a successful SSRF attack, the attacker can force the server to connect to:
+Filter in the way
+- Loopback by another name: http://127.1/ http://2130706433/ http://0x7f000001/ http://0/ http://[::1]/
+  http://[::ffff:127.0.0.1]/ http://localtest.me/ (DNS says 127.0.0.1).
+- Allowlist: http://allowed.com@127.0.0.1/ http://127.0.0.1#allowed.com http://allowed.com.YOURS/, or an
+  open redirect on the allowed host.
+- A page of yours that answers 302 to http://127.0.0.1/: the filter often checks only the first address.
+- Other schemes: file:///etc/passwd, gopher:// (raw bytes to Redis, SMTP), dict://.
 
-- Internal services within the organization's infrastructure
-- External systems on the internet
-- Services on the same server (localhost)
-- Cloud service provider metadata endpoints
+Proof
+- The callback from the server's address for a one-time name, or the internal page's content in the answer.
 
-```mermaid
-graph TD
-    A[Attacker] -->|Sends crafted request| B[Vulnerable Web App]
-    B -->|Makes request to| C[Unintended Target]
-    C -->|Responds with data| B
-    B -->|Includes response data| A
-
-    subgraph "Possible Targets"
-        C
-        D[Internal Network Services]
-        E[Cloud Metadata Service]
-        F[External Web Services]
-        G[Local Services on Same Server]
-    end
-
-    C --- D
-    C --- E
-    C --- F
-    C --- G
-```
-
-Types of SSRF include:
-
-- **Basic SSRF**: Direct requests to internal/external resources
-- **Blind SSRF**: No response returned, but requests still occur
-- **Semi-blind SSRF**: Limited information returned in responses
-- **Time-based SSRF**: Detection through response timing differences
-- **Out-of-band SSRF**: Secondary channel used for data exfiltration
+Do not report
+- Your URL repeated in an error ("could not fetch http://..."): that is text, not a fetch.
+- Another status or a delay for some addresses, with nothing else: a URL check does that too.
+- A call that came from your own browser, or a fetch the feature is there for, with no internal reach.
 
 ## Hunt
 

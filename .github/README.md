@@ -241,6 +241,7 @@ vulnerabilities privately as described in [SECURITY.md](../SECURITY.md).
 ## License
 
 [MIT](../LICENSE). The bundled playbooks keep their sources' MIT notices in
-[`skills/LICENSES`](../skills/LICENSES). Caido's documentation is
-© Caido Labs Inc., [CC BY 4.0](../agent/internal/tools/caidodocs/NOTICE.md). The [HackerOne server](../docs/tools.md#hackerone)
-is from [Claude-BugHunter](https://github.com/elementalsouls/Claude-BugHunter), MIT, © 2026 Sachin Sharma.
+[`skills/LICENSES`](../skills/LICENSES); fourteen use ideas from
+[Claude-BugHunter](https://github.com/elementalsouls/Claude-BugHunter) by Sachin Sharma (CC BY 4.0), and the
+[HackerOne server](../docs/tools.md#hackerone) is from there too (MIT, © 2026 Sachin Sharma). Caido's documentation is
+© Caido Labs Inc., [CC BY 4.0](../agent/internal/tools/caidodocs/NOTICE.md).

@@ -1,0 +1,5 @@
+Claude-BugHunter, by Sachin Sharma: https://github.com/elementalsouls/Claude-BugHunter
+License: Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/
+
+Used and changed: the "Start here" parts of skills/{ssrf,oauth,sql-injection,xss,race-condition,jwt,rce}/SKILL.md
+take ideas from its hunt-* skills, rewritten and shortened for osm.
