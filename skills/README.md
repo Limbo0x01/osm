@@ -6,7 +6,7 @@ loads that playbook: the first 4000 characters, plus where to read the rest and 
 
 | Kind | Playbooks |
 |---|---|
-| Web and API bugs | account-takeover, api-key-leaks, brute-force-rate-limit, business-logic-errors, clickjacking, ci-cd, client-side-path-traversal, command-injection, cors-misconfiguration, crlf-injection, cross-site-request-forgery, css-injection, csv-injection, directory-traversal, dns-rebinding, dom-clobbering, external-variable-modification, file-inclusion, file-upload, google-web-toolkit, graphql, headless-browser, hidden-parameters, host-header, idor, insecure-deserialization, insecure-management-interface, insecure-randomness, insecure-source-code-management, java-rmi, jwt, latex-injection, ldap-injection, mass-assignment, mfa-bypass, nextjs, nosql-injection, oauth, open-redirect, orm-leak, parameter-pollution, password-reset, prototype-pollution, race-condition, rce, regular-expression, request-smuggling, reverse-proxy-misconfigurations, saml-injection, server-side-include-injection, session-management, spring-boot, sql-injection, ssrf, ssti, subdomain-takeover, tabnabbing, type-juggling, virtual-hosts, web-cache-deception, web-sockets, xpath-injection, xs-leak, xslt-injection, xss, xxe, zip-slip |
+| Web and API bugs | account-takeover, api-key-leaks, android, brute-force-rate-limit, business-logic-errors, clickjacking, ci-cd, client-side-path-traversal, cloud-misconfiguration, command-injection, cors-misconfiguration, crlf-injection, cross-site-request-forgery, css-injection, csv-injection, directory-traversal, dns-rebinding, dom-clobbering, external-variable-modification, file-inclusion, file-upload, google-web-toolkit, graphql, headless-browser, hidden-parameters, host-header, idor, insecure-deserialization, insecure-management-interface, insecure-randomness, insecure-source-code-management, java-rmi, jwt, kubernetes, latex-injection, ldap-injection, mass-assignment, mfa-bypass, nextjs, nosql-injection, oauth, open-redirect, orm-leak, parameter-pollution, password-reset, prototype-pollution, race-condition, rce, regular-expression, request-smuggling, reverse-proxy-misconfigurations, saml-injection, server-side-include-injection, session-management, spring-boot, sql-injection, ssrf, ssti, subdomain-takeover, tabnabbing, type-juggling, virtual-hosts, web-cache-deception, web-sockets, xpath-injection, xs-leak, xslt-injection, xss, xxe, zip-slip |
 | Method | bug-identification, fast-checking, encoding-transformations, waf-bypass, fuzzing, cve-exploits, dependency-confusion, denial-of-service |
 | AI targets | ai-pentest, prompt-injection |
 | Reverse engineering | rea (needs the REA MCP server: `/mcp add rea`) |
@@ -26,7 +26,12 @@ Lessons are different: osm writes them itself after a proven win (see `../lesson
 
 - `ctf-*`, `solve-challenge`: from [ljagiello/ctf-skills](https://github.com/ljagiello/ctf-skills), MIT,
   © 2026. See `LICENSES/ctf-skills.txt`.
-- The web, method, AI, recon and exploit playbooks were written from
+- These contain text of [claude-red](https://github.com/SnailSploit/Claude-Red), MIT, see `LICENSES/claude-red.txt`:
+  ai-pentest, bug-identification, edr-evasion, exploit-development, fast-checking, file-upload, fuzzing, graphql,
+  initial-access, insecure-deserialization, jwt, kernel-mitigations, oauth, open-redirect, osint-methodology, osint-tools,
+  parameter-pollution, race-condition, rce, request-smuggling, shellcode, sql-injection, ssrf, ssti, waf-bypass, xss, xxe.
+  `android`, `cloud-misconfiguration` and `kubernetes` were written for osm with ideas from it.
+- The other web, method, AI, recon and exploit playbooks, and parts of those, were written from
   [PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings) (MIT, © 2019, see
   `LICENSES/PayloadsAllTheThings.txt`) and the public references each one links. A few payloads in `ssti` credit
   HackTricks.

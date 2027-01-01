@@ -285,10 +285,10 @@ mindmap
   - Use Atlas tool for suggesting tamper scripts
   - Try multiple tamper scripts in combination
   - Customize tamper scripts for specific WAFs
-- **JSON-Based SQL Injection** (CVE-2023-50969):
-  - Many WAFs (AWS, Cloudflare, F5, Imperva) don't properly support JSON syntax in SQL
-  - Example: `{"id": {"$gt": "' OR 1=1--"}}`
-  - Use SQLMap with JSON parameter support for exploitation
+- **JSON syntax inside SQL** (Team82, 2022; the big vendors fixed it, older rulesets still miss it):
+  - MySQL: `' OR JSON_EXTRACT('{"a":1}','$.a')=1-- -`
+  - PostgreSQL: `' OR '{"b":2}'::jsonb <@ '{"a":1,"b":2}'::jsonb-- -`
+  - The request itself need not be JSON; the text has to reach an SQL string in single quotes
 - Leverage mixed encodings (half‑width Unicode, overlong UTF‑8), embedded comments, and case folding differences.
 
 ```mermaid

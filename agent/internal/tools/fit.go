@@ -31,6 +31,8 @@ var alias = map[string]string{"sqli": "sql-injection", "sqlmap": "sql-injection"
 	"csti": "ssti", "chain": "exploit-chaining", "chaining": "exploit-chaining", "waf": "waf-bypass", "cve": "cve-exploits", "bopla": "mass-assignment", "vhost": "virtual-hosts", "vhosts": "virtual-hosts", "pcap": "ctf-forensics", "smuggling": "request-smuggling",
 	"mfa": "mfa-bypass", "2fa": "mfa-bypass", "otp": "mfa-bypass", "totp": "mfa-bypass", "logout": "session-management", "fixation": "session-management",
 	"spring": "spring-boot", "springboot": "spring-boot", "actuator": "spring-boot", "jenkins": "ci-cd", "cicd": "ci-cd",
+	"k8s": "kubernetes", "kubectl": "kubernetes", "kubelet": "kubernetes", "kubeconfig": "kubernetes", "apk": "android",
+	"aws": "cloud-misconfiguration", "azure": "cloud-misconfiguration", "gcp": "cloud-misconfiguration", "s3": "cloud-misconfiguration", "iam": "cloud-misconfiguration", "cognito": "cloud-misconfiguration", "firebase": "cloud-misconfiguration",
 	"forgot": "password-reset", "reset": "password-reset"}
 
 // fitting: up to 3 playbooks for a text, best first. sure: the text names the bug (or the server) itself.
@@ -163,6 +165,8 @@ var signs = []sign{
 	{regexp.MustCompile(`"/?actuator/|/actuator/(health|env)|Whitelabel Error Page`), "spring-boot", "a Spring Boot app", false},
 	{regexp.MustCompile(`There isn't a GitHub Pages site here|<Code>NoSuchBucket</Code>|Fastly error: unknown domain|(?i)<title>No such app</title>`), "subdomain-takeover", "a provider's page for a name nobody holds", false},
 	{regexp.MustCompile(`(?im)^x-jenkins: `), "ci-cd", "a Jenkins server", false},
+	{regexp.MustCompile(`system:(anonymous|serviceaccount:)|"kind": ?"PodList"`), "kubernetes", "a Kubernetes API", false},
+	{regexp.MustCompile(`"AccessKeyId" ?: ?"A[KS]IA|\b[a-z]{2}-[a-z]+-\d:[0-9a-f]{8}-[0-9a-f]{4}-|\.firebaseio\.com|\.firebasedatabase\.app`), "cloud-misconfiguration", "a cloud account's key, Cognito pool or Firebase database", false},
 	{regexp.MustCompile(`(?i)autocomplete=["']?one-time-code|name=["']?(otp|totp|mfa|2fa)(_?code)?\b`), "mfa-bypass", "a login's second step", false},
 	{regexp.MustCompile(`(?i)[?&"](redirect_uri|response_type)=|openid-configuration`), "oauth", "an OAuth login", false},
 	{regexp.MustCompile(`(?i)<input[^>]+type=["']?file\b`), "file-upload", "a file upload", false},
