@@ -1,6 +1,6 @@
 ---
 name: subdomain-takeover
-description: "Subdomain takeover testing. Use when a DNS name points at a service nobody holds any more: a dangling CNAME, NS or address, or a provider's 'no such site' page."
+description: "Subdomain takeover testing. Use when a DNS name points at a service nobody holds any more: a dangling CNAME, NS or address, or a provider's 'no such site' page. Also dead links (broken link hijacking)."
 metadata:
   user-invocable: "true"
   credit: "written for osm, with ideas from Claude-BugHunter by Sachin Sharma (CC BY 4.0), see LICENSES"
@@ -21,6 +21,11 @@ Find it
    nuclei -t http/takeovers/ finds many; each hit still needs the check below.
 4. Can it really be claimed? Many providers now want proof of the domain, or give out random names, and then the same
    text means nothing. Look the provider up in the list "can-i-take-over-xyz" and in its own documentation.
+
+Dead links are the same bug one step further out: what the target's pages load or link that nobody owns any more.
+- From every page: script src, link href, iframe, img, then links to social media, app stores, docs and package names.
+- A script or style from a domain that is free (whois, NXDOMAIN) is worth as much as stored XSS; integrity= stops it.
+  A link to a free user name on a social network is low, and many programs don't want it.
 
 Claiming
 - Only the user can do that, with an account of theirs, and only if the program's rules allow it. Name the provider, the

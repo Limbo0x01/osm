@@ -55,7 +55,7 @@ The model never sees the token. It does see what it reads with it (titles of you
 
 ## What osm knows
 
-Besides the bugs [it can prove](../.github/README.md#what-it-can-prove), osm looks for others, with **106 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
+Besides the bugs [it can prove](../.github/README.md#what-it-can-prove), osm looks for others, with **108 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
 see [`skills`](../skills)). Those it reports as leads for you to confirm.
 
 **It picks the playbook itself.** Ask for "sqli in the search" and the steps come with your question. When an answer shows something

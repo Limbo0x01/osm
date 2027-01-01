@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,5 +65,38 @@ func TestManyPlaybooksAreCounted(t *testing.T) {
 	tl.Extra = &Extra{Skills: dir}
 	if s := string(tl.Schema()); !strings.Contains(s, `Playbooks: 31, one for nearly every kind of bug`) {
 		t.Fatalf("description: %s", s)
+	}
+}
+
+// An agent picks a playbook by its description: two that say nearly the same can't be told apart.
+func TestPlaybooksDiffer(t *testing.T) {
+	sk := Skills("../../../skills")
+	in, words := map[string]float64{}, make([]map[string]float64, len(sk))
+	for i, s := range sk {
+		words[i] = map[string]float64{}
+		for _, w := range docWords(s.Desc + " " + strings.ReplaceAll(s.Name, "-", " ")) {
+			if words[i][w] == 0 {
+				in[w]++
+			}
+			words[i][w] = 1
+		}
+	}
+	size := make([]float64, len(sk))
+	for i := range sk {
+		for w := range words[i] {
+			words[i][w] = math.Log(float64(len(sk)) / in[w])
+			size[i] += words[i][w] * words[i][w]
+		}
+	}
+	for i := range sk {
+		for j := range i {
+			var both float64
+			for w, v := range words[i] {
+				both += v * words[j][w]
+			}
+			if c := both / math.Sqrt(size[i]*size[j]); c > 0.4 {
+				t.Errorf("%s and %s are too alike (%.2f): say in their descriptions when to take which", sk[j].Name, sk[i].Name, c)
+			}
+		}
 	}
 }
