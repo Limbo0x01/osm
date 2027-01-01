@@ -28,7 +28,7 @@ var alias = map[string]string{"sqli": "sql-injection", "sqlmap": "sql-injection"
 	"subdomain": "recon-names", "subdomains": "recon-names", "crackme": "ctf-reverse", "decompile": "ctf-reverse", "disassemble": "ctf-reverse", "reverse": "ctf-reverse", "ctf": "solve-challenge",
 	"csrf": "cross-site-request-forgery", "cspt": "client-side-path-traversal", "lfi": "file-inclusion", "rfi": "file-inclusion", "hpp": "parameter-pollution",
 	"redos": "regular-expression", "cswsh": "web-sockets", "cors": "cors-misconfiguration", "crlf": "crlf-injection", "saml": "saml-injection", "ldap": "ldap-injection",
-	"csti": "ssti", "waf": "waf-bypass", "cve": "cve-exploits", "bopla": "mass-assignment", "vhost": "virtual-hosts", "vhosts": "virtual-hosts", "pcap": "ctf-forensics", "smuggling": "request-smuggling",
+	"csti": "ssti", "chain": "exploit-chaining", "chaining": "exploit-chaining", "waf": "waf-bypass", "cve": "cve-exploits", "bopla": "mass-assignment", "vhost": "virtual-hosts", "vhosts": "virtual-hosts", "pcap": "ctf-forensics", "smuggling": "request-smuggling",
 	"mfa": "mfa-bypass", "2fa": "mfa-bypass", "otp": "mfa-bypass", "totp": "mfa-bypass", "logout": "session-management", "fixation": "session-management",
 	"spring": "spring-boot", "springboot": "spring-boot", "actuator": "spring-boot", "jenkins": "ci-cd", "cicd": "ci-cd",
 	"forgot": "password-reset", "reset": "password-reset"}
