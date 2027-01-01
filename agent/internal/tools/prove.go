@@ -237,7 +237,7 @@ func (t *Tools) proveCallback(ctx context.Context, name, method, rawURL, body st
 	v.Claim = fmt.Sprintf("Server-side request: %s makes the target's server fetch an address of their choice with %s %s", name, method, claimed)
 	head := "NOT PROVEN: " + v.Reason
 	if v.OK {
-		head = "PROVEN: " + v.Claim + "\nThe call came in: " + seen + "\nHow bad it is depends on what that server can reach: say so in the report, and don't probe its inside network unless the program allows it."
+		head = "PROVEN: " + v.Claim + chainNote(v.Claim) + "\nThe call came in: " + seen + "\nHow bad it is depends on what that server can reach: say so in the report, and don't probe its inside network unless the program allows it."
 	}
 	text := head
 	if len(urls) == 1 || v.OK {
@@ -394,7 +394,7 @@ func (t *Tools) proveXSS(ctx context.Context, victimName, viewURL, attackerName,
 	}
 	head := "NOT PROVEN: " + v.Reason
 	if v.OK {
-		head = fmt.Sprintf("PROVEN: %s\nThe browser ran %s and got %s.", v.Claim, script, got)
+		head = fmt.Sprintf("PROVEN: %s%s\nThe browser ran %s and got %s.", v.Claim, chainNote(v.Claim), script, got)
 		if stored {
 			head += " The script is still stored: tell the user where, so they can remove it."
 			t.report(ctx, attacker, method, send, sent, v.Claim, head+"\n\n"+text)

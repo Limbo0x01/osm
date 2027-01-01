@@ -387,7 +387,7 @@ func (t *Tools) proveChange(ctx context.Context, ownerName, attackerName, readUR
 	}
 	head := "NOT PROVEN: " + v.Reason
 	if v.OK {
-		head = "PROVEN: " + v.Claim
+		head = "PROVEN: " + v.Claim + chainNote(v.Claim)
 	}
 	out := head + "\n" + restored
 	if strings.HasPrefix(restored, "NOT") {
