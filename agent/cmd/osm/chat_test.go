@@ -2502,6 +2502,11 @@ func TestCtrlGWritesTheInputInTheEditor(t *testing.T) {
 	if b, _ := json.Marshal(r.fake.bodies); !strings.Contains(string(b), `from the editor\nsecond line"`) {
 		t.Fatalf("not what was saved: %s", b)
 	}
+	r.typeKeys("old text", "\x07")
+	<-seen
+	r.typeKeys("\x1f", "!") // one undo brings back what the editor replaced
+	r.waitFor(t, "> old text!")
+	r.typeKeys("\x15")
 	fail.Store(true)
 	r.typeKeys("keep-this", "\x07")
 	<-seen

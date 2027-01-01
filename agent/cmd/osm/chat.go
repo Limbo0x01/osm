@@ -1316,7 +1316,7 @@ func (c *chat) tell(what string) {
 	}
 }
 
-// editLine opens the input in the user's editor and takes back what they saved there. Ctrl+_ undoes it.
+// editLine opens the input in the user's editor and takes back what they saved there. Ctrl+_ brings the old one back.
 func (c *chat) editLine() {
 	if c.o.Edit == nil {
 		return
@@ -1332,13 +1332,14 @@ func (c *chat) editLine() {
 	err = c.o.Edit(f.Name())
 	c.scr.Title("") // the editor may have named the tab: the next draw names it again
 	c.scr.Mouse(!c.mouseOff)
+	c.scr.Scroll(0) // every row again: the editor had the screen
 	b, rerr := os.ReadFile(f.Name())
 	if err = cmp.Or(err, rerr); err != nil {
 		c.say(term.Red, "the editor: "+err.Error()+"; your input is as it was")
 		return
 	}
-	c.line.Handle(term.Key{Code: term.CtrlU})
-	c.line.Handle(term.Key{Code: term.Paste, Text: strings.TrimRight(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")})
+	c.line.Handle(term.Key{Code: term.CtrlU}) // one step for undo to take back
+	c.line.Set(strings.TrimRight(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n"))
 }
 
 // answering: the model that replies right now: a fallback while the picked one is passed over after it failed.

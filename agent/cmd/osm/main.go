@@ -159,13 +159,13 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 		fmt.Fprintf(os.Stderr, "osm: %v\n", err)
 		return 2
 	}
-	out, lent := &gate{}, atomic.Bool{}
+	out, lent := &gate{}, atomic.Int32{} // lent: the editor has the terminal, or had it a moment ago
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	// a signal skips the chat's own exit, which leaves the full screen and prints the conversation: leave it here
 	go func() {
 		for s := range sig {
-			if s != syscall.SIGINT || !lent.Load() { // Ctrl+C in the editor is the editor's
+			if s != syscall.SIGINT || lent.Load() == 0 { // Ctrl+C in the editor is the editor's
 				os.Stdout.WriteString("\x1b[?1049l")
 				cleanup()
 				os.Exit(2)
@@ -175,10 +175,10 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 	// edit hands the terminal to the user's editor on one file: the normal screen, the usual input mode, and osm
 	// neither reads a key nor draws until the editor ends.
 	edit := func(path string) error {
-		args := strings.Fields(cmp.Or(os.Getenv("VISUAL"), os.Getenv("EDITOR"), "vi"))
+		args := strings.Fields(cmp.Or(strings.TrimSpace(os.Getenv("VISUAL")), strings.TrimSpace(os.Getenv("EDITOR")), "vi"))
 		back := keys.Lend()
 		out.set(true)
-		lent.Store(true)
+		lent.Add(1)
 		os.Stdout.WriteString("\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[?1004l\x1b[?25h\x1b[?1049l")
 		restore()
 		ed := exec.Command(args[0], append(args[1:], path)...)
@@ -186,7 +186,7 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 		err := ed.Run()
 		term.MakeRaw(0) // restore still brings back the mode osm started in
 		os.Stdout.WriteString("\x1b[?1049h\x1b[H\x1b[2J\x1b[?2004h\x1b[?1004h")
-		lent.Store(false)
+		time.AfterFunc(time.Second, func() { lent.Add(-1) }) // its Ctrl+C can reach osm after it ended
 		out.set(false)
 		back()
 		return err
