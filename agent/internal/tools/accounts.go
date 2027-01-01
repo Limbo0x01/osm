@@ -340,6 +340,7 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 	if s := t.forOthers(rawURL, []string{name}); s != "" && strings.HasPrefix(status(out), "2") {
 		r.Out += "\n\n[osm] " + s
 	}
+	r.Out += corsNote([]corsSeen{{rawURL, out}})
 	if method == "GET" && code == 0 {
 		r.Out += t.seeMenus(rawURL, []string{name}, []string{out}) + t.scripts(ctx, rawURL, out)
 	}

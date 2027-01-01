@@ -408,7 +408,13 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 		}
 		menus += jwtNote(src...)
 	}
-	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String() + menus
+	var corsLeadsSeen []corsSeen
+	for i, u := range urls {
+		for _, o := range outs[i] {
+			corsLeadsSeen = append(corsLeadsSeen, corsSeen{u, o})
+		}
+	}
+	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String() + menus + corsNote(corsLeadsSeen)
 	if len(t.accountNames()) > 0 {
 		var bodies []string
 		for _, o := range outs {
