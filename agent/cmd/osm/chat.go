@@ -176,6 +176,9 @@ var huntTalk = regexp.MustCompile(`(?i)\b(hunt|test|find|look for|check|scan|sea
 // reportTalk: a wish for a bug report.
 var reportTalk = regexp.MustCompile(`(?i)\b(bug|vuln\w*|security|hackerone|bugcrowd|pentest) (report|write-?up)\b|\breport (the|my|all|these|those) (bugs?|findings?)\b`)
 
+// dupTalk: a question about reports that are there already, not a wish to write one.
+var dupTalk = regexp.MustCompile(`(?i)\b(duplicates?|dupes?|disclosed|already reported|reported (before|already))\b`)
+
 var urlRE = regexp.MustCompile(`https?://[^\s'"<>]+`)
 
 // chat is one interactive session. Nothing reaches the model and no run folder exists until the first job.
@@ -296,7 +299,8 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10, goalMax: goalRounds, asked: map[string]bool{},
 		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Kit: func(book string) string { return kit(o.Home, book) }, Skills: filepath.Join(o.Home, ".osm", "skills"), Lessons: filepath.Join(o.Home, ".osm", "lessons"), Knowledge: filepath.Join(o.Home, ".osm", "knowledge"),
 			CVEDeck: tools.CVEDeck(o.Home), ExploitDB: filepath.Join(o.Home, ".osm", exploitDB),
-			MCP: cfg.MCP, ReconDir: reconDir(o.Home), ReconBase: os.Getenv("OSM_RECON_BASE"), Caido: openCaido(cfg, o.CfgPath)}}
+			ReconDir: reconDir(o.Home), ReconBase: os.Getenv("OSM_RECON_BASE"), Caido: openCaido(cfg, o.CfgPath)}}
+	c.extra.MCP, c.extra.HackerOne = tools.Servers(cfg.MCP)
 	c.useTarget()
 	c.extra.OnDone, c.extra.OnAbout = saveDone(o.CfgPath), saveAbout(o.CfgPath)
 	defer c.extra.Close() // the MCP servers osm started
@@ -1075,8 +1079,8 @@ func (c *chat) mcp(arg string) {
 	f := strings.Fields(arg)
 	if len(f) == 0 {
 		s := c.extra.Servers()
-		if len(s) == 0 {
-			c.say(term.Dim, "no MCP servers: /mcp add rea (reverse engineering), /mcp add burp http://127.0.0.1:9876/mcp, or /mcp add ida uv run idalib-mcp --stdio. "+
+		if len(c.extra.MCP) == 0 {
+			c.say(term.Dim, "no MCP servers of yours: /mcp add rea (reverse engineering), /mcp add burp http://127.0.0.1:9876/mcp, or /mcp add ida uv run idalib-mcp --stdio. "+
 				"Nothing starts until a job loads their tools.")
 		}
 		for _, x := range s {
@@ -1114,7 +1118,6 @@ func (c *chat) mcp(arg string) {
 	}
 	name := f[1]
 	c.extra.AddServer(name, s)
-	c.cfg.MCP = c.extra.MCP
 	if err := config.Update(c.o.CfgPath, func(f *config.Config) {
 		if f.MCP == nil {
 			f.MCP = map[string]mcp.Server{}
@@ -1497,9 +1500,9 @@ func (c *chat) system() model.Msg {
 	return model.Msg{Role: "system", Content: content}
 }
 
-// apiKeys: every configured provider's key, masked out of whatever a hosted API is sent.
+// apiKeys: every configured provider's key and the HackerOne token, masked out of whatever a hosted API is sent.
 func (c *chat) apiKeys() []string {
-	var ks []string
+	ks := []string{tools.HackerOneToken(c.cfg.MCP["hackerone"])}
 	for _, p := range c.cfg.Provider {
 		if k, err := p.Key(); err == nil && k != "" {
 			ks = append(ks, k)
@@ -2256,7 +2259,7 @@ func (c *chat) job(msg string) {
 		c.hunting = true
 		sent += "\n\n" + accessHow + "Several calls fit in one reply. Only what osm proves is a finding. Before you stop, name the addresses you haven't tried and try them."
 	}
-	if reportTalk.MatchString(msg) && len(report.From(e.State)) == 0 { // it starts a hunt to have something to write
+	if reportTalk.MatchString(msg) && !dupTalk.MatchString(msg) && len(report.From(e.State)) == 0 { // it starts a hunt to have something to write
 		c.tell("Nothing is proven in this conversation yet, so there is no bug to report. Say so now, without looking around, and ask what to test")
 	}
 	if c.news != "" {

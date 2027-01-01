@@ -360,6 +360,7 @@ type Tools struct {
 
 	loaded  []string        // loaded tools, in load order
 	guided  bool            // the model has the Caido guide
+	h1Told  bool            // and the one for HackerOne
 	had     map[string]bool // playbooks it has, or was told of
 	servers bool            // it was told of the MCP servers
 	hints   int             // how often Sign spoke

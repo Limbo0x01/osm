@@ -32,7 +32,7 @@ typo.
 | `/agents`, `/agents N`, `/agents stop N`, `/agents max N` | the helpers at work: status, time, calls and report of each; stop one |
 | `/jobs`, `/checkpoint`, `/undo` | background commands; save and restore the work folder |
 | `/skills`, `/lessons`, `/memory` | playbooks, learned lessons, notes kept across sessions |
-| `/mcp`, `/hooks` | MCP servers (`/mcp add rea` for reverse engineering, Burp, IDA, …), your own scripts that check or log tool calls |
+| `/mcp`, `/hooks` | MCP servers ([HackerOne](tools.md#hackerone) comes with osm, `/mcp add rea` for reverse engineering, Burp, IDA, …), your own scripts that check or log tool calls |
 | `/btw <question>` | a side question that doesn't touch the main conversation |
 | `/ctf [URL] [description]` | solve the challenge in this folder, or at URL |
 | `/help [command]`, `/exit` | |

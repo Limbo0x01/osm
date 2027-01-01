@@ -31,6 +31,28 @@ Checks that need a public callback server are off. A match is a lead, not a prov
 - Ask how anything in Caido works, too: its whole documentation is built in, and the agent looks there first.
 - The agent can't reach Caido's own port. `/caido off` disconnects.
 
+## HackerOne
+
+osm can read HackerOne: a program's policy and scope, and the bug reports that were made public. Nothing to set up. It needs Python 3.
+
+- "I start on the HackerOne program gitlab: what are its rules?" The agent reads them. They never change osm's scope: you do, with `/scope`.
+- "is this SSRF a duplicate on HackerOne?" It searches the program's public reports. No match doesn't mean the bug is new: most reports are never made public.
+- "how did others find SSRF in import features?" It reads one or two public reports.
+
+It only reads, and never sends a report. It starts when the agent needs it, runs outside the sandbox and talks to hackerone.com and
+api.hackerone.com only. What the agent searches for goes to HackerOne; it is told to use the kind of bug and the program, nothing of your finding.
+
+**Your own reports and private programs** need an API token (HackerOne → Settings → API Token). Set both before you start osm:
+
+```
+export HACKERONE_API_USERNAME=you HACKERONE_API_TOKEN=...
+```
+
+or put them into `~/.osm/config.json`, which the agent can't read: `"mcp": {"hackerone": {"env": {"HACKERONE_API_USERNAME": "you", "HACKERONE_API_TOKEN": "..."}}}`.
+The model never sees the token. It does see what it reads with it (titles of your reports, private programs' rules), and a hosted model's provider then sees that too.
+
+**Turn it off:** `"mcp": {"hackerone": {"off": true}}`; `"off"` works for every server there. A server of your own with the name `hackerone` takes its place.
+
 ## What osm knows
 
 Besides the bugs [it can prove](../.github/README.md#what-it-can-prove), osm looks for others, with **94 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …
