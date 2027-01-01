@@ -34,7 +34,7 @@ cd osm/agent
 
 `setup.sh` installs Go, bubblewrap, prlimit, passt and nftables if they're missing. On Ubuntu 24.04 and later it also adds the AppArmor
 rule bubblewrap needs there, and from 25.04 on it disables Ubuntu's stricter one; this affects only bubblewrap. Then it builds osm and its [graph](recon-and-graph.md#the-graph) (for which it installs a C++ compiler, cmake and SQLite if they're missing), links osm as `~/.local/bin/osm` (and, if that folder is not on your `PATH`, as on Kali, in `/usr/local/bin` too, so that `osm` works at once) and
-copies the bundled playbooks to `~/.osm/skills` and lessons to `~/.osm/lessons`, never over one you already have. It asks for sudo only for the system-wide parts, and it is safe to run again.
+copies the bundled playbooks to `~/.osm/skills` and lessons to `~/.osm/lessons`, and updates the ones you have, except files you edited. It asks for sudo only for the system-wide parts, and it is safe to run again.
 If you have Claude Code, it also adds osm there as an MCP server, once, so that Claude can [guide osm](automation.md#let-claude-code-guide-osm). To undo that: `claude mcp remove --scope user osm`.
 At the end it offers to install the programs [recon](recon-and-graph.md#recon) uses (subfinder, BBOT, Amass, naabu, nmap) if you miss some. `osm -install-tools` does that later, and `osm -ctf-tools` gets [those for CTFs](tools.md#tools-for-ctfs).
 

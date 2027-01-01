@@ -92,14 +92,18 @@ EOF
 fi
 netok || echo "warning: the network sandbox can't load its firewall rules, so jobs with a target won't run: see docs/troubleshooting.md"
 
-# 3. build, link onto PATH, copy the bundled playbooks and learned lessons (never over yours)
+# 3. build, link onto PATH, copy the bundled playbooks and learned lessons (never over what you edited)
 ./build.sh
 mkdir -p "$HOME/.local/bin" "$HOME/.osm/skills" "$HOME/.osm/lessons"
 ln -sf "$PWD/osm" "$HOME/.local/bin/osm"
 for k in skills lessons; do
 	for d in ../"$k"/*/; do
 		n=$(basename "$d")
-		[ -e "$HOME/.osm/$k/$n" ] || cp -r "$d" "$HOME/.osm/$k/$n"
+		[ -e "$HOME/.osm/$k/$n" ] || { cp -r "$d" "$HOME/.osm/$k/$n"; continue; }
+		find "$d" -type f | while read -r f; do # an update: of files that git knows as an earlier version of ours, so nobody edited them
+			to="$HOME/.osm/$k/$n/${f#"$d"}"
+			if [ -f "$to" ] && ! cmp -s "$f" "$to" && git cat-file -e "$(git hash-object "$to")" 2>/dev/null; then cp "$f" "$to"; fi
+		done
 	done
 done
 echo "playbooks: $(ls "$HOME"/.osm/skills/*/SKILL.md | wc -l | tr -d ' ') in ~/.osm/skills, lessons: $(ls "$HOME"/.osm/lessons/*/SKILL.md | wc -l | tr -d ' ') in ~/.osm/lessons"

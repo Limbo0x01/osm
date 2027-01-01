@@ -11,12 +11,13 @@ import (
 	"strings"
 )
 
-// Which playbooks fit: by the words of a task, and by what an answer shows. With ninety of them a model never asks for the
+// Which playbooks fit: by the words of a task, and by what an answer shows. With a hundred of them a model never asks for the
 // list, so osm names the one or two that fit, at the moment they do.
 
 var (
 	fitStop = regexp.MustCompile(`^(test\w*|attack\w*|target\w*|app|apps|application|user\w*|find\w*|file|web|site|pag|page|code|input|server|bug|secur\w*|vulnerab\w*|exploit\w*|techniqu\w*|provid\w*|challeng\w*|when|not|by|as|at|be|has|have|then|them|one|own|other|its|into|you|your|that|if|no|without|with|name|run|solv\w*|write|script|python|data|http|https|url|host|work\w*|includ\w*|all|any|get|set|list|check|new|flag|print|report|request|answer|look|open|read|chang\w*|number|line|tool\w*|agent|skill\w*|model|used|need\w*|real|time|first|after|before|each|only|try|give|start|end|public|privat\w*|account\w*)$`)
 	domains = regexp.MustCompile(`(?i)https?://\S+|\b[\w-]+(\.[\w-]+)+\b`)
+	nextJS  = regexp.MustCompile(`(?i)\bnext\.js\b`) // no domain
 )
 
 const maxHints = 5 // a conversation: more is noise
@@ -27,10 +28,13 @@ var alias = map[string]string{"sqli": "sql-injection", "sqlmap": "sql-injection"
 	"subdomain": "recon-names", "subdomains": "recon-names", "crackme": "ctf-reverse", "decompile": "ctf-reverse", "disassemble": "ctf-reverse", "reverse": "ctf-reverse", "ctf": "solve-challenge",
 	"csrf": "cross-site-request-forgery", "cspt": "client-side-path-traversal", "lfi": "file-inclusion", "rfi": "file-inclusion", "hpp": "parameter-pollution",
 	"redos": "regular-expression", "cswsh": "web-sockets", "cors": "cors-misconfiguration", "crlf": "crlf-injection", "saml": "saml-injection", "ldap": "ldap-injection",
-	"csti": "ssti", "waf": "waf-bypass", "cve": "cve-exploits", "bopla": "mass-assignment", "vhost": "virtual-hosts", "vhosts": "virtual-hosts", "pcap": "ctf-forensics", "smuggling": "request-smuggling"}
+	"csti": "ssti", "waf": "waf-bypass", "cve": "cve-exploits", "bopla": "mass-assignment", "vhost": "virtual-hosts", "vhosts": "virtual-hosts", "pcap": "ctf-forensics", "smuggling": "request-smuggling",
+	"mfa": "mfa-bypass", "2fa": "mfa-bypass", "otp": "mfa-bypass", "totp": "mfa-bypass", "logout": "session-management", "fixation": "session-management",
+	"spring": "spring-boot", "springboot": "spring-boot", "actuator": "spring-boot", "jenkins": "ci-cd", "cicd": "ci-cd"}
 
 // fitting: up to 3 playbooks for a text, best first. sure: the text names the bug (or the server) itself.
 func (x *Extra) fitting(text string) (out []Skill, sure bool) {
+	text = nextJS.ReplaceAllString(text, "nextjs")
 	text = domains.ReplaceAllString(text, " ") // sql.example.com is no SQL injection
 	has := map[string]bool{}
 	for _, w := range docWord.FindAllString(strings.ToLower(text), -1) {
@@ -155,7 +159,10 @@ var signs = []sign{
 	{regexp.MustCompile(`name="?SAML(Request|Response)|[?&]SAMLRequest=`), "saml-injection", "a SAML login", false},
 	{regexp.MustCompile(`(?i)"__typename"|must have a selection of subfields|must provide (a )?query string|["'/]graphql\b`), "graphql", "a GraphQL endpoint", false},
 	{regexp.MustCompile(`\.nocache\.js`), "google-web-toolkit", "a GWT app", false},
-	{regexp.MustCompile(`"/?actuator/|/actuator/(health|env)`), "insecure-management-interface", "Spring's actuator", false},
+	{regexp.MustCompile(`"/?actuator/|/actuator/(health|env)|Whitelabel Error Page`), "spring-boot", "a Spring Boot app", false},
+	{regexp.MustCompile(`There isn't a GitHub Pages site here|<Code>NoSuchBucket</Code>|Fastly error: unknown domain|(?i)<title>No such app</title>`), "subdomain-takeover", "a provider's page for a name nobody holds", false},
+	{regexp.MustCompile(`(?im)^x-jenkins: `), "ci-cd", "a Jenkins server", false},
+	{regexp.MustCompile(`(?i)autocomplete=["']?one-time-code|name=["']?(otp|totp|mfa|2fa)(_?code)?\b`), "mfa-bypass", "a login's second step", false},
 	{regexp.MustCompile(`(?i)[?&"](redirect_uri|response_type)=|openid-configuration`), "oauth", "an OAuth login", false},
 	{regexp.MustCompile(`(?i)<input[^>]+type=["']?file\b`), "file-upload", "a file upload", false},
 	{regexp.MustCompile(`(?i)new WebSocket\(|["']wss?://|/socket\.io/`), "web-sockets", "a WebSocket", false},
@@ -164,6 +171,7 @@ var signs = []sign{
 	{regexp.MustCompile(`(?i)[?&](url|uri|webhook|feed|proxy|imageurl|callback_url)=[\w%:/]`), "ssrf", "a parameter that takes an address", false},
 	{regexp.MustCompile(`(?i)access-control-allow-credentials: *true`), "cors-misconfiguration", "CORS with credentials", false},
 	{regexp.MustCompile(`\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.`), "jwt", "a JWT", false},
+	{regexp.MustCompile(`/_next/static/|id="__NEXT_DATA__"|self\.__next_f`), "nextjs", "a Next.js app", false},
 }
 
 // Sign: a line for the model under an answer of the target that shows what a playbook is about; "" when there is nothing
