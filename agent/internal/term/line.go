@@ -176,13 +176,43 @@ func (l *Line) View(width int) (s string, cursor int) {
 
 const maxRows = 10 // of a long text, the rows around the cursor are drawn
 
+// rowBounds keeps at most maxRows logical lines on either side of the cursor.
+// Wrapping can only add rows. Masked input displays even newlines as bullets.
+func (l *Line) rowBounds() (start, stop int) {
+	stop = len(l.buf)
+	if l.Mask || stop < maxRows {
+		return
+	}
+	for i, n := l.pos-1, 0; i >= 0; i-- {
+		if l.buf[i] == '\n' {
+			n++
+			if n == maxRows {
+				start = i + 1
+				break
+			}
+		}
+	}
+	for i, n := l.pos, 0; i < len(l.buf); i++ {
+		if l.buf[i] == '\n' {
+			n++
+			if n == maxRows {
+				stop = i
+				break
+			}
+		}
+	}
+	return
+}
+
 // Rows renders prompt + text over as many rows as it needs: a row breaks at a newline, or at a space (a word longer than
 // the row is cut) before the last column; later rows are indented under the first. row, col: the cursor.
 func (l *Line) Rows(width int) (rows []string, row, col int) {
 	indent := StrWidth(l.Prompt)
 	w := max(2, width-1-indent)
-	d := make([]rune, len(l.buf))
-	for i, r := range l.buf {
+	start, stop := l.rowBounds()
+	pos := l.pos - start
+	d := make([]rune, stop-start)
+	for i, r := range l.buf[start:stop] {
 		if c := []rune(Clean(string(r))); l.Mask {
 			r = '•'
 		} else if r == '\t' {
@@ -192,7 +222,11 @@ func (l *Line) Rows(width int) (rows []string, row, col int) {
 		}
 		d[i] = r
 	}
-	lead := l.Prompt
+	pad := strings.Repeat(" ", indent)
+	lead := pad
+	if start == 0 {
+		lead = l.Prompt
+	}
 	for i := 0; ; {
 		end, used, space := i, 0, -1
 		for end < len(d) && d[end] != '\n' && used+RuneWidth(d[end]) <= w {
@@ -205,11 +239,11 @@ func (l *Line) Rows(width int) (rows []string, row, col int) {
 		if wrapped && space > i {
 			end = space
 		}
-		if l.pos >= i && (l.pos < end || l.pos == end && !wrapped) {
-			row, col = len(rows), indent+StrWidth(string(d[i:l.pos]))
+		if pos >= i && (pos < end || pos == end && !wrapped) {
+			row, col = len(rows), indent+StrWidth(string(d[i:pos]))
 		}
 		rows = append(rows, lead+string(d[i:end]))
-		lead = strings.Repeat(" ", indent)
+		lead = pad
 		if !wrapped {
 			if end == len(d) {
 				break
