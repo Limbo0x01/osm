@@ -399,6 +399,15 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 		cut += "\n(only headers were asked for: a 200 with JSON may be an open list. Report it, and read no more than one record, with limit=1 or the like if the API has that)"
 	}
 	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String() + menus
+	if len(t.accountNames()) > 0 {
+		var bodies []string
+		for _, o := range outs {
+			for _, s := range o {
+				bodies = append(bodies, bodyOf(s))
+			}
+		}
+		res.Out += accessLeads(urls, bodies...)
+	}
 	if len(urls) == 1 {
 		for _, out := range outs[0] {
 			res.Out += t.scripts(ctx, rawURL, out)
