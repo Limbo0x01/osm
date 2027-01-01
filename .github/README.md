@@ -29,6 +29,7 @@
 </p>
 
 <p align="center">
+  <a href="https://limbo0x01.github.io/osm/"><b>Website</b></a> ·
   <a href="#setup"><b>Quick start</b></a> ·
   <a href="../docs/getting-started.md#install">Install guide</a> ·
   <a href="#what-makes-it-different">What's different</a> ·
@@ -43,6 +44,7 @@
 </p>
 
 <p align="center">
+  <a href="https://limbo0x01.github.io/osm/"><img src="https://img.shields.io/badge/Visit%20the%20website-e50c15?style=for-the-badge&logo=githubpages&logoColor=white" alt="Visit the website"></a>
   <a href="https://discord.gg/rFfeKeVQJa"><img src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join us on Discord"></a>
   <a href="https://x.com/limbo0x01"><img src="https://img.shields.io/badge/Follow%20me%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" alt="Follow me on X"></a>
 </p>
