@@ -131,6 +131,23 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 	if note := csrfNote(csrfForms, held, first); note != "" {
 		b.WriteString(note + "\n")
 	}
+	seen := append(append(append([]string{}, got.Pages...), got.Left...), got.API...)
+	for _, c := range got.Calls {
+		seen = append(seen, fmt.Sprint(c[0]))
+	}
+	var ssrfExtra []string
+	for _, f := range got.Forms {
+		var fields []string
+		if list, ok := f[2].([]any); ok {
+			for _, field := range list {
+				fields = append(fields, fmt.Sprint(field))
+			}
+		}
+		ssrfExtra = append(ssrfExtra, ssrfFormLeads(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields)...)
+	}
+	if note := ssrfNote(seen, ssrfExtra); note != "" {
+		b.WriteString(note + "\n")
+	}
 	if got.Stop != "" {
 		b.WriteString("\n(the crawl ended early: the target answered HTTP " + got.Stop + ")\n")
 	}

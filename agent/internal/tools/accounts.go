@@ -348,6 +348,9 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 			r.Out += accessLeadsExtra(nil, leads)
 		}
 	}
+	if note := ssrfNote([]string{rawURL}, ssrfBodyLeads(method, rawURL, body)); note != "" {
+		r.Out += note
+	}
 	r.Took = time.Since(start)
 	return r
 }
