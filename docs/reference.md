@@ -12,7 +12,7 @@ typo.
 | `/workspace`, `/ws` | [one for each target](hunting.md#workspaces): pick, `new NAME`, `show`, `delete NAME` |
 | `/new`, `/clear` | fresh conversation (`/clear` also empties the screen); `/resume` brings old ones back |
 | `/resume`, `/retry` | continue an earlier conversation; send your last message again |
-| `/scope [targets]`, `/scope file PATH`, `/mode [mode]`, `/plan <task>` | what it may touch, what runs without asking, plan first |
+| `/scope [targets]`, `/scope file PATH`, [`/scope import PROGRAM`](hunting.md#from-a-bug-bounty-program), `/mode [mode]`, `/plan <task>` | what it may touch, what runs without asking, plan first |
 | `/goal <text>`, `/goal max N`, `/goal resume` | [work in rounds until the goal is reached](automation.md#goals); the most rounds it may take; go on with one that stopped |
 | `/think [level]`, `/steps [N]` | reasoning effort; tool steps per message |
 | `/recon [target]` | map what belongs to a domain, AS number or "company" from public sources; bare: the map so far |
