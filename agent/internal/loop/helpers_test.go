@@ -233,8 +233,9 @@ func TestHelpersOnOtherModels(t *testing.T) {
 	}
 }
 
-// A helper whose model fails for good goes on with the fallback and says so through the engine, with the main
-// agent's model as with its own. The main agent's notice is not a helper's to call: in the chat it touches the reply.
+// A helper whose model fails for good goes on with the fallbacks and says so through the engine, with the main
+// agent's model as with its own. What the main agent's models do on screen is not a helper's to call, on none of
+// them: they show its reply as it is written, and tell of a takeover.
 func TestAHelpersModelFallsOver(t *testing.T) {
 	r := newRig(t)
 	refuse := func(w http.ResponseWriter) { http.Error(w, "bad key \x1b[2J", http.StatusUnauthorized) }
@@ -248,26 +249,34 @@ func TestAHelpersModelFallsOver(t *testing.T) {
 	defer first.Close()
 	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { refuse(w) }))
 	defer dead.Close()
-	spare := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"from-spare"}}]}`))
+	last := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) { // as it is written, as all here ask
+		b, _ := io.ReadAll(q.Body)
+		who := map[bool]string{true: "for-main", false: "for-helper"}[strings.Contains(string(b), "MAIN")]
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", who)
 	}))
-	defer spare.Close()
-	next, mains := &model.Client{URL: spare.URL, Name: "spare/b"}, 0
-	r.eng.Model.URL, r.eng.Model.Name, r.eng.Model.Next, r.eng.Model.Fell = first.URL, "first/a", next, func(string) { mains++ }
+	defer last.Close()
+	var mu sync.Mutex
+	shown, mains := "", 0
+	show := func(_ bool, text string) { mu.Lock(); shown += text; mu.Unlock() }
+	fell := func(string) { mu.Lock(); mains++; mu.Unlock() }
+	spare := &model.Client{URL: last.URL, Name: "last/l", Stream: show}
+	mid := &model.Client{URL: dead.URL, Model: "m", Name: "mid/m", Stream: show, Next: spare, Fell: fell}
+	r.eng.Model.URL, r.eng.Model.Name, r.eng.Model.Next, r.eng.Model.Fell = first.URL, "first/a", mid, fell
 	r.eng.Cfg.Delegate, r.eng.Cfg.NoFlagCheck = true, true
 	r.eng.Cfg.Agents = []tools.Agent{{Name: "own", Model: "big/x"}}
-	r.eng.Cfg.Models = map[string]HelperModel{"big/x": {Client: &model.Client{URL: dead.URL, Name: "big/x", Next: next}}}
-	// the helpers found the first model refused, so the main agent's next request goes to the spare without a word
-	if ans, err := r.turn(context.Background()); ans != "from-spare" || err != nil || mains != 0 {
-		t.Fatalf("%q, %v, the main agent's notice ran %d times", ans, err, mains)
+	r.eng.Cfg.Models = map[string]HelperModel{"big/x": {Client: &model.Client{URL: dead.URL, Model: "x", Name: "big/x", Next: mid}}}
+	// the helpers found the first two refused, so the main agent's next request goes to the last without a word
+	if ans, err := r.turn(context.Background()); ans != "for-main" || err != nil || mains != 0 || shown != "for-main" {
+		t.Fatalf("%q, %v, the main agent's notice ran %d times, and its screen got %q", ans, err, mains, shown)
 	}
 	log := r.log.String()
-	for _, want := range []string{"agent 1: first/a failed", "agent 2: big/x failed"} {
+	for _, want := range []string{"agent 1: first/a failed", "agent 2: big/x failed", "mid/m failed", "going on with last/l"} {
 		if !strings.Contains(log, want) {
 			t.Errorf("no %q in the log: %q", want, log)
 		}
 	}
-	if strings.Count(log, "going on with spare/b") != 2 || strings.Contains(log, "\x1b[2J") {
+	if strings.Contains(log, "\x1b[2J") {
 		t.Fatalf("log: %q", log)
 	}
 }
