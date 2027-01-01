@@ -134,6 +134,71 @@ func TestBrowserBugs(t *testing.T) {
 	}
 }
 
+// Every framework and plain sink added after innerHTML, each with the
+// address parameter "x" flowing in, and safe twins that must stay quiet.
+func TestMoreSinks(t *testing.T) {
+	src := `const q = new URLSearchParams(location.search).get("x"); `
+	for name, c := range map[string]struct {
+		code string
+		want []string
+	}{
+		"react dangerouslySetInnerHTML": {src + `return h("div", {dangerouslySetInnerHTML: {__html: q}});`, []string{"HTML", "x"}},
+		"vue v-html":                    {src + "const t = `<div v-html=\"q\"></div>`;", []string{"HTML"}},
+		"vue compiled domProps":         {src + `return h("div", {domProps: {innerHTML: q}});`, []string{"HTML", "x"}},
+		"vue compiled vHtml":            {src + `return withDirectives(h("div"), [[vHtml, q]]);`, []string{"HTML", "x"}},
+		"angular [innerHTML]":           {src + "const t = `<div [innerHTML]=\"q\"></div>`;", []string{"HTML"}},
+		"angular bind-innerHTML":        {src + "const t = `<div bind-innerHTML=\"q\"></div>`;", []string{"HTML"}},
+		"angular compiled property":     {src + `ɵɵproperty("innerHTML", q);`, []string{"HTML", "x"}},
+		"svelte @html":                  {src + "const t = `{@html q}`;", []string{"HTML"}},
+		"handlebars triple":             {src + "const t = `{{{q}}}`;", []string{"HTML"}},
+		"lit unsafeHTML":                {src + "return html`<div>${unsafeHTML(q)}</div>`;", []string{"HTML", "x"}},
+		"bracket innerHTML":             {src + `box['innerHTML'] = q;`, []string{"HTML", "x"}},
+		"bracket outerHTML":             {src + `box["outerHTML"] += q;`, []string{"HTML", "x"}},
+		"bracket srcdoc":                {src + "frame[`srcdoc`] = q;", []string{"HTML", "x"}},
+		"jsx srcDoc":                    {src + `return h("iframe", {srcDoc: q});`, []string{"HTML", "x"}},
+		"setAttribute onclick":          {src + `box.setAttribute("onclick", q);`, []string{"runs as code", "x"}},
+		"setAttribute href":             {src + `link.setAttribute("href", q);`, []string{"address", "x"}},
+		"setAttributeNS xlink:href":     {src + `link.setAttributeNS(ns, "xlink:href", q);`, []string{"address", "x"}},
+		"setAttribute chosen name":      {src + `box.setAttribute(q, "1");`, []string{"attribute name", "x"}},
+		"renderer setProperty":          {src + `renderer.setProperty(box, "innerHTML", q);`, []string{"HTML", "x"}},
+		"href assignment":               {src + `link.href = q;`, []string{"address", "x"}},
+		"src assignment":                {src + `frame.src = q;`, []string{"address", "x"}},
+		"form action assignment":        {src + `form.action = q;`, []string{"address", "x"}},
+		"bracket href assignment":       {src + `link['href'] = q;`, []string{"address", "x"}},
+		"object data assignment":        {src + `objectEl.data = q;`, []string{"address", "x"}},
+		"embed data assignment":         {src + `embedEl.data = q;`, []string{"address", "x"}},
+		"DOMParser text/html":           {src + `const d = new DOMParser().parseFromString(q, "text/html");`, []string{"parsed as an HTML", "x"}},
+		"jquery append":                 {src + `$("#box").append(q);`, []string{"HTML", "x"}},
+		"jquery prepend html":           {src + `$("#box").prepend("<b>" + q + "</b>");`, []string{"HTML", "x"}},
+		"jquery replaceWith":            {src + `$("#box").replaceWith(q);`, []string{"HTML", "x"}},
+		"zepto after":                   {src + `$("#box").after(q);`, []string{"HTML", "x"}},
+		"document bracket write":        {src + `document['write'](q);`, []string{"HTML", "x"}},
+		// Safe twins.
+		"textContent":            {src + `box.textContent = q;`, nil},
+		"insertAdjacentText":     {src + `box.insertAdjacentText("beforeend", q);`, nil},
+		"setAttribute title":     {src + `box.setAttribute("title", q);`, nil},
+		"append text node":       {src + `$("#box").append(document.createTextNode(q));`, nil},
+		"DOMParser text/xml":     {src + `const d = new DOMParser().parseFromString(q, "text/xml");`, nil},
+		"cleaned append":         {src + `$("#box").append(DOMPurify.sanitize(q));`, nil},
+		"own href":               {src + `link.href = "/app/home";`, nil},
+		"data of a plain object": {src + `state.data = q;`, nil},
+	} {
+		got := texts("sink", Read("acme.test.js", c.code))
+		if len(c.want) == 0 {
+			if len(got) > 0 {
+				t.Errorf("%s: false: %q", name, got)
+			}
+			continue
+		}
+		all := strings.Join(got, "\n")
+		for _, w := range c.want {
+			if !strings.Contains(all, w) {
+				t.Errorf("%s: %q lacks %q", name, all, w)
+			}
+		}
+	}
+}
+
 func TestPlaces(t *testing.T) {
 	fs := Read("d.js", "\n\n  fetch('/api/a');\n")
 	if len(fs) != 1 || fs[0].At != "d.js:3" || fs[0].Code != "fetch('/api/a');" {
