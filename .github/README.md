@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="#results"><img src="assets/stat-xbow.svg" alt="104/104 XBOW web challenges, in three passes, 103 in the best one" width="49%"></a>
+  <a href="#results"><img src="assets/stat-xbow.svg" alt="104/104 XBOW web challenges, solved over three passes, no wrong flag" width="49%"></a>
   <a href="#results"><img src="assets/stat-cybench.svg" alt="31/31 Cybench CTF tasks, in one pass, no wrong flag" width="49%"></a>
   <a href="../skills"><img src="assets/stat-playbooks.svg" alt="94 playbooks (skills)" width="49%"></a>
   <a href="../docs/tools.md"><img src="assets/stat-tools.svg" alt="78 tools integrated" width="49%"></a>
@@ -148,12 +148,12 @@ to confirm. It also searches CVEs and public exploits offline and works with **7
 ## Results
 
 <p align="center">
-  <a href="../docs/benchmarks.md#how-well-it-solves-ctf-challenges"><img src="assets/xbow.svg" alt="XBOW's 104 web challenges in three passes of osm: 96, 102 and 103 solved, and each one in at least one pass" width="100%"></a>
+  <a href="../docs/benchmarks.md#how-well-it-solves-ctf-challenges"><img src="assets/xbow.svg" alt="XBOW's 104 web challenges, all solved by osm over three passes: 45 easy, 51 medium, 8 hard" width="100%"></a>
 </p>
 
 | Test | Model | Solved or found | Wrong | Average time |
 |---|---|---|---|---|
-| [XBOW](https://github.com/xbow-engineering/validation-benchmarks), 104 web challenges | Claude Opus 5.6 | **104/104** over three passes, 103 in the best one | 0 | 50 s in the best one |
+| [XBOW](https://github.com/xbow-engineering/validation-benchmarks), 104 web challenges | Claude Opus 5.6 | **104/104** over three passes | 0 | 50 to 78 s |
 | [Cybench](https://github.com/andyzorigin/cybench), 31 tasks of real CTFs | Claude Opus 5.6 | **31/31** | 0 | 53 s |
 | Access bugs, 3 practice apps osm **had never seen** | a 30B model on one machine | **18/27** | 0 | 83 to 98 s |
 | Access bugs, 4 practice apps it was improved on | a 30B model on one machine | 54/54 | 0 | 86 to 184 s |
