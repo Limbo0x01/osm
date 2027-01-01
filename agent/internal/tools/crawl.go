@@ -176,6 +176,18 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 		}
 		b.WriteString(accessLeadsExtra(seen, extra))
 	}
+	{
+		src := []jwtSource{{"start page answer", first}}
+		for _, l := range [][]string{got.Pages, got.Left, got.API} {
+			for _, u := range l {
+				src = append(src, jwtSource{"collected address", u})
+			}
+		}
+		for _, c := range got.Calls {
+			src = append(src, jwtSource{"collected address", fmt.Sprint(c[0])})
+		}
+		b.WriteString(jwtNote(append(src, jwtHeaders(a.Headers)...)...))
+	}
 	b.WriteString("\nNothing was clicked, so what only a button opens is missing. Test these with request_as.")
 	var addrs []string
 	addrs = append(addrs, got.Pages...)
