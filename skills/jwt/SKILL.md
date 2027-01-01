@@ -298,8 +298,11 @@ graph TD
 
 ```
 {"alg":"RS256","typ":"JWT","x5u":"https://attacker.com/cert.pem"}
-{"alg":"RS256","typ":"JWT","crit":["exp"],"exp":null}
+{"alg":"RS256","typ":"JWT","crit":["test_extension"],"test_extension":true}
 ```
+
+   `crit` needs a validly signed token (your own key where the server trusts it, or a signing oracle): a server that accepts
+   an extension it doesn't know skips the check (RFC 7515, 4.1.11). It does not switch off the payload's `exp`.
 
 6. **Brute Force HMAC Secrets**:
 

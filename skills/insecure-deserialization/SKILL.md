@@ -34,7 +34,7 @@ Happens when applications deserialize program objects without proper precaution.
     - **Ruby:** `YAML.load` unsafe; use `safe_load`
 3.  **Source Review (if available):**
     - **Java:** `ObjectInputStream.readObject`; enable `ObjectInputFilter`, disable Jackson default typing; use allowlists
-    - **PHP:** `unserialize()`; file operations that dereference `phar://`
+    - **PHP:** `unserialize()`; file operations on `phar://` (PHP before 8.0; from 8.0 only an explicit `getMetadata()`)
     - **.NET:** avoid `BinaryFormatter`; use `System.Text.Json`
     - **Python:** avoid `pickle` for untrusted data; `yaml.safe_load`
     - **Node.js:** `node-serialize`, `serialize-javascript`, `funcster` with unsafe eval()

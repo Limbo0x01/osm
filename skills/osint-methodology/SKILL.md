@@ -192,7 +192,7 @@ metadata:
     - Analyze user profiles for location tags; examine comments and hashtags for clues
   - **Bluesky AT Protocol**
     - Resolve handles via `https://bsky.social/xrpc/com.atproto.identity.resolveHandle?handle=<handle>` to get DID
-    - Extract full identity document: `https://plc.directory/<did>` (returns PLC operations, handle history, PDS endpoint)
+    - Current identity document (PDS endpoint): `https://plc.directory/<did>`; earlier handles: `https://plc.directory/<did>/log` (`jq '.[].alsoKnownAs'`), leads only: nobody checked them. `did:web` accounts are not in there
     - Real-time firehose: Use [Firesky](https://firesky.tv/) for live keyword/hashtag monitoring across entire network
     - Analytics: [SkyView](https://bsky.jazco.dev/) for follower graphs, post engagement, network analysis
     - Archive early: AT Protocol allows post deletion and handle migration; capture DIDs and post CIDs
