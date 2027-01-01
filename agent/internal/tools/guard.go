@@ -436,7 +436,7 @@ func (t *Tools) Call(ctx context.Context, name, args string) (r Result) {
 		b, _ := json.Marshal(all)
 		args = string(b)
 	}
-	sends := slices.Contains([]string{"http_request", "request_as", "prove_access", "prove_change", "prove_xss", "prove_callback", "prove_injection", "nuclei", "crawl"}, name) || strings.HasPrefix(name, "mcp__")
+	sends := slices.Contains([]string{"http_request", "request_as", "prove_access", "prove_change", "prove_xss", "prove_callback", "prove_injection", "xss_spots", "nuclei", "crawl"}, name) || strings.HasPrefix(name, "mcp__")
 	as := name
 	if name == "job_send" { // a line typed into a shell is a command
 		as, a.Command = "job_start", a.Text
