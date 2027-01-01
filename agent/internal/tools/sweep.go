@@ -398,7 +398,14 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	if headOnly {
 		cut += "\n(only headers were asked for: a 200 with JSON may be an open list. Report it, and read no more than one record, with limit=1 or the like if the API has that)"
 	}
-	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String() + menus
+	var gql []string
+	for i, u := range urls {
+		gql = append(gql, graphqlLeads([]string{u})...)
+		for _, o := range outs[i] {
+			gql = append(gql, gqlAnswerLeads(u, o)...)
+		}
+	}
+	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String() + menus + graphqlNote(gql)
 	if len(urls) == 1 {
 		for _, out := range outs[0] {
 			res.Out += t.scripts(ctx, rawURL, out)
