@@ -660,13 +660,14 @@ func run() int {
 			Busy: func(why string) { fmt.Fprintln(os.Stderr, "osm: "+term.Clean(why)) },
 			HTTP: &http.Client{Timeout: 10 * time.Minute}} // a hung server can't block forever
 		say := func(s string) { fmt.Fprintln(os.Stderr, "osm: "+term.Clean(s)) }
-		*ctxSize = backups(cfg, mc, *ctxSize, net, func(_, _ string, p config.Provider) int { return config.ServerWindow(ctx, p, nil) }, say, say)
+		least := 0
+		*ctxSize, least = backups(cfg, mc, *ctxSize, net, func(_, _ string, p config.Provider) int { return config.ServerWindow(ctx, p, nil) }, say, say)
 		eng := &loop.Engine{Model: mc, Tools: tl, State: st, Audit: al, Sup: sup,
 			Cfg: loop.Config{Named: named, MaxSteps: *maxSteps, Attempts: *attempts, Ctx: *ctxSize, Effort: map[bool]string{true: "off", false: "high"}[*noThink], Log: loop.Text(os.Stderr)}}
 		if *agents && !*serve {
 			kinds := tools.Agents(filepath.Join(home, ".osm", "agents"))
 			eng.Cfg.Delegate, eng.Cfg.Agents, eng.Cfg.AtOnce = true, kinds, cfg.AtOnce
-			eng.Cfg.Models = agentModels(cfg, kinds, net, func(_, _ string, p config.Provider) int { return config.ServerWindow(ctx, p, nil) }, nil)
+			eng.Cfg.Models = agentModels(cfg, kinds, net, func(_, _ string, p config.Provider) int { return config.ServerWindow(ctx, p, nil) }, nil, mc.Next, least)
 		}
 		if accounts != nil || *reconFor != "" || *review != "" { // a hunt: no flag to push for, and a clean app has nothing to retry for
 			eng.Cfg.NoFlagCheck, eng.Cfg.Attempts = true, 1

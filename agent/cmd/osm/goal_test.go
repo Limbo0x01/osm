@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -126,14 +127,24 @@ func TestOneShotAsksForTheWindow(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", exe, ".").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
-	srv := httptest.NewServer(&fakeLLM{replies: []string{reply("no idea", ""), reply("no idea", "")}}) // its window: 100000
+	srv := httptest.NewServer(&fakeLLM{replies: []string{reply("no idea", ""), reply("no idea", ""), reply("the-spare-says", "")}}) // its window: 100000
 	defer srv.Close()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	for want, args := range map[string][]string{"context 100000 tokens": nil, "context 9000 tokens": {"-ctx", "9000"}} {
 		out, _ := exec.Command(exe, append(args, "-dir", t.TempDir(), "-task", "decode it", "-attempts", "1", "-endpoint", srv.URL+"/v1")...).CombinedOutput()
 		if !strings.Contains(string(out), want) {
 			t.Errorf("no %q in: %s", want, out)
 		}
+	}
+	// a supervised goal is such a run: a model that is refused hands over to the fallback here too
+	refused := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "bad key", http.StatusUnauthorized) }))
+	defer refused.Close()
+	os.MkdirAll(filepath.Join(home, ".osm"), 0o700)
+	os.WriteFile(filepath.Join(home, ".osm", "config.json"), []byte(`{"fallback":["spare"],"provider":{"spare":{"options":{"baseURL":"`+srv.URL+`/v1"}}}}`), 0o600)
+	out, _ := exec.Command(exe, "-dir", t.TempDir(), "-task", "decode it", "-attempts", "1", "-endpoint", refused.URL+"/v1").CombinedOutput()
+	if !strings.Contains(string(out), "going on with spare") || !strings.Contains(string(out), "the-spare-says") {
+		t.Errorf("the fallback didn't take over: %s", out)
 	}
 }
 

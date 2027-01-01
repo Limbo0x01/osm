@@ -49,10 +49,10 @@ func otherModel(cfg *config.Config, name string, net bool) (prov, id string, p c
 	return prov, id, p, key, err
 }
 
-// backups hangs the models of /fallback behind cl, which they are like in all but address, key and name. It gives the
-// smallest context window of them all: the conversation must fit the one that takes over. One that can't be used is
-// noted and left out. fell hears when one takes over.
-func backups(cfg *config.Config, cl *model.Client, ctx int, net bool, window func(prov, id string, p config.Provider) int, note, fell func(string)) int {
+// backups hangs the models of /fallback behind cl, which they are like in all but address, key and name. all is the
+// smallest context window of cl and them: the conversation must fit the one that takes over. least is the smallest
+// of them alone, 0 without any. One that can't be used is noted and left out. fell hears when one takes over.
+func backups(cfg *config.Config, cl *model.Client, ctx int, net bool, window func(prov, id string, p config.Provider) int, note, fell func(string)) (all, least int) {
 	for _, name := range cfg.Fallback {
 		prov, id, p, key, err := otherModel(cfg, name, net)
 		if err != nil {
@@ -60,19 +60,20 @@ func backups(cfg *config.Config, cl *model.Client, ctx int, net bool, window fun
 			continue
 		}
 		next := *cl
-		next.URL, next.Key, next.Model, next.Next = p.Options.BaseURL, key, id, nil
+		next.URL, next.Key, next.Model, next.Name, next.Next = p.Options.BaseURL, key, id, name, nil
 		cl.Next, cl.Fell = &next, fell
 		w := window(prov, id, p)
 		if w <= 0 {
 			w = cmp.Or(p.Models[id].Limit.Context, ctx)
 		}
-		cl, ctx = &next, min(ctx, w)
+		cl, ctx, least = &next, min(ctx, w), min(cmp.Or(least, w), w)
 	}
-	return ctx
+	return ctx, least
 }
 
-// agentModels readies the models the kinds of helper name. net: the job reaches a target.
-func agentModels(cfg *config.Config, kinds []tools.Agent, net bool, window func(prov, id string, p config.Provider) int, mask []string) map[string]loop.HelperModel {
+// agentModels readies the models the kinds of helper name. net: the job reaches a target. next: the fallback models,
+// which take over from these too, and least: their smallest context window.
+func agentModels(cfg *config.Config, kinds []tools.Agent, net bool, window func(prov, id string, p config.Provider) int, mask []string, next *model.Client, least int) map[string]loop.HelperModel {
 	out := map[string]loop.HelperModel{}
 	for _, k := range kinds {
 		if _, done := out[k.Model]; done || k.Model == "" {
@@ -95,7 +96,10 @@ func agentModels(cfg *config.Config, kinds []tools.Agent, net bool, window func(
 		if w := window(prov, id, p); w > 0 {
 			ctx = w
 		}
-		out[k.Model] = loop.HelperModel{Ctx: ctx, Client: &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, HTTP: httpWait, Mask: mask}}
+		if next != nil { // the fallback models back a helper's own model too
+			ctx = min(ctx, least)
+		}
+		out[k.Model] = loop.HelperModel{Ctx: ctx, Client: &model.Client{URL: p.Options.BaseURL, Key: key, Model: id, Name: k.Model, HTTP: httpWait, Mask: mask, Next: next}}
 	}
 	return out
 }

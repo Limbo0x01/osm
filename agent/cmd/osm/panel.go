@@ -150,7 +150,7 @@ func (c *chat) publish(busy bool) {
 	if c.panel == nil {
 		return
 	}
-	v := &panelView{Version: versionString(), Model: c.modelName(), Mode: c.mode, Think: c.effort, Workspace: c.cfg.Open(), Workspaces: config.Workspaces(c.o.CfgPath),
+	v := &panelView{Version: versionString(), Model: c.answering(), Mode: c.mode, Think: c.effort, Workspace: c.cfg.Open(), Workspaces: config.Workspaces(c.o.CfgPath),
 		Scope: strings.Fields(strings.ReplaceAll(c.cfg.Scope, ",", " ")), Accounts: sortedKeys(c.cfg.Accounts), Rules: c.ruleLines()}
 	if c.noGraph != nil {
 		v.Target = cmp.Or(c.graphOf, "empty graph")

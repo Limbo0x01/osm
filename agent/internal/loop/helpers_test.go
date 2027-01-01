@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -229,6 +230,45 @@ func TestHelpersOnOtherModels(t *testing.T) {
 	}
 	if s := string(r.eng.Schema()); strings.Contains(s, "general:") || !strings.Contains(s, `"lost"`) {
 		t.Fatalf("schema: %s", s)
+	}
+}
+
+// A helper whose model fails for good goes on with the fallback and says so through the engine, with the main
+// agent's model as with its own. The main agent's notice is not a helper's to call: in the chat it touches the reply.
+func TestAHelpersModelFallsOver(t *testing.T) {
+	r := newRig(t)
+	refuse := func(w http.ResponseWriter) { http.Error(w, "bad key \x1b[2J", http.StatusUnauthorized) }
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if b, _ := io.ReadAll(q.Body); !strings.Contains(string(b), "MAIN") { // a helper with the main agent's model
+			refuse(w)
+			return
+		}
+		fmt.Fprintf(w, `{"choices":[{"message":%s,"finish_reason":"stop"}]}`, delegateCalls(`{"task":"a"}`, `{"task":"b","agent":"own"}`))
+	}))
+	defer first.Close()
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { refuse(w) }))
+	defer dead.Close()
+	spare := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"from-spare"}}]}`))
+	}))
+	defer spare.Close()
+	next, mains := &model.Client{URL: spare.URL, Name: "spare/b"}, 0
+	r.eng.Model.URL, r.eng.Model.Name, r.eng.Model.Next, r.eng.Model.Fell = first.URL, "first/a", next, func(string) { mains++ }
+	r.eng.Cfg.Delegate, r.eng.Cfg.NoFlagCheck = true, true
+	r.eng.Cfg.Agents = []tools.Agent{{Name: "own", Model: "big/x"}}
+	r.eng.Cfg.Models = map[string]HelperModel{"big/x": {Client: &model.Client{URL: dead.URL, Name: "big/x", Next: next}}}
+	// the helpers found the first model refused, so the main agent's next request goes to the spare without a word
+	if ans, err := r.turn(context.Background()); ans != "from-spare" || err != nil || mains != 0 {
+		t.Fatalf("%q, %v, the main agent's notice ran %d times", ans, err, mains)
+	}
+	log := r.log.String()
+	for _, want := range []string{"agent 1: first/a failed", "agent 2: big/x failed"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("no %q in the log: %q", want, log)
+		}
+	}
+	if strings.Count(log, "going on with spare/b") != 2 || strings.Contains(log, "\x1b[2J") {
+		t.Fatalf("log: %q", log)
 	}
 }
 
