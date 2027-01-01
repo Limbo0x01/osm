@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2473,6 +2475,45 @@ func TestAnotherModelTakesOverWhenTheServerIsGone(t *testing.T) {
 	if b, _ := os.ReadFile(r.cfgPath); strings.Contains(string(b), "fallback") {
 		t.Errorf("still in the config: %s", b)
 	}
+}
+
+// Ctrl+G opens the input in the user's editor and takes back what was saved there; an editor that fails leaves the
+// input as it was. The file does not stay: an input can hold a key.
+func TestCtrlGWritesTheInputInTheEditor(t *testing.T) {
+	r := newChat(t, "", reply("got-it", ""))
+	seen, fail := make(chan [2]string, 2), atomic.Bool{}
+	r.opts.Edit = func(p string) error {
+		b, _ := os.ReadFile(p)
+		seen <- [2]string{p, string(b)}
+		if fail.Load() {
+			return errors.New("exit status 1")
+		}
+		return os.WriteFile(p, []byte("from the editor\r\nsecond line\n\n"), 0o600)
+	}
+	r.start()
+	r.typeKeys("draft", "\x07")
+	first := <-seen
+	r.waitFor(t, "second line")
+	if _, err := os.Stat(first[0]); first[1] != "draft" || err == nil {
+		t.Fatalf("the editor got %q, and the file: %v", first[1], err)
+	}
+	r.typeKeys("\r")
+	r.waitFor(t, "got-it")
+	if b, _ := json.Marshal(r.fake.bodies); !strings.Contains(string(b), `from the editor\nsecond line"`) {
+		t.Fatalf("not what was saved: %s", b)
+	}
+	r.typeKeys("old text", "\x07")
+	<-seen
+	r.typeKeys("\x1f", "!") // one undo brings back what the editor replaced
+	r.waitFor(t, "> old text!")
+	r.typeKeys("\x15")
+	fail.Store(true)
+	r.typeKeys("keep-this", "\x07")
+	<-seen
+	r.waitFor(t, "your input is as it was")
+	r.typeKeys(" too\r")
+	r.waitFor(t, "keep-this too")
+	r.exit(t)
 }
 
 // Ctrl+R lists the earlier inputs, newest first, and puts the picked one back on the line.
