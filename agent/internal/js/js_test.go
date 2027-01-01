@@ -333,3 +333,27 @@ func TestPrototypePollution(t *testing.T) {
 		}
 	}
 }
+
+func TestSinkTryShapes(t *testing.T) {
+	for name, c := range map[string]struct {
+		code, param, try string
+		hash             bool
+	}{
+		"html":           {`const p=new URLSearchParams(location.search);box.innerHTML=p.get("msg")`, "msg", "<img src=x onerror={{osm}}>", false},
+		"document.write": {`const p=new URLSearchParams(location.search);document.write(p.get("q"))`, "q", "</script><svg onload={{osm}}>", false},
+		"code":           {`const p=new URLSearchParams(location.search);eval(p.get("cb"))`, "cb", "{{osm}}", false},
+		"address":        {`const p=new URLSearchParams(location.search);location.href=p.get("next")`, "next", "javascript:{{osm}}", false},
+		"hash":           {`box.innerHTML=decodeURIComponent(location.hash.slice(1))`, "", "<img src=x onerror={{osm}}>", true},
+		"referrer":       {`box.innerHTML=document.referrer`, "", "", false},
+	} {
+		var got []Find
+		for _, f := range Read("a.js", c.code) {
+			if f.Kind == "sink" {
+				got = append(got, f)
+			}
+		}
+		if len(got) != 1 || got[0].Param != c.param || got[0].Try != c.try || got[0].Hash != c.hash {
+			t.Errorf("%s: %+v, want param %q try %q hash %v", name, got, c.param, c.try, c.hash)
+		}
+	}
+}

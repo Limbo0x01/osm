@@ -420,6 +420,35 @@ func (t *Tools) newInCode(page *url.URL, all map[string][]js.Find) string {
 	return text
 }
 
+// sinkURLs: ready prove_xss addresses for sink leads that name the address parameter (or the part after #) they read,
+// each once, at most twelve. A lead to prove, not a finding: only prove_xss saying PROVEN counts.
+func sinkURLs(page *url.URL, sinks []js.Find) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, x := range sinks {
+		if x.Try == "" || x.Param == "" && !x.Hash || len(out) == 12 {
+			continue
+		}
+		u := *page
+		// escaped around the marker, which itself stays as {{osm}} for prove_xss to replace
+		try := strings.ReplaceAll(url.QueryEscape(x.Try), "%7B%7Bosm%7D%7D", "{{osm}}")
+		if x.Hash {
+			u.Fragment = x.Try
+			u.RawFragment = strings.ReplaceAll(url.PathEscape(x.Try), "%7B%7Bosm%7D%7D", "{{osm}}")
+		} else {
+			q := u.Query()
+			q.Set(x.Param, "\x00")
+			u.RawQuery = strings.Replace(q.Encode(), "%00", try, 1)
+			u.Fragment, u.RawFragment = "", ""
+		}
+		if s := u.String(); !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // readJS: what the scripts of a page tell, for the model.
 func (t *Tools) readJS(ctx context.Context, page *url.URL, files []script, all map[string][]js.Find, bad []string) string {
 	t.keepGates(all["call"])
@@ -435,6 +464,11 @@ func (t *Tools) readJS(ctx context.Context, page *url.URL, files []script, all m
 	const found = "osm-found.txt" // last, so no file of the site stands in its place
 	dir := t.keepJS(ctx, page.Host, append(slices.Clip(files), script{name: found, code: jsText(all, "")}))
 	text := "\n\n[osm] Read from this page's scripts (leads, nothing is proven):" + t.newInCode(page, all) + jsText(all, cmp.Or(dir, "the scripts")+"/"+found)
+	if t.Loaded("prove_xss") {
+		if urls := sinkURLs(page, all["sink"]); len(urls) > 0 {
+			text += "\nReady prove_xss addresses for the sinks above (leads to prove, not findings):\n- " + strings.Join(urls, "\n- ")
+		}
+	}
 	if dir != "" {
 		text += fmt.Sprintf("\nThe code is in %s: grep there, don't fetch it again.", dir)
 	}
