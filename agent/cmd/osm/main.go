@@ -218,11 +218,11 @@ func hidden(home string) []string {
 	return []string{home, "/media", "/mnt", "/run"}
 }
 
-// shown: what stays readable inside the hidden trees: the resolver config (/etc/resolv.conf links into /run),
+// shown: what stays readable inside the hidden trees: the resolver config (/etc/resolv.conf links into /run, on WSL 2 to that one file),
 // pip --user packages (pwntools) and the $PATH folders (~/.local/bin holds the trained helpers bf and xorbrute),
 // so DNS and installed tools keep working, and what the programs osm knows need elsewhere in the home.
 func shown(home string, hide []string) []string {
-	out := []string{"/run/systemd/resolve", filepath.Join(home, ".local", "lib")}
+	out := []string{"/run/systemd/resolve", "/mnt/wsl/resolv.conf", filepath.Join(home, ".local", "lib")}
 	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
 		for _, h := range hide {
 			if strings.HasPrefix(p, h+"/") && !slices.Contains(out, p) {
