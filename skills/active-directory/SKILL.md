@@ -52,3 +52,30 @@ Do not report: users readable by a domain user, a service account with an SPN al
 Seen by defenders / fix
 - Spray 4625, 4771, 4740: banned-password list. AS-REP 4768 with pre-auth type 0: turn pre-auth on. Kerberoast 4769, RC4 (0x17), many
   services: gMSA, AES only. DCSync 4662 from a non-DC, ACL changes 5136: take the right away. Zerologon 5827 to 5831: patch.
+
+## Also: trusts, delegation, LAPS, SCCM, old computer accounts, Server 2025
+- Trusts: ldapsearch for (objectClass=trustedDomain), fields trustPartner trustDirection (1 in, 2 out, 3 both) trustAttributes: 0x4 SID filtering
+  on, 0x8 forest trust, 0x10 selective authentication, 0x20 inside the forest, 0x40 treated as external. Inside one forest nothing filters SIDs: an
+  admin of a child domain owns the forest. That is a finding from reading; never forge a ticket for it.
+- Delegation, how to judge --find-delegation: unconstrained on a host that is no DC = whoever owns it gets the tickets of all who log in there.
+  Constrained without "protocol transition" gives no usable ticket for others by itself. The service name in a ticket is not protected: a right to
+  time/HOST is a right to cifs/HOST (getST.py -altservice). Members of Protected Users and "cannot be delegated" accounts can't be impersonated: try
+  another test account before you call it safe.
+- Write right on a computer: rbcd.py -delegate-to 'HOST$' -action read DOMAIN/U:P -dc-ip DC shows the present value. Writing it, then
+  getST.py -spn cifs/HOST -impersonate TESTUSER, is a change: ask, save the old value, put it back.
+- Write right on msDS-KeyCredentialLink (user or computer) = takeover without a new password. certipy shadow auto -account TESTUSER puts the old
+  value back. Ask first.
+- LAPS: nxc ldap DC -u U -p P -M laps      a password shown to an ordinary user is local admin on that host. One read, masked.
+- Old computer accounts ("pre-Windows 2000": userAccountControl 4128, logonCount 0) may have their own name in small letters, without $, as the
+  password. Test one, once; STATUS_NOLOGON_WORKSTATION_TRUST_ACCOUNT means it was right. -M pre2k tries them all: ask first.
+- SCCM / Configuration Manager: nxc ldap DC -u U -p P -M sccm , or look for (objectClass=mSSMSManagementPoint). Then the playbook sccm.
+- Server 2025 as a DC: who may create a dMSA in any OU could take over every account (BadSuccessor, CVE-2025-53779, patched August 2025).
+  Read only: nxc ldap DC -u U -p P -M badsuccessor
+- Reflected NTLM, CVE-2025-33073, patched June 2025; SMB signing that is required stops it: nxc smb HOST -u U -p P -M ntlm_reflection
+- Relay to the DC needs more than SMB signing: LDAP signing and channel binding are in the nxc ldap banner.
+- Names without a login: kerbrute userenum -d DOMAIN --dc DC SHORTLIST.txt      it logs each name at the DC. Agreed short lists only.
+- DNS: every domain user can usually add names that don't exist yet. An old server name that clients still ask for can be taken. Report the right.
+- Bait: an SPN account with an old password that nobody ever used (logonCount 0, no lastLogon) is probably an alarm. Say so before you ask for its ticket.
+
+## Also: FreeIPA
+- Linux domain: ldapsearch -x -H ldap://H -b "dc=..,dc=.." without a login often lists people and hosts. With a ticket: ipa hbacrule-find --all, ipa sudorule-find --all: allow_all, or sudo with !authenticate.

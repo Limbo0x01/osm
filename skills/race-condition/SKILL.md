@@ -772,9 +772,9 @@ kubectl get pods -l job-name=db-migrate
    - Impact: Complete administrative takeover
 
 2. **CVE-2021-41091 - Docker (Moby)**:
-   - Race condition in permission check during container removal
-   - Allowed non-root users to delete arbitrary files
-   - Impact: Host system compromise
+   - Not a race: the data directory under /var/lib/docker could be entered by every local user
+   - An unprivileged host user could run a setuid program that a container left there
+   - Impact: local privilege escalation
 
 3. **CVE-2019-5736 - runc Container Escape**:
    - Race condition in container runtime

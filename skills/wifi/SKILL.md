@@ -55,3 +55,8 @@ Do not report
 Fix
 - WPA3 or 16 random characters, management frames protected, WPS off, guests separated, EAP-TLS with a fixed server name.
   LLMNR and NBT-NS off, DHCP snooping, ARP inspection, RA guard, fixed access ports.
+
+## Also: company logins, mitm6
+- Company Wi-Fi, your own test account and device: eaphammer with a false certificate. Does the device warn, or send the login? In the profile: server name
+  empty, no fixed CA, or the user may accept a new one = open. tshark -r F -Y 'eap.type==1' -T fields -e eap.identity shows names sent in clear.
+- mitm6 works because Windows asks for IPv6 settings. Fix: DHCPv6 and RA guard, WPAD off, LDAP signing and channel binding. Not: switch IPv6 off.

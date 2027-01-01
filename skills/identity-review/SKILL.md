@@ -65,3 +65,7 @@ Result
 - Then a table: account, what, proof (column = value), whom to ask, proposal (keep, fewer rights, disable, delete 30 days after disabling).
 - What was not in the exports. Ids instead of names where the reader doesn't need names.
 - An account used after its owner left is no clean-up item: playbook incident-response.
+
+## Also: outside apps
+- Graph oauth2PermissionGrants (consentType AllPrincipals = for every user) and servicePrincipals/ID/appRoleAssignments for all apps, not only your own.
+  appOwnerOrganizationId that is not the tenant = an outside app. Mail.*, Files.ReadWrite.All, Directory.ReadWrite.All with no use lately: remove.

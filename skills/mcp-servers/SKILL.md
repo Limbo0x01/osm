@@ -50,3 +50,8 @@ Proof
 Do not report
 - HTTP 200 alone: look for error, or isError in the result.
 - A public list of tools, or a server without a login that only gives public data. A model that repeats your text but does nothing.
+
+## Also: confirmations, HTML widgets, login discovery
+- A tool that asks the user first: call it with the answer already in it (inputResponses), send an accepted requestState again, to another tool, as another user. Done without a fresh yes = finding.
+- ui:// resources: tool data put into innerHTML is xss that can write into the chat and call tools.
+- Login discovery: a server of yours names internal addresses in resource_metadata, authorization_servers or token_endpoint. Does the client fetch them? (ssrf)

@@ -1040,7 +1040,7 @@ Monitor for:
   - Makes them read-only even to kernel-mode drivers
   - Requires HVCI to be enabled
   - Significantly raises bar for kernel-mode EDR killers
-  - Verify status: `Get-ComputerInfo | Select CsDeviceGuardSecurityServicesRunning`
+  - Verify status: `Get-ComputerInfo | Select DeviceGuardSecurityServicesRunning`
 - Confidential Computing Support
   - Intel TDX (Trust Domain Extensions) for VM-level isolation
   - AMD SEV-SNP (Secure Encrypted Virtualization) support

@@ -39,3 +39,6 @@ Indicators of a distinct vhost: different HTML title/meta, different Content-Len
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Virtual%20Hosts
 - https://wya.pl/2022/06/16/virtual-hosting-a-well-forgotten-enumeration-technique/
+
+## Also: F5 cookie
+- BIGipServerNAME=1677787402.36895.0000: first number, its 4 bytes backwards, is the address (10.1.1.100), second, 2 bytes swapped, the port (8080).

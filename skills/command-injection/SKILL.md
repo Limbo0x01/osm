@@ -110,3 +110,9 @@ nslookup $(whoami).YOURS
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Command%20Injection
 - https://portswigger.net/web-security/os-command-injection
 - https://sonarsource.github.io/argument-injection-vectors/
+
+## Also: Windows quoting, arithmetic, environment
+- Windows: a .bat or .cmd started with a list of arguments still goes through cmd.exe (CVE-2024-24576 Rust, CVE-2024-27980 Node). PowerShell takes the curly quotes U+2018 to U+201B as '. A wide quote U+FF02
+  can turn into " after the check.
+- bash: a value inside [[ $a -gt 0 ]] or $(( )) runs: x[$(sleep 5)]. No ; or | needed.
+- Who sets the environment of a child process runs code: BASH_ENV, NODE_OPTIONS, PERL5OPT, RUBYOPT, LD_PRELOAD.

@@ -57,3 +57,8 @@ Do not report
 
 Fix
 - if (e.origin !== 'https://exact.name') return; fixed types of data, no HTML; the exact name instead of '*' when sending.
+
+## Also: null origins, nested frames
+- A window opened from a sandboxed iframe has origin "null"; a check e.origin == window.origin compares "null" with "null". A frame removed right after posting makes e.source null. e.origin.match(/site.com/) has no
+  ends and the dot is any letter.
+- A page that sends with "*" into an inner frame: frame the page, send the inner frame to yours, and it gets the message.

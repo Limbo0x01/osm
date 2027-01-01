@@ -48,3 +48,7 @@ Button/form hijack (decoy triggers hidden framed action), and drag-and-drop / "d
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Clickjacking
 - https://portswigger.net/web-security/clickjacking
+
+## Also: double click, no frame needed
+- A window of yours asks for a double click, closes on the first press, and the second lands on the target's "Allow" behind it. X-Frame-Options, frame-ancestors and SameSite don't stop it. Test on
+  one-click consent and approval pages, own account. Fix: buttons stay off until the mouse moved or a key was pressed. Many programs rate it low.

@@ -49,3 +49,9 @@ Proof
 Fix
 - Hardened runtime with library validation, checked XPC clients, few narrow methods, no code from writable places, a question before
   actions that come from a link.
+
+## Also: helpers, old releases, installers
+- security authorizationdb read RIGHT: class allow = everybody. A helper that calls AuthorizationCopyRights with NULL checks its own rights, so every client passes.
+- A check for the team id still lets an old signed release of the real app in, which may lack the hardened runtime. Is a lowest version demanded?
+- Installer scripts with #!/bin/zsh ran the user's ~/.zshenv as root (CVE-2024-27822, fixed in 14.5). Also scripts that use /tmp or /Users/Shared.
+- After a break-in: macos-incident.

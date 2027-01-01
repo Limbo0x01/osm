@@ -50,3 +50,6 @@ Do not report
 
 Fix
 - TLS 1.2 and 1.3 with ECDHE and AEAD ciphers, automatic renewal and an alarm. In code: remove the switch and add the private CA to the trust store.
+
+## Also: client certificates between services
+- With test certificates: none at all (asked for is not demanded); self-signed, expired, broken chain; a valid one of the same CA that names ANOTHER service. The last one passes where only the chain is checked.

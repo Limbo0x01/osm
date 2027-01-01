@@ -178,9 +178,9 @@ class-dump decrypted_binary > headers.h
 // Frida bypass:
 var paths = ["/Applications/Cydia.app", "/bin/sh", "/etc/apt",
              "/private/var/lib/apt", "/usr/bin/ssh"];
-Interceptor.attach(Module.findExportByName(null, "access"), {
+Interceptor.attach(Module.findGlobalExportByName("access"), {
     onEnter(args) {
-        this.path = Memory.readUtf8String(args[0]);
+        this.path = args[0].readUtf8String();
     },
     onLeave(retval) {
         if (paths.some(p => this.path && this.path.includes(p))) {

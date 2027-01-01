@@ -55,3 +55,9 @@ Do not report
 Fix
 - Zones with firewalls (IEC 62443, NIST SP 800-82), a buffer network for data servers, remote access through a jump host with a second
   factor, a list of who may command, filters that let only reads through, the key switch in Run, and an alarm for new senders.
+
+## Also: PROFINET, captures, a plant after a break-in
+- Never: PROFINET DCP Set (name, address, factory reset); it cuts a device off. Identify only reads, in the same network segment.
+- Suricata: modbus: access write; modbus: function 8;  S7: byte 17 of the payload 0x29 stop, 0x1a download. DNP3: byte 12 0x0d cold restart. Every new sender is a lead.
+- Incident: no controller is switched off. Plant staff decide. Cut the link between office and plant, operators to manual, check the safety system, compare the running program
+  with an offline copy before any restore.

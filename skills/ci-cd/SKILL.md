@@ -28,7 +28,7 @@ GitHub Actions: read .github/workflows/*.yml
 4. A guard that helps? An if: on author_association, a label (can code change after the label?), an environment with
    approval, permissions: read.
 5. runs-on: self-hosted in a public repository. uses: of an action by tag or branch, not by commit; its owner's name free?
-6. Cache written by a pull request and read by a release; an artifact from a pull request that workflow_run unpacks.
+6. Cache that a stranger's run can write and a release reads (on GitHub only with cache-mode: write, see below); an artifact from a pull request that workflow_run unpacks.
 7. id-token: write with a cloud role: does the role's trust name this repository and branch, or repo:ORG/*?
 Tool: zizmor .github/workflows/ (its hits are leads).
 
@@ -50,3 +50,17 @@ Proof
 Do not report
 - pull_request_target that only labels or comments, without the stranger's code or text in a script.
 - An action not pinned to a commit, alone. A tfstate without secrets in it. Keys from an example.
+
+## Also: cache today, AI helpers, environment files, bots as guards, GitLab, Azure, Atlantis
+- Cache (item 6), as GitHub documents it now: a pull request's cache stays in its own scope, and pull_request_target, issue_comment and workflow_run may only read the main branch's. So it is a
+  hole only where the workflow opts out with cache-mode: write, or on other systems.
+- A stranger's text written to $GITHUB_ENV, $GITHUB_PATH or $GITHUB_OUTPUT is a hole, also when it came through env:. A new line in it sets further variables. grep -nE '>> *"?\$\{?GITHUB_(ENV|PATH|OUTPUT)'
+- if: github.actor == 'dependabot[bot]' is no guard: actor is who caused the last event. Right is github.event.pull_request.user.login.
+- AI in a workflow: claude-code-action, codex-action, run-gemini-cli, --dangerously-skip-permissions, --yolo, --full-auto. Who may start it (allowed_non_write_users "*")? Which text of strangers
+  does it read: issue, comment, diff, CLAUDE.md of the pull request? What may it do: shell, write token, secrets? Does a later step run its answer?
+- Own runners on a public repository: the default asks approval only for first-time contributors. One merged typo, and the next pull request runs there. Report the setting.
+- Checkout keeps the job's token in .git/config (older versions): an artifact with path "." gives it away. secrets: inherit, toJSON(secrets).
+- A scan that stops nothing: trivy without --exit-code 1, continue-on-error, a scan of :latest instead of the built image.
+- GitLab token, reads: /api/v4/personal_access_tokens/self, /projects?membership=true, /projects/ID/variables, /projects/ID/job_token_scope (header PRIVATE-TOKEN).
+- Azure Pipelines: a stranger's text that is printed can hold ##vso[task.setvariable ...]. Atlantis 4141: terraform plan of a pull request runs its "external" data and providers.
+- Argo CD, Flux, Tekton: gitops.

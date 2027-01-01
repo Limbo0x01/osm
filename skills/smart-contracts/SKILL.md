@@ -37,3 +37,11 @@ Proof
 
 Do not report
 - What only the trusted owner can do, when the documents say so. Gas, style, a missing event. A theory without a test.
+
+## Also: Solana, Cosmos, votes, callbacks, bridges
+- Callbacks (onFlashLoan, executeOperation): msg.sender must be the pool and initiator this contract. Votes counted from balanceOf now: a loan votes. tx.origin == msg.sender proves nothing since EIP-7702.
+- Swap with minimum 0 or no deadline: show it on a fork with your balance before and after.
+- Bridge: who sets the trusted signers or root? Is a zero root trusted after an upgrade? Is the chain id inside the signed text, the nonce marked before the call?
+- Solana: a program account the caller picks; create_program_address with the caller's bump; an account read without an owner check; authority without is_signer; UncheckedAccount. Off-chain readers must drop failed
+  transactions (meta.err).
+- Cosmos: in BeginBlock, EndBlock and message code every panic or random order (maps) stops the chain.

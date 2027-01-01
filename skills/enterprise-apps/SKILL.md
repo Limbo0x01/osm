@@ -56,3 +56,13 @@ Proof
 
 Do not report
 - A login page, serverInfo, a version without a matching CVE, projects or articles that are meant to be public.
+
+## Also: SonarQube, Tomcat AJP, AEM, Roundcube, DNN, WSUS, Flowise
+- SonarQube 9000: /api/server/version, then without a login /api/projects/search and /api/sources/raw?key=PROJECT:PATH. Private source = finding.
+- Tomcat AJP 8009: nmap --script ajp-headers,ajp-methods,ajp-request. Ghostcat CVE-2020-1938 reads WEB-INF: 9.0.31, 8.5.51, 7.0.100.
+- AEM: selectors and suffixes get past the dispatcher: /PAGE.html/x.css, /x.form.css/bin/querybuilder.json (CVE-2024-26029, up to 6.5.20). AEM Forms on JEE up to
+  6.5.23: /adminui/debug reachable = code without a login (CVE-2025-54253). By version and path only.
+- Roundcube: rcversion in the page source; CVE-2025-49113, code by any mail user: 1.6.11, 1.5.10.
+- DNN: CVE-2017-9822 before 9.1.1; CVE-2025-32372 ssrf before 9.13.8; CVE-2025-52488 before 10.0.1.
+- WSUS 8530/8531: CVE-2025-59287, SYSTEM without a login, patched October 2025. By patch level. Flowise: CVE-2025-59528 (3.0.5), CVE-2025-8943 (before 3.0.1).
+- SharePoint: /_vti_bin/Authentication.asmx (SOAP, actions Mode and Login) is a second login beside the nice page, without its captcha or second factor.

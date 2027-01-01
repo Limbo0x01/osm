@@ -52,3 +52,8 @@ Mattermost CSPT2CSRF (POST sink, CVE-2023-45316):
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Client%20Side%20Path%20Traversal
 - https://blog.doyensec.com/2024/07/02/cspt2csrf.html
+
+## Also: to the cache, past filters
+- If the API wants its token in a header, a plain link can't be cached with it. The app's own request can: ?id=../../v1/token.css makes it ask a path the CDN keeps; then read that without a login
+  (X-Cache: Hit). Second account of yours.
+- %2f%2e%09%2e%5c : browsers drop the tab and read \ as /, filters see no two dots together.

@@ -52,3 +52,20 @@ How sure is it
 Result
 Five plain sentences for the management. Timeline. Hosts and accounts in and out of scope, each with the reason. Way in. Evidence list with
 hashes. GAPS: what could not be checked and which log would answer it. Next steps in order, each with who decides.
+
+## Also: domain lost, ransomware, cloud machines, containers, packages, AI helpers
+- Domain lost: new passwords don't throw them out. The krbtgt password twice, with replication done and at least 10 hours between. Then certificates (revoke), added
+  msDS-KeyCredentialLink, altSecurityIdentities, AdminSDHolder rights, SIDHistory, new trusts, group policies, the right that allowed DCSync. Stolen AD FS signing key: new
+  certificate twice. Domain controllers first, then the rest.
+- Ransomware: before any wipe keep the note, some encrypted files, with the originals if there are any, the program, memory, hiberfil.sys and pagefile.sys. nomoreransom.org may have
+  a free key. No files of the victim to outside sites without the owner's yes. Restore from before the first intrusion, not only from before the encryption.
+  Look for rclone, WinSCP or MEGA before it: then data was taken.
+- Memory: avml mem.lime on Linux, winpmem on Windows, virsh dump DOM F --memory-only, .vmem after suspend.
+- Cloud machine: snapshot the disks (aws ec2 create-snapshot, az snapshot create, gcloud compute disks snapshot), save its description, then another security group. Don't end it.
+- Container, before stop or rm: docker logs --timestamps, docker diff C, docker inspect C, docker export C > fs.tar, docker commit and save; hashes.
+- Bad package or CI action: the build log shows what was installed, the lock file only what was meant. Every secret on a machine that ran its install script is lost. Look for new
+  workflows, hooks, MCP servers in ~/.claude, ~/.cursor, ~/.codex. Take the host off and remove what stays before you revoke the tokens: one vendor saw a worm that
+  deletes files when its token dies.
+- A coding agent as the parent process is no reason to close an alert. Judge the child; its transcript (~/.claude/projects) shows whether a person or a planted file asked for it.
+- A host that is up but whose EDR is silent is a finding: hosts file, local IPsec rules, exclusions, a false antivirus that switches Defender off.
+- PHP backdoors: grep for request data used as a function ($_POST['x'](...), call_user_func), PHP in upload folders, wp core verify-checksums, diff against a clean copy.

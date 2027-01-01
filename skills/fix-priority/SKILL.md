@@ -51,3 +51,6 @@ Result
 - A table: nr, what to do, where, why now (the four answers), by when, who. Then "to confirm". Then "later, and what would change that".
 - No home-made formula with weights. Each place in the order has one sentence that the owner can argue with.
 - How sure: say which answers you checked and which you assumed.
+
+## Also: was the scan logged in?
+- Nessus: 19506 (says if it had a login), 21745 (login failed), 110385 (too few rights), 117887 (local checks ran). A host scanned without a login is "not checked", not clean.

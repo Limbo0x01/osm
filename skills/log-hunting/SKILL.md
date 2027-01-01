@@ -56,3 +56,7 @@ seen there, say so. An empty log may just be rotated. Shell history is a lead, i
 list them, never "clean".
 
 Result: timeline in UTC with file and line, how they came in, what worked, what was tried only, what is missing.
+
+## Also: more places where something stays
+udev rules with RUN+= (/etc, /run, /usr/lib/udev/rules.d), systemd generators and NAME.service.d/*.conf, /etc/xdg/autostart and ~/.config/autostart, APT hooks (Pre-Invoke and
+Post-Invoke in /etc/apt/apt.conf.d), at jobs (atq), bpftool prog list, PAM modules no package owns (dpkg -S FILE). IIS: appcmd list modules, a module DLL without a signature.

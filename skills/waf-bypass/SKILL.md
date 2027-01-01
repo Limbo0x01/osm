@@ -59,3 +59,7 @@ filename="..."                   a payload in a multipart file's name, if the ap
 Content-Encoding: gzip           a packed body, if the app unpacks it
 ```
 Which filter: [wafw00f](https://github.com/EnableSecurity/wafw00f).
+
+## Also: charset, Java's lost byte
+- Content-Type: application/x-www-form-urlencoded; charset=ibm037 with a body really written that way: ASP.NET and some Java read it, the filter sees noise.
+- Java code that casts char to byte keeps the low 8 bits: U+962E becomes ".", U+4E2F "/", U+966A "j". Seen in Tomcat's filename*=UTF-8''... . Compare one letter with its plain form first.

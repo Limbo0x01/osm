@@ -41,3 +41,9 @@ Common panels/ports: `/admin`, `/administrator`, `/wp-admin`, `/manager/html` (T
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Insecure%20Management%20Interface
 - https://www.veracode.com/blog/research/exploiting-spring-boot-actuators
+
+## Also: debug pages and proxies
+- Go: /debug/pprof/cmdline (arguments, often passwords), /debug/pprof/goroutine?debug=2, /debug/vars. Django: /__debug__/.
+- Traefik 8080 /api/rawdata; Envoy 9901 /config_dump, /clusters; HAProxy /haproxy?stats, 8404 /stats;csv; Kong 8001 /routes, /services. Read only: /quitquitquit switches Envoy off.
+- JBoss: /jmx-console/, /web-console/ServerInfo.jsp, /invoker/JMXInvokerServlet, /status?full=true. An open invoker is code.
+- Grafana, Prometheus, Zabbix, Splunk, Kibana: monitoring-platforms. Keycloak: keycloak.

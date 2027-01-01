@@ -32,3 +32,7 @@ Severity, honestly
   nobody can know is not.
 
 Result: one line with "send", "chain first", or "drop", and the number of the question that decided it.
+
+## Also: two false proofs
+- Shown only with a changed return value, patched memory, under a debugger or as root: say "simulated", and repeat it on the unchanged target with an attacker's rights.
+- "400 field required" without a login doesn't prove that the login is missing: send the smallest valid body. 401 then means there is no hole.

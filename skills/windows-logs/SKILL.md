@@ -53,3 +53,21 @@ How sure is it
 - An account did it, not its owner. A rule's title is no verdict. "No logon found" only for the logs and hours you have.
 
 Result: UTC time | host | log and event ID | record number | account | what it shows | seen or likely. Then the gaps.
+
+## Also: autostart places, recovery being destroyed, domain signs, USB
+Autostart (live, or from copied hives): Run and RunOnce; Winlogon Shell and Userinit; Image File Execution Options\EXE Debugger (sethc, utilman: a shell at the login
+screen) and SilentProcessExit\EXE MonitorProcess; HKCU\Software\Classes\CLSID\*\InprocServer32 over HKLM; Lsa Security Packages and Authentication Packages; Print Monitors and
+Print Processors Driver; AppCertDlls, AppInit_DLLs; Active Setup StubPath; Environment UserInitMprLogonScript and COR_PROFILER; Netsh helpers; Office test\Special\Perf;
+VbaProject.OTM; profile.ps1; BITS jobs. WMI: Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding.
+The user can run autorunsc.exe -a * -c , also on a mounted disk.
+More Sysmon: 2 file time changed, 6 driver loaded (an old signed one such as RTCore64.sys is used to kill EDR), 8 thread in another process, 19/20/21 WMI, 25 process replaced.
+- Before encryption (4688, Sysmon 1): vssadmin delete shadows, wmic shadowcopy delete, wbadmin delete catalog, bcdedit ... recoveryenabled no, and many stopped services.
+  Act at once.
+- DCSync: 4662 with 1131f6aa-, 1131f6ad- or 89e95b76- from an account that is no DC (MSOL_ of Entra Connect is normal). Don't leave out every name with $.
+- Copy of ntds.dit: Application log ESENT 325, 326, 327 with that path. Roasting: 4769 type 0x17; 4768 with PreAuthType 0. Golden ticket lead: 4769 without an earlier 4768.
+- Relay: 4624 type 3 NTLM whose address is not that of WorkstationName; a DC's NAME$ from a strange address. Here NAME$ is no false alarm.
+- On the domain: ACL of CN=AdminSDHolder,CN=System (copied to all admin groups every hour), DsrmAdminLogonBehavior=2, 5136 on msDS-KeyCredentialLink or altSecurityIdentities,
+  primaryGroupID of an admin group, 4706 new trust, WDigest UseLogonCredential=1, C:\Windows\System32\mimilsa.log or kiwissp.log.
+- A gap without 1102: the threads of the event log service can be paused while it "runs".
+- USB: Enum\USBSTOR, C:\Windows\INF\setupapi.dev.log, MountPoints2 in the user's hive, 6416.
+What ran when logs are gone: windows-artifacts.

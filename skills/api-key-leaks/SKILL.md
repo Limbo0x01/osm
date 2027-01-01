@@ -8,20 +8,20 @@ metadata:
 # API Key and Token Leaks
 
 ## Shortcut
-Run trufflehog against the repo/org/image first (it verifies live). Then grep JS bundles, `.env`, `config.*`, and `.git` history for key patterns. Identify which service a found secret belongs to via a regex DB, then one call that names the owner and the rights, and stop. The registry, GitHub and the key's own service are outside the scope: the user runs these.
+Run trufflehog against the repo/org/image first (it tries each key at its service, so add --no-verification until the user agrees: a key may be bait). Then grep JS bundles, `.env`, `config.*`, and `.git` history for key patterns. Identify which service a found secret belongs to via a regex DB, then one call that names the owner and the rights, and stop. The registry, GitHub and the key's own service are outside the scope: the user runs these.
 
 ## Detection
 - Match against known patterns, e.g. `AKIA[0-9A-Z]{16}` (AWS), `AIza[0-9A-Za-z_-]{35}` (Google), `xox[baprs]-` (Slack), `ghp_`/`gho_`/`github_pat_` (GitHub), `glpat-` (GitLab), `sk_live_` (Stripe), `sk-ant-` (Anthropic). `ASIA...` is a short-lived AWS key: it needs its session token.
 - False positives: example/placeholder keys (`AKIAIOSFODNN7EXAMPLE`), revoked keys, test keys. Always validate before reporting.
 
 ## Payloads
-Scan with trufflehog (verifies secrets):
+Scan with trufflehog:
 ```
-trufflehog github --org=TARGET
-trufflehog github --repo https://github.com/x/y --issue-comments --pr-comments
-trufflehog docker --image TARGET/image
-trufflehog filesystem ./src
-trufflehog git file://. --since-commit HEAD~500
+trufflehog github --org=TARGET --no-verification
+trufflehog github --repo https://github.com/x/y --issue-comments --pr-comments --no-verification
+trufflehog docker --image TARGET/image --no-verification
+trufflehog filesystem ./src --no-verification
+trufflehog git file://. --since-commit HEAD~500 --no-verification
 ```
 Validate a found key (examples):
 ```
@@ -53,3 +53,13 @@ AIza keys in a page were made to be public, until the project switched Gemini on
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/API%20Key%20Leaks
 - https://github.com/streaak/keyhacks
+
+## Also: deleted commits, AI tools' files, bait, more clouds
+- The trufflehog commands above try each key at its service. Add --no-verification until the user has agreed: a key may be bait that raises an alarm at first use, or in use by something
+  that matters. A lone key that lies there to be found: report it, don't use it.
+- Force-push and "delete" don't delete on GitHub: /ORG/REPO/commit/SHA still answers, also for commits of a deleted fork. Hashes stand in old pull requests, CI logs and GH Archive
+  (PushEvent, payload.before). So the fix is a new key, not a new history.
+- AI tools: .mcp.json, .cursor/mcp.json, .claude/settings.local.json (approved commands with passwords in them), ~/.codex/auth.json, transcripts in ~/.claude/projects. Count hits
+  (grep -l), don't print values. gitleaks git --redact reads the whole history.
+- LTAI... Alibaba (aliyun sts GetCallerIdentity), AKID... Tencent. Terraform Cloud: ~/.terraform.d/credentials.tfrc.json opens /api/v2/workspaces/ID/current-state-version, the whole state.
+- **** in an answer: try format=raw, masked=false, show_password=true on your own record.

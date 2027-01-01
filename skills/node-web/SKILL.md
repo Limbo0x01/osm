@@ -52,3 +52,7 @@ Proof
 
 Do not report
 - X-Powered-By, a public Swagger, a 500 for a wrong type, pollution that only shows in your own answer.
+
+## Also: objects in MySQL
+- mysql and mysql2 turn objects into SQL: {"password":{"password":1}} or password[password]=1 becomes `password` = `password` = 1: login without a password, for your own second account. Fix: stringifyObjects, or only
+  take strings.

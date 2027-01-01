@@ -124,3 +124,8 @@ The file may be at its address for a moment before it is checked and deleted. As
 - [fuxploider](https://github.com/almandin/fuxploider), Burp's Upload Scanner (https://portswigger.net/bappstore), exiftool.
 - Files valid in two formats: http://goo.gl/pquXC2 and https://github.com/abzcoding/Notes/blob/master/pentest/corkami.com
 - https://portswigger.net/web-security/file-upload
+
+## Also: PDF viewer, Ghostscript
+- A site with its own PDF.js before 4.2.67 (see pdf.worker) runs script from a crafted font in a PDF, on its origin: CVE-2024-4367.
+- Does Ghostscript open it? A PostScript text named .jpg: %!PS /Helvetica findfont 40 scalefont setfont 50 400 moveto product show ( ) show revision 20 string cvs show showpage      The preview
+  then shows the program and its version.

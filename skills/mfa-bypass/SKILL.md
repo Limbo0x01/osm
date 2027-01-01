@@ -40,3 +40,10 @@ Do not report
 - A 200 on the page's shell without the account's data.
 - No lockout, with a code that dies long before it could be guessed: low at most, and say the numbers.
 - It needs the victim's password: say so, and don't call it a full takeover.
+
+## Also: push, second logins, what the token says
+- Push: is a number to compare shown? Is there a limit? Can the request switch it off? Does "approve" take the id of another session? Only your own phone.
+- Logins beside the nice one, your own account: Jira /rest/auth/1/session, Exchange /EWS/Exchange.asmx and ActiveSync, Drupal /user/login?_format=json, SharePoint /_vti_bin/Authentication.asmx. A session without
+  the second factor?
+- Single sign-on: read amr and acr in the token after a password only, and lower acr_values in the request. Does the app let you in?
+- Passkeys: passkeys.

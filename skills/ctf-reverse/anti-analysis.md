@@ -445,10 +445,10 @@ while ((entry = readdir(dir))) {
 **Frida bypass of Frida detection:**
 ```javascript
 // Hook the detection functions themselves
-Interceptor.attach(Module.findExportByName(null, "strstr"), {
+Interceptor.attach(Module.findGlobalExportByName("strstr"), {
     onEnter(args) {
-        this.haystack = Memory.readUtf8String(args[0]);
-        this.needle = Memory.readUtf8String(args[1]);
+        this.haystack = args[0].readUtf8String();
+        this.needle = args[1].readUtf8String();
     },
     onLeave(retval) {
         if (this.needle && (this.needle.includes("frida") || this.needle.includes("gadget"))) {

@@ -54,3 +54,6 @@ Filter bypass:
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Directory%20Traversal
 - https://portswigger.net/web-security/file-path-traversal
+
+## Also: ASP.NET
+- /(S(x))/admin/ and /app/(S(x))/pro/(S(x))tected/x.aspx: the server drops the (S(...)) parts, a filter in front doesn't (CVE-2023-36899, CVE-2023-36560).

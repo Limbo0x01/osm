@@ -39,3 +39,7 @@ Do not report
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Dependency%20Confusion
 - https://medium.com/@alex.birsan/dependency-confusion-4a5d60fec610
 - [confused](https://github.com/visma-prodsec/confused), [DepFuzzer](https://github.com/synacktiv/DepFuzzer)
+
+## Also: npx
+- npx NAME without a local install takes the public package NAME. Look for npx and npm exec in CI files and docs: is NAME free, or the command of a scoped package (@acme/x → x)? Don't register it
+  without leave. Known bad or vulnerable packages: dependency-audit.

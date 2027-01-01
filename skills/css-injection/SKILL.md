@@ -60,3 +60,6 @@ Blind exfil via import chaining (no reload):
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/CSS%20Injection
 - https://portswigger.net/research/blind-css-exfiltration
+
+## Also: LESS on the server
+- Text put into LESS before it is compiled reads files: 1; @import (inline) 'file:///etc/hostname'; // and calls addresses. SugarCRM CVE-2024-58258: 13.0.4, 14.0.1.

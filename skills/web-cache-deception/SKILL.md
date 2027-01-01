@@ -48,3 +48,8 @@ X-Original-URL: /evil        X-Rewrite-URL: /evil     (Symfony)
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Web%20Cache%20Deception
 - https://portswigger.net/web-security/web-cache-deception
+
+## Also: parts the key forgets
+- utm_* or the whole query not in the key: a reflected xss becomes stored. Cloaking: ?a=1&utm_content=x;a=MARK. A GET with a body (a=MARK) whose body the site reads. A port in Host. X-HTTP-Method-Override: HEAD stores an
+  empty page. Always under a name of your own (?cb=RANDOM).
+- Deception needs a cookie that is sent from other sites: SameSite=Strict stops it. With a token in a header: client-side-path-traversal.

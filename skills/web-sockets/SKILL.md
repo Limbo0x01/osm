@@ -62,3 +62,7 @@ python ws-harness.py -u "ws://t/endpoint" -m msg.txt   # an HTTP front for sqlma
 ## References
 - https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Web%20Sockets
 - https://portswigger.net/web-security/websockets
+
+## Also: socket.io
+- A namespace is chosen by a message, not by the address: 40/admin, then 44/admin, = refused, 40/admin,{sid} = joined. Events: 42/admin,["join",{"room":"..."}]. ?nsp=/admin does nothing. Proof: a 42 message with the data
+  of your second account.

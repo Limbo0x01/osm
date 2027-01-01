@@ -52,3 +52,9 @@ Do not report
 
 Fix
 - Listen on localhost or a private network, login on, TLS, one account per app with few rights. Then change the secrets that lay there.
+
+## Also: Hadoop, MinIO, RabbitMQ
+- Hadoop: curl "http://H:9870/webhdfs/v1/?op=LISTSTATUS&user.name=hdfs" (old: 50070) lists as any user you name. YARN 8088: GET /ws/v1/cluster/info answers =
+  anybody can start a job, which is code. Create none.
+- MinIO 9000: aws --endpoint-url http://H:9000 s3 ls --no-sign-request. CVE-2023-28432 (cluster set-ups before 2023-03-20) gave out the root password: by version.
+- RabbitMQ 15672: guest:guest from outside? /api/overview, /api/queues. Don't read messages: getting one can lose it.

@@ -52,3 +52,6 @@ id=MINE&%2569d=OTHER
 ```
 Share buttons and links that the page builds from its own address (client side): https://target/article?x=1%26u%3Dhttps://example.com
 and look whether u= stands by itself in the link that the page makes.
+
+## Also: JSON in Go
+- Go's encoding/json ignores case and takes the last: {"action":"user","ACTION":"admin"}: another language in front sees only the first. A tag `json:"-,omitempty"` makes the field settable as "-".
