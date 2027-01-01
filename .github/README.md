@@ -174,6 +174,23 @@ The model doesn't decide what counts as a bug. osm checks the evidence itself:
 It looks for other bugs too, with **106 playbooks** (JWT, OAuth, request smuggling, race conditions, pwn, crypto, …), and reports them as leads for you
 to confirm. It also searches CVEs and public exploits offline and works with **78 tools**: [what osm knows](../docs/tools.md#what-osm-knows).
 
+<p align="center">
+  <a href="../skills/README.md#injection"><img src="https://img.shields.io/badge/Injection-14-f85149?style=for-the-badge" alt="Injection (14)"></a>
+  <a href="../skills/README.md#browser"><img src="https://img.shields.io/badge/Browser-12-db6d28?style=for-the-badge" alt="Browser (12)"></a>
+  <a href="../skills/README.md#login-and-access"><img src="https://img.shields.io/badge/Login%20and%20access-11-d29922?style=for-the-badge" alt="Login and access (11)"></a>
+  <a href="../skills/README.md#server-side"><img src="https://img.shields.io/badge/Server%20side-16-a371f7?style=for-the-badge" alt="Server side (16)"></a>
+  <a href="../skills/README.md#http-and-proxies"><img src="https://img.shields.io/badge/HTTP%20and%20proxies-9-1f6feb?style=for-the-badge" alt="HTTP and proxies (9)"></a>
+  <a href="../skills/README.md#apis-and-frameworks"><img src="https://img.shields.io/badge/APIs%20and%20frameworks-4-388bfd?style=for-the-badge" alt="APIs and frameworks (4)"></a>
+  <a href="../skills/README.md#cloud-and-containers"><img src="https://img.shields.io/badge/Cloud%20and%20containers-3-39c5cf?style=for-the-badge" alt="Cloud and containers (3)"></a>
+  <a href="../skills/README.md#mobile"><img src="https://img.shields.io/badge/Mobile-1-3ddc84?style=for-the-badge" alt="Mobile (1)"></a>
+  <a href="../skills/README.md#secrets-and-supply-chain"><img src="https://img.shields.io/badge/Secrets%20and%20supply%20chain-4-bf8700?style=for-the-badge" alt="Secrets and supply chain (4)"></a>
+  <a href="../skills/README.md#ai-apps"><img src="https://img.shields.io/badge/AI%20apps-2-db61a2?style=for-the-badge" alt="AI apps (2)"></a>
+  <a href="../skills/README.md#recon"><img src="https://img.shields.io/badge/Recon-8-2da44e?style=for-the-badge" alt="Recon (8)"></a>
+  <a href="../skills/README.md#exploits-and-red-team"><img src="https://img.shields.io/badge/Exploits%20and%20red%20team-8-cf222e?style=for-the-badge" alt="Exploits and red team (8)"></a>
+  <a href="../skills/README.md#method"><img src="https://img.shields.io/badge/Method-3-6e7781?style=for-the-badge" alt="Method (3)"></a>
+  <a href="../skills/README.md#ctf"><img src="https://img.shields.io/badge/CTF-11-8250df?style=for-the-badge" alt="CTF (11)"></a>
+</p>
+
 ## Results
 
 <p align="center">
