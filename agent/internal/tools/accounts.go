@@ -289,6 +289,7 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 	if method == "GET" && code == 0 {
 		r.Out += t.seeMenus(rawURL, []string{name}, []string{out}) + t.scripts(ctx, rawURL, out)
 	}
+	r.Out += jwtNote(append([]jwtSource{{"address", rawURL}, {"request body", body}, {"answer", out}}, jwtHeaders(a.Headers)...)...)
 	r.Took = time.Since(start)
 	return r
 }

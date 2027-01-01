@@ -398,6 +398,16 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 	if headOnly {
 		cut += "\n(only headers were asked for: a 200 with JSON may be an open list. Report it, and read no more than one record, with limit=1 or the like if the API has that)"
 	}
+	{
+		var src []jwtSource
+		for i, u := range urls {
+			src = append(src, jwtSource{"address", u})
+			for _, o := range outs[i] {
+				src = append(src, jwtSource{"answer", o})
+			}
+		}
+		menus += jwtNote(src...)
+	}
 	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String() + menus
 	if len(urls) == 1 {
 		for _, out := range outs[0] {
