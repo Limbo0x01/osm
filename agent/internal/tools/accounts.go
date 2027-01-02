@@ -536,6 +536,7 @@ func (t *Tools) proveAccess(ctx context.Context, ownerName, attackerName, rawURL
 		}
 		t.report(ctx, who, "GET", rawURL, "", v.Claim, v.Claim+log.String())
 	}
+	t.recordAccessCoverage(rawURL, v.OK)
 	return Result{Out: head + log.String(), Input: in, Ran: true, Took: time.Since(start), Verdict: &v}
 }
 

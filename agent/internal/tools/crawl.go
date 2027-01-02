@@ -177,6 +177,9 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 	if note := mfaNote(append(mfaLeads(seen), mfaExtra...)); note != "" {
 		b.WriteString(note + "\n")
 	}
+	if note := t.coverageNote(seen); note != "" {
+		b.WriteString(note + "\n")
+	}
 	if got.Stop != "" {
 		b.WriteString("\n(the crawl ended early: the target answered HTTP " + got.Stop + ")\n")
 	}
