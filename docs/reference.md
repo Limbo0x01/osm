@@ -80,7 +80,7 @@ rings the terminal's bell and sends a desktop notification (`notify-send`, or th
 | `~/.osm/knowledge/` | your own references for the agent to search: notes, writeups, an exported index; nothing to build |
 | `~/.osm/skills/<name>/SKILL.md` | playbooks: the bundled ones plus yours; the agent loads one when the bug fits (how to write one: `skills/README.md`) |
 | `~/.osm/recon/` | one map per `/recon` target, as JSON and as markdown to read, and a folder with its tables, lists and reports |
-| `~/.osm/lessons/` | lessons the agent wrote after proven wins; `/lessons` lists them, `/lessons forget <name>` deletes a wrong one |
+| `~/.osm/lessons/` | lessons the agent wrote after proven wins, or by itself from disclosed reports it read; `/lessons` lists them, `/lessons forget <name>` deletes a wrong one |
 | `~/.osm/clipboard.txt` | your last copy |
 
 ---

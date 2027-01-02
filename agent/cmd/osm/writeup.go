@@ -195,3 +195,52 @@ func (c *chat) skillsForget(name string) {
 	}
 	c.say(term.Green, "deleted "+name)
 }
+
+// autoDisclosedLesson saves a public report's shape as a permanent lesson by itself, whenever
+// the model reads one with get_report during a hunt: no command and no approval. The fetch
+// refuses a report whose text is not public; the lesson is redacted, deduped by its source,
+// and stamped with that source. It runs in the background so the hunt never waits for it.
+func (c *chat) autoDisclosedLesson(id string) {
+	id = strings.TrimSpace(id)
+	d := lessons.Disclosed{ID: id}
+	c.mu.Lock()
+	if c.learning == nil {
+		c.learning = map[string]bool{}
+	}
+	if c.learning[id] {
+		c.mu.Unlock()
+		return
+	}
+	c.learning[id] = true
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		delete(c.learning, id)
+		c.mu.Unlock()
+	}()
+	if _, ok := lessons.SavedSource(c.extra.Lessons, d.Source()); ok {
+		return
+	}
+	text, err := c.extra.DisclosedReport(context.Background(), id)
+	if err != nil {
+		return // the model already has the report; a failed lesson must not break the hunt
+	}
+	d.Text = text
+	cl, _, _, _, err := c.client()
+	if err != nil {
+		return
+	}
+	cl.Stream = nil
+	lesson, unchanged, err := lessons.GenerateDisclosed(context.Background(), cl, c.extra.Lessons, d, nil)
+	if err != nil || unchanged {
+		return
+	}
+	if _, ok := lessons.SavedSource(c.extra.Lessons, d.Source()); ok {
+		return
+	}
+	path, err := lessons.Write(c.extra.Lessons, lesson, d.Source())
+	if err != nil {
+		return
+	}
+	c.say(term.Dim, "[lesson] saved from disclosed report "+id+": "+tilde(path, c.o.Home))
+}

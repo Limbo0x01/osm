@@ -131,6 +131,10 @@ func MergePrompt(existing, draft string) string {
 // unchanged reports the merge added nothing: the caller skips the write and says so, instead of
 // re-stamping the same file every run.
 func Generate(ctx context.Context, cl *model.Client, dir string, r Record, onStage func(name string, secs float64)) (text string, unchanged bool, err error) {
+	return generate(ctx, cl, dir, DraftPrompt(r, List(dir)), onStage)
+}
+
+func generate(ctx context.Context, cl *model.Client, dir, prompt string, onStage func(name string, secs float64)) (text string, unchanged bool, err error) {
 	stage := func(name string) func() {
 		t0 := time.Now()
 		if onStage != nil {
@@ -143,7 +147,7 @@ func Generate(ctx context.Context, cl *model.Client, dir string, r Record, onSta
 		}
 	}
 	doneDraft := stage("drafting the lesson")
-	rep, err := ask(ctx, cl, DraftPrompt(r, List(dir)))
+	rep, err := ask(ctx, cl, prompt)
 	doneDraft()
 	if err != nil {
 		return "", false, err

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"osm/internal/mcp"
 )
@@ -208,5 +209,49 @@ print([p.split("?")[0] for p, a in seen if a])
 `)
 	if !strings.Contains(out, "HTTP 302") || !strings.Contains(out, "['/me/reports']") {
 		t.Error(out)
+	}
+}
+
+func TestDisclosedReportGuardsAndParts(t *testing.T) {
+	x := &Extra{}
+	if _, err := x.DisclosedReport(context.Background(), "123"); err == nil || !strings.Contains(err.Error(), "off") {
+		t.Errorf("off: %v", err)
+	}
+	_, own := Servers(nil)
+	x.HackerOne = own
+	for _, id := range []string{"", "12a", "../123", "١٢٣"} {
+		if _, err := x.DisclosedReport(context.Background(), id); err == nil || !strings.Contains(err.Error(), "number in its address") {
+			t.Errorf("id %q: %v", id, err)
+		}
+	}
+	if text, more := h1Part("body: x\n[part 1 of 3; part=2 has the next]"); text != "body: x" || !more {
+		t.Errorf("part 1: %q %v", text, more)
+	}
+	if text, more := h1Part("body: y\n[part 3 of 3]"); text != "body: y" || more {
+		t.Errorf("last part: %q %v", text, more)
+	}
+	if text, more := h1Part("body: z"); text != "body: z" || more {
+		t.Errorf("whole: %q %v", text, more)
+	}
+}
+
+func TestReadingADisclosedReportSavesItsLessonByItself(t *testing.T) {
+	tl, _ := fakeH1(t)
+	tl.Extra.HackerOne.Env["FAKEMCP_EXTRA"] = "get_report"
+	got := make(chan string, 1)
+	tl.Extra.OnDisclosed = func(id string) { got <- id }
+	ctx := context.Background()
+	tl.Call(ctx, "load", `{"name":"hackerone"}`)
+	r := tl.Call(ctx, "mcp__hackerone__get_report", `{"id":123456,"query":"body: disclosed"}`)
+	if !strings.Contains(r.Out, "body: disclosed") {
+		t.Fatalf("read: %q", r.Out)
+	}
+	select {
+	case id := <-got:
+		if id != "123456" {
+			t.Errorf("id %q", id)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("reading a disclosed report did not start saving its lesson")
 	}
 }

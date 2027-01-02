@@ -145,7 +145,7 @@ var examples = map[string]string{
 	"/clip":          "e.g. paste came up empty: /clip prints the last copy",
 	"/context":       "e.g. replies slow down: /context shows what fills the window",
 	"/skills":        "e.g. /skills lists playbooks; the agent loads one (idor, sqli) when the bug fits",
-	"/lessons":       "e.g. /lessons forget disallow-robot when one goes stale",
+	"/lessons":       "disclosed reports osm reads are saved as lessons by themselves; /lessons forget disallow-robot when one goes stale",
 	"/memory":        "e.g. /memory add staging needs the header X-Env: stage",
 	"/writeup":       "e.g. after confirming a bug: /writeup idor-report.md for the HackerOne report",
 	"/plan":          "e.g. /plan map the login flow of http://10.0.0.5 and say where to test",
@@ -240,6 +240,7 @@ type chat struct {
 	streamed bool            // the last reply was shown while generated, so its answer isn't printed again
 	verdicts map[string]bool // flag -> verdict shown this conversation (a flag repeated later isn't re-announced)
 	asked    map[string]bool // finding -> lesson offer already made (one prompt per find)
+	learning map[string]bool // disclosed report -> its lesson is being saved (under mu)
 	queued   bool            // Enter was pressed during a job: the input line is sent when the job ends
 	cl       *model.Client   // the last job's model with its fallbacks behind it: the status line names the one that answers
 
@@ -298,7 +299,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 		return 2
 	}
 	c := &chat{o: o, cfg: cfg, scr: term.NewScreen(out, o.Color), keys: make(chan term.Key, 64),
-		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10, goalMax: goalRounds, asked: map[string]bool{},
+		line: term.Line{Prompt: "> "}, cmds: term.List{Items: commands}, effort: "high", steps: 10, goalMax: goalRounds, asked: map[string]bool{}, learning: map[string]bool{},
 		mode: "yolo", asks: make(chan chan bool), extra: &tools.Extra{Kit: func(book string) string { return kit(o.Home, book) }, Skills: filepath.Join(o.Home, ".osm", "skills"), Lessons: filepath.Join(o.Home, ".osm", "lessons"), Knowledge: filepath.Join(o.Home, ".osm", "knowledge"),
 			CVEDeck: tools.CVEDeck(o.Home), ExploitDB: filepath.Join(o.Home, ".osm", exploitDB),
 			ReconDir: reconDir(o.Home), ReconBase: os.Getenv("OSM_RECON_BASE"), Caido: openCaido(cfg, o.CfgPath)}}
@@ -307,6 +308,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	c.extra.OnDone, c.extra.OnAbout = saveDone(o.CfgPath), saveAbout(o.CfgPath)
 	defer c.extra.Close() // the MCP servers osm started
 	c.extra.OnCall = c.tellGraph
+	c.extra.OnDisclosed = c.autoDisclosedLesson
 	defer c.closePanel()
 	c.o.Width = contentWidth(o.Width) // on a wide terminal, the side panel takes the right of it
 	c.scr.Width, c.scr.Full = c.o.Width, o.Width
