@@ -422,14 +422,17 @@ func (t *Tools) sweep(ctx context.Context, name, method, rawURL, body string) Re
 		}
 	}
 	res.Out = strings.Join(lines, "\n") + cut + "\n\n" + strings.Join(samples, "\n\n") + proofs.String() + menus + corsNote(corsLeadsSeen) + graphqlNote(gql)
-	if len(t.accountNames()) > 0 {
+	{
 		var bodies []string
 		for _, o := range outs {
 			for _, s := range o {
 				bodies = append(bodies, bodyOf(s))
 			}
 		}
-		res.Out += accessLeads(urls, bodies...)
+		if len(t.accountNames()) > 0 {
+			res.Out += accessLeads(urls, bodies...)
+		}
+		res.Out += massAssignNote(nil, bodies...)
 	}
 	if len(urls) == 1 {
 		for _, out := range outs[0] {

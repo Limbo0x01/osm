@@ -356,6 +356,13 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 			r.Out += accessLeadsExtra(nil, leads)
 		}
 	}
+	{
+		var leads []string
+		if lead := massAssignLead(method, rawURL, body); lead != "" {
+			leads = append(leads, lead)
+		}
+		r.Out += massAssignNote(leads, bodyOf(out))
+	}
 	if note := ssrfNote([]string{rawURL}, ssrfBodyLeads(method, rawURL, body)); note != "" {
 		r.Out += note
 	}

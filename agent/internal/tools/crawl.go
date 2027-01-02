@@ -173,6 +173,9 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 				}
 			}
 			extra = append(extra, formLeads(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields)...)
+			if lead := massAssignFormLead(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields); lead != "" {
+				extra = append(extra, lead)
+			}
 		}
 		b.WriteString(accessLeadsExtra(seen, extra))
 	}
