@@ -23,7 +23,19 @@ func TestFocus(t *testing.T) {
 		}
 		return " " + strings.Join(l, " ") + " "
 	}
-	for focus, c := range map[string][2]string{Bounty: {"hunt-plan", "ctf-web"}, CTF: {"ctf-web", "hunt-plan"}} {
+	for _, m := range Missions {
+		focus, c := m.ID, [2]string{"incident-response", "ctf-web"}
+		switch focus {
+		case Bounty:
+			c[0] = "hunt-plan"
+		case CTF:
+			c = [2]string{"ctf-web", "hunt-plan"}
+		}
+		for _, b := range strings.Fields(m.Keep) {
+			if !strings.Contains(names(focus), " "+b+" ") {
+				t.Errorf("%s: keeps %s, which it doesn't offer", focus, b)
+			}
+		}
 		l := names(focus)
 		if !strings.Contains(l, " "+c[0]+" ") || strings.Contains(l, " "+c[1]+" ") || !strings.Contains(l, " sql-injection ") {
 			t.Errorf("%s: %s", focus, l)
@@ -45,9 +57,22 @@ func TestFocus(t *testing.T) {
 			}
 		}
 		tl.PreloadFocus()
-		if tl.Loaded("prove_xss") != (focus == Bounty) || tl.Loaded("job_start") != (focus == CTF) {
-			t.Errorf("%s has ready: %v", focus, tl.loaded)
+		for _, g := range groups {
+			if want := slices.Contains(strings.Fields(m.Ready), g.name); tl.Loaded(g.tools[0]) != want {
+				t.Errorf("%s has ready: %v", focus, tl.loaded)
+			}
 		}
+		for _, g := range strings.Fields(m.Ready) {
+			if !slices.ContainsFunc(groups, func(x group) bool { return x.name == g }) {
+				t.Errorf("%s: no tools called %s", focus, g)
+			}
+		}
+		if m.Name == "" || m.Short == "" || m.About == "" || m.Covers == "" || m.How == "" || MissionOf(focus) == nil {
+			t.Errorf("%s lacks words", focus)
+		}
+	}
+	if len(Missions) != 10 {
+		t.Errorf("%d missions", len(Missions))
 	}
 	if n := strings.Count(names(""), " ") - 1; n != len(all) {
 		t.Errorf("without a workspace %d of %d", n, len(all))

@@ -48,6 +48,7 @@ type chatOpts struct {
 	Color                              bool
 	Resize                             <-chan struct{}         // the window changed size (SIGWINCH)
 	Choose                             bool                    // ask first which workspace to work in
+	Cards                              bool                    // and show the missions as cards in the browser
 	Edit                               func(path string) error // hands the terminal to the user's editor on a file; nil = none
 }
 
@@ -69,6 +70,7 @@ var commands = []term.Item{
 	{Label: "/think", Detail: "[off|low|medium|high|xhigh]  reasoning effort (bare /think cycles)"},
 	{Label: "/steps", Detail: "[N]  tool steps per message"},
 	{Label: "/scope", Detail: "[TARGETS | file PATH | import PROGRAM]  what the agent may touch (replaces the list; !HOST leaves one out)"},
+	{Label: "/mission", Detail: "[bounty|ctf|pentest|redteam|blueteam|dfir|malware|cloud|osint|ad|default off]  what the workspace is for"},
 	{Label: "/workspace", Detail: "[NAME | new NAME | setup | show | delete NAME]  each target's scope, rules, chats"},
 	{Label: "/accounts", Detail: "[add NAME | from ID NAME | private NAME VALUE | renew NAME COMMAND | forget NAME]  your test accounts on the target, to prove access bugs; from: a login in your Caido history"},
 	{Label: "/mode", Detail: "[yolo|auto|ask|plan]  run every command, ask for those that may change something, ask for all, or only look"},
@@ -134,6 +136,7 @@ var examples = map[string]string{
 	"/think":         "e.g. a quick question that needs no reasoning: /think off",
 	"/steps":         "e.g. a long recon that stops too early: /steps 30",
 	"/scope":         "e.g. /scope *.acme.com acme.com !blog.acme.com, or /scope import h1:acme",
+	"/mission":       "e.g. the logs of a break-in came: /mission dfir (every start: dfir default)",
 	"/workspace":     "e.g. a second program: /workspace new shop, then /scope; back: /workspace acme",
 	"/accounts":      "e.g. /accounts add alice, then bob: the agent tests what alice sees of bob's",
 	"/rules":         "e.g. /rules header X-Bug-Bounty: yourname, then /rules rate 5",
@@ -217,6 +220,7 @@ type chat struct {
 	graphOf  string                      // whose graph that is
 	panel    *panel                      // the panel in the browser, nil when it is closed
 	menu     string                      // what takes the keys instead of the prompt, for the panel: aMenu, or a yes-or-no question
+	choosing bool                        // it asks for the mission: the panel shows the cards
 	viewed   *recon.Map                  // the investigation that /graph opened, not the user or the agent
 	atWork   graph.Live                  // tells the graph what the agent does
 	shared   atomic.Pointer[scope.Scope] // the scope, for the graph
@@ -340,7 +344,7 @@ func runChat(in io.Reader, out io.Writer, o chatOpts) int {
 	}
 	defer c.endConversation()
 	c.line.History = loadHistory(c.histPath())
-	if o.Choose && !c.chooseWorkspace() {
+	if o.Choose && !c.firstWorkspace() {
 		c.scr.Bottom(nil, 0)
 		return 0
 	}
@@ -1064,6 +1068,8 @@ func (c *chat) command(text string) bool {
 			break
 		}
 		c.say(term.Dim, "scope: "+c.cfg.Scope+"\n"+scopeHow)
+	case "/mission":
+		c.mission(arg)
 	case "/workspace":
 		c.workspace(arg)
 	case "/accounts":
@@ -2077,6 +2083,9 @@ func (c *chat) resume() {
 	c.used = chars(msgs) / 4
 	c.mu.Unlock()
 	c.say(term.Green, "resumed: "+pick.Label)
+	if note := focusNote(c.cfg); len(msgs) > 0 && msgs[0].Role == "system" && !strings.Contains(msgs[0].Content, note) { // /mission changed since
+		c.tell("What this workspace is for, in place of what was said before:" + note)
+	}
 }
 
 // compact keeps what was said, the user's messages and the model's answers, and drops tool traffic and thinking:
@@ -2261,7 +2270,7 @@ func (c *chat) job(msg string) {
 			return
 		}
 	}
-	files := c.eng == nil && len(c.msgs) < 2 && c.extra.Focus == tools.CTF
+	files := c.eng == nil && len(c.msgs) < 2 && (c.extra.Focus == tools.CTF || ownFiles(c.extra.Focus))
 	if c.eng == nil {
 		if err := c.begin(msg); err != nil {
 			c.say(term.Red, err.Error())
@@ -2286,7 +2295,7 @@ func (c *chat) job(msg string) {
 	if how := e.Tools.Offer(context.Background(), msg); how != "" {
 		sent += "\n\n" + how
 	}
-	if files && e.Tools.Box.Dir == c.o.Cwd { // the challenge's files
+	if files && e.Tools.Box.Dir == c.o.Cwd { // the challenge's files, or the evidence
 		if how := filesKit(c.o.Home, c.o.Cwd, c.net); how != "" {
 			sent += "\n\n" + how
 		}

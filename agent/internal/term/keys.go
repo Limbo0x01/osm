@@ -52,9 +52,10 @@ const (
 	Newline  // Alt+Enter: a line break inside the input
 	Resize   // the window changed size: nothing to apply, only a redraw
 	Wish     // no key: something that the user chose elsewhere, in Text
-	Start    // a Wish that needs no Enter. This and the next three come from the panel in the browser
+	Start    // a Wish that needs no Enter. This and the next four come from the panel in the browser
 	Run      // a whole command line, in Text
 	Answer   // Rune answers question X
+	Mission  // the mission Text was picked on the cards; X 1: osm starts with it from now on
 	Open     // open or close the tool view on line X of the history
 	Click    // left button press (SGR 1006): X, Y are 1-based terminal columns/rows
 	WheelUp  // mouse wheel up: scroll the scrollback (3 lines a notch)

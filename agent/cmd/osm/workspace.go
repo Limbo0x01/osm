@@ -23,7 +23,7 @@ func (c *chat) workspace(arg string) {
 	case verb == "new":
 		c.newWorkspace(name, "")
 	case arg == "setup":
-		c.setup()
+		c.setup("")
 	case verb == "show" && name == "":
 		c.say(term.Bold, "workspace "+shownWorkspace(c.cfg))
 		c.say(term.Plain, "  for: "+cmp.Or(about(c.cfg), "anything"))

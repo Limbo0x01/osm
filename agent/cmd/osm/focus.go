@@ -45,18 +45,25 @@ const (
 	web3        = "Mostly smart contracts: playbook smart-contracts. Try exploits on a local fork, never on a live chain."
 )
 
-// forFocus: the MCP servers that go with each use, by their preset's name.
-var forFocus = map[string][]string{tools.Bounty: {"burp", "programs", "shodan"}, tools.CTF: {"rea", "burp", "virustotal"}}
-
-// elsewhere: the commands that lists leave out, because they are for the other use. Typed, they work.
-var elsewhere = map[string][]string{tools.Bounty: {"/ctf", "/ctf-tools"}, tools.CTF: {"/fast-hunt", "/recon", "/rules", "/accounts", "/report"}}
-
 func commandsFor(focus string) []term.Item {
-	return slices.DeleteFunc(slices.Clone(commands), func(it term.Item) bool { return slices.Contains(elsewhere[focus], it.Label) })
+	m := tools.MissionOf(focus)
+	if m == nil {
+		return commands
+	}
+	return slices.DeleteFunc(slices.Clone(commands), func(it term.Item) bool { return slices.Contains(strings.Fields(m.Less), it.Label) })
 }
 
 func focusName(focus string) string {
-	return map[string]string{tools.Bounty: "bug bounty", tools.CTF: "CTF"}[focus]
+	if m := tools.MissionOf(focus); m != nil {
+		return m.Short
+	}
+	return ""
+}
+
+// ownFiles: the workspace's work is on files that the user brings, not on a target.
+func ownFiles(focus string) bool {
+	m := tools.MissionOf(focus)
+	return m != nil && m.Local
 }
 
 // about: what the open workspace is for, and who manages its program.
@@ -70,51 +77,118 @@ func about(cfg *config.Config) string {
 
 // focusNote tells the agent what the workspace is for, and how such work is done.
 func focusNote(cfg *config.Config) string {
-	switch cfg.Focus() {
-	case tools.CTF:
-		return "\n\nThis workspace is for CTF challenges: the goal is the flag.\n" +
-			"- Look first: the files (file, strings, the source) or the service. Then load the playbook of the category (ctf-web, ctf-pwn, ctf-reverse, ctf-crypto, ctf-forensics, ctf-misc, ctf-osint, ctf-malware, ctf-ai-ml), or solve-challenge when it is unclear. A web challenge also has one for its kind of bug, such as sql-injection or ssti.\n" +
-			"- To type into a service or a program while it runs: job_start with talk true, then job_send.\n" +
-			"- Give the flag as an output showed it, and never guess one. Stuck: name what you ruled out, then try the next idea.\n" +
-			"- No bug reports, and no research on who owns the server."
-	case tools.Bounty:
-		note := "\n\nThis workspace is for bug bounty: the goal is bugs that the program accepts, proven by osm.\n" +
-			"- Keep to the scope and the program's rules. Asked for a hunt without more: playbook hunt-plan, then one part of the target and one kind of bug at a time, each with its playbook.\n" +
-			"- Prove with prove_injection, prove_xss or prove_callback; access bugs need two test accounts (/accounts). Then playbook finding-check, and the user gets /report.\n" +
-			"- Show impact with the least data. Don't look for flags."
-		if cfg.Platform != "" {
-			note += "\n- Who manages the program: " + cfg.Platform + "."
-			for _, p := range platforms {
-				if p.name == cfg.Platform && p.how != "" {
-					note += " " + p.how
-				}
+	m := tools.MissionOf(cfg.Focus())
+	if m == nil {
+		return ""
+	}
+	note := "\n\nThis workspace is for " + m.Short + map[string]string{tools.CTF: " challenges"}[m.ID] + ": " + m.How
+	if m.Lacks != "" {
+		note += "\n- osm doesn't have: " + m.Lacks + " Say so when a task needs that, and never act as if you had it."
+	}
+	if m.ID == tools.Bounty && cfg.Platform != "" {
+		note += "\n- Who manages the program: " + cfg.Platform + "."
+		for _, p := range platforms {
+			if p.name == cfg.Platform && p.how != "" {
+				note += " " + p.how
 			}
 		}
-		return note
 	}
-	return ""
+	return note
 }
 
-// servers: the user's MCP servers and osm's own for HackerOne, without those a CTF has no use for.
+// servers: the user's MCP servers and osm's own for HackerOne, without those that a CTF, or work on the user's own files, has no use for.
 func servers(cfg *config.Config) (map[string]mcp.Server, *mcp.Server) {
 	theirs, h1 := tools.Servers(cfg.MCP)
-	if cfg.Focus() == tools.CTF {
+	if cfg.Focus() == tools.CTF || ownFiles(cfg.Focus()) {
 		delete(theirs, "programs")
 		h1 = nil
 	}
 	return theirs, h1
 }
 
-// chooseFocus asks what to work on. false: the user left.
+// chooseFocus asks for the mission: in the terminal, and as cards in the panel when that is open. false: the user left.
 func (c *chat) chooseFocus() (string, bool) {
-	now := c.cfg.Focus()
-	pick := c.pick(&term.List{Title: "What are you working on?", Items: []term.Item{
-		{Label: "Bug bounty", Value: tools.Bounty, Detail: "programs, scope, proven bugs, reports", Now: now == tools.Bounty},
-		{Label: "CTF", Value: tools.CTF, Detail: "challenges and flags", Now: now == tools.CTF}}})
-	if pick == nil {
-		return "", false
+	l := &term.List{Title: "What are you working on?"}
+	for _, m := range tools.Missions {
+		l.Items = append(l.Items, term.Item{Label: m.Name, Value: m.ID, Detail: m.About, Now: m.ID == c.cfg.Focus()})
 	}
-	return pick.Value, true
+	card := ""
+	l.On = func(k term.Key) (handled, enter bool) {
+		if k.Code != term.Mission {
+			return false, false
+		}
+		if card = k.Text; k.X == 1 {
+			c.save(func(f *config.Config) { f.Mission = card })
+		}
+		return true, true
+	}
+	c.choosing = true
+	pick := c.pick(l)
+	c.choosing = false
+	if card != "" {
+		return card, true
+	}
+	return value(pick), pick != nil
+}
+
+// firstWorkspace asks at the start of osm: for the mission, unless the user set one for every start, then for its workspace.
+func (c *chat) firstWorkspace() bool {
+	if m := tools.MissionOf(c.cfg.Mission); m != nil {
+		c.say(term.Dim, "mission "+m.Name+", as you set it. Esc: another one. /mission default off: osm asks again")
+		if c.chooseIn(m.ID) {
+			return true
+		}
+	} else if c.o.Cards && !c.cfg.NoCards {
+		c.showCards()
+	}
+	return c.chooseWorkspace()
+}
+
+// showCards opens the panel in the browser for the mission. The list in the terminal works too: whichever is answered first counts.
+func (c *chat) showCards() {
+	err := c.openPanel()
+	if err == nil {
+		c.panel.cards = true
+		if err = openBrowser(c.panel.url); err != nil {
+			c.closePanel()
+		}
+	}
+	if err != nil {
+		c.say(term.Dim, "no cards in the browser: "+err.Error())
+		return
+	}
+	c.say(term.Dim, "Pick here, or on the cards in your browser: "+c.panel.url+"\nwhoever has this address can do there what you can do here: keep it to yourself. \"noCards\": true in "+c.o.CfgPath+" leaves the browser closed")
+}
+
+// mission changes what the open workspace is for, or with which mission osm starts.
+func (c *chat) mission(arg string) {
+	f := strings.Fields(strings.ToLower(arg))
+	switch {
+	case len(f) == 2 && f[0] == "default" && f[1] == "off":
+		c.save(func(f *config.Config) { f.Mission = "" })
+		c.say(term.Dim, "osm asks for the mission when it starts")
+		return
+	case len(f) > 0 && tools.MissionOf(f[0]) == nil || len(f) > 2 || len(f) == 2 && f[1] != "default":
+		var ids []string
+		for _, m := range tools.Missions {
+			ids = append(ids, m.ID)
+		}
+		c.say(term.Red, "usage: /mission [NAME | NAME default | default off]. Names: "+strings.Join(ids, ", "))
+		return
+	case len(f) == 2:
+		c.save(func(cfg *config.Config) { cfg.Mission = f[0] })
+		c.say(term.Dim, "osm starts with "+focusName(f[0])+" from now on. /mission default off: it asks again")
+	}
+	switch focus := strings.Join(f[:min(len(f), 1)], ""); {
+	case c.cfg.Open() == "" && focus == "":
+		c.chooseWorkspace()
+	case c.cfg.Open() == "":
+		c.chooseIn(focus)
+	case focus != "" && focus == c.cfg.Focus():
+		c.say(term.Dim, "workspace "+c.cfg.Open()+" is for "+about(c.cfg)+" already")
+	default:
+		c.setup(focus)
+	}
 }
 
 // choosePlatform asks who manages the program. false: the user left.
@@ -146,15 +220,17 @@ func value(it *term.Item) string {
 	return it.Value
 }
 
-// setup changes what the open workspace is for, and who manages its program.
-func (c *chat) setup() {
+// setup changes what the open workspace is for ("": it asks), and who manages its program.
+func (c *chat) setup(focus string) {
 	name := c.cfg.Open()
 	if name == "" {
 		c.say(term.Red, "no workspace is open: /workspace new NAME")
 		return
 	}
-	focus, ok := c.chooseFocus()
-	platform := ""
+	ok, platform := true, ""
+	if focus == "" {
+		focus, ok = c.chooseFocus()
+	}
 	if ok && focus == tools.Bounty {
 		platform, ok = c.choosePlatform()
 	}
@@ -162,10 +238,14 @@ func (c *chat) setup() {
 		c.say(term.Dim, "nothing changed")
 		return
 	}
+	talked := len(c.msgs) > 0
 	c.save(func(f *config.Config) { f.Kind, f.Platform = focus, platform })
 	if err := c.openWorkspace(name); err != nil {
 		c.say(term.Red, err.Error())
 		return
+	}
+	if talked {
+		c.say(term.Dim, "a new conversation. /resume goes on with the last one")
 	}
 	c.getReady()
 }
@@ -185,7 +265,7 @@ func (c *chat) getReady() {
 		}
 		c.scopeImport(ref)
 	}
-	if c.cfg.Scope == config.Default().Scope {
+	if c.cfg.Scope == config.Default().Scope && !ownFiles(c.cfg.Focus()) {
 		hint := "/scope *.acme.com acme.com says what else"
 		if c.cfg.Focus() == tools.CTF {
 			hint = "/scope chal.event.com says where the challenges run"
@@ -197,25 +277,35 @@ func (c *chat) getReady() {
 
 // equip shows what is ready for the workspace's kind of work, and adds the MCP servers that go with it after a yes.
 func (c *chat) equip() {
-	focus, all := c.cfg.Focus(), len(tools.Skills(c.extra.Skills))
+	m, all := tools.MissionOf(c.cfg.Focus()), len(tools.Skills(c.extra.Skills))
 	c.say(term.Bold, "Ready for "+about(c.cfg))
 	if all == 0 {
 		c.say(term.Yellow, "  playbooks    none: agent/setup.sh installs them")
 	} else {
 		c.say(term.Plain, fmt.Sprintf("  playbooks    %d for this, of %d", len(c.extra.Offered()), all))
 	}
-	miss, get := missing(false), "/install-tools all"
-	if focus == tools.CTF {
-		_, small, big, _ := ctfPlan(c.o.Home, "")
-		miss, get = append(small, big...), "/ctf-tools"
+	var miss, gets []string
+	if m.ID != tools.CTF && !m.Local {
+		if miss = missing(false); len(miss) > 0 {
+			gets = append(gets, "/install-tools all")
+		}
 	}
+	if m.Kits != "" {
+		kinds := strings.TrimPrefix(m.Kits, "all")
+		_, small, big, _ := ctfPlan(c.o.Home, kinds)
+		more := slices.DeleteFunc(append(small, big...), func(n string) bool { return slices.Contains(miss, n) })
+		if len(more) > 0 {
+			miss, gets = append(miss, more...), append(gets, strings.TrimSpace("/ctf-tools "+kinds))
+		}
+	}
+	get := strings.Join(gets, " and ")
 	if len(miss) == 0 {
 		c.say(term.Plain, "  programs     all here")
 	} else {
 		c.say(term.Yellow, fmt.Sprintf("  programs     %d missing: %s installs them (%s)", len(miss), get, term.Cut(strings.Join(miss, ", "), 60)))
 	}
 	var have, add, hints []string
-	for _, n := range forFocus[focus] {
+	for _, n := range m.MCP {
 		s := presets[n].server()
 		switch key := presets[n].key; {
 		case hasKey(c.cfg.MCP, n):
@@ -237,6 +327,9 @@ func (c *chat) equip() {
 	c.say(term.Plain, "  MCP servers  "+cmp.Or(strings.Join(have, ", "), "none yet"))
 	for _, h := range hints {
 		c.say(term.Dim, "               "+h)
+	}
+	if m.Lacks != "" {
+		c.say(term.Yellow, "  not in osm   "+m.Lacks)
 	}
 	if len(add) == 0 {
 		return

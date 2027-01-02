@@ -24,17 +24,18 @@ import (
 
 // viewer is a page without a browser: it follows the panel's events as panel.js does.
 type viewer struct {
-	t       *testing.T
-	url     string
-	mu      sync.Mutex
-	hist    []string
-	block   []string
-	state   panelView
-	raw     string // all of it
-	labels  []string
-	next    []nextStep
-	targets int
-	over    bool
+	t        *testing.T
+	url      string
+	mu       sync.Mutex
+	hist     []string
+	block    []string
+	state    panelView
+	raw      string // all of it
+	labels   []string
+	missions []tools.Mission
+	next     []nextStep
+	targets  int
+	over     bool
 }
 
 var panelURL = regexp.MustCompile(`http://127\.0\.0\.1:\d+/[0-9a-f]{32}/`)
@@ -42,7 +43,12 @@ var panelURL = regexp.MustCompile(`http://127\.0\.0\.1:\d+/[0-9a-f]{32}/`)
 func (r *chatRig) panel(t *testing.T) *viewer {
 	t.Helper()
 	r.waitFor(t, "osm in your browser: open http")
-	v := &viewer{t: t, url: panelURL.FindString(r.screen())}
+	return r.viewer(t, panelURL.FindString(r.screen()))
+}
+
+func (r *chatRig) viewer(t *testing.T, url string) *viewer {
+	t.Helper()
+	v := &viewer{t: t, url: url}
 	res, err := http.Get(v.url + "events")
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +84,8 @@ func (v *viewer) take(event string, data []byte) {
 		for _, c := range cs {
 			v.labels = append(v.labels, c.Label+" "+c.Detail)
 		}
+	case "missions":
+		json.Unmarshal(data, &v.missions)
 	case "screen":
 		var s struct {
 			At, Drop     int

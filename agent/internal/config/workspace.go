@@ -16,7 +16,7 @@ import (
 // Target is what osm keeps for one target. It is a workspace's own file, ~/.osm/workspaces/NAME/target.json; before
 // the first workspace is made, it is a part of config.json.
 type Target struct {
-	Kind     string                   `json:"kind,omitempty"`     // what it is for: tools.Bounty or tools.CTF; "" = made before osm asked
+	Kind     string                   `json:"kind,omitempty"`     // its mission, an ID of tools.Missions; "" = made before osm asked
 	Platform string                   `json:"platform,omitempty"` // who manages the bug bounty program
 	Scope    string                   `json:"scope,omitempty"`
 	Map      string                   `json:"map,omitempty"`       // whose map came in through Import, before the scope named anything
@@ -58,7 +58,7 @@ func (c *Config) Open() string { return c.open }
 
 // Focus is what the open workspace is for; "" without one.
 func (c *Config) Focus() string {
-	if c.open == "" || c.Kind == tools.CTF {
+	if c.open == "" || tools.MissionOf(c.Kind) != nil {
 		return c.Kind
 	}
 	return tools.Bounty

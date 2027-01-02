@@ -205,7 +205,7 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 			}
 		}
 	}()
-	return runChat(keys, out, chatOpts{Home: home, Cwd: cwd, Clone: cloneDir(), CfgPath: filepath.Join(home, ".osm", "config.json"), Choose: os.Getenv(config.WorkspaceEnv) == "",
+	return runChat(keys, out, chatOpts{Home: home, Cwd: cwd, Clone: cloneDir(), CfgPath: filepath.Join(home, ".osm", "config.json"), Choose: os.Getenv(config.WorkspaceEnv) == "", Cards: !graph.Remote(),
 		Kill: kill, JailHome: jailHome, Timeout: timeout, Quiet: 700 * time.Millisecond, Width: func() int { return term.Width(1) },
 		Color: os.Getenv("NO_COLOR") == "", Resize: resize, Edit: edit})
 }

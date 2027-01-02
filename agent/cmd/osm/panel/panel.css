@@ -64,4 +64,44 @@ dialog form > :first-child { flex: 1; }
 #list .name { font-weight: bold; color: var(--cyan); }
 .s1 { font-weight: bold; } .s2 { color: var(--dim); } .s3 { font-style: italic; } .s4 { text-decoration: underline; } .s7 { background: #35435c; }
 .s31, .s91 { color: var(--red); } .s32, .s92 { color: var(--green); } .s33, .s93 { color: var(--yellow); } .s34, .s94 { color: var(--blue); } .s35, .s95 { color: var(--mag); } .s36, .s96 { color: var(--cyan); }
+#missions { --glow: #38bdf8; width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; padding: clamp(1rem, 3vw, 2.5rem); background: radial-gradient(70rem 32rem at 50% -12rem, #10264a, transparent), #070c17; overflow: auto; }
+#missions form { display: flex; flex-direction: column; align-items: stretch; gap: 1.25rem; max-width: 84rem; min-height: 100%; margin: auto; }
+#missions form > :first-child { flex: none; }
+#top { display: flex; gap: 1rem; align-items: flex-start; justify-content: space-between; margin-top: auto; }
+#top p { margin: .3rem 0 0; }
+h1 { margin: 0; font-size: 1.6rem; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; }
+#cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: .9rem; }
+.card { position: relative; display: flex; flex-direction: column; gap: .45rem; min-height: 11.5rem; padding: 1.1rem; border: 1px solid #1b2942; border-radius: 10px; background: #0d1526; cursor: pointer; touch-action: manipulation; transition: border-color .18s, background-color .18s, box-shadow .18s, transform .18s; }
+.card input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.card svg { flex: none; width: 2rem; height: 2rem; margin-bottom: .5rem; fill: none; stroke: #7f93b2; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: stroke .18s; }
+.card b { color: var(--text); font-size: 1rem; font-weight: 600; line-height: 1.3; }
+.card span { color: #9aa9c0; line-height: 1.4; }
+.card:has(input:checked) { border-color: var(--glow); background: #10223d; box-shadow: inset 0 0 0 1px var(--glow); }
+.card:has(input:checked) svg { stroke: var(--glow); }
+.card:has(:focus-visible) { outline: 2px solid #e0f2fe; outline-offset: 2px; }
+@media (hover: hover) {
+  .card:hover { border-color: #2f6f9f; background: #101c33; transform: translateY(-2px); box-shadow: 0 6px 24px -8px #38bdf866; }
+  .card:hover svg { stroke: var(--glow); }
+  .card:hover:has(input:checked) { border-color: var(--glow); box-shadow: inset 0 0 0 1px var(--glow), 0 6px 24px -8px #38bdf866; }
+}
+#foot { display: flex; gap: 1.5rem; align-items: flex-start; justify-content: space-between; margin-bottom: auto; }
+#about { flex: 1; min-width: 0; min-height: 7rem; max-width: 50rem; }
+#about p { margin: 0 0 .35rem; color: #b6c2d4; }
+#about b { color: var(--text); font-weight: 600; }
+#go { display: flex; flex-wrap: wrap; gap: .8rem 1rem; align-items: center; justify-content: flex-end; }
+#go label { display: flex; gap: .5rem; align-items: center; min-height: 2.75rem; cursor: pointer; }
+#go input { width: 1.1rem; height: 1.1rem; margin: 0; accent-color: var(--glow); }
+#go button, #leave { min-height: 2.75rem; padding: 0 1.1rem; }
+#continue { background: var(--glow); border-color: var(--glow); color: #04121f; font-weight: 600; }
+#continue:hover:enabled { background: #7dd3fc; }
+@media (max-width: 64rem) {
+  #cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+  .card { min-height: 0; padding: .9rem .9rem .9rem 3.6rem; gap: .2rem; }
+  .card svg { position: absolute; left: .9rem; top: .9rem; }
+  #foot { display: contents; }
+  #about { flex: none; min-height: 0; max-width: none; }
+  #go { position: sticky; bottom: calc(-1 * clamp(1rem, 3vw, 2.5rem)); margin-bottom: auto; padding: .6rem 0; background: #070c17; }
+}
+@media (max-width: 36rem) { #cards { grid-template-columns: minmax(0, 1fr); } #go label { flex: 1 1 100%; } #continue { flex: 1; } }
+@media (prefers-reduced-motion: reduce) { .card, .card svg { transition: none; } .card:hover { transform: none; } }
 @media (max-width: 60rem) { body { height: auto; display: block; } #console { flex: none; height: 70vh; } #map { flex: none; height: 50vh; } .bar { display: none; } }

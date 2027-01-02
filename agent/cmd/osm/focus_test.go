@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,16 +136,19 @@ func TestFocusTables(t *testing.T) {
 			t.Errorf("%s is imported as %s", p.name, p.ref)
 		}
 	}
-	for f, l := range forFocus {
-		for _, n := range l {
+	for _, m := range tools.Missions {
+		for _, n := range m.MCP {
 			if presets[n].server == nil {
-				t.Errorf("%s: no preset %s", f, n)
+				t.Errorf("%s: no preset %s", m.ID, n)
 			}
 		}
-		for _, n := range elsewhere[f] {
+		for _, n := range strings.Fields(m.Less) {
 			if !isCommand(n) {
-				t.Errorf("%s: no command %s", f, n)
+				t.Errorf("%s: no command %s", m.ID, n)
 			}
+		}
+		if _, _, _, err := ctfPlan(t.TempDir(), strings.TrimPrefix(m.Kits, "all")); err != nil {
+			t.Errorf("%s: %v", m.ID, err)
 		}
 	}
 	if platforms[0].name != selfManaged {
@@ -156,5 +160,138 @@ func TestFocusTables(t *testing.T) {
 	}
 	if len(commandsFor("")) != len(commands) {
 		t.Error("without a workspace every command is listed")
+	}
+}
+
+// Each mission reaches the agent: its method, what osm lacks for it, its tools and its commands. Switching starts a new conversation,
+// and one that is resumed after a switch hears of the new mission.
+func TestEveryMissionSetsUpTheAgent(t *testing.T) {
+	t.Setenv(config.WorkspaceEnv, "")
+	fakeNpx(t)
+	var replies []string
+	for range len(tools.Missions) + 1 {
+		replies = append(replies, reply("understood", ""))
+	}
+	r := newChat(t, "", replies...)
+	r.opts.Choose = true
+	r.start()
+	r.waitFor(t, "What are you working on?")
+	r.then(t, "name your first workspace", "\x1b[B", "\r")
+	r.then(t, "type yes: ", "w\r")
+	r.then(t, "not added", "\r")
+	order := append(tools.Missions[2:], tools.Missions[0], tools.Missions[1])
+	for i, m := range order {
+		if m.ID == tools.Bounty {
+			r.then(t, "Who manages the program?", "/mission bounty\r")
+			r.then(t, "Ready for bug bounty, Self-managed", "\r")
+		} else {
+			r.then(t, "Ready for "+m.Short, "/mission "+m.ID+"\r")
+		}
+		if len(m.MCP) > 0 {
+			r.waitFor(t, "MCP servers")
+			r.typeKeys("\x1b") // the question about servers, if there is one
+			time.Sleep(50 * time.Millisecond)
+		}
+		r.then(t, "understood", "\x15", "hello there\r")
+		body := r.body(i)
+		var sent struct {
+			Messages []struct{ Role, Content string }
+			Tools    []struct{ Function struct{ Name string } }
+		}
+		json.Unmarshal([]byte(body), &sent)
+		if len(sent.Messages) != 2 { // nothing of the last mission's conversation
+			t.Fatalf("%s: %d messages", m.ID, len(sent.Messages))
+		}
+		system, have := sent.Messages[0].Content, ""
+		for _, x := range sent.Tools {
+			have += " " + x.Function.Name
+		}
+		if !strings.Contains(system, m.How) || !strings.Contains(system, m.Lacks) {
+			t.Errorf("%s: the agent didn't get its method", m.ID)
+		}
+		for _, o := range tools.Missions {
+			if o.ID != m.ID && strings.Contains(system, o.How) {
+				t.Errorf("%s: the agent got the method of %s too", m.ID, o.ID)
+			}
+		}
+		for _, n := range strings.Fields(m.Less) {
+			if strings.Contains(system, "| "+n+" ") {
+				t.Errorf("%s: %s is listed", m.ID, n)
+			}
+		}
+		for _, g := range tools.Groups() {
+			first, _, _ := strings.Cut(g[1], ",")
+			if want := slices.Contains(strings.Fields(m.Ready), g[0]); strings.Contains(have+" ", " "+first+" ") != want {
+				t.Errorf("%s: tools %s", m.ID, have)
+			}
+		}
+		if cfg, err := config.LoadIn(r.cfgPath, "w"); err != nil || cfg.Focus() != m.ID {
+			t.Errorf("%s: saved %v %v", m.ID, cfg.Focus(), err)
+		}
+	}
+	r.then(t, "already", "/mission ctf\r")
+	r.then(t, "usage: /mission", "/mission nonsense\r")
+	r.then(t, "Ready for DFIR", "/mission dfir\r")
+	r.typeKeys("\x1b")
+	r.then(t, "Resume a conversation", "/resume\r")
+	r.then(t, "resumed:", "\r")
+	r.then(t, "understood", "go on\r")
+	if b := r.body(len(order)); !strings.Contains(b, "in place of what was said before") || !strings.Contains(b, "what happened, when, and how sure") {
+		t.Error("a resumed conversation still has the old mission")
+	}
+	r.exit(t)
+}
+
+// The cards: osm opens them when it starts, a click answers the question of the terminal, and it can be the last time osm asks.
+func TestTheCards(t *testing.T) {
+	t.Setenv(config.WorkspaceEnv, "")
+	fakeNpx(t)
+	opened := make(chan string, 1)
+	defer func(old func(string) error) { openBrowser = old }(openBrowser)
+	openBrowser = func(u string) error { opened <- u; return nil }
+	r := newChat(t, "")
+	r.opts.Choose, r.opts.Cards = true, true
+	r.start()
+	r.waitFor(t, "What are you working on?")
+	v := r.viewer(t, <-opened)
+	v.until("the cards", func() bool { return v.state.Choosing && len(v.missions) == 10 })
+	if c := v.do(map[string]any{"Mission": "nonsense"}); c != http.StatusBadRequest {
+		t.Errorf("no such mission: %d", c)
+	}
+	if c := v.do(map[string]any{"Mission": "malware", "Always": true}); c != http.StatusNoContent {
+		t.Errorf("a card: %d", c)
+	}
+	r.waitFor(t, "name your first workspace")
+	v.until("the next question", func() bool { return !v.state.Choosing && v.state.Menu && v.state.Startup == "malware" })
+	if c := v.do(map[string]any{"Mission": "ctf"}); c != http.StatusConflict {
+		t.Errorf("a card under another question: %d", c)
+	}
+	r.then(t, "Ready for malware analysis", "sample\r")
+	r.waitFor(t, "not in osm")
+	r.typeKeys("\x1b")
+	v.until("the mission", func() bool { return v.state.Mission == "malware" && !v.state.Menu })
+	if c := v.do(map[string]any{"Mission": "blueteam"}); c != http.StatusNoContent { // another one, later
+		t.Errorf("switching: %d", c)
+	}
+	r.waitFor(t, "Ready for blue team")
+	r.typeKeys("\x1b")
+	v.until("the other mission", func() bool { return v.state.Mission == "blueteam" && !v.state.Menu })
+	r.then(t, "the graph is empty", "/graph\r") // in the panel that is open
+	r.then(t, "the panel is closed", "/graph\r")
+	r.exit(t)
+
+	// the next start doesn't ask, and opens no browser
+	os.Setenv(config.WorkspaceEnv, "")
+	r = r.again()
+	r.opts.Cards = true
+	r.start()
+	r.waitFor(t, "name of the new workspace") // none for malware analysis yet
+	r.then(t, "What are you working on?", "\x1b")
+	r.then(t, "+ new workspace", "\r") // where the blue team's is
+	r.then(t, "workspace sample (blue team)", "\r")
+	r.then(t, "asks for the mission when it starts", "/mission default off\r")
+	r.exit(t)
+	if len(opened) != 0 {
+		t.Error("the browser opened")
 	}
 }
