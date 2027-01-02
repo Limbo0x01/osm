@@ -145,7 +145,7 @@ var examples = map[string]string{
 	"/clip":          "e.g. paste came up empty: /clip prints the last copy",
 	"/context":       "e.g. replies slow down: /context shows what fills the window",
 	"/skills":        "e.g. /skills lists playbooks; the agent loads one (idor, sqli) when the bug fits",
-	"/lessons":       "disclosed reports osm reads are saved as lessons by themselves; /lessons forget disallow-robot when one goes stale",
+	"/lessons":       "e.g. /lessons forget disallow-robot; disclosed reports save themselves",
 	"/memory":        "e.g. /memory add staging needs the header X-Env: stage",
 	"/writeup":       "e.g. after confirming a bug: /writeup idor-report.md for the HackerOne report",
 	"/plan":          "e.g. /plan map the login flow of http://10.0.0.5 and say where to test",
