@@ -166,6 +166,9 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 	if note := priceNote(priceExtra); note != "" {
 		b.WriteString(note + "\n")
 	}
+	if note := raceNote(raceLeads(seen)); note != "" {
+		b.WriteString(note + "\n")
+	}
 	if got.Stop != "" {
 		b.WriteString("\n(the crawl ended early: the target answered HTTP " + got.Stop + ")\n")
 	}
