@@ -362,6 +362,9 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 	if note := redirectNote([]string{rawURL}, redirectBodyLeads(method, rawURL, body)); note != "" {
 		r.Out += note
 	}
+	if lead := mfaLead(method, rawURL); lead != "" {
+		r.Out += mfaNote([]string{lead})
+	}
 	r.Out += jwtNote(append([]jwtSource{{"address", rawURL}, {"request body", body}, {"answer", out}}, jwtHeaders(a.Headers)...)...)
 	r.Took = time.Since(start)
 	return r
