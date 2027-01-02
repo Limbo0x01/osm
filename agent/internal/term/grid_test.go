@@ -91,7 +91,7 @@ func TestBoxesTakeKeysAndMouse(t *testing.T) {
 	for _, c := range []struct {
 		k    Key
 		want int
-	}{{Key{Code: Right}, 1}, {Key{Code: Down}, 6}, {Key{Code: Down}, 6}, {Key{Code: Left}, 5}, {Key{Code: Up}, 0}, {Key{Code: Left}, 0}, {Key{Code: End}, 9}, {at(3), 3}, {at(8), 8}} {
+	}{{Key{Code: Right}, 1}, {Key{Code: Down}, 6}, {Key{Code: Down}, 6}, {Key{Code: Left}, 5}, {Key{Code: Up}, 0}, {Key{Code: Left}, 9}, {Key{Code: Tab}, 0}, {Key{Code: End}, 9}, {Key{Code: Right}, 0}, {at(3), 3}, {at(8), 8}} {
 		if done, _ := l.Handle(c.k); done || l.sel != c.want {
 			t.Errorf("%+v: on %d, want %d (done %v)", c.k, l.sel, c.want, done)
 		}

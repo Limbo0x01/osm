@@ -43,10 +43,10 @@ func (l *List) boxAt(x, y int) int {
 func (l *List) handleBoxes(k Key) (done bool, pick *Item) {
 	to, n := l.sel, len(l.Items)
 	switch k.Code {
-	case Left:
-		to--
+	case Left: // past an end, on to the other one
+		to = (to + n - 1) % n
 	case Right, Tab:
-		to++
+		to = (to + 1) % n
 	case Up, WheelUp:
 		to -= max(1, l.grid.cols)
 	case Down, WheelDn:
