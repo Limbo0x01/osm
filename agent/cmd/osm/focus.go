@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"osm/internal/config"
+	"osm/internal/graph"
 	"osm/internal/mcp"
 	"osm/internal/term"
 	"osm/internal/tools"
@@ -106,12 +107,16 @@ func servers(cfg *config.Config) (map[string]mcp.Server, *mcp.Server) {
 	return theirs, h1
 }
 
+func missionItems(now string) (items []term.Item) {
+	for _, m := range tools.Missions {
+		items = append(items, term.Item{Label: m.Name, Value: m.ID, Detail: m.About, Now: m.ID == now, Box: boxes[m.ID]})
+	}
+	return items
+}
+
 // chooseFocus asks for the mission: in the terminal, and as cards in the panel when that is open. false: the user left.
 func (c *chat) chooseFocus() (string, bool) {
-	l := &term.List{Title: "What are you working on?"}
-	for _, m := range tools.Missions {
-		l.Items = append(l.Items, term.Item{Label: m.Name, Value: m.ID, Detail: m.About, Now: m.ID == c.cfg.Focus()})
-	}
+	l := &term.List{Title: "What are you working on?", Items: missionItems(c.cfg.Focus())}
 	card := ""
 	l.On = func(k term.Key) (handled, enter bool) {
 		if k.Code != term.Mission {
@@ -131,33 +136,60 @@ func (c *chat) chooseFocus() (string, bool) {
 	return value(pick), pick != nil
 }
 
-// firstWorkspace asks at the start of osm: for the mission, unless the user set one for every start, then for its workspace.
+// firstWorkspace asks at the start of osm: for the mission, unless the user set one for every start, for where to work, and
+// for the workspace. Esc goes one question back. false: the user left.
 func (c *chat) firstWorkspace() bool {
-	if m := tools.MissionOf(c.cfg.Mission); m != nil {
+	focus := c.cfg.Mission
+	if m := tools.MissionOf(focus); m != nil {
 		c.say(term.Dim, "mission "+m.Name+", as you set it. Esc: another one. /mission default off: osm asks again")
-		if c.chooseIn(m.ID) {
-			return true
-		}
-	} else if c.o.Cards && !c.cfg.NoCards {
-		c.showCards()
+	} else {
+		focus = ""
 	}
-	return c.chooseWorkspace()
+	for ; ; focus = "" {
+		ok := true
+		if focus == "" {
+			if focus, ok = c.chooseFocus(); !ok {
+				return false
+			}
+		}
+		mode := inTerminal
+		if c.o.Modes {
+			if mode = value(c.pick(&term.List{Title: "Where do you want to work?", Items: modes})); mode == "" {
+				continue
+			}
+		}
+		if mode == inBrowser && c.panel == nil {
+			c.showPanel()
+		}
+		if !c.chooseIn(focus) {
+			continue
+		}
+		if mode == inBrowser && c.panel != nil { // opening the workspace has cleared the screen
+			c.say(term.Plain, "osm in your browser: "+c.panel.url)
+		}
+		if mode == inWindow {
+			if c.graph(""); c.panel != nil && !c.panel.window {
+				c.say(term.Yellow, "no window here: it needs agent/graph-view beside osm, and a screen. The address above shows the same graph in a browser")
+			}
+		}
+		return true
+	}
 }
 
-// showCards opens the panel in the browser for the mission. The list in the terminal works too: whichever is answered first counts.
-func (c *chat) showCards() {
-	err := c.openPanel()
-	if err == nil {
-		c.panel.cards = true
-		if err = openBrowser(c.panel.url); err != nil {
-			c.closePanel()
-		}
-	}
-	if err != nil {
-		c.say(term.Dim, "no cards in the browser: "+err.Error())
+// showPanel opens osm in the browser, without a graph yet.
+func (c *chat) showPanel() {
+	if err := c.openPanel(); err != nil {
+		c.say(term.Red, "the panel: "+err.Error())
 		return
 	}
-	c.say(term.Dim, "Pick here, or on the cards in your browser: "+c.panel.url+"\nwhoever has this address can do there what you can do here: keep it to yourself. \"noCards\": true in "+c.o.CfgPath+" leaves the browser closed")
+	c.panel.cards = true
+	c.say(term.Plain, "osm in your browser: "+c.panel.url)
+	if t := graph.Tunnel(c.panel.url); t != "" {
+		c.say(term.Yellow, "osm runs on a server: first run this on your own computer and leave it open\n  "+t)
+	} else if err := openBrowser(c.panel.url); err != nil {
+		c.say(term.Yellow, "open it yourself: "+err.Error())
+	}
+	c.say(term.Dim, "whoever has this address can do there what you can do here: keep it to yourself")
 }
 
 // mission changes what the open workspace is for, or with which mission osm starts.

@@ -14,6 +14,7 @@ import (
 
 	"osm/internal/bounty"
 	"osm/internal/config"
+	"osm/internal/term"
 	"osm/internal/tools"
 )
 
@@ -30,7 +31,7 @@ func TestACTFWorkspace(t *testing.T) {
 	}
 	r.start()
 	r.waitFor(t, "What are you working on?")
-	r.then(t, "name your first workspace", "\x1b[B", "\r")
+	r.then(t, "name your first workspace", "\x1b[C", "\r")
 	r.then(t, "workspace quals (CTF)", "quals\r")
 	r.waitFor(t, "where the challenges run")
 	r.waitFor(t, "2 for this, of 3")
@@ -52,7 +53,7 @@ func TestACTFWorkspace(t *testing.T) {
 
 	// the same one for bug bounty: the other half, and /ctf still works there
 	r.then(t, "What are you working on?", "/workspace setup\r")
-	r.then(t, "Who manages the program?", "\x1b[A", "\r")
+	r.then(t, "Who manages the program?", "\x1b[D", "\r")
 	r.then(t, "workspace quals (bug bounty, Sherlock)", "sherlock\r")
 	r.waitFor(t, "type yes: ")
 	r.then(t, "not added", "\r")
@@ -151,6 +152,25 @@ func TestFocusTables(t *testing.T) {
 			t.Errorf("%s: %v", m.ID, err)
 		}
 	}
+	for _, l := range [][]term.Item{missionItems(""), modes} {
+		for _, it := range l {
+			b := it.Box
+			if b == nil || b.Color == "" || b.Tag == "" || len(b.Small) != 5 || len(b.Large) != 7 && len(b.Large) != 0 {
+				t.Errorf("%s: no whole box", it.Label)
+				continue
+			}
+			for _, s := range append(slices.Clone(b.Small), strings.Fields(b.Name+" "+b.Tag)...) {
+				if len(s) > 11 {
+					t.Errorf("%s: too wide for a small box: %q", it.Label, s)
+				}
+			}
+			for _, s := range b.Large {
+				if len(s) > 19 {
+					t.Errorf("%s: too wide: %q", it.Label, s)
+				}
+			}
+		}
+	}
 	if platforms[0].name != selfManaged {
 		t.Error("self-managed comes first")
 	}
@@ -176,7 +196,7 @@ func TestEveryMissionSetsUpTheAgent(t *testing.T) {
 	r.opts.Choose = true
 	r.start()
 	r.waitFor(t, "What are you working on?")
-	r.then(t, "name your first workspace", "\x1b[B", "\r")
+	r.then(t, "name your first workspace", "\x1b[C", "\r")
 	r.then(t, "type yes: ", "w\r")
 	r.then(t, "not added", "\r")
 	order := append(tools.Missions[2:], tools.Missions[0], tools.Missions[1])
@@ -242,53 +262,71 @@ func TestEveryMissionSetsUpTheAgent(t *testing.T) {
 	r.exit(t)
 }
 
-// The cards: osm opens them when it starts, a click answers the question of the terminal, and it can be the last time osm asks.
-func TestTheCards(t *testing.T) {
+// At the start: the mission, where to work, the workspace. The browser opens only when it is picked, and its cards change the mission
+// in step with the terminal.
+func TestWhereToWork(t *testing.T) {
 	t.Setenv(config.WorkspaceEnv, "")
+	t.Setenv("DISPLAY", ":0")
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_TTY", "")
 	fakeNpx(t)
-	opened := make(chan string, 1)
+	opened := make(chan string, 9)
 	defer func(old func(string) error) { openBrowser = old }(openBrowser)
 	openBrowser = func(u string) error { opened <- u; return nil }
 	r := newChat(t, "")
-	r.opts.Choose, r.opts.Cards = true, true
+	r.opts.Choose, r.opts.Modes = true, true
 	r.start()
 	r.waitFor(t, "What are you working on?")
+	r.then(t, "Where do you want to work?", "7")
+	r.then(t, "What are you working on?", "\x1b") // back
+	r.then(t, "Where do you want to work?", "7")
+	if len(opened) != 0 {
+		t.Error("the browser opened unasked")
+	}
+	r.then(t, "name your first workspace", "2")
 	v := r.viewer(t, <-opened)
-	v.until("the cards", func() bool { return v.state.Choosing && len(v.missions) == 10 })
-	if c := v.do(map[string]any{"Mission": "nonsense"}); c != http.StatusBadRequest {
-		t.Errorf("no such mission: %d", c)
-	}
-	if c := v.do(map[string]any{"Mission": "malware", "Always": true}); c != http.StatusNoContent {
-		t.Errorf("a card: %d", c)
-	}
-	r.waitFor(t, "name your first workspace")
-	v.until("the next question", func() bool { return !v.state.Choosing && v.state.Menu && v.state.Startup == "malware" })
+	v.until("the question", func() bool { return v.state.Menu && len(v.missions) == 10 })
 	if c := v.do(map[string]any{"Mission": "ctf"}); c != http.StatusConflict {
 		t.Errorf("a card under another question: %d", c)
 	}
 	r.then(t, "Ready for malware analysis", "sample\r")
-	r.waitFor(t, "not in osm")
 	r.typeKeys("\x1b")
+	r.waitFor(t, "osm in your browser: "+v.url)
 	v.until("the mission", func() bool { return v.state.Mission == "malware" && !v.state.Menu })
-	if c := v.do(map[string]any{"Mission": "blueteam"}); c != http.StatusNoContent { // another one, later
+	if c := v.do(map[string]any{"Mission": "nonsense"}); c != http.StatusBadRequest {
+		t.Errorf("no such mission: %d", c)
+	}
+	if c := v.do(map[string]any{"Mission": "blueteam", "Always": true}); c != http.StatusNoContent {
 		t.Errorf("switching: %d", c)
 	}
 	r.waitFor(t, "Ready for blue team")
 	r.typeKeys("\x1b")
-	v.until("the other mission", func() bool { return v.state.Mission == "blueteam" && !v.state.Menu })
+	v.until("the other mission", func() bool { return v.state.Mission == "blueteam" && v.state.Startup == "blueteam" && !v.state.Menu })
+	r.then(t, "What are you working on?", "/mission\r") // the cards answer the terminal's question too
+	v.until("the cards", func() bool { return v.state.Choosing })
+	if c := v.do(map[string]any{"Mission": "dfir"}); c != http.StatusNoContent {
+		t.Errorf("a card: %d", c)
+	}
+	r.waitFor(t, "Ready for DFIR")
+	r.typeKeys("\x1b")
+	v.until("the third mission", func() bool { return v.state.Mission == "dfir" && !v.state.Menu })
 	r.then(t, "the graph is empty", "/graph\r") // in the panel that is open
 	r.then(t, "the panel is closed", "/graph\r")
 	r.exit(t)
 
-	// the next start doesn't ask, and opens no browser
+	// with a mission for every start, only where to work is asked. The graph's window: this test has no graph-view beside it
 	os.Setenv(config.WorkspaceEnv, "")
 	r = r.again()
-	r.opts.Cards = true
 	r.start()
-	r.waitFor(t, "name of the new workspace") // none for malware analysis yet
+	r.waitFor(t, "Where do you want to work?")
+	if strings.Contains(r.screen(), "What are you working on?") {
+		t.Error("it asks for the mission")
+	}
+	r.then(t, "name of the new workspace", "3") // none for the blue team
 	r.then(t, "What are you working on?", "\x1b")
-	r.then(t, "+ new workspace", "\r") // where the blue team's is
-	r.then(t, "workspace sample (blue team)", "\r")
+	r.then(t, "Where do you want to work?", "6")
+	r.then(t, "+ new workspace", "3")
+	r.then(t, "no window here", "\r")
 	r.then(t, "asks for the mission when it starts", "/mission default off\r")
 	r.exit(t)
 	if len(opened) != 0 {

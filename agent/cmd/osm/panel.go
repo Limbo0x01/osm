@@ -38,7 +38,7 @@ type panel struct {
 	url    string
 	close  func()
 	window bool // the graph has a window of its own too
-	cards  bool // it opened for the mission's cards, and /graph hasn't been used yet
+	cards  bool // it opened for Browser Mode, and /graph hasn't been used yet
 	view   atomic.Pointer[panelView]
 	graph  atomic.Pointer[http.Handler]
 

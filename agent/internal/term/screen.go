@@ -66,6 +66,7 @@ type Screen struct {
 	top   int      // the screen row the block starts on now
 	rev   uint64   // counts what Shot shows
 	hrev  uint64   // counts changes of hist
+	wide  bool     // Boxes: a grid has the whole width
 	size  [2]int   // width and height at the last full redraw
 	// Width and Height are the terminal's size now; nil = asked of stdout.
 	Width, Height func() int
@@ -112,6 +113,36 @@ func (s *Screen) Mouse(on bool) {
 	} else {
 		io.WriteString(s.w, "\x1b[?1006l\x1b[?1002l\x1b[?1000l")
 	}
+}
+
+// Boxes gives a grid of boxes the whole width, side panel included, and reports every move of the mouse if mouse is on.
+func (s *Screen) Boxes(on, mouse bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.wide = on
+	switch {
+	case !mouse:
+	case on:
+		io.WriteString(s.w, "\x1b[?1003h")
+	default: // turning 1003 off turns the others off too
+		io.WriteString(s.w, "\x1b[?1003l\x1b[?1000h\x1b[?1002h\x1b[?1006h")
+	}
+}
+
+// Paint is Style with any SGR parameters.
+func (s *Screen) Paint(sgr, untrusted string) string {
+	if t := Clean(untrusted); s.color && sgr != "" {
+		return "\x1b[" + sgr + "m" + t + "\x1b[0m"
+	} else {
+		return t
+	}
+}
+
+// BlockTop is the 1-based screen row of the block's first line.
+func (s *Screen) BlockTop() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.top
 }
 
 // Clear empties the history (/clear): the window starts over at the top, following new output.
@@ -207,7 +238,9 @@ func (s *Screen) Close() {
 
 func (s *Screen) dims() (w, h int) {
 	w, h = 80, 24
-	if s.Width != nil {
+	if s.wide && s.Full != nil {
+		w = s.Full()
+	} else if s.Width != nil {
 		w = s.Width()
 	} else {
 		w = Width(1)

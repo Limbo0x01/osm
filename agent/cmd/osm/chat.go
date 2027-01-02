@@ -48,7 +48,7 @@ type chatOpts struct {
 	Color                              bool
 	Resize                             <-chan struct{}         // the window changed size (SIGWINCH)
 	Choose                             bool                    // ask first which workspace to work in
-	Cards                              bool                    // and show the missions as cards in the browser
+	Modes                              bool                    // and whether to work in the terminal, the browser or the graph's window
 	Edit                               func(path string) error // hands the terminal to the user's editor on a file; nil = none
 }
 
@@ -1480,8 +1480,18 @@ func (c *chat) models(only string) {
 func (c *chat) pick(l *term.List) *term.Item {
 	defer c.inMenu(aMenu)()
 	l.Start()
+	if l.Boxed() {
+		mouse := !c.mouseOff && c.scr.Full != nil
+		c.scr.Boxes(true, mouse)
+		c.scr.Cursor(false)
+		defer c.scr.Cursor(true)
+		defer c.scr.Boxes(false, mouse)
+	}
 	c.drawList(l)
 	for k := range c.keys {
+		if isMouse(k.Code) {
+			k.Y -= c.scr.BlockTop() - 1
+		}
 		done, pick := l.Handle(k)
 		if done {
 			return pick
@@ -1495,6 +1505,10 @@ func (c *chat) drawList(l *term.List) {
 	h := term.Height(1)
 	if c.scr.Height != nil {
 		h = c.scr.Height()
+	}
+	if l.Boxed() { // one row stays for the history
+		c.scr.Bottom(l.DrawBoxes(c.scr.Full(), h-1, c.scr.Paint), 0)
+		return
 	}
 	c.scr.Bottom(l.Menu(c.o.Width(), min(14, h-10), c.scr.Style), 0)
 }
@@ -1899,7 +1913,7 @@ func (c *chat) decide(yes bool) {
 
 // isMouse: clicks, drags, the wheel and PageUp/PageDown, which work while a question waits.
 func isMouse(k term.Code) bool {
-	return slices.Contains([]term.Code{term.Click, term.RClick, term.DragMove, term.DragEnd, term.WheelUp, term.WheelDn,
+	return slices.Contains([]term.Code{term.Click, term.Hover, term.RClick, term.DragMove, term.DragEnd, term.WheelUp, term.WheelDn,
 		term.PageUp, term.PageDn}, k)
 }
 
