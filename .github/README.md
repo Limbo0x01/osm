@@ -50,10 +50,9 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo.svg" alt="osm in the terminal: it reads a shop as two customers and nobody, proves that each can read the other's orders, and turns down the model's claim about invoices with NOT PROVEN" width="100%">
+  <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/demo-still.png"><img src="assets/demo.gif" alt="osm starts with the question: What are you working on? Tab goes through ten boxes, and the picture of the selected one moves: bug bounty, CTF, penetration testing, red team, blue team, DFIR, malware research, cloud security, OSINT and Active Directory" width="100%"></picture>
   <br>
-  <sub>osm finds two open orders by itself. Then the model takes the invoices for the same bug, and osm says <b>NOT PROVEN</b>.<br>
-  The terminal pictures here are osm v0.2.140 on a small practice shop, with the model's lines scripted. Every request, check and verdict is osm's own.</sub>
+  <sub>osm starts by asking what you work on. Your answer sets its method, playbooks and tools.</sub>
 </p>
 
 osm is an open-source bug bounty agent (bugbounty, pentesting and CTF). It runs real commands, reads what comes back and
@@ -116,6 +115,8 @@ database follows them counts.
 
 <p align="center">
   <a href="../docs/proving-bugs.md#prove-access-bugs-with-two-test-accounts"><img src="assets/put-back.svg" alt="osm shows the request that changes bob's nickname as alice and asks; after a yes it proves the bug and puts the old nickname back" width="100%"></a>
+  <br>
+  <sub>These pictures are osm v0.2.140 on a small practice shop, with the model's lines scripted. Every request, check and verdict is osm's own.</sub>
 </p>
 
 ## Knows how bug bounty platforms work
@@ -220,7 +221,7 @@ How it was measured, app by app, with the limits: [access bugs](../docs/benchmar
 
 ## What it looks like
 
-**In the terminal**, as in the picture at the top: live output, colored diffs, the mouse, search over the whole session, and a side panel with tasks and findings.
+**In the terminal**: live output, colored diffs, the mouse, search over the whole session, and a side panel with tasks and findings.
 Type a task in plain words. Esc stops a job, and what you type meanwhile corrects it.
 
 | | |
