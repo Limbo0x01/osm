@@ -179,7 +179,8 @@ func accessLeadsExtra(addresses, extra []string, bodies ...string) string {
 	for _, b := range bodies { // identifiers named in answers count too
 		addresses = append(addresses, pathRE.FindAllString(b, -1)...)
 	}
-	leads := append(idorLeads(addresses), extra...)
+	leads := append(idorLeads(addresses), minedLeads(addresses, bodies)...)
+	leads = append(leads, extra...)
 	slices.Sort(leads)
 	leads = slices.Compact(leads)
 	if len(leads) > idorMost {
