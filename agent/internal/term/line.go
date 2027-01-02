@@ -48,6 +48,18 @@ func (l *Line) Text() string { return string(l.buf) }
 
 func (l *Line) Set(s string) { l.buf, l.back = []rune(s), 0; l.pos = len(l.buf) }
 
+func (l *Line) remember(before edit) {
+	l.undo = append(l.undo[max(0, len(l.undo)-99):], before)
+}
+
+// Replace changes the draft as one undoable edit without touching the last cut.
+func (l *Line) Replace(s string) {
+	if s != l.Text() {
+		l.remember(edit{l.buf, l.pos})
+		l.Set(s)
+	}
+}
+
 func (l *Line) insert(rs []rune) {
 	l.buf = append(l.buf[:l.pos], append(rs, l.buf[l.pos:]...)...)
 	l.pos += len(rs)
@@ -64,7 +76,7 @@ func (l *Line) Handle(k Key) (submit bool) {
 	before := edit{append([]rune(nil), l.buf...), l.pos}
 	defer func() {
 		if !submit && string(before.buf) != string(l.buf) {
-			l.undo = append(l.undo[max(0, len(l.undo)-99):], before)
+			l.remember(before)
 		}
 	}()
 	switch k.Code {
