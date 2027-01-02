@@ -9,6 +9,7 @@ import (
 type Item struct {
 	Group, Label, Detail, Value string
 	Off                         bool
+	Box                         *Box // in a grid
 	Now                         bool // the one in use: ticked, and where the highlight starts
 }
 
@@ -22,6 +23,7 @@ type List struct {
 	Hint   string                            // Menu: what the extra keys do
 	On     func(k Key) (handled, enter bool) // extra keys, asked first; enter: pick the highlighted item
 	sel    int
+	grid   grid
 }
 
 // Start puts the highlight on the item in use, else on the first that can be picked.
@@ -84,6 +86,9 @@ func (l *List) Handle(k Key) (done bool, pick *Item) {
 		if enter {
 			k = Key{Code: Enter}
 		}
+	}
+	if l.Boxed() {
+		return l.handleBoxes(k)
 	}
 	switch k.Code {
 	case Up:

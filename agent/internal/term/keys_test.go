@@ -45,7 +45,7 @@ func TestDecoderKeys(t *testing.T) {
 	if ks := d.Feed([]byte("\x1b[<32;5;3M")); len(ks) != 1 || ks[0].Code != DragMove || ks[0].X != 5 || ks[0].Y != 3 {
 		t.Fatalf("drag motion: %+v", ks)
 	}
-	if ks := d.Feed([]byte("\x1b[<35;5;3M")); len(ks) != 0 { // hover motion (no button held): ignored
+	if ks := d.Feed([]byte("\x1b[<35;5;3M")); len(ks) != 1 || ks[0].Code != Hover { // no button held
 		t.Fatalf("hover motion: %+v", ks)
 	}
 	if ks := d.Feed([]byte("\x1b[<1;5;3M")); len(ks) != 0 { // middle button: not a copy

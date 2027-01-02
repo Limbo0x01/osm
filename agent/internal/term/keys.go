@@ -64,6 +64,7 @@ const (
 	PageDn   // Page Down
 	DragMove // left button held, mouse moved (1002 motion): extend the selection to X, Y
 	DragEnd  // left button released (final 'm'): selection stays highlighted
+	Hover    // the mouse moved with no button held: only while Screen.Boxes is on
 	RClick   // right button press: copy the selection, or paste
 )
 
@@ -267,6 +268,9 @@ func csi(params string, final byte) Key {
 					return Key{Code: WheelUp}
 				case 65:
 					return Key{Code: WheelDn}
+				}
+				if b&^28 == 35 { // motion with no button; 4, 8 and 16 are Shift, Alt and Ctrl
+					return Key{Code: Hover, X: x, Y: y}
 				}
 				if b&32 != 0 && b&3 == 0 { // motion flag + left button held
 					return Key{Code: DragMove, X: x, Y: y}

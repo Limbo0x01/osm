@@ -126,7 +126,7 @@ func (c *chat) investigations() []term.Item {
 // graph opens the panel in the browser, with the graph of a target's map in it (without a target: of the one worked on, or an
 // empty one that a map can be imported into), or shows another map in the open panel. Asked for what is open already, it closes the panel.
 func (c *chat) graph(target string) {
-	cards := c.panel != nil && c.panel.cards // it opened for the mission: no graph was asked for yet
+	cards := c.panel != nil && c.panel.cards // it opened for Browser Mode: no graph was asked for yet
 	if c.panel != nil && !cards && (target == "" || c.noGraph != nil && strings.EqualFold(target, c.graphOf)) {
 		c.closePanel()
 		c.say(term.Dim, "the panel is closed")

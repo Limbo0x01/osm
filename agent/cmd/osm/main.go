@@ -143,7 +143,7 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 	var once sync.Once
 	cleanup := func() {
 		once.Do(func() {
-			os.Stdout.WriteString("\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[?1004l\x1b[23;0t\x1b[?25h")
+			os.Stdout.WriteString("\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[?1004l\x1b[23;0t\x1b[?25h")
 			restore()
 		})
 	}
@@ -179,7 +179,7 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 		back := keys.Lend()
 		out.set(true)
 		lent.Add(1)
-		os.Stdout.WriteString("\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[?1004l\x1b[?25h\x1b[?1049l")
+		os.Stdout.WriteString("\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?2004l\x1b[?1004l\x1b[?25h\x1b[?1049l")
 		restore()
 		ed := exec.Command(args[0], append(args[1:], path)...)
 		ed.Stdin, ed.Stdout, ed.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -205,7 +205,7 @@ func chatMain(home, kill, jailHome string, timeout time.Duration) int {
 			}
 		}
 	}()
-	return runChat(keys, out, chatOpts{Home: home, Cwd: cwd, Clone: cloneDir(), CfgPath: filepath.Join(home, ".osm", "config.json"), Choose: os.Getenv(config.WorkspaceEnv) == "", Cards: !graph.Remote(),
+	return runChat(keys, out, chatOpts{Home: home, Cwd: cwd, Clone: cloneDir(), CfgPath: filepath.Join(home, ".osm", "config.json"), Choose: os.Getenv(config.WorkspaceEnv) == "", Modes: true,
 		Kill: kill, JailHome: jailHome, Timeout: timeout, Quiet: 700 * time.Millisecond, Width: func() int { return term.Width(1) },
 		Color: os.Getenv("NO_COLOR") == "", Resize: resize, Edit: edit})
 }

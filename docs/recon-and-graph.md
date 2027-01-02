@@ -58,7 +58,7 @@ One-shot: `osm -recon acme.test`, with `-scope` to allow looking at hosts. The m
 
 - **The console is osm's own screen.** Every command, menu and question of the terminal is there, and Tab, the arrows and paste work as usual. A click on a
   `●` opens the whole output. Both stay in step, so you can type in either.
-- **Mission** shows what the workspace is for. A click opens the [cards](hunting.md#missions) to change it. They also open by themselves when osm starts.
+- **Mission** shows what the workspace is for. A click opens the [cards](hunting.md#missions) to change it.
 - **Commands** (`Ctrl+K`) lists every command with its options. A click puts it on the input line, and Enter runs it.
 - **Scope** comes first. **Hunt** beside a domain puts `/fast-hunt` with it on the input line, and Enter starts it.
 - **Next steps** are the best things to do next, and why: live hosts that nobody has tested, addresses that only a script names, open leads. Click a node in the

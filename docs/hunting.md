@@ -9,8 +9,9 @@ mkdir -p ~/hunts/acme && cd ~/hunts/acme
 osm
 ```
 
-osm first asks what you are working on: one of [ten missions](#missions). They open as cards in your browser, and as a list in the terminal; answer in either.
-Then it asks for a [workspace](#workspaces) of that kind: pick one, or start a new one. For a new bug bounty workspace it asks who manages the program.
+osm first asks what you are working on: one of [ten missions](#missions). They are boxes that fill the terminal: arrows and Enter, a number (`0` is the tenth), or a click, and a second click to pick.
+Then it asks where to work: here in the terminal, [in the browser](recon-and-graph.md#osm-in-the-browser), or here with the target's live graph in a window of its own.
+Last, it asks for a [workspace](#workspaces) of that kind: pick one, or start a new one. For a new bug bounty workspace it asks who manages the program.
 
 ```
 /scope app.acme.test,api.acme.test      what it may touch (default: this machine only)
@@ -77,7 +78,7 @@ Each has a method of its own that the agent is told, with what osm lacks for it,
   with the last one, and the agent then hears of the new mission. Scope, rules, accounts and notes of the workspace stay.
 - **The same one every time:** tick *Start with this mission every time* on the cards, or `/mission NAME default`. `/mission default off` has osm ask again.
 - **Blue team, DFIR and malware** work on files: put the logs, image or sample into the folder that you start osm in. The commands for the files there come with your first message, as in a CTF.
-- **No browser:** on a server osm opens none, and with `"noCards": true` in `~/.osm/config.json` it never does. The list in the terminal has the same missions. `osm -w NAME` asks nothing.
+- **No questions:** `osm -w NAME` opens that workspace at once. The browser opens only if you pick it.
 - **Who manages the program** (bug bounty): self-managed, HackerOne, Bugcrowd, Intigriti, YesWeHack, Synack, Immunefi and 12 more, or any name you type. The agent is told.
   For HackerOne, Bugcrowd, Intigriti and YesWeHack, osm then offers to read a public program's scope. Elsewhere, set it with `/scope`.
 - Nothing is locked away: a playbook or command of another mission still works by its name, and `/ctf` works as in a CTF anywhere.
