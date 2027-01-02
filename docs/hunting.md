@@ -9,8 +9,8 @@ mkdir -p ~/hunts/acme && cd ~/hunts/acme
 osm
 ```
 
-osm first asks what you are working on, **bug bounty** or **CTF**, then for a [workspace](#workspaces) of that kind: pick one, or start a new one.
-For a new bug bounty workspace it asks who manages the program. [What each kind has ready](#bug-bounty-or-ctf).
+osm first asks what you are working on: one of [ten missions](#missions). They open as cards in your browser, and as a list in the terminal; answer in either.
+Then it asks for a [workspace](#workspaces) of that kind: pick one, or start a new one. For a new bug bounty workspace it asks who manages the program.
 
 ```
 /scope app.acme.test,api.acme.test      what it may touch (default: this machine only)
@@ -43,7 +43,7 @@ and the chats (`/resume`). Models, keys, playbooks, lessons, MCP servers and Cai
 | | |
 |---|---|
 | `/workspace` or `/ws` | pick another one |
-| `/ws setup` | change what the open one is for, and who manages its program |
+| `/ws setup`, `/mission dfir` | change what the open one is for (and who manages its program) |
 | `/ws new shop` | make one and go there. It may touch only this machine until you set its `/scope` |
 | `/ws show` | everything it holds |
 | `/ws delete shop` | delete its scope, rules, accounts and notes, after asking. Chats and evidence stay in `~/.osm/runs` |
@@ -54,24 +54,35 @@ and the chats (`/resume`). Models, keys, playbooks, lessons, MCP servers and Cai
   `/rules note no testing of the checkout`: the agent is told it in every conversation, but nothing blocks it from breaking it.
 - Already used osm before? The first workspace takes over your scope, rules, accounts, notes and chats.
 
-### Bug bounty or CTF
+### Missions
 
-What you pick decides what the agent has ready:
+The mission of a workspace decides what the agent has ready:
 
-| | Bug bounty | CTF |
-|---|---|---|
-| How it works | plan, one kind of bug at a time, prove, check, report | look at the files or service, find the category, get the flag |
-| Playbooks it is offered | all but the CTF ones | the CTF ones and every kind of bug, but none about programs, reports or defence |
-| Tools from the first message | the proof tools | background jobs, to type into `gdb`, `nc` or a service |
-| Programs | `/install-tools all` | `/ctf-tools`; the commands for the files in the folder come with your first message |
-| MCP servers it offers to add | Burp, `programs`, Shodan | REA, Burp, VirusTotal |
-| Left out | | HackerOne's reports, `programs` |
+| Mission | Tools from the first message | Playbooks named first | Programs | MCP servers offered | Not in osm |
+|---|---|---|---|---|---|
+| **Bug Bounty** `bounty` | proofs | hunt-plan, idor, sql-injection, xss, ssrf … | `/install-tools all` | burp, programs, shodan | – |
+| **CTF** `ctf` | jobs | solve-challenge, ctf-web, ctf-pwn, ctf-reverse, ctf-crypto … | `/ctf-tools` | rea, burp, virustotal | – |
+| **Penetration Testing** `pentest` | proofs | recon-network, network-services, cve-exploits, sql-injection, idor … | `/install-tools all`, `/ctf-tools network` | burp, shodan | An exploit framework such as Metasploit. Raw packets: scans are TCP connect scans. |
+| **Red Team** `redteam` | recon | threat-model, initial-access, entra-id, active-directory, lateral-movement … | `/install-tools all`, `/ctf-tools network` | shodan | A command-and-control server, phishing infrastructure and BloodHound: osm plans and checks such steps, and doesn't run them. |
+| **Blue Team** `blueteam` | files | alert-triage, log-hunting, windows-logs, cloud-logs, detection-rules … | `/ctf-tools blue` | virustotal | A connection to your SIEM or EDR, and live monitoring: osm reads logs that you export into its folder. |
+| **Digital Forensics & Incident Response** `dfir` | files, jobs | incident-response, windows-artifacts, windows-logs, macos-incident, packet-capture … | `/ctf-tools forensics blue` | virustotal | Collecting evidence from a live or remote machine: you bring the image, memory dump, capture or logs. |
+| **Malware Analysis & Reverse Engineering** `malware` | files, jobs | malware-triage, ctf-reverse, ctf-malware, patch-diff, firmware … | `/ctf-tools reverse malware blue` | rea, virustotal | A separate machine to run malware in. osm's sandbox shares your kernel and runs Linux programs only: use a virtual machine for behaviour. |
+| **Cloud Security** `cloud` | files | cloud-misconfiguration, cloud-hardening, infrastructure-code, kubernetes, container-escape … | `/install-tools all`, `/ctf-tools code` | shodan | The cloud programs (aws, az, gcloud, kubectl) and scanners such as Prowler: osm uses the ones on your PATH and doesn't install them. It can't see your cloud logins. |
+| **OSINT & Threat Intelligence** `osint` | recon | osint-methodology, osint-tools, recon-names, recon-ownership, recon-code … | `/install-tools all`, `/ctf-tools osint` | shodan, virustotal | A web search, social networks and dark web sources: osm asks its fixed list of public services (registries, certificates, DNS, archives, GitHub). |
+| **Active Directory & Infrastructure Security** `ad` | files, jobs | active-directory, ad-certificates, windows-privesc, lateral-movement, network-services … | `/install-tools all`, `/ctf-tools network` | – | BloodHound, and poisoning or relaying on the local network: raw packets don't leave the sandbox. |
 
-- **Who manages the program:** self-managed, HackerOne, Bugcrowd, Intigriti, YesWeHack, Synack, Immunefi and 12 more, or any name you type. The agent is told.
+Each has a method of its own that the agent is told, with what osm lacks for it, so that it says so instead of pretending.
+
+- **Change it** with `/mission` (or `/mission NAME`), or the **Mission** button of [osm in the browser](recon-and-graph.md#osm-in-the-browser). That starts a new conversation; `/resume` goes on
+  with the last one, and the agent then hears of the new mission. Scope, rules, accounts and notes of the workspace stay.
+- **The same one every time:** tick *Start with this mission every time* on the cards, or `/mission NAME default`. `/mission default off` has osm ask again.
+- **Blue team, DFIR and malware** work on files: put the logs, image or sample into the folder that you start osm in. The commands for the files there come with your first message, as in a CTF.
+- **No browser:** on a server osm opens none, and with `"noCards": true` in `~/.osm/config.json` it never does. The list in the terminal has the same missions. `osm -w NAME` asks nothing.
+- **Who manages the program** (bug bounty): self-managed, HackerOne, Bugcrowd, Intigriti, YesWeHack, Synack, Immunefi and 12 more, or any name you type. The agent is told.
   For HackerOne, Bugcrowd, Intigriti and YesWeHack, osm then offers to read a public program's scope. Elsewhere, set it with `/scope`.
-- Nothing is locked away: a playbook or command of the other kind still works by its name, and `/ctf` in a bug bounty workspace works as in a CTF.
+- Nothing is locked away: a playbook or command of another mission still works by its name, and `/ctf` works as in a CTF anywhere.
 - MCP servers run outside the sandbox, so osm adds them only after you type yes. Programs are never installed unasked.
-- Workspaces made before osm asked are for bug bounty. `osm -w NAME` asks nothing.
+- Workspaces made before osm asked are for bug bounty.
 
 ## Scope and network
 

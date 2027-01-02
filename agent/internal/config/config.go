@@ -51,6 +51,8 @@ type Config struct {
 	Caido         *caido.Config         `json:"caido,omitempty"`         // the user's Caido (/caido)
 	NoUpdateCheck bool                  `json:"noUpdateCheck,omitempty"` // don't ask the git origin for a newer osm when the chat opens
 	Workspace     string                `json:"workspace,omitempty"`     // the one opened last
+	Mission       string                `json:"mission,omitempty"`       // osm starts with this one and doesn't ask (/mission NAME default)
+	NoCards       bool                  `json:"noCards,omitempty"`       // don't open the browser for the missions when osm starts: the list in the terminal is enough
 	AtOnce        int                   `json:"agentsAtOnce,omitempty"`  // helper agents working at the same time (/agents max N); 0 = 4
 
 	Target        // of the open workspace; without one, config.json itself holds it

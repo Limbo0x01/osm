@@ -167,6 +167,7 @@ $("stop").onclick = () => { send({ Keys: "\x1b" }); keys.focus(); };
 function update(s) {
   if (!s) return;
   state = s;
+  missions.state(s);
   $("version").textContent = "osm " + s.Version;
   $("model").textContent = s.Model || "pick a model";
   choose("mode", options("/mode"), s.Mode);
@@ -244,6 +245,7 @@ addEventListener("keydown", e => { if (e.ctrlKey && e.key === "k" && !document.q
 const from = new EventSource("events");
 const on = (event, f) => from.addEventListener(event, e => f(JSON.parse(e.data)));
 on("commands", c => { commands = c; });
+on("missions", missions.list);
 on("screen", screen);
 on("state", update);
 on("next", next);

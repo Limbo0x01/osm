@@ -8,6 +8,7 @@
 <header>
   <b id="version">osm</b>
   <button id="all" title="Ctrl+K">Commands</button>
+  <button id="mission" title="what this workspace is for" aria-haspopup="dialog">Mission</button>
   <button data-run="/models" id="model" class="extra" title="pick another model"></button>
   <label>mode <select id="mode"></select></label>
   <label class="extra">think <select id="think"></select></label>
@@ -46,11 +47,22 @@
   <section id="accounts" class="extra"></section>
   <section id="files" class="extra"></section>
 </aside>
+<dialog id="missions" aria-labelledby="ask">
+  <form>
+    <div id="top"><div><h1 id="ask">What are you working on?</h1><p class="dim">The mission sets osm's method, tools and playbooks. You can change it later.</p></div><button type="button" id="leave">Close</button></div>
+    <div id="cards" role="radiogroup" aria-labelledby="ask"></div>
+    <div id="foot">
+      <div id="about" aria-live="polite"></div>
+      <div id="go"><label><input type="checkbox" id="always"> Start with this mission every time</label><button type="button" id="askagain">Ask at every start</button><button id="continue" disabled>Continue</button></div>
+    </div>
+  </form>
+</dialog>
 <dialog id="palette" aria-label="All commands">
   <form method="dialog"><input id="search" type="search" placeholder="find a command" aria-label="find a command"><button>Close</button></form>
   <p class="dim">A click, or Enter for the first one, puts the command on osm's input line. Enter there runs it.</p>
   <div id="list"></div>
 </dialog>
 <dialog id="proof" aria-label="Evidence"><form method="dialog"><b id="tool"></b><button>Close</button></form><pre id="input"></pre><pre id="output"></pre></dialog>
+<script src="missions.js"></script>
 <script src="panel.js"></script>
 </html>

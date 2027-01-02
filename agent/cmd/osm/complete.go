@@ -8,6 +8,7 @@ import (
 	"osm/internal/recon"
 	"osm/internal/scope"
 	"osm/internal/term"
+	"osm/internal/tools"
 )
 
 // holdsKeys: commands whose earlier lines can hold a password, a key or a token. They are never shown again.
@@ -26,6 +27,11 @@ func (c *chat) earlier(cmd string) (items []term.Item) {
 	switch cmd {
 	case "/graph":
 		return c.investigations()
+	case "/mission":
+		for _, m := range tools.Missions {
+			add(term.Item{Label: m.ID, Value: m.ID, Detail: m.Name})
+		}
+		return items
 	case "/workspace":
 		for _, n := range config.Workspaces(c.o.CfgPath) {
 			add(term.Item{Label: n, Value: n, Detail: map[bool]string{true: "open now"}[n == c.cfg.Open()]})

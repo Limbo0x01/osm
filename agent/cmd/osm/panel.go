@@ -23,6 +23,7 @@ import (
 	"osm/internal/graph"
 	"osm/internal/recon"
 	"osm/internal/term"
+	"osm/internal/tools"
 )
 
 // The panel is osm in the browser (/graph). Its console is the terminal's own screen, and what is typed or clicked there goes
@@ -37,6 +38,7 @@ type panel struct {
 	url    string
 	close  func()
 	window bool // the graph has a window of its own too
+	cards  bool // it opened for the mission's cards, and /graph hasn't been used yet
 	view   atomic.Pointer[panelView]
 	graph  atomic.Pointer[http.Handler]
 
@@ -49,6 +51,8 @@ type panelView struct {
 	Version, Model, Mode, Think string
 	Workspace                   string
 	Workspaces                  []string
+	Mission, Startup            string // what the workspace is for, and what osm starts with
+	Choosing                    bool   // osm asks for the mission
 	Scope, Accounts, Rules      []string
 	Tasks                       []blackboard.Task
 	Findings                    []panelFinding
@@ -151,6 +155,7 @@ func (c *chat) publish(busy bool) {
 		return
 	}
 	v := &panelView{Version: versionString(), Model: c.answering(), Mode: c.mode, Think: c.effort, Workspace: c.cfg.Open(), Workspaces: config.Workspaces(c.o.CfgPath),
+		Mission: c.cfg.Focus(), Startup: c.cfg.Mission, Choosing: c.choosing,
 		Scope: strings.Fields(strings.ReplaceAll(c.cfg.Scope, ",", " ")), Accounts: sortedKeys(c.cfg.Accounts), Rules: c.ruleLines()}
 	if c.noGraph != nil {
 		v.Target = cmp.Or(c.graphOf, "empty graph")
@@ -231,13 +236,15 @@ func (c *chat) press(k term.Key) bool {
 // do takes what the user typed or clicked in the page.
 func (p *panel) do(w http.ResponseWriter, r *http.Request) {
 	var a struct {
-		Keys   string // as a terminal sends them
-		Run    string // a command line
-		Put    string // text for the input line, in place of what is there. As one paste: letters would answer a question
-		Start  string // a next step: its job, kind and name, with tabs between them
-		Answer string // y, n or a, to question Ask
-		Ask    int
-		Open   *int // a line of the history
+		Keys    string // as a terminal sends them
+		Run     string // a command line
+		Put     string // text for the input line, in place of what is there. As one paste: letters would answer a question
+		Start   string // a next step: its job, kind and name, with tabs between them
+		Answer  string // y, n or a, to question Ask
+		Ask     int
+		Open    *int   // a line of the history
+		Mission string // a card
+		Always  bool   // with Mission: osm starts with it from now on
 	}
 	b, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err == nil {
@@ -259,6 +266,13 @@ func (p *panel) do(w http.ResponseWriter, r *http.Request) {
 		ks = []term.Key{{Code: term.Start, Text: a.Start}}
 	case len(a.Answer) == 1:
 		ks = []term.Key{{Code: term.Answer, Rune: rune(a.Answer[0]), X: a.Ask}}
+	case tools.MissionOf(a.Mission) != nil:
+		if v := p.view.Load(); v.Choosing {
+			ks = []term.Key{{Code: term.Mission, Text: a.Mission, X: map[bool]int{true: 1}[a.Always]}}
+			break
+		}
+		a.Run = "/mission " + a.Mission + map[bool]string{true: " default"}[a.Always]
+		ks = []term.Key{{Code: term.Run, Text: a.Run}}
 	case a.Open != nil:
 		ks = []term.Key{{Code: term.Open, X: *a.Open}}
 	}
@@ -322,6 +336,9 @@ func (p *panel) events(w http.ResponseWriter, r *http.Request) {
 		all = append(all, command{it.Label, it.Detail, examples[it.Label]})
 	}
 	err := send("commands", all)
+	if err == nil {
+		err = send("missions", tools.Missions)
+	}
 	var shot term.Shot
 	var seen *panelView
 	var next nextSteps

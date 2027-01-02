@@ -324,8 +324,8 @@ func watch(ctx context.Context, c *conn, file string, since time.Time, chat Chat
 	}
 }
 
-// remote: nobody sits at a screen here, as on a server. A display that SSH forwards is too slow to count.
-func remote() bool {
+// Remote: nobody sits at a screen here, as on a server. A display that SSH forwards is too slow to count.
+func Remote() bool {
 	return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" || os.Getenv("DISPLAY") == ""
 }
 
@@ -333,7 +333,7 @@ func remote() bool {
 // it isn't needed. The page itself stays closed to the network.
 func Tunnel(page string) string {
 	u, err := url.Parse(page)
-	if err != nil || !remote() {
+	if err != nil || !Remote() {
 		return ""
 	}
 	host, port, name := "YOUR-SERVER", "", "USER"
@@ -432,7 +432,7 @@ func Open(dir, target string, chat Chat, window bool) (*Graph, error) {
 			}
 		}
 	}
-	if p := beside("graph-view"); window && p != "" && !remote() {
+	if p := beside("graph-view"); window && p != "" && !Remote() {
 		w, gone := exec.CommandContext(ctx, p, home), make(chan struct{})
 		if w.Start() == nil {
 			go func() { w.Wait(); close(gone) }()

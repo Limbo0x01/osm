@@ -81,7 +81,7 @@ func (c *chat) runWhat(text string) bool {
 		return true
 	}
 	target := c.scopeTarget()
-	if target == "" {
+	if target == "" || ownFiles(c.cfg.Focus()) {
 		return false
 	}
 	c.say(term.Yellow, "run what? Enter starts recon on "+term.Clean(target)+". Or /fast-hunt DOMAIN for a quick hunt, or say what to do")
@@ -126,7 +126,8 @@ func (c *chat) investigations() []term.Item {
 // graph opens the panel in the browser, with the graph of a target's map in it (without a target: of the one worked on, or an
 // empty one that a map can be imported into), or shows another map in the open panel. Asked for what is open already, it closes the panel.
 func (c *chat) graph(target string) {
-	if c.panel != nil && (target == "" || c.noGraph != nil && strings.EqualFold(target, c.graphOf)) {
+	cards := c.panel != nil && c.panel.cards // it opened for the mission: no graph was asked for yet
+	if c.panel != nil && !cards && (target == "" || c.noGraph != nil && strings.EqualFold(target, c.graphOf)) {
 		c.closePanel()
 		c.say(term.Dim, "the panel is closed")
 		return
@@ -141,14 +142,15 @@ func (c *chat) graph(target string) {
 	if target == "" {
 		target = c.scopeTarget()
 	}
-	first := c.panel == nil
-	if first {
+	first := c.panel == nil || cards
+	if c.panel == nil {
 		if err := c.openPanel(); err != nil {
 			c.say(term.Red, "the panel: "+err.Error())
 			return
 		}
 	}
 	p := c.panel
+	p.cards = false
 	if !c.openGraph(target, first || p.window) && first && named { // without a map it is a panel still
 		c.closePanel()
 		return
@@ -193,7 +195,7 @@ func (c *chat) scopeTarget() string {
 // show puts target's graph in the open panel, unless it is there. "": what the scope names, when the graph there is of
 // something outside it.
 func (c *chat) show(target string) {
-	if c.panel == nil || c.noGraph != nil && strings.EqualFold(c.graphOf, graph.Test) {
+	if c.panel == nil || c.panel.cards || c.noGraph != nil && strings.EqualFold(c.graphOf, graph.Test) {
 		return
 	}
 	if target == "" {
