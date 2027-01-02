@@ -32,3 +32,14 @@ func TestWrapCountsWideRunes(t *testing.T) {
 		}
 	}
 }
+
+func TestWideEmoji(t *testing.T) {
+	for _, r := range "✅❌⭐⚡⌚⏳" {
+		if got := RuneWidth(r); got != 2 {
+			t.Errorf("%q: width %d, want 2", r, got)
+		}
+	}
+	if got := Cut("✅❌", 4); got != "✅…" {
+		t.Errorf("Cut: got %q, want %q", got, "✅…")
+	}
+}
