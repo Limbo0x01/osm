@@ -356,13 +356,11 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 			r.Out += accessLeadsExtra(nil, leads)
 		}
 	}
-	{
-		var leads []string
-		if lead := massAssignLead(method, rawURL, body); lead != "" {
-			leads = append(leads, lead)
-		}
-		r.Out += massAssignNote(leads, bodyOf(out))
+	var massLeads []string
+	if lead := massAssignLead(method, rawURL, body); lead != "" {
+		massLeads = append(massLeads, lead)
 	}
+	r.Out += massAssignNote(massLeads, bodyOf(out))
 	if note := ssrfNote([]string{rawURL}, ssrfBodyLeads(method, rawURL, body)); note != "" {
 		r.Out += note
 	}
@@ -536,7 +534,9 @@ func (t *Tools) proveAccess(ctx context.Context, ownerName, attackerName, rawURL
 		}
 		t.report(ctx, who, "GET", rawURL, "", v.Claim, v.Claim+log.String())
 	}
-	t.recordAccessCoverage(rawURL, v.OK)
+	if v.OK || seen[1] != "" { // else this address could not be judged
+		t.recordAccessCoverage(rawURL, v.OK)
+	}
 	return Result{Out: head + log.String(), Input: in, Ran: true, Took: time.Since(start), Verdict: &v}
 }
 

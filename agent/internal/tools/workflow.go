@@ -29,6 +29,10 @@ var workflowFlows = map[string]bool{
 	"payment": true, "order": true, "booking": true, "enroll": true,
 }
 
+// workflowObjects: after these a bare number is which one, not which step.
+var workflowObjects = map[string]bool{"order": true, "orders": true, "booking": true, "bookings": true, "application": true,
+	"applications": true, "payment": true, "payments": true}
+
 // workflowFinals: last-step words; reaching one directly is the test.
 var workflowFinals = map[string]bool{
 	"confirm": true, "complete": true, "completed": true, "finish": true,
@@ -67,7 +71,7 @@ func workflowLeads(addresses []string) []string {
 					groups[key] = map[int]bool{}
 				}
 				groups[key][n] = true
-			} else if flow {
+			} else if flow && i > 0 && !workflowObjects[strings.ToLower(segs[i-1])] {
 				if m := workflowNumRE.FindStringSubmatch(s); m != nil {
 					n, _ := strconv.Atoi(m[1])
 					if n >= 1 && n <= 12 {

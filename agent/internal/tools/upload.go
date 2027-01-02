@@ -13,10 +13,9 @@ import (
 
 const uploadMost = 12
 
-// uploadPaths: path words for endpoints whose job is taking a file.
+// uploadPaths: path words for endpoints whose job is taking a file. Not "media", "files" or "uploads": files are read there.
 var uploadPaths = map[string]bool{
-	"upload": true, "uploads": true, "attachment": true, "attachments": true,
-	"avatar": true, "import": true, "media": true, "file": true, "files": true,
+	"upload": true, "attachment": true, "avatar": true, "import": true,
 }
 
 // uploadFormLeads: file fields in a crawled form; nothing submitted.
@@ -44,7 +43,7 @@ func uploadLeads(addresses []string) []string {
 	var out []string
 	for _, raw := range addresses {
 		u, err := url.Parse(strings.TrimSpace(raw))
-		if err != nil || redirectAddress(u) == "" {
+		if err != nil || redirectAddress(u) == "" || assetRE.MatchString(u.Path) {
 			continue
 		}
 		for _, w := range pathWords(u.Path) {

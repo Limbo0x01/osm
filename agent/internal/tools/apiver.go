@@ -61,8 +61,7 @@ func apiVerLeads(addresses []string) []string {
 			for v := n - 1; v >= 1 && len(older) < 3; v-- {
 				older = append(older, fmt.Sprintf("v%d", v))
 			}
-			pattern := u.Host + "/" + strings.Join(segs, "/")
-			lead := pattern + "  try " + strings.Join(older, ", ") + " of the same endpoint"
+			lead := coveragePattern(u) + "  try " + strings.Join(older, ", ") + " of the same endpoint"
 			if !seen[lead] {
 				seen[lead] = true
 				leads = append(leads, lead)

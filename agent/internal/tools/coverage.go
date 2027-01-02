@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -17,6 +18,8 @@ import (
 // count as xss coverage too. Patterns and names only, never values.
 
 const coverageMost = 1000
+
+var coverageMu sync.Mutex // helpers record in parallel, and each record rewrites the file
 
 type coverageRecord struct {
 	Pattern string `json:"pattern"` // host + path, id segments as {id}
@@ -67,6 +70,8 @@ func recordCoverage(path string, r coverageRecord) {
 	if path == "" {
 		return
 	}
+	coverageMu.Lock()
+	defer coverageMu.Unlock()
 	if r.When == "" {
 		r.When = time.Now().UTC().Format(time.RFC3339)
 	}
@@ -183,7 +188,10 @@ func (t *Tools) recordAccessCoverage(rawURL string, proven bool) {
 	if proven {
 		verdict = "PROVEN"
 	}
-	recordCoverage(t.coverageFile(), coverageRecord{
-		Pattern: coveragePattern(u), Param: "{id}", Class: "access-control", Verdict: verdict,
-	})
+	for _, c := range coverageCandidates([]string{rawURL}) { // under the names the untested list uses
+		if c.Class == "access-control" {
+			c.Verdict = verdict
+			recordCoverage(t.coverageFile(), c)
+		}
+	}
 }

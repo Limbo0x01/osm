@@ -17,7 +17,7 @@ func TestAPIVerLeads(t *testing.T) {
 		"https://shop.example.com/api/v2",
 	})
 	joined := strings.Join(leads, "\n")
-	for _, want := range []string{"api/v2/orders/501  try v1", "api/v3/users/me  try v2, v1", "rest/v2/cart  try v1"} {
+	for _, want := range []string{"api/v2/orders/{id}  try v1", "api/v3/users/me  try v2, v1", "rest/v2/cart  try v1"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %q", want, joined)
 		}

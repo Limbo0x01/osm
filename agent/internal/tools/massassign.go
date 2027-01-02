@@ -23,6 +23,9 @@ var (
 	sensitiveRE = regexp.MustCompile(`(?i)"(password|passwd|password_?hash|pwd_?hash|secret|client_?secret|api_?key|access_?token|refresh_?token|session_?token|auth_?token|reset_?token|private_?key|encryption_?key|ssn|national_?id|tax_?id|passport(_?number)?|salary|bank_?account|iban|credit_?card|card_?number|cvv|otp|cost_?price|wholesale_?price|internal_?notes?|date_?of_?birth|dob)"\s*:`)
 	// an endpoint that edits an object a caller owns
 	objectWriteRE = regexp.MustCompile(`(?i)/(profile|settings?|account|users?|me|members?|customers?|orders?|carts?|checkout|register|signup|sign-up|update|edit)(/|$|\?)`)
+	// a login answers with these tokens by design
+	loginAnswerRE = regexp.MustCompile(`(?i)"access_?token"\s*:`)
+	loginTokenRE  = regexp.MustCompile(`(?i)^(access|refresh|session|auth)_?token$`)
 	// ordinary fields an object edit carries
 	benignFieldRE = regexp.MustCompile(`(?i)^(name|first_?name|last_?name|full_?name|display_?name|email|phone|mobile|address|city|country|bio|avatar|username|title|description|quantity|qty|note|comment)$`)
 )
@@ -33,7 +36,11 @@ var massTryFields = []string{"role", "isAdmin", "account_type", "verified", "bal
 // sensitiveFields: sensitive field names in a JSON answer, each once, sorted.
 func sensitiveFields(body string) []string {
 	var out []string
+	login := loginAnswerRE.MatchString(body)
 	for _, m := range sensitiveRE.FindAllStringSubmatch(body, -1) {
+		if login && loginTokenRE.MatchString(m[1]) {
+			continue
+		}
 		if !slices.Contains(out, m[1]) && len(out) < massMost {
 			out = append(out, m[1])
 		}
@@ -103,7 +110,11 @@ func massAssignLead(method, rawURL, body string) string {
 
 // massAssignFormLead: the same for a crawled form (names only; nothing submitted).
 func massAssignFormLead(method, action string, fields []string) string {
-	return massAssignLeadFields(method, action, fields)
+	names := make([]string, len(fields))
+	for i, f := range fields { // "ref(hidden)"
+		names[i], _, _ = strings.Cut(f, "(")
+	}
+	return massAssignLeadFields(method, action, names)
 }
 
 func massAssignLeadFields(method, rawURL string, fields []string) string {
@@ -117,6 +128,11 @@ func massAssignLeadFields(method, rawURL string, fields []string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return ""
+	}
+	for _, w := range pathWords(u.Path) {
+		if w == "search" || w == "filter" || w == "query" || w == "login" {
+			return "" // reads, though sent as a write
+		}
 	}
 	benign := false
 	present := map[string]bool{}

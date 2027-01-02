@@ -3,7 +3,6 @@ package tools
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -46,8 +45,8 @@ func producedIDs(bodies []string) map[string]string {
 						walk(path, val, depth+1)
 					default:
 						if idKey(k) {
-							if s := fmt.Sprint(val); len(s) >= 2 && !isYear(s) {
-								if _, ok := out[s]; !ok {
+							if s := minedID(val); s != "" {
+								if old, ok := out[s]; !ok || path < old { // maps have no order; the lead must
 									out[s] = path
 								}
 							}
@@ -63,6 +62,21 @@ func producedIDs(bodies []string) map[string]string {
 		walk("", v, 0)
 	}
 	return out
+}
+
+// minedID: a value that can only be an object's id. A flag, a name or a small number also stands in addresses that have nothing to do with it.
+func minedID(v any) string {
+	switch x := v.(type) {
+	case json.Number:
+		if s := x.String(); len(s) >= 3 && idDigitsRE.MatchString(s) && !isYear(s) {
+			return s
+		}
+	case string:
+		if len(x) >= 3 && strings.ContainsAny(x, "0123456789") && !isYear(x) {
+			return x
+		}
+	}
+	return ""
 }
 
 // minedLeads: endpoint patterns whose id segment or id parameter value was
@@ -93,16 +107,17 @@ func minedLeads(addresses []string, bodies []string) []string {
 		segs := strings.Split(u.Path, "/")
 		for i, s := range segs {
 			if field, ok := produced[s]; ok {
-				pat := slices.Clone(segs)
-				pat[i] = "{id}"
-				add(u.Host + strings.Join(pat, "/") + "  id produced by an answer (" + field + ")")
+				pat := *u
+				segs[i] = "1" // any id: the pattern folds them all
+				pat.Path = strings.Join(segs, "/")
+				add(coveragePattern(&pat) + "  id produced by an answer (" + field + ")")
 				break
 			}
 		}
 		for name, vals := range u.Query() {
 			if len(vals) > 0 {
 				if field, ok := produced[vals[0]]; ok && (idParamRE.MatchString(name) || strings.HasSuffix(name, "Id")) {
-					add(u.Host + u.Path + "?" + name + "={id}  id produced by an answer (" + field + ")")
+					add(coveragePattern(u) + "?" + name + "={id}  id produced by an answer (" + field + ")")
 				}
 			}
 		}

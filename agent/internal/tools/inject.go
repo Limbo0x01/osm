@@ -353,6 +353,9 @@ func (t *Tools) proveInjection(ctx context.Context, kind, name, method, rawURL, 
 	i, start := &injection{t: t, ctx: ctx, a: a, method: method, url: rawURL, body: body}, time.Now()
 	proof, why := map[string]func() (string, string){"sql": i.sql, "command": i.command, "template": i.template, "file": i.file, "redirect": i.redirect, "header": i.header}[kind]()
 	v := evidence.Verdict{Claim: fmt.Sprintf(claim, name, method, rawURL), OK: proof != "", Reason: why}
+	if u, err := url.Parse(rawURL); err == nil && kind == "redirect" {
+		recordCoverage(t.coverageFile(), coverageRecord{Pattern: coveragePattern(u), Param: spotOf(rawURL, body), Class: "open-redirect", Verdict: map[bool]string{true: "PROVEN", false: "NOT PROVEN"}[v.OK]})
+	}
 	head := fmt.Sprintf("NOT PROVEN: %s (%d requests). It may still be there behind a filter: knowledge has bypasses; what you find that way is a lead", why, i.sent)
 	if v.OK {
 		enough := "\nThat is enough to report it: read no data and run nothing more there."

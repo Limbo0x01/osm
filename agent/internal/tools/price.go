@@ -82,9 +82,12 @@ func priceBodyFields(body string) []string {
 	return out
 }
 
-// priceLead: one line when a write request carries money-shaped fields, or a
-// money endpoint is hit at all. "" when quiet.
+// priceLead: one line when a write request carries money-shaped fields, or
+// goes to a money endpoint. "" when quiet.
 func priceLead(method, rawURL, body string) string {
+	if method == "GET" || method == "HEAD" {
+		return ""
+	}
 	u, err := url.Parse(rawURL)
 	if err != nil || redirectAddress(u) == "" {
 		return ""
@@ -92,13 +95,7 @@ func priceLead(method, rawURL, body string) string {
 	fields := priceBodyFields(body)
 	strong := false
 	for _, f := range fields {
-		name := f
-		if i := len(name) - 1; i >= 0 {
-			if j := lastDot(name); j >= 0 {
-				name = name[j+1:]
-			}
-		}
-		switch redirectName(name) {
+		switch redirectName(f[strings.LastIndexByte(f, '.')+1:]) {
 		case "quantity", "qty", "currency", "tax":
 		default:
 			strong = true
@@ -150,13 +147,4 @@ func priceNote(leads []string) string {
 		return ""
 	}
 	return "\n[osm] Price/coupon leads (leads, not findings; load \"business-logic-errors\", prove only on your own account and never complete a purchase: change one value at a time - lower price, negative or huge quantity, reused coupon, other currency - and check whether the server recomputes or trusts what the client sent):\n  " + strings.Join(leads, "\n  ")
-}
-
-func lastDot(s string) int {
-	for i := len(s) - 1; i >= 0; i-- {
-		if s[i] == '.' {
-			return i
-		}
-	}
-	return -1
 }

@@ -140,6 +140,7 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 	var uploadExtra []string
 	var priceExtra []string
 	var mfaExtra []string
+	var massExtra []string
 	for _, f := range got.Forms {
 		var fields []string
 		if list, ok := f[2].([]any); ok {
@@ -152,11 +153,17 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 		uploadExtra = append(uploadExtra, uploadFormLeads(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields)...)
 		priceExtra = append(priceExtra, priceFormLeads(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields)...)
 		mfaExtra = append(mfaExtra, mfaFormLeads(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields)...)
+		if lead := massAssignFormLead(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields); lead != "" {
+			massExtra = append(massExtra, lead)
+		}
 	}
 	if note := ssrfNote(seen, ssrfExtra); note != "" {
 		b.WriteString(note + "\n")
 	}
 	if note := redirectNote(seen, redirectExtra); note != "" {
+		b.WriteString(note + "\n")
+	}
+	if note := massAssignNote(massExtra); note != "" {
 		b.WriteString(note + "\n")
 	}
 	if note := oauthNote(seen); note != "" {
@@ -206,9 +213,6 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 				}
 			}
 			extra = append(extra, formLeads(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields)...)
-			if lead := massAssignFormLead(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields); lead != "" {
-				extra = append(extra, lead)
-			}
 		}
 		b.WriteString(accessLeadsExtra(seen, extra))
 	}

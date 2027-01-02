@@ -2,6 +2,7 @@ package tools
 
 import (
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -33,9 +34,11 @@ func raceWordsIn(u *url.URL) []string {
 	return hits
 }
 
-// raceLead: one line when a write request hits a once-only action, or any
-// collected address names one. "" when quiet.
+// raceLead: one line when a write request hits a once-only action. "" when quiet.
 func raceLead(method, rawURL string) string {
+	if method = strings.ToUpper(strings.TrimSpace(method)); method == "" || method == "GET" || method == "HEAD" {
+		return ""
+	}
 	u, err := url.Parse(rawURL)
 	if err != nil || redirectAddress(u) == "" {
 		return ""
@@ -44,18 +47,19 @@ func raceLead(method, rawURL string) string {
 	if len(hits) == 0 {
 		return ""
 	}
-	if method = strings.ToUpper(strings.TrimSpace(method)); method == "" {
-		method = "GET"
-	}
 	return method + " " + redirectAddress(u) + "  once-only action (" + strings.Join(hits, ",") + ")"
 }
 
-// raceLeads scans collected addresses.
+var raceAPI = regexp.MustCompile(`(?i)/(api|rest|v\d{1,2})/`)
+
+// raceLeads scans collected addresses. Their method isn't known, so only API addresses count: /trial is a page to read.
 func raceLeads(addresses []string) []string {
 	var out []string
 	for _, a := range addresses {
-		if lead := raceLead("GET", a); lead != "" {
-			out = append(out, lead)
+		if u, err := url.Parse(a); err == nil && raceAPI.MatchString(u.Path) {
+			if lead := raceLead("POST", a); lead != "" {
+				out = append(out, strings.TrimPrefix(lead, "POST "))
+			}
 		}
 	}
 	return out

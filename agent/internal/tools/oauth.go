@@ -12,6 +12,9 @@ import (
 
 const oauthMost = 12
 
+// oauthWords: path words of an address that a login comes back to.
+var oauthWords = map[string]bool{"callback": true, "cb": true, "oauth": true, "oauth2": true, "oidc": true, "sso": true, "auth": true, "signin": true}
+
 // oauthLeads notices OAuth/OIDC authorization and callback addresses among
 // addresses osm already collected.
 func oauthLeads(addresses []string) []string {
@@ -71,7 +74,11 @@ func oauthLeads(addresses []string) []string {
 		}
 		// Callback carrying a code or token: names only, values hidden.
 		frag, _ := url.ParseQuery(u.Fragment)
+		callback := q.Has("state") || frag.Has("state") || slices.ContainsFunc(words, func(w string) bool { return oauthWords[w] })
 		for _, name := range []string{"code", "access_token", "id_token"} {
+			if name == "code" && !callback {
+				continue // a promo code, a country code
+			}
 			if q.Has(name) {
 				add(addr + "?" + name + "={hidden}  callback carries it in the address: check it is single-use, short-lived and bound to the session that started the flow")
 			} else if frag.Has(name) {
