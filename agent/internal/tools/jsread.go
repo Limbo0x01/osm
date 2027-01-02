@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -110,12 +111,14 @@ func (t *Tools) keepJS(ctx context.Context, host string, files []script) string 
 		return ""
 	}
 	var b bytes.Buffer
+	var kept []script
 	w, size := tar.NewWriter(&b), 0
 	for _, f := range files {
 		n, code := strings.Trim(f.name, "/"), js.Lines(f.code)
 		if size += len(code); size > maxJS || !filepath.IsLocal(n) {
 			continue
 		}
+		kept = append(kept, script{name: n, code: code})
 		w.WriteHeader(&tar.Header{Name: n, Mode: 0o600, Size: int64(len(code)), Typeflag: tar.TypeReg})
 		w.Write([]byte(code))
 	}
@@ -128,8 +131,30 @@ func (t *Tools) keepJS(ctx context.Context, host string, files []script) string 
 	// true: a site may give a file and a folder one name, and the rest is still worth having
 	cmd := box.command(ctx, "sh", "-c", `mkdir -p "$1" && { tar -xf - -C "$1"; true; }`, "sh", dir)
 	cmd.Stdin = &b
-	if cmd.Run() != nil {
+	if cmd.Run() == nil {
+		return dir
+	}
+	// No usable jail here (bubblewrap missing or its namespaces refused): write
+	// the files directly, rooted at dir so a link left there still cannot lead
+	// osm's own hand elsewhere, instead of losing the lists altogether.
+	if os.MkdirAll(dir, 0o700) != nil {
 		return ""
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return ""
+	}
+	defer root.Close()
+	for _, f := range kept {
+		if parent := filepath.Dir(f.name); parent != "." {
+			root.MkdirAll(parent, 0o700)
+		}
+		out, err := root.OpenFile(f.name, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+		if err != nil {
+			continue // as with tar above: the rest is still worth having
+		}
+		out.WriteString(f.code)
+		out.Close()
 	}
 	return dir
 }
