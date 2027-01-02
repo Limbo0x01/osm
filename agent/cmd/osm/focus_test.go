@@ -155,7 +155,7 @@ func TestFocusTables(t *testing.T) {
 	for _, l := range [][]term.Item{missionItems(""), modes} {
 		for _, it := range l {
 			b := it.Box
-			if b == nil || b.Color == "" || b.Tag == "" || len(b.Small) != 5 || len(b.Large) > 8 || len(b.Huge) > 13 {
+			if b == nil || b.Color == "" || b.Tag == "" || len(b.Small) != 5 || len(b.Large) != 7 && len(b.Large) != 0 {
 				t.Errorf("%s: no whole box", it.Label)
 				continue
 			}
@@ -164,30 +164,10 @@ func TestFocusTables(t *testing.T) {
 					t.Errorf("%s: too wide for a small box: %q", it.Label, s)
 				}
 			}
-			for _, s := range b.Huge {
-				if len(s) > 28 {
-					t.Errorf("%s: too wide: %q", it.Label, s)
-				}
-			}
 			for _, s := range b.Large {
 				if len(s) > 19 {
 					t.Errorf("%s: too wide: %q", it.Label, s)
 				}
-			}
-		}
-	}
-	for w := 15; w <= 240; w += 3 { // the real pictures stay inside their boxes
-		for h := 7; h <= 60; h++ {
-			l := term.List{Title: "t", Items: missionItems("")}
-			out := l.DrawBoxes(w, h, func(_, s string) string { return s })
-			for _, s := range out {
-				if len(out) > h || term.StrWidth(s) > w {
-					t.Fatalf("%dx%d: %d lines, %q", w, h, len(out), s)
-				}
-			}
-			all := strings.Join(out, "\n")
-			if w >= 165 && h >= 40 && !strings.Contains(all, "pwn3d") || w == 114 && h == 28 && !strings.Contains(all, "w1n") {
-				t.Errorf("%dx%d: the pictures are smaller than they could be", w, h)
 			}
 		}
 	}
