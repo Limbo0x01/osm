@@ -375,6 +375,9 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 	if note := uploadNote([]string{rawURL}, uploadBodyLeads(method, rawURL, body)); note != "" {
 		r.Out += note
 	}
+	if lead := priceLead(method, rawURL, body); lead != "" {
+		r.Out += priceNote([]string{lead})
+	}
 	r.Out += jwtNote(append([]jwtSource{{"address", rawURL}, {"request body", body}, {"answer", out}}, jwtHeaders(a.Headers)...)...)
 	r.Took = time.Since(start)
 	return r
