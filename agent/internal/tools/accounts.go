@@ -372,6 +372,9 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 	if note := oauthNote([]string{rawURL}); note != "" {
 		r.Out += note
 	}
+	if note := uploadNote([]string{rawURL}, uploadBodyLeads(method, rawURL, body)); note != "" {
+		r.Out += note
+	}
 	r.Out += jwtNote(append([]jwtSource{{"address", rawURL}, {"request body", body}, {"answer", out}}, jwtHeaders(a.Headers)...)...)
 	r.Took = time.Since(start)
 	return r
