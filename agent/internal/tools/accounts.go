@@ -356,11 +356,31 @@ func (t *Tools) requestAs(ctx context.Context, name, method, rawURL, body string
 			r.Out += accessLeadsExtra(nil, leads)
 		}
 	}
+	var massLeads []string
+	if lead := massAssignLead(method, rawURL, body); lead != "" {
+		massLeads = append(massLeads, lead)
+	}
+	r.Out += massAssignNote(massLeads, bodyOf(out))
 	if note := ssrfNote([]string{rawURL}, ssrfBodyLeads(method, rawURL, body)); note != "" {
 		r.Out += note
 	}
 	if note := redirectNote([]string{rawURL}, redirectBodyLeads(method, rawURL, body)); note != "" {
 		r.Out += note
+	}
+	if note := oauthNote([]string{rawURL}); note != "" {
+		r.Out += note
+	}
+	if note := uploadNote([]string{rawURL}, uploadBodyLeads(method, rawURL, body)); note != "" {
+		r.Out += note
+	}
+	if lead := priceLead(method, rawURL, body); lead != "" {
+		r.Out += priceNote([]string{lead})
+	}
+	if lead := raceLead(method, rawURL); lead != "" {
+		r.Out += raceNote([]string{lead})
+	}
+	if lead := mfaLead(method, rawURL); lead != "" {
+		r.Out += mfaNote([]string{lead})
 	}
 	r.Out += jwtNote(append([]jwtSource{{"address", rawURL}, {"request body", body}, {"answer", out}}, jwtHeaders(a.Headers)...)...)
 	r.Took = time.Since(start)
@@ -513,6 +533,9 @@ func (t *Tools) proveAccess(ctx context.Context, ownerName, attackerName, rawURL
 			who = Account{}
 		}
 		t.report(ctx, who, "GET", rawURL, "", v.Claim, v.Claim+log.String())
+	}
+	if v.OK || seen[1] != "" { // else this address could not be judged
+		t.recordAccessCoverage(rawURL, v.OK)
 	}
 	return Result{Out: head + log.String(), Input: in, Ran: true, Took: time.Since(start), Verdict: &v}
 }
