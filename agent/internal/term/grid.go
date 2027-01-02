@@ -8,9 +8,10 @@ import (
 
 // Box is how an Item looks in a List that is a grid of boxes: every item has one, and the list fills the screen.
 type Box struct {
-	Name, Tag    string
-	Color        string   // SGR parameters, e.g. 38;5;160
-	Large, Small []string // the picture: at most 19 x 7, and 11 x 5 for a small terminal. Large may be missing
+	Name, Tag string
+	Color     string // SGR parameters, e.g. 38;5;160
+	// The picture: at most 28 x 13, 19 x 8, and 11 x 5 for a small terminal. Only Small must be there.
+	Huge, Large, Small []string
 }
 
 const (
@@ -111,15 +112,27 @@ func (l *List) DrawBoxes(width, height int, paint func(sgr, text string) string)
 	g.first = min(max(l.grid.first, at-g.rows+1, 0), at, total-g.rows)
 	l.grid = g
 
-	large := true
+	art := (*Box).small // one size for all boxes: the largest that fits every one
+	for _, size := range []func(*Box) []string{(*Box).huge, (*Box).large} {
+		if !slices.ContainsFunc(l.Items, func(it Item) bool {
+			a := size(it.Box)
+			return len(a) == 0 || artWidth(a) > g.w-2 || len(a)+len(wrap(it.Box.Name, g.w-2))+1 > g.h-2
+		}) {
+			art = size
+			break
+		}
+	}
+	tall := 0
 	for _, it := range l.Items {
-		large = large && len(it.Box.Large) > 0 && artWidth(it.Box.Large) <= g.w-4 && len(it.Box.Large)+len(wrap(it.Box.Name, g.w-4))+1 <= g.h-2
+		tall = max(tall, len(art(it.Box)))
 	}
 	out := []string{paint("1", Cut(strings.Repeat(" ", g.left)+l.Title, width))}
 	for r := g.first; r < g.first+g.rows; r++ {
 		lines := make([]string, g.h)
 		for i := r * g.cols; i < min(n, (r+1)*g.cols); i++ {
-			for k, s := range l.Items[i].Box.draw(i+1, g.w, g.h, large, i == l.sel, i == g.hover-1, l.Items[i].Now, paint) {
+			pic := art(l.Items[i].Box) // as tall as the tallest, so that the names are in line
+			pic = slices.Concat(make([]string, (tall-len(pic))/2), pic, make([]string, (tall-len(pic)+1)/2))
+			for k, s := range l.Items[i].Box.draw(pic, i+1, g.w, g.h, i == l.sel, i == g.hover-1, l.Items[i].Now, paint) {
 				if i > r*g.cols {
 					s = " " + s
 				}
@@ -138,6 +151,10 @@ func (l *List) DrawBoxes(width, height int, paint func(sgr, text string) string)
 	return append(out, paint("1;"+about.Box.Color, Cut(strings.Repeat(" ", g.left)+about.Label+": "+about.Detail, width)), paint("2", Cut(strings.Repeat(" ", g.left)+hint, width)))
 }
 
+func (b *Box) huge() []string  { return b.Huge }
+func (b *Box) large() []string { return b.Large }
+func (b *Box) small() []string { return b.Small }
+
 func artWidth(art []string) (w int) {
 	for _, s := range art {
 		w = max(w, StrWidth(s))
@@ -146,7 +163,7 @@ func artWidth(art []string) (w int) {
 }
 
 // draw gives the lines of one box, each w columns wide. Selected: a double border, so that it also shows without colors.
-func (b *Box) draw(no, w, h int, large, sel, hover, now bool, paint func(sgr, text string) string) []string {
+func (b *Box) draw(art []string, no, w, h int, sel, hover, now bool, paint func(sgr, text string) string) []string {
 	edge, border := []rune("┌─┐│└┘"), "2"
 	if hover {
 		border = b.Color
@@ -154,17 +171,13 @@ func (b *Box) draw(no, w, h int, large, sel, hover, now bool, paint func(sgr, te
 	if sel {
 		edge, border = []rune("╔═╗║╚╝"), "1;"+b.Color
 	}
-	art := b.Small
-	if large {
-		art = b.Large
-	}
 	type line struct{ sgr, text string }
 	var in []line
 	aw := artWidth(art)
 	for _, s := range art {
 		in = append(in, line{b.Color, s + strings.Repeat(" ", aw-StrWidth(s))})
 	}
-	names := wrap(b.Name, w-4)
+	names := wrap(b.Name, w-2)
 	name := "1"
 	if hover || sel {
 		name = "1;" + b.Color
@@ -194,7 +207,7 @@ func (b *Box) draw(no, w, h int, large, sel, hover, now bool, paint func(sgr, te
 	for k := range h - 2 {
 		s, pad := "", w-2
 		if k >= above && k-above < len(in) {
-			if t := Cut(in[k-above].text, w-3); t != "" {
+			if t := Cut(in[k-above].text, w-1); t != "" {
 				left := (w - 2 - StrWidth(t)) / 2
 				s, pad = strings.Repeat(" ", left)+paint(in[k-above].sgr, t), w-2-left-StrWidth(t)
 			}
