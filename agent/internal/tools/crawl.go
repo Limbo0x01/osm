@@ -139,6 +139,7 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 	var redirectExtra []string
 	var uploadExtra []string
 	var priceExtra []string
+	var mfaExtra []string
 	for _, f := range got.Forms {
 		var fields []string
 		if list, ok := f[2].([]any); ok {
@@ -150,6 +151,7 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 		redirectExtra = append(redirectExtra, redirectFormLeads(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields)...)
 		uploadExtra = append(uploadExtra, uploadFormLeads(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields)...)
 		priceExtra = append(priceExtra, priceFormLeads(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields)...)
+		mfaExtra = append(mfaExtra, mfaFormLeads(fmt.Sprint(f[0]), fmt.Sprint(f[1]), fields)...)
 	}
 	if note := ssrfNote(seen, ssrfExtra); note != "" {
 		b.WriteString(note + "\n")
@@ -170,6 +172,9 @@ func (t *Tools) crawl(ctx context.Context, name, rawURL string) Result {
 		b.WriteString(note + "\n")
 	}
 	if note := workflowNote(workflowLeads(seen)); note != "" {
+		b.WriteString(note + "\n")
+	}
+	if note := mfaNote(append(mfaLeads(seen), mfaExtra...)); note != "" {
 		b.WriteString(note + "\n")
 	}
 	if got.Stop != "" {
