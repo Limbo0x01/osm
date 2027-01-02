@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -399,6 +400,10 @@ func (t *Tools) callMCP(ctx context.Context, name string, args map[string]any, r
 	if own { // not Ran: what others reported is no evidence about the target
 		if err != nil {
 			out = "(HackerOne: " + err.Error() + ")"
+		} else if m.tool.Name == "get_report" && t.Extra.OnDisclosed != nil && strings.Contains(out, "body:") && !strings.Contains(out, "its text is not public") {
+			if id, ok := args["id"].(float64); ok && id > 0 {
+				go t.Extra.OnDisclosed(strconv.FormatInt(int64(id), 10))
+			}
 		}
 		b := t.Box
 		b.Max = max(b.max(), h1Out)

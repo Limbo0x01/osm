@@ -52,6 +52,8 @@ type Extra struct {
 
 	// OnCall hears of each call before it runs; what it returns hears the result. nil = nobody listens.
 	OnCall func(name, args string) func(Result)
+	// OnDisclosed hears of a public HackerOne report the model read with get_report, so the chat can save its lesson itself.
+	OnDisclosed func(id string)
 
 	netMu sync.Mutex
 	nets  map[netip.Prefix][2]string // address ranges recon asked about: AS and holder
