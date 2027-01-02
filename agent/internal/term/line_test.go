@@ -125,3 +125,45 @@ func TestRowsWrap(t *testing.T) {
 		t.Error("a masked text is shown")
 	}
 }
+
+// Inserting lines above and below the visible input must not move the cursor
+// or make each redraw allocate for those offscreen lines.
+func TestRowsLongPaste(t *testing.T) {
+	view := func(n int) float64 {
+		l := Line{Prompt: "> "}
+		top := strings.Repeat("above\n", n)
+		l.Set(top + "中文\tX\n" + strings.Repeat("below\n", n))
+		l.pos = len(top) + 2
+		rows, row, col := l.Rows(80)
+		want := []string{"  above", "  above", "  above", "  above", "  above",
+			"  中文 X", "  below", "  below", "  below", "  below"}
+		if !slices.Equal(rows, want) || row != 5 || col != 6 {
+			t.Fatalf("%d lines either side: got %q at %d,%d", n, rows, row, col)
+		}
+		return testing.AllocsPerRun(5, func() { l.Rows(80) })
+	}
+	if short, long := view(20), view(2000); long > 2*short {
+		t.Errorf("redraw allocations grew from %.0f to %.0f for the same visible rows", short, long)
+	}
+}
+
+func BenchmarkRowsPaste(b *testing.B) {
+	line := "build step 17: compiled a module successfully and saved results\n"
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"short", "hello"},
+		{"16KiB", strings.Repeat(line, 256)},
+		{"256KiB", strings.Repeat(line, 4096)},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			l := Line{Prompt: "> "}
+			l.Set(tc.text)
+			b.ReportAllocs()
+			for b.Loop() {
+				l.Rows(80)
+			}
+		})
+	}
+}
